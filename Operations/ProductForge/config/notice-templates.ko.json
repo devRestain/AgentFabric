@@ -30,6 +30,7 @@
       "no_progress": "진전 없음",
       "cycle_budget": "사이클 한도 도달",
       "invalid_directions": "통합 검토 방향을 검증하지 못함",
+      "final_review": "최종 검토 미통과",
       "error": "실행 오류"
     }
   },

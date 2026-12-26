@@ -31,7 +31,7 @@ def _direction(numbers, authority, heading, feature, path, requirement):
         "references": [], "changes": [{"feature": feature, "path": path, "requirement": requirement,
                                        "action": "기준을 링크하고 인계 검증을 맞춥니다."}],
         "check": "생산자와 소비자가 같은 표본에서 같은 결과를 냅니다.",
-        "needs_owner": False, "question": "",
+        "needs_owner": False, "question": "", "decided": "",
     }
 
 
@@ -99,10 +99,10 @@ async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(r
     assert "no pinned project file 'spec/absent.md'" in correction
     assert "expected 'release-review'" in correction and "findings[4]: medium" in correction
     prompt = _prompt(review)
-    assert "working inventory" in prompt and "Never choose by majority" in prompt
-    assert "without a second-review restriction" in prompt and "on unchanged text raise only" not in prompt
+    assert "pf-spec-macro-review" in prompt and "pf-spec-graph" in prompt
+    assert '"base_commit": ""' in prompt and '"scope": "full"' in prompt
     result_path = run_dir(params.workflow_id, root=root) / "integrated-review-7/contracts/core-mailbox.json"
-    assert str(result_path) in prompt and not result_path.is_relative_to(checkout)
+    assert "contracts/core-mailbox.json" in prompt and not result_path.is_relative_to(checkout)
     assert json.loads(result_path.read_bytes()) == ["contract_violation"]
     assert result_path.stat().st_mode & 0o777 == 0o444
     assert not git(checkout, "status", "--porcelain")
@@ -128,16 +128,18 @@ async def test_exhausted_correction_keeps_the_review_core(review, fake_hc_cls, l
 
 
 @pytest.mark.asyncio
-async def test_owner_question_can_cover_c6_findings_without_a_change(review, fake_hc_cls):
+async def test_owner_question_requires_an_owner_page_change(review, fake_hc_cls):
     _, _, _, valid = review
     valid["directions"] = [{**valid["directions"][0], "resolves": [1, 2, 3, 4],
                             "authority": {"kind": "shared", "path": "", "heading": ""},
                             "changes": [], "needs_owner": True, "question": "인계 규칙을 어디에서 확정할까요?"}]
     valid["verdict"] = "pass"
-    hc, run = _run(review, fake_hc_cls, valid)
-    output = await run
-    assert len(hc.sent) == 1
-    assert output == {**valid, "verdict": "fail", "pins": {}}
+    fixed = deepcopy(valid)
+    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/index.md", "requirement": "none",
+                                         "action": "소유자 답변에 맞게 제품 개요를 수정합니다."}]
+    hc, run = _run(review, fake_hc_cls, valid, fixed)
+    assert await run == {**fixed, "verdict": "fail", "pins": {}}
+    assert len(hc.sent) == 2 and "ask the owner only for a change" in hc.sent[1]
 
 
 @pytest.mark.asyncio
@@ -191,17 +193,29 @@ async def test_prior_coverage_and_open_directions_prevent_convergence(review, fa
     assert "unexpected direction IDs: I-5-1" in hc.sent[1]
     assert result["previous"] == new["previous"] and result["verdict"] == verdict
     prompt = _prompt(review)
-    assert "On unchanged text raise only" in prompt and "Open directions:" in prompt
-    assert "rules override goals" in prompt and params.goals["release-review"] in prompt
-    assert "Current Outline approval: `D-2`" in prompt and "assigned or deferred" in prompt
-    assert "If text still needs to change after an obsolete ruling" in prompt
-    assert "for every edit still needed, shared files included" in prompt
-    assert "An answered direction with affected features can be assigned even without listed edits" in prompt
-    assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
-    assert "For `needs_owner`, still list known places in `changes`" in prompt
-    assert '"Q-1": {"path": "questions/Q-1.md", "accepted_decisions": []}' in prompt
-    assert '"Q-2": {"path": "questions/Q-2.md", "accepted_decisions": ["decisions/ADR-1.md"]}' in prompt
-    assert "Q-3" not in prompt
+    from stub_spec_review import review_data
+
+    data = review_data(prompt)
+    assert data["open_directions"] == params.directions and data["goals"] == params.goals
+    assert data["intent_pins"]["outline_approval"] == "D-2"
+    assert data["owner_answers"]["Q-1"]["path"] == "questions/Q-1.md"
+    assert data["owner_answers"]["Q-2"]["accepted_decisions"] == ["decisions/ADR-1.md"]
+    assert "Q-3" not in data["owner_answers"] and "questions/Q-3.md" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_integrated_review_rules_once_on_each_feature_inbox_entry(review, fake_hc_cls):
+    _, _, params, good = review
+    params.inbox = [{"id": "C7-inbox-1", "feature": "release-review", "kind": "question", "text": "어느 값을 쓸까요?"},
+                    {"id": "C7-inbox-2", "feature": "intake-resilience", "kind": "outline_proposal", "text": "예외를 추가할까요?"}]
+    good["directions"][0]["decided"] = "기존 값을 유지합니다. 예외가 없어 새 값은 도입하지 않습니다."
+    good["inbox_rulings"] = [{"id": "C7-inbox-1", "direction": 1, "reason": ""},
+                             {"id": "C7-inbox-2", "direction": 0, "reason": "승인된 예외만 명시해 주세요."}]
+    invalid = {**good, "inbox_rulings": good["inbox_rulings"][:1] * 2}
+    hc, run = _run(review, fake_hc_cls, invalid, good)
+    result = await run
+    assert len(hc.sent) == 2 and "rule exactly once" in hc.sent[1]
+    assert result["inbox_rulings"] == good["inbox_rulings"] and result["directions"] == good["directions"]
 
 
 @pytest.mark.parametrize(("variant", "finding_count"), [("B", 27), ("C", 24), ("D", 27)])

@@ -212,6 +212,10 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         _commit(checkout)
 
         async def review(*args, node, prompt, **kwargs):
+            if node == "final_review":
+                from stub_spec_review import final_pass, review_data
+
+                return final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=kwargs["cwd"])
             assert node == "slice_integrated_review" and LOCATOR["path"] in prompt
             return {"summary": "검토했습니다.", "digest": kwargs["expected_digest"], "verdict": "pass", "findings": [],
                     "preservation": [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]}

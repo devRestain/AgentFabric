@@ -140,7 +140,11 @@ Do not edit confirmed, queued or applied directions. If the owner replaces a
 queued adjustment, confirm which one it replaces and record the new `adjust`
 with `replaces: D-<n>` (§4 of `SPEC.md`). Submit only the new adjustment to the
 Cycle. The earlier record stays queued on disk until the replacement is applied;
-do not close it by hand.
+do not close it by hand. To replace a choice shown under `대신 정한 것` in STATUS, confirm
+its I-ID and the owner's replacement. In the new `adjust` directive text, cite the I-ID and
+name the behavior and locations the replacement affects.
+Do not use the D-only `replaces` field or rewrite the Cycle record. If the requested choice
+changes the page, take the Outline revision path instead.
 
 For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
 Confirm the canonical target, initiating source pin, and scope with four views: change,
@@ -159,7 +163,8 @@ approvals or queued adjusts, hand off to `productforge-spec` §1.
 
 Inspect open Qs, cited REQ/ACs, relevant spec files and earlier decisions and
 cycle evidence. Use only recorded questions: from spec workflows, from
-`productforge-build` or from exploration (§2). Leave unresolved questions open
+`productforge-build` or from exploration (§2). Do not turn feature inbox items or invalid
+review packets into Q records. Leave unresolved questions open
 with `answer: null`. A `탐색 보류:` question belongs to §2.
 
 For an explicitly accepted answer, keep the question body and provenance

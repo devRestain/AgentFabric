@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=e2115f9 dirty=true updated=2026-12-26T19:43:27Z
+/checkpoint revision=d445f25 dirty=true updated=2026-12-26T20:19:43Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -275,4 +275,7 @@
 /evidence id=E_OWNER_PAGE_OFFLINE class=static result=pass source="tests/test_owner_page.py;tests/test_adjust_replacement.py;tests/test_status.py;tests/test_spec_v2_integration.py;tests/test_slice_end_to_end.py" observed="Pass focused owner page record and approval tests with disposable Git and fake providers and parse the approved owner page with the locked Pele checker installed offline in a disposable directory"
 /accept id=SPEC_REDESIGN.SHARED_CYCLE state=pass action="Verify isolated shared repair exact merge order retries retained directions and ordinary Cycle limits with disposable fixtures" evidence=E_SHARED_CYCLE
 /evidence id=E_SHARED_CYCLE class=static result=pass source="tests/test_spec_shared.py;tests/test_spec_convergence.py;tests/test_spec_v2_workflows.py" observed="Verify shared task branches and exact candidate retries with disposable Git and exercise graph repair mixed allocation and early stops with scripted panes on a test server"
-/handoff state=incomplete action="Implement the final review then obtain owner approval of the SpecHub contract and verify the deployed runtime before continuing the LemnosIsland Outline"
+/accept id=SPEC_REDESIGN.FINAL_REVIEW state=pass action="Verify question inbox rulings independent final review and readiness accounting offline" evidence=E_FINAL_REVIEW_STATIC
+/evidence id=E_FINAL_REVIEW_STATIC class=static result=pass source="tests/test_final_review.py;tests/test_spec_convergence.py;tests/test_spec_v2_workflows.py;tests/test_modes.py;make check" observed="Pass the ProductForge suite and root checks and verify staged final review inputs packet joining and scoped and repeated final failures with disposable Git and scripted panes"
+/accept id=SPEC_REDESIGN.FINAL_REVIEW_LIVE state=not_run action="Observe the deployed final review and owner accepted SpecHub contract" evidence=none
+/handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract then verify deployment before continuing the LemnosIsland Outline"

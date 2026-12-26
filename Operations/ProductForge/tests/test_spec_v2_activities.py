@@ -183,14 +183,13 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
     assert len(hc_int.sent) == 2  # wrong digest triggered one corrective prompt
     assert int_out["digest"] == expected_digest
 
-    # Both tasks require a Korean summary; Outline delegates authoring to the bound skills.
+    # Review procedure belongs to the bound skills, not the review prompt.
     prompts = list((root / "States" / "Operations" / "productforge" / "runs").glob("*/prompts/*.md"))
     assert len(prompts) == 2
     for pfile in prompts:
         text = pfile.read_text(encoding="utf-8")
-        assert 'Set `"summary"` to Korean (한국어): 1–2 short sentences, at most 200 characters' in text
-        if pfile.parent.parent.name == "wf-outline-1":
-            assert "`pf-spec-author`" in text and "`pf-spec-graph`" in text
+        skill = "pf-spec-author" if pfile.parent.parent.name == "wf-outline-1" else "pf-spec-macro-review"
+        assert f"`{skill}`" in text and "`pf-spec-graph`" in text
 
 
 @pytest.mark.asyncio

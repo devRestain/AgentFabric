@@ -159,16 +159,20 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
             "all_features": ["search", "save-note"], "required_feature_passes": ["search"], "verify_scope": ["search"],
             "detail_scope": ["search"], "valid_passed_features": [], "adjustments": [], "scope_gaps": {},
             "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True, "consumed_budget": 0}
-    criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review"]
+    criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review", "gate-final-review"]
     integrated = {"verdict": "pass", "digest": digest, "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
     calls = []
 
     async def start_effect(name, params, _eid, **kwargs):
         assert name == "v2_integrated_review"
-        calls.append(name)
+        calls.append("final" if params.get("final_review") else "integrated")
         return (),
 
     async def resume_limited(*args, **kwargs):
+        from stub_spec_review import final_pass
+
+        if calls[-1] == "final":
+            return final_pass(digest), None, {"test": "final"}
         return integrated, None, {"test": "review"}
 
     async def mechanical(run, name, params, eid, **kwargs):
@@ -193,11 +197,11 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
                     evidence=[{"node_id": "snapshot", "result_reference": {}}], graph_id="cycle")
     checkpoint = {"state": "completed", "checkpoint_digest": "checkpoint"}
     done = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
-    assert set(done.outcomes.values()) == {"satisfied"} and calls == ["v2_integrated_review"]
+    assert set(done.outcomes.values()) == {"satisfied"} and calls == ["integrated", "final"]
     plan["scope_gaps"] = {"ac_gaps": ["search"]}
     blocked = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
     assert blocked.outcomes["gate-structure"] == "unmet" and blocked.director_stop
-    assert calls == ["v2_integrated_review"]
+    assert blocked.outcomes["gate-final-review"] == "not_run" and calls == ["integrated", "final"]
 
 
 @pytest.mark.parametrize("verdict", ["supported", "missing"])

@@ -71,7 +71,13 @@ class FakeProviders:
                     "summary": "통합 검토를 마쳤습니다.", "verdict": "pass", "findings": [],
                     "digest": "sha256:" + "0" * 64 if self.wrong_digest_echo and turn == 1 else kwargs["expected_digest"],
                 }
-                full_review = "## Integration Directions" in prompt
+                from stub_spec_review import final_pass, review_data
+
+                if node == "final_review":
+                    result = final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=Path(kwargs["cwd"]))
+                    result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                    return
+                full_review = "open_directions" in review_data(prompt)
                 if full_review:
                     result.update(directions=[], previous=[])
                 if self.integrated_outline_finding:
@@ -85,7 +91,8 @@ class FakeProviders:
                             "authority": {"kind": "shared", "path": "spec/contracts/index.md", "heading": "공유 계약"},
                             "references": [], "changes": [{"feature": "", "requirement": "none",
                                                            "path": "spec/index.md", "action": "세션 규칙을 명시합니다."}],
-                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": False, "question": "",
+                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": True,
+                            "question": "세션 규칙을 제품 개요에 어떻게 쓸까요?", "decided": "",
                         }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
@@ -479,16 +486,12 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     recorded = specs.parse_cycles(harness.project)[0]
     assert result["integrated"] == recorded["integrated"]
     assert recorded["digest"] == gate.spec_digest(harness.project)
-    prompt = harness.providers.calls[-1]["prompt"]
-    pins = recorded["integrated"]["pins"]
-    assert json.dumps(pins, indent=2, ensure_ascii=False) in prompt
-    assert "Intent satisfaction" in prompt and "`spec/contracts/index.md`" in prompt
-    for token in [
-        "`spec/map.md`", "`spec/choices.md`", "Use the finding levels defined in `pf-spec-macro-review`",
-        "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
-    ]:
-        assert token in prompt, token
-    assert "severity findings" not in prompt and "All four are advisory" not in prompt
+    from stub_spec_review import review_data
+
+    integrated, final = harness.providers.calls[-2:]
+    assert review_data(integrated["prompt"])["intent_pins"] == recorded["integrated"]["pins"]
+    assert final["node"] == "final_review" and final["cwd"] != integrated["cwd"]
+    assert recorded["final"]["verdict"] == "pass" and recorded["final"]["digest"] == recorded["digest"]
     assert "digest mismatch" in harness.providers.corrections[0]
     assert all(not notice.thread for notice, _ in harness.notices)
     assert harness.notices[-1][0].status == "converged"
@@ -509,8 +512,12 @@ async def test_integrated_provider_checks_exact_input_and_echoes_pins(harness, t
     harness.providers.wrong_digest_echo = True
     result = await activities.run_integrated_review(params, root=root)
     prompt = harness.providers.calls[0]["prompt"]
-    assert json.dumps(params.pins, indent=2, ensure_ascii=False) in prompt
-    assert "`spec/contracts/index.md`" in prompt and "Target source (pinned)" in prompt
+    from stub_spec_review import review_data
+
+    data = review_data(prompt)
+    assert data["intent_pins"] == params.pins
+    assert data["source"]["commit"] == sha and data["source"]["paths"] == ["src"]
+    assert "pf-spec-macro-review" in prompt
     assert result["pins"] == params.pins and result["digest"] == params.digest
     assert "digest mismatch" in harness.providers.corrections[0]
 
@@ -538,7 +545,7 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
         result = await harness.cycle(2)
     assert result["detail"]["skipped"] and not harness.child.inputs
     assert (result["decision"], result["stop_reason"]) == ("stop", "outline")
-    assert harness.mode() == "OUTLINE_REVIEW"
+    assert harness.mode() == "INTERVIEW"
     assert "세션 규칙" in (harness.project / "STATUS.md").read_text()
     assert any("상세 작성 생략" in text for _, text in harness.notices)
     assert [call["role"] for call in harness.providers.calls] == ["spec_macro_review"]

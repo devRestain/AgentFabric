@@ -132,9 +132,11 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        if under["digest"] == spec_digest(project_dir):
-            return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
-        return result("CYCLE", "cycle", f"spec/ changed after {label} converged")
+        if under["digest"] != spec_digest(project_dir):
+            return result("CYCLE", "cycle", f"spec/ changed after {label} converged")
+        if not under["gate"]["ready"] or under.get("final", {}).get("verdict") != "pass":
+            return result("CYCLE", "cycle", f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다.")
+        return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
         return result("CYCLE", "cycle", f"{label} ended with continue")
     if under["stop_reason"] == "question":
@@ -142,6 +144,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     reason = under["stop_reason"]
     if reason == "invalid_directions":
         reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"
+    elif reason == "final_review":
+        return result("HALTED", "report_halt", f"{label}: {under['summary']}")
     return result("HALTED", "report_halt", f"{label} stopped: {reason}")
 
 
