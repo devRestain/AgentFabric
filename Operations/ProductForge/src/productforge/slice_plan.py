@@ -185,7 +185,7 @@ def confirmed_at(tree, row: dict) -> str:
     return confirmed
 
 
-def check_retained_changes(tree, row: dict, directions: list[dict]) -> None:
+def check_retained_changes(tree, row: dict) -> None:
     """Keep the feature and transfer obligations of every unshipped change in this slice."""
     from productforge import source_pin, specs
     from productforge.spec_admission import _ProjectTree
@@ -201,7 +201,7 @@ def check_retained_changes(tree, row: dict, directions: list[dict]) -> None:
     baseline = _ProjectTree(tree.repo, tree.project, f"{added}^1", missing_ok=True)
 
     def features(snapshot):
-        result = {}
+        result, authority = {}, {}
         for path, entry in snapshot.files.items():
             if path.startswith("spec/") and (fid := specs.feature_of_spec_path(path[5:])):
                 result.setdefault(fid, {})[path] = entry
@@ -213,29 +213,21 @@ def check_retained_changes(tree, row: dict, directions: list[dict]) -> None:
                 if spans and not any(start < number <= end for start, end in spans):
                     continue
                 if match := re.match(rf"\s*\|\s*`({FID.pattern})`\s*\|", line):
-                    result.setdefault(match[1], {}).setdefault("map", []).append(line.strip())
-        return result
+                    # As in a Cycle, a row's description is not part of the feature's obligation.
+                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                    result.setdefault(match[1], {})["map"] = cells[:3]
+                    authority[match[1]] = cells[4] if len(cells) > 4 else None
+        return result, authority
 
-    before, after = features(baseline), features(tree)
-    changed = {fid for fid in before.keys() | after.keys() if before.get(fid) != after.get(fid)}
+    (before, old), (after, new) = features(baseline), features(tree)
+    # A row that existed without the column only opts in; a new row starts target-owned.
+    moved = {fid: dest for fid, dest in new.items() if dest != old.get(fid, "target") and (fid not in old or old[fid])}
+    changed = {fid for fid in before.keys() | after.keys() if before.get(fid) != after.get(fid)} | moved.keys()
     if missing := changed - writable_features(plan):
         raise ValueError(f"Slice {sid} must retain changed features or restore them first: {', '.join(sorted(missing))}")
-    if "abandoned" in row or not changed:
+    if "abandoned" in row:
         return
-    transfers = {}
-    for record in directions:
-        if (record["n"] > row["n"] or record["status"] not in {"confirmed", "applied"}
-                or record.get("slice_plan", {}).get("slice_id") != sid):
-            continue
-        if transfers:
-            # A confirmation can drop or change a transfer only after its feature is back at baseline.
-            snapshot = _ProjectTree(tree.repo, tree.project, confirmed_at(tree, record))
-            at_confirmation = features(snapshot)
-            transfers = {fid: dest for fid, dest in transfers.items() if at_confirmation.get(fid) != before.get(fid)}
-        for fid, dest in record["slice_plan"]["transfers"].items():
-            if fid in changed:
-                transfers.setdefault(fid, dest)
-    if missing := {fid for fid, dest in transfers.items() if plan["transfers"].get(fid) != dest}:
+    if missing := {fid for fid, dest in moved.items() if plan["transfers"].get(fid) != dest}:
         raise ValueError(f"Slice {sid} must retain changed transfers or restore them first: {', '.join(sorted(missing))}")
 
 

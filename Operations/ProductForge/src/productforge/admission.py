@@ -823,7 +823,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_r
     _require_current_slice(tree, main, row)
     _require_unmerged_slice(spec_repo, project, plan["slice_id"], gh)
     slice_plan.check_cap(plan, cap)
-    slice_plan.check_retained_changes(tree, row, directions)
+    slice_plan.check_retained_changes(tree, row)
     _check_slice_owner(spec_repo, project, plan)
     _previous_slice(repo, default, spec_repo, project, tree, plan, gh)
     if plan["source"]["component_root"] != target["integration_branch"]:

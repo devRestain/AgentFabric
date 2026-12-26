@@ -245,7 +245,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             confirmed = slice_plan.confirmed_at(tree, row)
             origin = _ProjectTree(repo, project, confirmed)
             inputs["scope"] = slice_plan.normalize_scope(plan, confirmed)
-        slice_plan.check_retained_changes(origin, row, directions)
+        slice_plan.check_retained_changes(origin, row)
         for path in ([] if cycle else plan["spec_adds"]):
             if any(slice_plan.under(path, existing) or slice_plan.under(existing, path) for existing in origin.files):
                 raise ValueError(f"spec_adds path already existed when the plan was confirmed: {path}")

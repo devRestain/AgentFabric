@@ -244,7 +244,8 @@ approved Specs workflow. Effective authority and transfers for continued targets
   same slice ID and target, never by rewriting a confirmed plan. While that plan has unapplied
   Outline changes, or the slice has no applied Outline yet, it needs an Outline Work; Cycle and BUILD
   wait. An amendment without Outline changes only sets the Cycle and BUILD scope. Keep each feature
-  and transfer whose feature directory or map row differs from the tree before the initiating D record.
+  and transfer whose feature directory or map row (ID, link, REQ band or authority) differs from the tree before
+  the initiating D record. A reworded description or an added authority column is not such a change.
   To drop an obligation, first restore both to that tree. The current plan still has the same feature cap (§5).
   A slice can repeat Outlines until its implementation is merged; later changes need a new slice.
   Abandonment uses a confirmed `outline_revise` with the original slice ID and a second fenced `json` block under `## Slice abandonment` listing all

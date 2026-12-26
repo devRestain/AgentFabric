@@ -610,7 +610,27 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
         _put(checkout, REQS, (checkout / PROJECT / REQS).read_text() + "\n상세 설명을 바꿉니다.\n")
         tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
         directions = spec_admission.project_directions(tree)
-        slice_plan.check_retained_changes(tree, slice_plan.select_plan(directions, ref), directions)
+        slice_plan.check_retained_changes(tree, slice_plan.select_plan(directions, ref))
+
+
+def test_other_map_rows_may_be_reworded_or_opt_in(spec_project):
+    e = spec_project
+    checkout, tip = e.spec_checkout, _target(e)
+    _write_opted(checkout)
+    opted = (checkout / PROJECT / "spec/map.md").read_text()
+    four = "".join(line.rsplit("|", 2)[0] + "|\n" if line.startswith("|") else line
+                   for line in opted.splitlines(keepends=True))
+    for before, after in ((opted, opted.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다.")), (four, opted)):
+        assert before != after
+        _put(checkout, "spec/map.md", before)
+        _commit(checkout)
+        _direction_plan(checkout, 3, _plan(tip))
+        _commit(checkout)
+        _put(checkout, "spec/map.md", after)
+        tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
+        slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
+        git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-3.md")
+        _commit(checkout)
 
 
 @pytest.mark.parametrize("locator,error", [(None, "requires a Target locator"),
