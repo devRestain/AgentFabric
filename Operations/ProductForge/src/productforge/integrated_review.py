@@ -275,15 +275,14 @@ def _page_targets(base, head, changed, files):
     return targets
 
 
-def _passage_exists(raw: bytes, heading: str) -> bool:
-    matches = False
-    lines, _ = specs._markdown(raw.decode("utf-8").splitlines())
-    for _, line in lines:
-        if title := _ATX_HEADING.fullmatch(line):
-            matches = re.sub(r"[ \t]+#+$", "", title[1]) == heading
-        elif matches and line.strip():
-            return True
-    return False
+def _cites_passage(cite: str, files: Mapping[str, bytes], documents: set[str]) -> bool:
+    """Whether `path:line` names a line of text, not a heading or blank line, in a target document."""
+    path, _, number = cite.rpartition(":")
+    if path not in documents or not re.fullmatch(r"[1-9][0-9]{0,6}", number):
+        return False
+    lines = files[path].decode("utf-8").splitlines()
+    text = lines[int(number) - 1] if int(number) <= len(lines) else ""
+    return bool(text.strip()) and not _ATX_HEADING.fullmatch(text)
 
 
 def _validate_items(result, targets, graph, files, *, target_documents=None):
@@ -297,13 +296,12 @@ def _validate_items(result, targets, graph, files, *, target_documents=None):
             raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the page ID")
         if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않는 일":
             raise ValueError(f"{id}: a met item requires evidence")
+        passages = {cite for cite in row["evidence"] if _cites_passage(cite, files, target_documents or set())}
         if (target_documents is not None and row["status"] == "met" and targets[id]["table"] == "기능"
-                and not targets[id]["feature"]):
-            if not any(sep and path in target_documents and _passage_exists(files[path], heading)
-                       for path, sep, heading in (cite.partition("#") for cite in row["evidence"])):
-                raise ValueError(f"{id}: an unlinked feature marked met must cite a passage from a pinned target document")
+                and not targets[id]["feature"] and not passages):
+            raise ValueError(f"{id}: an unlinked feature marked met must cite path:line of a passage in a pinned target document")
         for cite in row["evidence"]:
-            if cite in graph.nodes and graph.nodes[cite].kind == "req":
+            if cite in passages or cite in graph.nodes and graph.nodes[cite].kind == "req":
                 continue
             path, _, heading = cite.partition("#")
             if not heading or path not in files or heading not in _headings(files[path]):
@@ -541,8 +539,9 @@ async def run_integrated_review(
                             if row["path"] != path or not 1 <= row["line"] <= manifest[path]["lines"]:
                                 raise ValueError("Integrated review preservation citation is outside the approved evidence")
                         if any(row["status"] != "supported" for row in reported) and (
-                                raw["verdict"] != "fail" or not raw["findings"]):
-                            raise ValueError("Missing or failed preservation evidence cannot pass integration review")
+                                raw["verdict"] != "fail" or all(row["severity"] == "low" for row in raw["findings"])):
+                            raise ValueError("Missing or failed preservation evidence cannot pass integration review; "
+                                             "report it as a high or medium finding")
                     elif "preservation" in raw:
                         raise ValueError("Preservation is only reported for an admitted slice")
                 except ValueError:

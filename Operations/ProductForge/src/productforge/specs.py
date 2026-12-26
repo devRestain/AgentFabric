@@ -1667,8 +1667,7 @@ def main(argv: list[str] | None = None) -> int:
     following = commands.add_parser("next", help="print the next free record number")
     following.add_argument("project_dir", type=Path)
     following.add_argument("kind", choices=["D", "Q", "ADR"])
-    neutral = commands.add_parser("page-unchanged", help="check a committed page against the confirmed slice plan")
-    neutral.add_argument("base")
+    neutral = commands.add_parser("page-unchanged", help="check that a page gained only the plan's links since its last approval")
     neutral.add_argument("head")
     neutral.add_argument("--project-dir", type=Path, default=Path.cwd())
     neutral.add_argument("--scope-ref", required=True)
@@ -1688,12 +1687,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("head must be an exact Specs commit")
             tree = spec_admission._ProjectTree(repo, project, args.head)
             if args.command == "page-unchanged":
-                # The base is the admitted Outline pin; take row names from its confirmed plan.
-                plan = slice_plan.load_plan(repo, project, args.base, scope_ref=args.scope_ref)
-                base = spec_admission._ProjectTree(repo, project, args.base)
-                page = "spec/index.md"
-                if page not in base.files or not spec_graph.page_unchanged(base.blob(page).decode(), tree.blob(page).decode(),
-                                                                          plan.get("page_rows", {})):
+                plan = slice_plan.select_plan(spec_admission.project_directions(tree), args.scope_ref, stage="cycle")["slice_plan"]
+                approved = spec_admission.approved_page(tree)
+                if approved is None or not spec_graph.page_unchanged(approved.decode(), tree.blob("spec/index.md").decode(),
+                                                                     plan.get("page_rows", {})):
+                    print("The page differs from the last approved page, or none was approved: ask the owner to approve it.",
+                          file=sys.stderr)
                     return 1
             else:
                 cycles = [_parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]

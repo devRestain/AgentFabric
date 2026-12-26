@@ -679,6 +679,10 @@ def _overview(
     source_line = (
         f"\n- `{ws.root}/source/` target-source evidence (read-only)" if has_source else ""
     )
+    slice_line = (
+        "\n`ctx/slice.json` holds this feature's rows of the slice plan the owner confirmed: `change` is the wanted behavior, "
+        "every `preserve` row must stay true, and `exclude` is out of scope." if "slice.json" in ctx_files else ""
+    )
     listing = "\n".join(f"  - `{ws.root}/work/{name}`" for name in ctx.tree)
     if not writable:
         access = "READ-ONLY"
@@ -702,7 +706,7 @@ Do not open the Specs repository, Git history or unstaged files. Do not run git 
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
 Read `ctx/outline.md` and the linked nodes staged read-only in `ctx/nodes/`. Each node file names
 its ID and source path. Open the full `ctx/contracts/index.md` when you need shared rules not shown
-in the outline, if that file is staged. Use original spec-relative links, not workspace paths.
+in the outline, if that file is staged. Use original spec-relative links, not workspace paths.{slice_line}
 Report missing context or needed edits outside your feature.
 Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading lives in
 `work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
@@ -1302,6 +1306,8 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
             }
         ),
     }
+    if state.get("slice_rows"):
+        files["slice.json"] = _json(state["slice_rows"])
     if state.get("goal") or state.get("review_only"):
         directives = list(state.get("directives", []))
         files["task.json"] = _json({"goal": state.get("goal", ""), "review_only": bool(state.get("review_only")),
@@ -1346,7 +1352,7 @@ async def run_feature_detail(
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
-        verify_reason = state.get("verify_reason", "")
+        verify_reason = ""
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
                 state["scope"], feature=ctx.fid, project=ctx.project
@@ -1574,7 +1580,7 @@ async def run_feature_review(
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
-        verify_reason = state.get("verify_reason", "")
+        verify_reason = ""
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
                 state["scope"], feature=ctx.fid, project=ctx.project

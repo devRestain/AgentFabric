@@ -8,7 +8,7 @@ import pytest
 
 from productforge import integrated_review, source_pin, spec_v2_activities as activities
 from productforge.gate import spec_digest
-from productforge.spec_cycle_method import _feature_inputs, _slice_review_gaps
+from productforge.spec_cycle_method import _feature_inputs, _read_only_failures, _slice_review_gaps
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
 from test_spec_v2_activities import _git, _init_v2_specs_repo
 from test_specs import direction, make_project, snapshot
@@ -99,6 +99,17 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
                                                        scope=scope, spec_adds=adds)
     assert committed["committed"] and set(committed["files"]) == {f"demo/{path}" for path in adds}
 
+    # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
+    (wt / "demo/STATUS.md").write_text("check failed\n")
+    pin = _commit(wt, "demo/STATUS.md")
+    (wt / "demo/spec/choices.md").write_text(files["choices.md"].decode() + "\n다시 씁니다.\n")
+    again = dict(mode="outline", node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin)
+    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/choices.md"]
+    extra.write_text("outside the scope")
+    pin = _commit(wt, "demo/spec/extra.md")
+    with pytest.raises(ValueError, match="outside scope"):
+        await activities.commit_v2_spec_changes(wt, "demo", **{**again, "admitted_commit": pin})
+
 
 async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):
     with pytest.raises(ValueError, match="envelope"):
@@ -136,6 +147,7 @@ async def test_first_cycle_limits_writes_and_readiness_to_admitted_features(tmp_
                               results={"prepare": {"worktrees": {"save-note": {"worktree": str(wt), "branch": "demo"}}}})
     neighbor = _feature_inputs(segment, "feature.save-note", None, None)
     assert neighbor["review_only"] and not neighbor["run_detail"] and not neighbor["scope"]
+    assert neighbor["slice_rows"] == {"change": [], "preserve": plan["preserve"], "exclude": [], "verify": "preserve behavior"}
 
     integrated = {"verdict": "pass", "digest": spec_digest(wt / "demo")}
     requirement = ReadinessGateV2Input(str(wt), "demo", integrated, {"search": "pass", "save-note": "not_run"},
@@ -153,8 +165,13 @@ async def test_slice_review_requires_reconfirmation_for_neighbor_writes_or_missi
 
     preservation = {"preservation": [{"obligation": 1, "status": "supported"}]}
     assert _slice_review_gaps(writable, preservation, [direction("search"), direction("promoted")]) == []
-    gaps = _slice_review_gaps(writable, {"preservation": [{"obligation": 2, "status": "missing"}]}, [direction("save-note")])
+    gaps = _slice_review_gaps(writable, {"preservation": [{"obligation": 1, "status": "failed"}, {"obligation": 2, "status": "missing"}]},
+                              [direction("save-note")])
     assert len(gaps) == 2 and "I-2-save-note" in gaps[0] and "보존 조건 2" in gaps[1]
+    # A read-only feature that fails cannot pass by trying again, unless permitted work is still open.
+    failed = {"save-note": {"result": "budget_exhausted"}, "search": {"result": "budget_exhausted"}}
+    assert ["save-note" in row for row in _read_only_failures(writable, failed, [])] == [True]
+    assert _read_only_failures(writable, failed, [direction("search")]) == []
 
 
 @pytest.mark.parametrize("verdict", ["supported", "missing"])

@@ -18,11 +18,12 @@ def test_met_unlinked_slice_feature_requires_a_pinned_target_passage():
              "spec/choices.md": "# 다른 문서\n\n## 저장\n\n저장 위치를 정합니다.\n".encode()}
     graph = integrated_review.spec_graph.build({})
     row = {"id": "page:저장", "status": "met", "evidence": []}
-    for cite in ("spec/choices.md#저장", "contracts/capabilities.md#빈 제목", "contracts/capabilities.md#없는 제목"):
+    for cite in ("spec/choices.md:5", "contracts/capabilities.md#저장", "contracts/capabilities.md:3",
+                 "contracts/capabilities.md:4", "contracts/capabilities.md:8"):
         with pytest.raises(ValueError, match="pinned target document"):
             integrated_review._validate_items({"items": [{**row, "evidence": [cite]}], "findings": []},
                                               target, graph, files, target_documents=documents)
-    row["evidence"] = ["contracts/capabilities.md#저장"]
+    row["evidence"] = ["contracts/capabilities.md:7"]
     integrated_review._validate_items({"items": [row], "findings": []}, target, graph, files, target_documents=documents)
 
 

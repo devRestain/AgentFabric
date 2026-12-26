@@ -90,10 +90,10 @@ def locator(value: object, *, evidence: bool = False) -> dict:
     return result
 
 
-def normalize_scope(plan: SlicePlan, pin: str) -> dict:
+def normalize_scope(plan: SlicePlan, base: str) -> dict:
     from productforge.spec_boundary import validate_scope
 
-    scope = {**plan["spec_scope"], "base_commit": pin}
+    scope = {**plan["spec_scope"], "base_commit": base}
     if scope["mode"] == "focused" and scope["edits"] == [] and scope["verify"] == {}:
         return scope  # the pre-Outline envelope may have no SPEC hunks yet
     return validate_scope(scope)
@@ -190,8 +190,11 @@ def allows_direction(direction: dict, writable: set[str]) -> bool:
 
 
 def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: SlicePlan) -> None:
-    """Check the cumulative committed range for publication and BUILD, not just the last segment."""
-    from productforge.source_pin import _git
+    """Check what the latest Cycle Work wrote, up to its last record, and that the spec has not changed since.
+
+    Owner records and merges from Specs main may follow that record; readiness judges those.
+    """
+    from productforge.source_pin import _git, changed_at
     from productforge.spec_admission import _ProjectTree, project_directions
     from productforge.specs import parse_feature_map_text
 
@@ -214,7 +217,12 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     allowed.update(f"directions/{did}.md" for row in project_directions(base) if row["id"] in applied
                    for did in (row["id"], row.get("replaces")) if did)
     writes = writable_features(plan)
-    raw = _git(tree.repo, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", pin, head, check=True).stdout
+    recorded = changed_at(tree.repo, head, f"{tree.project}/cycles/C-{latest['cycle']}.md")
+    reviewed, current = ({path: entry for path, entry in root.files.items() if path.startswith("spec/")}
+                         for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
+    if reviewed != current:
+        raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
+    raw = _git(tree.repo, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", pin, recorded, check=True).stdout
     prefix = f"{tree.project}/"
     unexpected = []
     for path in filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0")):
@@ -249,8 +257,30 @@ def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePla
     return select_plan(project_directions(_ProjectTree(repo, project, pin)), scope_ref)["slice_plan"]
 
 
-def cycle_amendment(row: dict) -> bool:
-    return "slice_plan" in row and row["slice_plan"]["slice_id"] != row["id"] and "abandoned" not in row
+def pending_outlines(directions: list[dict]) -> list[dict]:
+    """Return the unapplied outline_revise records that still need an Outline Work.
+
+    A later plan of the same slice replaces an earlier one. After the slice's first Outline, a plan
+    without Outline changes only sets the Cycle and BUILD scope.
+    """
+    plans = [row for row in directions if "slice_plan" in row and row["status"] in {"confirmed", "applied"}]
+    latest = {row["slice_plan"]["slice_id"]: row["id"] for row in plans}
+    started = {row["slice_plan"]["slice_id"] for row in plans if row["status"] == "applied"}
+
+    def pending(row: dict) -> bool:
+        if row["kind"] != "outline_revise" or row["status"] == "applied":
+            return False
+        if (plan := row.get("slice_plan")) is None:
+            return True
+        if row["status"] == "confirmed" and latest[plan["slice_id"]] != row["id"]:
+            return False
+        return outline_changes(plan) or "abandoned" in row or plan["slice_id"] not in started
+
+    return [row for row in directions if pending(row)]
+
+
+def outline_changes(plan: SlicePlan) -> bool:
+    return bool(plan["spec_scope"]["edits"] or plan["spec_adds"])
 
 
 def select_plan(directions: list[dict], scope_ref: str, *, stage: str | None = None) -> dict:
@@ -269,8 +299,9 @@ def select_plan(directions: list[dict], scope_ref: str, *, stage: str | None = N
     latest = max((item for item in plans.values() if item["slice_plan"]["slice_id"] == plan["slice_id"]), key=lambda item: item["n"])
     if latest != row:
         raise ValueError("scope_ref is stale: use the latest confirmed direction for the slice")
-    if stage == "outline" and (row["status"] != "confirmed" or (row != initiator and "abandoned" not in row)):
-        raise ValueError("slice Outline requires the confirmed initiating direction or an abandonment revision")
-    if stage in {"cycle", "build"} and ("abandoned" in row or initiator["status"] != "applied"):
-        raise ValueError("Cycle/BUILD requires an applied initiating direction or a confirmed amendment, not an abandonment")
+    pending = row in pending_outlines(directions)
+    if stage == "outline" and not (pending and outline_changes(plan)):
+        raise ValueError("slice Outline requires the slice's latest confirmed plan with unapplied spec_scope.edits or spec_adds")
+    if stage in {"cycle", "build"} and ("abandoned" in row or pending):
+        raise ValueError("Cycle/BUILD requires the slice's latest plan with its Outline changes applied, not an abandonment")
     return row

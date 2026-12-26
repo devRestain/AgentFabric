@@ -18,8 +18,7 @@ from productforge.slice_plan import relative_path
 
 CONFIG_PATH = "Operations/ProductForge/config/spec-references.json"
 SOURCE_REF = "refs/heads/main"
-MAX_ITEM_BYTES = 128 * 1024
-MAX_TOTAL_BYTES = 512 * 1024
+MAX_ITEM_BYTES, MAX_TOTAL_BYTES = source_pin.MAX_ITEM_BYTES, source_pin.MAX_TOTAL_BYTES
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024  # bound Git reads before parsing/extracting an excerpt
 
 
@@ -191,14 +190,19 @@ def _pinned_files(repository: Path, references: ContractReferences, *, project: 
 
 def graph_contracts(repository: Path, project: str, references: ContractReferences | None,
                     pointers: set[str]) -> tuple[dict[str, bytes], set[str]]:
-    """Resolve X pointers relative to admitted excerpts; leave unknown pointers for rule f."""
+    """Resolve X pointers relative to admitted excerpts; leave unknown pointers for rule f.
+
+    The names are those of shared contracts. An Operation's own documents describe the specified
+    product, so words in them do not excuse a repeated name from having one owning fact.
+    """
     from productforge.spec_graph import markdown_sections
 
     if not references:
         return {}, set()
     files = _pinned_files(repository, references, project=project)
     texts = {id: (name, raw.decode("utf-8")) for id, (name, raw) in files.items()}
-    names = {token.rstrip(".:/") for _, text in texts.values() for token in re.findall(r"[^\W\d][\w./:-]*", text)}
+    shared = {item["id"] for item in references["items"] if not item["path"].startswith("Operations/")}
+    names = {token.rstrip(".:/") for id, (_, text) in texts.items() if id in shared for token in re.findall(r"[^\W\d][\w./:-]*", text)}
     resolved = {}
     sections: dict[str, dict[str, bytes]] = {}
     for key in sorted(pointers):

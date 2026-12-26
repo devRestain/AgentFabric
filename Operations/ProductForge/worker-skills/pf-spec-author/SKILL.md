@@ -12,7 +12,7 @@ Edit only `<project>/spec/` within the admitted scope. Apply confirmed `outline_
 
 ### Slice Outline (only with an admitted envelope)
 
-Use the supplied plan and effective default-branch snapshot, not the integration tree as norm. Draft only the reached change and preservation; keep unrelated behavior target-owned. Use the fifth `목표 권위` column as destination and follow `SPEC.md` §4 for `## Target locator` and the change contract or pointer stub. Do not edit a verify-only feature. Use only named additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}` once per attempt with paths inside the source envelope. Do not read target files directly. On resume use only structured findings, cite their exact Git evidence, and return a blocking question for contradictions or scope growth. Do not commit provisional edits yourself.
+Use the supplied plan and effective default-branch snapshot, not the integration tree as norm. Draft only the reached change and preservation; keep unrelated behavior target-owned. Use the fifth `목표 권위` column as destination and follow `SPEC.md` §4 for `## Target locator` and the change contract or pointer stub. Do not edit a verify-only feature. Use only named additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}` once per attempt with paths inside the source envelope. Do not read target files directly. On resume use only structured findings, cite their exact Git evidence, and return a blocking question for contradictions or scope growth. If planned files already hold an earlier draft of this plan, revise that draft. Do not commit provisional edits yourself.
 
 ### B. Owner page (`spec/index.md`)
 
@@ -35,8 +35,9 @@ Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numb
 
 On the first slice, use the supplied target documents to cover the whole product on the
 page. Keep untouched features unlinked with their existing behavior; do not make map rows
-or stubs for them. For a link-only revision, keep all other page text verbatim and wrap the
-confirmed row name in its feature overview link.
+or stubs for them, and say once above the feature table that a name without a link keeps its
+existing behavior, not in each row. For a link-only revision, keep all other page text verbatim
+and wrap the confirmed row name in its feature overview link.
 
 Before reporting, check the page as the owner:
 
@@ -52,7 +53,7 @@ Explain what the feature does for the user, when it runs, what it receives and p
 
 ## `detail` (`SpecFeatureWorkflow`)
 
-Edit only your feature under `work/`. Use the staged context in `ctx/`; do not consult unstaged files or Git history. Return needed changes outside your write scope in `outline_proposals`.
+Edit only your feature under `work/`. Use the staged context in `ctx/` (in a slice, `ctx/slice.json` has the confirmed plan rows); do not consult unstaged files or Git history. Return needed changes outside your write scope in `outline_proposals`.
 
 - **First Detail:** complete every REQ, including error and edge flows. Ground current-behavior claims in supplied pinned `source/` evidence when a source is pinned. Report used repo-relative files in `sources` and missing files in `evidence_requests`; requests do not grant access.
 - **Improvement Detail:** first check carried findings against current files. Make the smallest changes for still-valid findings, mapped decisions and queued adjusts; fill listed AC/Verify gaps as secondary work. Report each finding in `findings_status` with a note: `applied`, `already_resolved`, `obsolete` or `deferred`.

@@ -112,10 +112,12 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     async def usage(refs: dict) -> dict:
         return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
 
-    async def feature_pane(*, node, cwd, **kwargs):
+    async def feature_pane(*, node, cwd, prompt, **kwargs):
         assert not (cwd / "ctx/scope.json").exists()
         req = cwd / "work/requirements.md"
         assert req.exists()
+        rows = json.loads((cwd / "ctx/slice.json").read_text())
+        assert rows["change"][0]["feature"] == "search" and rows["exclude"] and "ctx/slice.json" in prompt
         common = {"summary": "확인했습니다.", "needs_human": False, "questions": []}
         if node == "detail":
             if (cwd / "ctx/task.json").is_file():
@@ -237,10 +239,10 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         files, req = files_for_outline(intent, number, previous)
         plan = plan_for(number, files, transfer)
         _direction_plan(checkout, number, plan)
-        outline_base = _commit(checkout)
+        _commit(checkout)
         await outline(plan, number, files, investigate=investigate)
         outline_head = git(checkout, "rev-parse", "HEAD")
-        assert specs.main(["page-unchanged", outline_base, outline_head, "--scope-ref", f"D-{number}",
+        assert specs.main(["page-unchanged", outline_head, "--scope-ref", f"D-{number}",
                            "--project-dir", str(checkout / PROJECT)]) == (0 if history else 1)
         _direction(checkout, number + 2, "outline_approve", "confirmed")
         admission_pin = _commit(checkout)
@@ -261,7 +263,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             if node == "final_review":
                 assert "open_directions" not in data and "inbox" not in data
                 return {**packet, "items": [{"id": item["id"], "status": "met", "note": "근거를 확인했습니다.",
-                    "evidence": ["REQ-100" if item["feature"] or item["table"] != "기능" else "contracts/capabilities.md#Save"]}
+                    "evidence": ["REQ-100" if item["feature"] or item["table"] != "기능" else "contracts/capabilities.md:5"]}
                     for item in data["items"]]}
             assert node == "integrated_review"
             if data["cycle"] == 1:
@@ -291,7 +293,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             assert records[0]["inbox_rulings"][0]["direction"] == did and not records[0]["questions"]
             assert record["shared_commit"] and record["inputs"]["plan"]["assignments"][0]["directions"] == [did]
             assert "검색 뒤에도 저장한 메모는 남습니다." in (checkout / PROJECT / REQS).read_text()
-            assert any(row["evidence"] == ["contracts/capabilities.md#Save"] for row in record["final"]["items"])
+            assert any(row["evidence"] == ["contracts/capabilities.md:5"] for row in record["final"]["items"])
         assert record["inputs"]["slice"]["source"] == plan["source"]
         assert record["inputs"]["slice"]["evidence"]["save-note"].keys() == {LOCATOR["path"]}
         pin, facts = approve_specs()

@@ -86,9 +86,9 @@ boundary rules are default; owner may change):
 See §11 for the workflow boundary before a mode transition or project switch. A slice uses these
 same stages, not a new project mode. Serialize slices for a canonical target: do not start the next
 slice until the preceding candidate is owner-merged into the verified default branch or withdrawn
-and its restored intent reviewed (§7). A Cycle plan amendment is not an unapplied Outline write;
-confirm it before the current `outline_approve`. Unknown disposition, authority drift or scope
-expansion stops the affected work. Propose independently mergeable slices rather than widening.
+and its restored intent reviewed (§7). A plan amendment routes to an Outline while its
+`spec_scope.edits` or `spec_adds` are unapplied (§4). Every amendment comes before the current
+`outline_approve`. Unknown disposition, authority drift or scope expansion stops the affected work. Propose independently mergeable slices rather than widening.
 
 ### Manager router
 
@@ -176,7 +176,7 @@ Outline owns the owner page and mapped feature list (IDs, links and destination 
 
 [`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns node forms, graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the owner-page form, overview style and writing modes.
 
-Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and pinned external names; (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner rows are review notes.
+Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and names in pinned shared contracts (not in documents under `Operations/`, which describe the product itself); (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner rows are review notes.
 
 `v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Only `v2_outline_check` checks the owner-page form against
 `pf-spec-author`, and only when `index.md` differs from the page of the latest Outline approval
@@ -236,13 +236,16 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
     project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
     a rename) and optional `page_rows` (edited or transferred feature ID → distinct readable name
-    in the page's feature table). `spec_scope.edits` and `spec_adds` apply only to Outline. The
-    `verify` map can select mapped neighbors with real criteria for read-only review. IDs, paths
-    and entries must be distinct where applicable; verify-only gets no writes.
-  The initial confirmed plan is the Outline envelope. Cycle and BUILD use the applied initiator or
-  the latest confirmed amendment with the same slice ID and target. Amend the record by adding a D
-  record, never rewriting the confirmed plan. Abandonment uses a confirmed `outline_revise` with
-  the original slice ID and a second fenced `json` block under `## Slice abandonment` listing all
+    in the page's feature table). `spec_scope.edits` and `spec_adds` name what the next Outline
+    writes and apply only to it; line spans and new paths refer to the tree at the commit that
+    confirmed the record. The `verify` map can select mapped neighbors with real criteria for
+    read-only review. IDs, paths and entries must be distinct where applicable; verify-only gets no writes.
+  The latest confirmed plan of a slice is the one in effect. Amend it by adding a D record with the
+  same slice ID and target, never by rewriting a confirmed plan. While that plan has unapplied
+  Outline changes, or the slice has no applied Outline yet, it needs an Outline Work; Cycle and BUILD
+  wait. An amendment without Outline changes only sets the Cycle and BUILD scope. A slice can repeat
+  Outlines this way until its implementation is merged; later changes need a new slice.
+  Abandonment uses a confirmed `outline_revise` with the original slice ID and a second fenced `json` block under `## Slice abandonment` listing all
   restored feature IDs (§7); it is not a Cycle/BUILD plan.
 - **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
@@ -422,35 +425,43 @@ An exact `scope` sets the edit and verification boundaries:
 - A slice draft names a D ID as `scope_ref` instead of inline scope. Use `mode: "scoped"` for
   Outline and `mode: "full"` for Cycle. Admission reads the plan from the ordinary Git blob at the
   exact Specs pin and pins cap, plan, verified authority and the local resolution of the source.
-  Only Outline uses line spans rooted at the admitted commit.
+  Only Outline uses line spans, rooted at the commit that confirmed the plan.
   The independently configured cap defaults to 3 distinct edited or transferred features;
   preservation-only checks do not count but stay bounded by agreed reach and existing graph and
   criteria limits. No other ArtifactReference or Core format is required.
 - A first Outline may start without a Specs baseline. Confirm the change, preserve (with evidence),
   exclude and where (target docs/code/tests/trace, spec files/hunks and REQs) with the owner. Use
-  only exact `spec_adds` and planned spans, not a full fallback. Before or during
-  drafting, a writer may request one read-only investigation per attempt (`feature`, `question`,
+  only exact `spec_adds` and planned spans, not a full fallback. All committed and new spec
+  changes since the plan's confirmation must fit the plan, so an unfinished Outline can be repeated
+  with the same D record and continues its draft. Before or during drafting, a writer may request one read-only investigation per attempt (`feature`, `question`,
   exact `paths`). A trusted Activity stages bounded regular blobs at the source commit in a separate
   read-only context; only structured cited findings, disagreement and unknowns return to the writer.
   No target commands, writes, credentials, State/Vault reads or widening. Provisional edits stay
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
-- After a successful Outline, compare its pinned base and resulting owner page with `page_rows`.
-  The only permitted difference for page-neutral approval is wrapping an existing named feature
-  cell in the link to that exact feature overview; all other bytes must match. A missing earlier
-  page is not neutral. If the owner confirmed this consequence with the plan, record an ordinary
-  `outline_approve` using those words; otherwise ask the owner to review and approve the page.
+- `specs page-unchanged` compares the page with the one at the last confirmed `outline_approve`, after an
+  Outline or after an amendment that needs none. The only permitted difference for page-neutral approval is
+  wrapping a feature cell named in `page_rows` in the link to that exact feature overview; all other
+  bytes must match. A page is never neutral before the first approval. If the owner confirmed this
+  consequence with the plan, record an ordinary `outline_approve` using those words; otherwise ask the
+  owner to review and approve the page.
 - A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as
   other full Cycles. It can edit the whole directory of each edited/transferred feature and the
   permitted shared files; the owner page, mapped IDs/links/destinations and verify-only directories
   stay unchanged. Do not change a read-only feature's REQ band. Reviews cover selected mapped
   obligations; preservation-only checks never synthesize passes. Pin both reviews to the merged
   digest, plan, source and evidence manifest. Reuse passes only with matching basis, plan, source
-  and evidence. Missing evidence or needed edits outside the envelope stop for owner reconfirmation.
+  and evidence. Every feature pane gets its `change`, `preserve` and `exclude` rows. A `failed` preservation
+  is repaired in the loop. A `missing` one, an evidence request, a needed edit outside the envelope, or a
+  failed verify-only feature with no permitted repair left stops as `slice_scope`; the summary names each.
+- Publication and BUILD check the paths the latest Cycle Work changed, from its admission pin to its last
+  cycle record. After that record `spec/` must stay identical; owner records and merges from Specs `main`
+  may follow. BUILD also requires the ADRs its final review read. Edits between two Works of one slice are not
+  path-checked again: the later Work's reviews read them.
 - Admission pins the target documents named for the project in `config/spec-references.json`.
-  Both review panes receive the documents read-only under the shared reference limits. In final
-  review an unlinked feature row is `met` only with a cited passage in a staged target document
-  that supports its text; this is neither a feature pass nor an authority transfer.
+  Both review panes receive the documents as read-only files, opened when needed and not pasted into the
+  prompt. In final review an unlinked feature row is `met` only with a `path:line` citation of a passage in a
+  staged target document that supports its text; this is neither a feature pass nor an authority transfer.
 
 ### Outline method (`spec_outline` v1)
 
@@ -590,7 +601,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
-   where configured; cap at 128 KiB per item and 512 KiB total, fail closed.
+   where configured; cap at 256 KiB per item and 512 KiB total, fail closed. Slice evidence has the
+   same caps. The item cap leaves room for a whole existing Operation specification (KnowledgeOS's was
+   111 KiB when set); exceeding it stops every SPEC Work of that project until the entry is split or the cap reviewed.
 6. **Readiness and final review:** the deterministic precheck applies §6 items 1–5 to the same snapshot even if
    integrated review was skipped. Cycle admits `gate-no-blocking-question`, `gate-verify-acs`,
    `gate-integrated-review`, `gate-structure`, `gate-final-review` and `feature-<fid>-pass` for each reserved feature,

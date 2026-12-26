@@ -37,9 +37,8 @@ Re-read the approved hunks at that pin. If the approved spec changed, re-plan
 and re-confirm. Check any prior passes required by the scope contract before dispatch.
 For a slice, verify the S-D20 hold and the prior disposition (`spec-git`), then use
 `scope_ref` in place of inline `scope`: `mode: "scoped"` for Outline, `mode: "full"` for
-Cycle (see `SPEC.md` §5). Use the confirmed initiating
-D record for Outline (or abandonment revision); Cycle uses the applied initiating record
-or latest confirmed amendment. Verify the resolved source, cap, authority and plan in
+Cycle (see `SPEC.md` §5). Both use the slice's latest confirmed plan record; mode says which
+Work it needs. Verify the resolved source, cap, authority and plan in
 `admission show`. If evidence is missing, allow a bounded Outline investigation or return
 to the owner; never send a whole checkout or widen the scope after admission.
 

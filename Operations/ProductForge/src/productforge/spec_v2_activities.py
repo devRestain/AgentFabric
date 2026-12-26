@@ -465,6 +465,7 @@ async def _verify_own_attempt_ancestry(
 
 async def _check_raw_diff_scope(
     worktree: Path,
+    project: str,
     base_commit: str,
     target_rev: str | None,
     allowed_paths: set[str],
@@ -473,6 +474,7 @@ async def _check_raw_diff_scope(
     args = ["diff", "--raw", "--no-renames", "-z", base_commit]
     if target_rev is not None:
         args.append(target_rev)
+    args.extend(("--", f"{project}/spec"))
     code, raw, err = await _run_git(worktree, *args)
     if code != 0:
         raise RuntimeError(f"git diff --raw failed in {worktree}: {_decode(err)}")
@@ -514,7 +516,10 @@ async def _validate_cumulative_scope(
     working_tree_paths: list[str] | None = None,
     spec_adds: list[str] = (),
 ) -> None:
-    """Verify paths, symlinks, modes, and cumulative before/after text against scope.base_commit."""
+    """Verify paths, symlinks, modes, and cumulative before/after text against scope.base_commit.
+
+    The committed range is checked under spec/: owner records can follow the commit that confirmed a slice plan.
+    """
     base_commit = str(scope["base_commit"])
     verified = await _verify_scope_base_and_ranges(worktree, project, scope)
     adds = set()
@@ -537,8 +542,8 @@ async def _validate_cumulative_scope(
             raise ValueError(f"Scope violation: changed paths outside scope: {outside}")
 
     if head != base_commit:
-        await _check_raw_diff_scope(worktree, base_commit, head, allowed_paths, adds)
-    await _check_raw_diff_scope(worktree, base_commit, None, allowed_paths, adds)
+        await _check_raw_diff_scope(worktree, project, base_commit, head, allowed_paths, adds)
+    await _check_raw_diff_scope(worktree, project, base_commit, None, allowed_paths, adds)
 
     for rel_path, (mode_base, before_text, edits_for_path) in verified.items():
         after_bytes = _check_regular_file_on_disk(worktree, rel_path, expected_mode=mode_base)
@@ -563,6 +568,7 @@ async def commit_v2_spec_changes(
     previous_cycle_commit: str = "",
     scope: Mapping[str, Any] | None = None,
     spec_adds: list[str] = (),
+    admitted_commit: str = "",
     discard: bool = False,
 ) -> dict[str, Any]:
     """Verify v2 writer scope and commit.
@@ -615,7 +621,7 @@ async def commit_v2_spec_changes(
 
         current_head = await _verify_own_attempt_ancestry(
             wt,
-            base_commit=scope_base,
+            base_commit=admitted_commit or scope_base,
             allowed_subjects=allowed_subjects,
             allow_prior_attempts=allow_prior,
         )
@@ -1058,6 +1064,7 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
     context = (f"\n## Owner-confirmed slice envelope\n{json.dumps(params.slice_plan, ensure_ascii=False)}\n"
                f"Effective default-branch authority: {json.dumps(params.authority_snapshot, ensure_ascii=False)}\n"
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
+               "If planned text is already there, it is the unfinished draft of this same plan: continue from it. "
                "Use the opted-in map with 목표 권위 and distinguish target change contracts from Specs norms. "
                f"Owner page is new in this Outline: {'spec/index.md' in spec_adds}. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
@@ -1163,7 +1170,7 @@ async def run_outline(
             await _require_clean(worktree)
         expected_head = await _verify_own_attempt_ancestry(
             worktree,
-            base_commit=scope["base_commit"],
+            base_commit=params.admitted_commit or scope["base_commit"],
             allowed_subjects={
                 f"spec({project}): outline r{params.round}",
                 f"spec({project}): outline-fix r{params.round}",
@@ -1321,15 +1328,6 @@ async def integrated_review_activity(params: IntegratedReviewActivityInput) -> I
 # --- Mechanical Activities (Git, W1 specs/status/gate bridges) ---
 
 
-async def _approved_page(worktree: Path, commit: str, tree) -> bytes | None:
-    """Return the owner page that the owner last approved, or None before any approval."""
-    approvals = [row["id"] for row in spec_admission.project_directions(tree) if row["kind"] == "outline_approve"]
-    if not approvals:
-        return None
-    approved_at = await _introduced_at(worktree, commit, f"{tree.project}/directions/{approvals[-1]}.md")
-    return await _git_blob(worktree, approved_at, f"{tree.project}/spec/index.md")
-
-
 @activity.defn(name="v2_outline_check")
 async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     """Check the exact committed Outline, or the checkout for direct domain callers."""
@@ -1352,7 +1350,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
         page = files.get("index.md")
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
-        if tree and page is not None and "map.md" in files and page != await _approved_page(worktree, params.commit, tree):
+        if tree and page is not None and "map.md" in files and page != await asyncio.to_thread(spec_admission.approved_page, tree):
             try:
                 mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]
             except ValueError:
@@ -1385,6 +1383,7 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
             previous_cycle_commit=params.previous_cycle_commit,
             scope=getattr(params, "scope", None),
             spec_adds=params.spec_adds,
+            admitted_commit=params.admitted_commit,
             discard=params.discard,
         )
     except ValueError as exc:
@@ -1535,10 +1534,6 @@ async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tupl
         return None
 
 
-def _slice_reach(plan: Mapping[str, Any]) -> set[str]:
-    return set(plan["edited_features"]) | set(plan["transfers"]) | set(plan["verify_only_features"])
-
-
 def _preservation_path(locator, source: Mapping[str, Any], manifest=None) -> str:
     if isinstance(locator, str):
         # A compact pinned repo-relative path or path:line (the source envelope supplies the pin).
@@ -1632,9 +1627,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         all_features = [str(f["id"]) for f in index["features"]]
         if not all_features:
             raise ValueError(f"Project {project!r} spec/{specs.FEATURE_MAP_PATH} lists no features")
-        reach = _slice_reach(slice_plan) if slice_plan else set()
         required = None
         writable = slices.writable_features(slice_plan) if slice_plan else set(all_features)
+        reach = writable | set(slice_plan["verify_only_features"]) if slice_plan else set()
         if slice_plan:
             expected = writable | slice_plan["spec_scope"]["verify"].keys()
             if expected - set(all_features) or not await is_ancestor(wt, params.slice_admission_commit, base_commit):

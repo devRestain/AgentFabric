@@ -466,8 +466,11 @@ def _reference_merge(repo: Path, default: str, path: str, ref: dict, gh: Gh) -> 
 
 
 def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_admission._ProjectTree,
-                        project: str, plan: slice_plan.SlicePlan, gh: Gh) -> dict:
-    """Read touched features' authority exclusively from the verified target default tree."""
+                        project: str, plan: slice_plan.SlicePlan, gh: Gh, *, drafting: bool = False) -> dict:
+    """Read touched features' authority exclusively from the verified target default tree.
+
+    ``drafting``: an Outline Work may repair an unfinished draft map, so one gives no locator yet.
+    """
     component = plan["source"]["component_root"]
     ids = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
     from productforge import build_activities as build
@@ -500,9 +503,9 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
         try:
             intent = spec_format.feature_authority(tree, fid)
         except ValueError:
-            if "spec/map.md" in tree.files or "spec/index.md" in tree.files:
+            if not drafting and ("spec/map.md" in tree.files or "spec/index.md" in tree.files):
                 raise
-            intent = None  # first slice with no Specs outline
+            intent = None  # no Specs outline yet
         locator = intent["locator"] if intent else None
         if not locator:
             evidence = [row["evidence"] for row in plan["preserve"] if row["feature"] == fid
@@ -587,6 +590,37 @@ def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh
     return dict(snapshot, specs_approvals=approvals)
 
 
+def _slice_prs(spec_repo: Path, project: str, slice_id: str, gh: Gh) -> list[tuple[dict, spec_admission._ProjectTree, str]]:
+    """Return the verified target PRs that cite one slice, with the Specs tree and commit each cites."""
+    marker = re.compile(rf"^ProductForge-Slice: {_SPECS_REMOTE}/{re.escape(project)}/{slice_id}@([0-9a-f]{{40}})$", re.M)
+    api = f"repos/{_TARGET_REMOTE}/pulls"
+    rows = _pages(gh("--paginate", "--slurp", "-X", "GET", api, "-f", "state=all", "-f", "base=main", "-F", "per_page=100"))
+    matching = []
+    for entry in rows:
+        body = entry.get("body")
+        if not isinstance(body, str) or not (citation := marker.search(body)):
+            continue
+        if sum(line.startswith("ProductForge-Slice:") for line in body.splitlines()) != 1:
+            raise ValueError(f"slice {slice_id} has ambiguous target PR citations")
+        exact = spec_admission._ProjectTree(spec_repo, project, citation[1])
+        if (not _ancestor(spec_repo, citation[1], "refs/heads/main")
+                or not any(item.get("slice_plan", {}).get("slice_id") == slice_id
+                           for item in spec_admission.project_directions(exact))):
+            raise ValueError(f"slice {slice_id} has an invalid Specs PR citation")
+        number = entry.get("number")
+        if type(number) is not int or number < 1:
+            raise ValueError("invalid target PR number in slice disposition")
+        facts = gh(f"{api}/{number}")
+        if not isinstance(facts, dict) or facts.get("number") != number or facts.get("body") != body:
+            raise ValueError(f"could not verify current target PR facts for slice {slice_id}")
+        base = facts.get("base")
+        if (not isinstance(base, dict) or base.get("ref") != "main" or not isinstance(base.get("repo"), dict)
+                or str(base["repo"].get("full_name", "")).casefold() != _TARGET_REMOTE.casefold()):
+            raise ValueError(f"slice {slice_id} PR must target the verified default branch")
+        matching.append((facts, exact, citation[1]))
+    return matching
+
+
 def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tree: spec_admission._ProjectTree,
                     plan: slice_plan.SlicePlan, gh: Gh, *, abandonment: dict | None = None) -> None:
     """Prove prior disposition, or withdrawal before writing an abandonment Outline."""
@@ -609,32 +643,7 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
     direction_path = f"directions/{previous['id']}.md"
     if direction_path not in approved_tree.files or approved_tree.blob(direction_path) != tree.blob(direction_path):
         raise ValueError(f"previous slice {old_id} has no matching approved disposition record")
-    marker = re.compile(rf"^ProductForge-Slice: {_SPECS_REMOTE}/{re.escape(project)}/{old_id}@([0-9a-f]{{40}})$", re.M)
-    api = f"repos/{_TARGET_REMOTE}/pulls"
-    rows = _pages(gh("--paginate", "--slurp", "-X", "GET", api, "-f", "state=all", "-f", "base=main", "-F", "per_page=100"))
-    matching = []
-    for entry in rows:
-        body = entry.get("body")
-        if not isinstance(body, str) or not (citation := marker.search(body)):
-            continue
-        if sum(line.startswith("ProductForge-Slice:") for line in body.splitlines()) != 1:
-            raise ValueError(f"previous slice {old_id} has ambiguous target PR citations")
-        exact = spec_admission._ProjectTree(spec_repo, project, citation[1])
-        if (not _ancestor(spec_repo, citation[1], "refs/heads/main")
-                or not any(item.get("slice_plan", {}).get("slice_id") == old_id
-                           for item in spec_admission.project_directions(exact))):
-            raise ValueError(f"previous slice {old_id} has an invalid Specs PR citation")
-        number = entry.get("number")
-        if type(number) is not int or number < 1:
-            raise ValueError("invalid target PR number in slice disposition")
-        facts = gh(f"{api}/{number}")
-        if not isinstance(facts, dict) or facts.get("number") != number or facts.get("body") != body:
-            raise ValueError("could not verify current target PR facts for previous slice")
-        base = facts.get("base")
-        if (not isinstance(base, dict) or base.get("ref") != "main" or not isinstance(base.get("repo"), dict)
-                or str(base["repo"].get("full_name", "")).casefold() != _TARGET_REMOTE.casefold()):
-            raise ValueError("previous slice PR must target the verified default branch")
-        matching.append((facts, exact, citation[1]))
+    matching = _slice_prs(spec_repo, project, old_id, gh)
     restore = abandonment or (previous if "abandoned" in previous else None)
     if restore:
         if ((not abandonment and restore["status"] != "applied") or
@@ -697,20 +706,22 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
     direction_path = f"directions/{row['id']}.md"
     review = latest.get("integrated", {}).get("pins", {}) if latest else {}
     final = latest.get("final_commit") if latest else None
-    final_review = latest.get("final", {}) if latest else {}
-    if (not latest or latest["decision"] != "converged" or latest["gate"]["ready"] is not True
+    if (not latest or latest["decision"] != "converged"
             or latest["integrated"]["verdict"] != "pass" or not current or latest["outline_approval"] != current["id"]
-            or latest["digest"] != gate._digest(files) or latest["integrated"]["digest"] != latest["digest"]
+            or latest["integrated"]["digest"] != latest["digest"]
             or basis.get("slice_id") != plan["slice_id"] or basis.get("direction_id") != row["id"]
             or basis.get("plan_blob") != tree.files[direction_path][1] or basis.get("source") != plan["source"]
             or review.get("outline_approval") != current["id"]
             or any(review.get("directions", {}).get(did) != tree.files[f"directions/{did}.md"][1]
                    for did in (row["id"], current["id"]))
-            or final_review.get("verdict") != "pass" or final_review.get("digest") != latest["digest"]
-            or not final
+            or latest.get("final", {}).get("digest") != latest["digest"] or not final
             or not _ancestor(tree.repo, latest["base_commit"], final) or not _ancestor(tree.repo, final, pin)):
         raise ValueError("slice BUILD requires exact scoped convergence at the approved Specs head")
     slice_plan.check_cycle_diff(tree, pin, latest, cycles, plan)
+    from productforge import spec_graph_inputs
+    if gap := spec_format.final_review_gap(latest, gate._digest(files),
+                                           spec_graph_inputs.committed_adrs(tree.repo, tree.project, pin)):
+        raise ValueError(f"slice BUILD requires the final review of the approved Specs head: {gap}")
     required = slice_plan.writable_features(plan) | plan["spec_scope"]["verify"].keys()
     prior = spec_scope.summarize_prior_cycles(sorted(required), cycles, outline_approval=current["id"],
                                               current_cycle=latest["cycle"])["prior_pass_records"]
@@ -728,7 +739,7 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
 
     if not all(map(has_pass, required)):
         raise ValueError("slice BUILD requires current verified passes for every selected feature")
-    for packet in (latest["integrated"], final_review):
+    for packet in (latest["integrated"], latest["final"]):
         rows = packet.get("preservation", [])
         if len(rows) != len(plan["preserve"]) or any(verdict["status"] != "supported" or verdict["path"] != item["evidence"]["path"]
                 or not 1 <= verdict["line"] <= evidence.get(item["feature"], {}).get(verdict["path"], {}).get("lines", 0)
@@ -996,7 +1007,11 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             selected = slice_plan.select_plan(spec_admission.project_directions(tree), inputs["scope_ref"])
             _previous_slice(base, default, specs, project, tree, plan, gh,
                             abandonment=selected if "abandoned" in selected else None)
-            inputs["authority_snapshot"] = _authority_snapshot(base, default, specs, tree, project, plan, gh)
+            if "abandoned" not in selected and any(
+                    pr.get("merged") is True for pr, _, _ in _slice_prs(specs, project, plan["slice_id"], gh)):
+                raise ValueError(f"slice {plan['slice_id']} is already implemented on the default branch; start a new slice")
+            inputs["authority_snapshot"] = _authority_snapshot(base, default, specs, tree, project, plan, gh,
+                                                               drafting=method_id == "spec_outline")
         resolution["method_inputs"] = inputs
     else:
         from productforge.build_method import CAPABILITIES

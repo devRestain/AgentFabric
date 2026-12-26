@@ -225,9 +225,10 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         task = {"review_only": True}
     if plan.get("slice"):
         envelope = inputs["slice"]["plan"]
-        task["verify_reason"] = "\n".join(filter(None, [envelope["spec_scope"]["verify"].get(fid),
-            *(row["description"] for row in envelope["change"] if row["feature"] == fid),
-            *(row["invariant"] for row in envelope["preserve"] if row["feature"] == fid)]))
+        task["slice_rows"] = {
+            **{key: [row for row in envelope[key] if row["feature"] == fid] for key in ("change", "preserve")},
+            "exclude": envelope["exclude"], "verify": envelope["spec_scope"]["verify"].get(fid, ""),
+        }
         if fid not in plan["slice_writes"]:
             task["review_only"] = True
     return cycle_payload(SpecFeatureInput(
@@ -507,7 +508,15 @@ def _slice_review_gaps(writes, review, directions):
               for row in directions if not outline_direction(row) and not row["needs_owner"]
               and not slice_plan.allows_direction(row, writes)),
             *(f"보존 조건 {row['obligation']}: 승인한 근거로 확인하지 못했습니다."
-              for row in review.get("preservation", []) if row["status"] != "supported")]
+              for row in review.get("preservation", []) if row["status"] == "missing")]
+
+
+def _read_only_failures(writes, features, directions):
+    """Name verify-only features whose review failed when no permitted direction can still help them."""
+    if any(slice_plan.allows_direction(row, writes) for row in directions):
+        return []
+    return [f"{fid}: 검증만 하기로 한 기능이 검토를 통과하지 못했습니다. 이번 범위에서는 이 기능을 고칠 수 없습니다."
+            for fid, row in features.items() if fid not in writes and row["result"] == "budget_exhausted"]
 
 
 def _cycle_summary(disposition, domain, *, scoped):
@@ -524,7 +533,8 @@ def _cycle_summary(disposition, domain, *, scoped):
     if domain["stop_reason"] == "question":
         return "사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다."
     if domain["stop_reason"] == "slice_scope":
-        return "승인한 범위 밖의 수정이나 추가 근거가 필요합니다. 남은 지적을 확인하고 작업 범위를 다시 정해 주세요."
+        return " ".join(["승인한 범위 밖의 수정이나 추가 근거가 필요합니다. 아래 내용을 확인하고 작업 범위를 다시 정해 주세요.",
+                          *domain["scope_gaps"]])
     if domain["stop_reason"] == "final_review":
         action = ("남은 지적을 확인하고 고치려면 전체 사이클을 승인해 주세요." if scoped else
                   "남은 지적을 확인하고 다음 수정 방향을 정해 주세요.")
@@ -738,7 +748,8 @@ class CycleMethod:
             slice_review = {"source": plan["source"], "slice_context": {
                 "pins": plan["slice"], "manifest": plan["slice_manifest"], "plan": inputs["slice"]["plan"],
             }}
-            scope_gaps.extend(f"{fid}: 추가 근거가 필요합니다." for fid, out in outputs.items() if out["evidence_requests"])
+            scope_gaps.extend(f"{fid}: 추가 근거가 필요합니다(요청한 파일: {', '.join(out['evidence_requests'])})."
+                              for fid, out in outputs.items() if out["evidence_requests"])
         skipped = bool(plan["scope"]) and (not all(effective[fid] == "pass" for fid in needed)
                                             or outline or blocking or high or pending)
         if skipped:
@@ -808,6 +819,7 @@ class CycleMethod:
             writes = set(plan["slice_writes"])
             directions = [*(plan["open_directions"][did] for did in sorted(open_ids)), *integrated.get("directions", [])]
             scope_gaps.extend(_slice_review_gaps(writes, integrated, directions))
+            scope_gaps.extend(_read_only_failures(writes, features, directions))
         failures["gate-structure"].extend(scope_gaps)
         open_count = 0
         if direction_review:
@@ -881,6 +893,7 @@ class CycleMethod:
             "gate": {key: assessment[key] for key in ("ready", "failures")}, "failures": failures,
             "questions": questions, "question_ids": list(dict.fromkeys(question_ids)), "outline_proposals": proposals,
             **({"open_directions": open_count} if direction_review else {}),
+            **({"scope_gaps": scope_gaps} if scope_gaps else {}),
             **({"inbox": inbox} if inbox else {}), **({"inbox_rulings": rulings} if rulings is not None else {}),
             **({"final": final} if final is not None else {}),
             "outstanding_findings": len(feature_findings) + len(integrated["findings"]) + len(final["findings"] if final else []),
