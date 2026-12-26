@@ -191,7 +191,8 @@ class WindowTest(unittest.TestCase):
 
     def test_an_unclear_launch_is_reconciled_or_kept(self) -> None:
         folder = self.root.resolve() / "topic"
-        rows = iter([[], [{"address": "t9", "cwd": str(folder)}]])
+        rows = iter([[], [{"name": "zsh", "address": "t8", "cwd": str(folder)},
+                           {"name": "inv-topic", "address": "t9", "cwd": str(folder), "state": "finished"}]])
         self.hc.side_effect = lambda *args: {"terminals": next(rows)} if args[0] == "ls" else {}
         self.assertEqual(window.start(self.root, "topic", "research", self.brief, self.context)["address"], "t9")
 
@@ -204,6 +205,8 @@ class WindowTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hc ls failed"):
             window.start(self.root, "second", "research", self.brief, self.context)
         self.assertTrue((self.root / "second.json").exists())
+        with self.assertRaisesRegex(ValueError, "never confirmed"):
+            window.close(self.root, "second")
 
     def test_close_reports_a_window_that_stays_alive(self) -> None:
         self.open()
