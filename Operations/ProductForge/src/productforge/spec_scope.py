@@ -167,68 +167,15 @@ def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str
     return list(reasons), reasons
 
 
-def feature_basis_text(files: Iterable[tuple[str, bytes]]) -> str:
-    """Build the canonical `feature_text` input for `basis_digest` from feature files."""
-    entries = sorted([path, content.decode("utf-8")] for path, content in files)
-    return "layered-feature-v1\n" + json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
-
-
-def contracts_basis_text(shared_text: str, files: Iterable[tuple[str, bytes]]) -> str:
-    """Build the canonical `contracts_text` input for `basis_digest` from shared contracts."""
-    entries = sorted(
-        [path, content.decode("utf-8")]
-        for path, content in files
-        if path not in {"index.md", "contracts/index.md", "spec/contracts/index.md"}
-    )
-    return "layered-contracts-v1\n" + json.dumps(
-        [shared_text, entries], ensure_ascii=False, separators=(",", ":")
-    )
-
-
-def basis_digest(*, feature_text: str, contracts_text: str, ontology_text: str,
-                 decisions: Mapping[str, str], source_commit: str, evidence: Iterable[str],
-                 legacy_ordered: bool = False) -> str:
-    """Hash the selected evidence set; only legacy verification uses its old order."""
-    basis = [feature_text, contracts_text, ontology_text, sorted(decisions.items()), source_commit]
-    if legacy_ordered:
-        basis.append(list(evidence))
-    else:
-        # Sorting is only a canonical serialization *after* evidence selection.
-        basis = ["evidence-set-v1", *basis, sorted(frozenset(evidence))]
-    framed = json.dumps(basis, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return "sha256:" + sha256(framed).hexdigest()
-
-
-def pass_is_valid(record: dict, *, feature_text: str, current_shared: tuple[str, str],
-                  decisions: Mapping[str, str], source_commit: str, evidence: Sequence[str],
-                  prior_shared: tuple[str, str] | None = None,
-                  prior_evidence: Sequence[str] | None = None,
-                  allow_shared_change: bool = False) -> bool:
-    """Check an eligible merged pass without treating recency as evidence identity.
-
-    The caller enforces history eligibility, the REQ band and the scoped impact plan. A
-    recovered order is only a candidate: it must describe the same file set
-    and reproduce the exact legacy hash with the other verification inputs.
-    """
-    basis = record.get("basis")
-    if not basis:
-        # Keep the pre-basis, no-source full-cycle rule. It cannot prove source evidence.
-        return not allow_shared_change and not source_commit and prior_shared == current_shared
-
-    shared_options = [current_shared]
-    if allow_shared_change and prior_shared is not None and prior_shared != current_shared:
-        shared_options.append(prior_shared)
-    evidence_orders = [evidence]
-    if prior_evidence is not None and prior_evidence != evidence and frozenset(prior_evidence) == frozenset(evidence):
-        evidence_orders.append(prior_evidence)
-    for contracts_text, ontology_text in shared_options:
-        inputs = dict(feature_text=feature_text, contracts_text=contracts_text, ontology_text=ontology_text,
-                      decisions=decisions, source_commit=source_commit)
-        if basis == basis_digest(**inputs, evidence=evidence):
-            return True
-        if any(basis == basis_digest(**inputs, evidence=order, legacy_ordered=True) for order in evidence_orders):
-            return True
-    return False
+def basis_digest(*, feature_basis: bytes, decisions: Mapping[str, str], source_commit: str,
+                 evidence: Iterable[str]) -> str:
+    """Hash the exact feature graph basis, mapped decisions, source and evidence membership."""
+    inputs = [sorted(decisions.items()), source_commit, sorted(set(evidence))]
+    digest = sha256(b"spec-pass-graph-v1\0")
+    digest.update(len(feature_basis).to_bytes(8, "big"))
+    digest.update(feature_basis)
+    digest.update(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return "sha256:" + digest.hexdigest()
 
 
 def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]) -> dict[str, dict[str, dict]]:

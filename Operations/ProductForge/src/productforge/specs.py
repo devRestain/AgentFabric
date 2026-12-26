@@ -18,7 +18,7 @@ from pathlib import Path
 import posixpath
 import re
 import sys
-from typing import Callable, Iterable, Iterator, Literal
+from typing import Iterable, Iterator, Literal
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
@@ -40,8 +40,8 @@ _INLINE_LINK = re.compile(
 _DEFINITION = re.compile(
     r""" {0,3}\[(?!\^)[^\]]+\]:\s*(<[^<>]*>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*""")
 SPEC_PATH_RE = re.compile(
-    rf"(?:index|map|choices|ontology)\.md|(?:contracts|background)/{_FEATURE_ID}\.md|"
-    rf"features/{_FEATURE_ID}/(?:index|requirements|details/{_FEATURE_ID})\.md")
+    rf"(?:index|map|choices|ontology|external)\.md|(?:contracts|background)/{_FEATURE_ID}\.md|"
+    rf"features/{_FEATURE_ID}/(?:index|requirements|facts|details/{_FEATURE_ID})\.md")
 
 DIRECTION_STATUSES = {
     "outline_revise": ("draft", "confirmed", "applied"),
@@ -540,49 +540,21 @@ def _snapshot(project_dir: Path) -> list[tuple[str, bytes]]:
     return _files(_project_dir(project_dir) / "spec")
 
 
-def _scan_documents(documents: dict[str, list[str]], names: set[str], failures: list[str], *,
-                    misplaced: Callable[[str, str, int], str | None],
-                    needs_requirement: re.Pattern, pointer_stubs: frozenset[str] = frozenset()) -> dict[str, set[str]]:
-    """Check fences, REQ headings and links of every document; return the link graph."""
-    owners: dict[str, str] = {}
-    graph: dict[str, set[str]] = {}
-    for name, lines in sorted(documents.items()):
-        visible, unclosed = _markdown(lines)
-        if unclosed:
-            failures.append(f"spec/{name}: unclosed code fence")
-        for number, line in visible:
-            location = f"spec/{name}:{number}"
-            match = _REQ.fullmatch(line)
-            if not match:
-                if _MALFORMED_REQ.match(line):
-                    failures.append(f"{location}: malformed REQ heading; use '## REQ-<n>: <title>'")
-                continue
-            requirement, n = match[1], int(match[2])
-            if requirement in owners:
-                failures.append(f"{location}: duplicate {requirement}, first defined at {owners[requirement]}")
-            else:
-                owners[requirement] = location
-            problem = misplaced(name, requirement, n)
-            if problem:
-                failures.append(f"{location}: {problem}")
-        if (needs_requirement.fullmatch(name) and name not in pointer_stubs
-                and not any(_REQ.fullmatch(line) for _, line in visible)):
-            failures.append(f"spec/{name}: needs at least one '## REQ-<n>: <title>' heading")
-        graph[name] = set()
-        for number, target in _link_targets(visible):
-            location = f"spec/{name}:{number}"
-            try:
-                destination = _resolve_link(name, target)
-            except ValueError as error:
-                failures.append(f"{location}: {error}: {target}")
-                continue
-            if destination is None:
-                continue
-            if destination not in names:
-                failures.append(f"{location}: broken link: {target}")
-                continue
-            graph[name].add(destination)
-    return graph
+def _file_links(name: str, visible: list[tuple[int, str]], names: set[str]) -> set[str]:
+    """File-level reachability; node and fragment validity are checked by spec_graph."""
+    from productforge.spec_graph import _links
+
+    targets = {target for _, line in visible for _, _, target, _ in _links(line)}
+    targets.update(match[1] for _, line in visible if (match := _DEFINITION.fullmatch(line)))
+    links = set()
+    for target in targets:
+        try:
+            destination = _resolve_link(name, target)
+        except ValueError:
+            continue
+        if destination in names:
+            links.add(destination)
+    return links
 
 
 def _unreachable(documents: dict[str, list[str]], graph: dict[str, set[str]]) -> list[str]:
@@ -596,11 +568,11 @@ def _unreachable(documents: dict[str, list[str]], graph: dict[str, set[str]]) ->
     return [f"spec/{name}: not reachable from spec/index.md" for name in sorted(documents.keys() - reached)]
 
 
-def _band_problem(name: str, requirement: str, n: int, bands: dict[str, list[int]]) -> str | None:
-    if name not in bands:
-        return f"{requirement} is outside the listed feature files"
-    low, high = bands[name]
-    return None if low <= n <= high else f"{requirement} is outside the band REQ-{low}..REQ-{high}"
+def _sliced_map(files: dict[str, bytes]) -> bool:
+    try:
+        return bool(parse_feature_map_text(files[FEATURE_MAP_PATH].decode("utf-8")).get("slice"))
+    except (KeyError, ValueError):
+        return False  # The map check reports missing or malformed input.
 
 
 def _ontology_failures(documents: dict[str, list[str]], names: set[str]) -> list[str]:
@@ -648,14 +620,12 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
             index = parse_feature_map_text("\n".join(documents[FEATURE_MAP_PATH]))
         except ValueError as error:
             failures.append(str(error))
-    bands = {}
     pointer_stubs = set()
     if index is not None:
         listed = set()
         for feature in index["features"]:
             fid = feature["id"]
             listed.add(fid)
-            bands[feature_requirements_path(fid)] = feature["band"]
             overview, requirements = feature_doc_path(fid), feature_requirements_path(fid)
             for name in (overview, requirements):
                 if name not in names:
@@ -676,15 +646,15 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
         for fid in sorted(directories - listed):
             failures.append(f"spec/features/{fid}/: not listed in the feature map")
 
-    requirements_files = re.compile(r"features/[^/]+/requirements\.md")
+    from productforge.spec_graph import _visible
 
-    def misplaced(name: str, requirement: str, n: int) -> str | None:
-        if not requirements_files.fullmatch(name):
-            return f"{requirement} must live in a feature's requirements.md"
-        return None if index is None else _band_problem(name, requirement, n, bands)
-
-    graph = _scan_documents(documents, names, failures, misplaced=misplaced,
-                            needs_requirement=requirements_files, pointer_stubs=frozenset(pointer_stubs))
+    graph = {}
+    for name, lines in sorted(documents.items()):
+        visible, _ = _visible(lines)
+        if (re.fullmatch(r"features/[^/]+/requirements\.md", name) and name not in pointer_stubs
+                and not any(_REQ.fullmatch(line) for _, line in visible)):
+            failures.append(f"spec/{name}: needs at least one '## REQ-<n>: <title>' heading")
+        graph[name] = _file_links(name, visible, names)
 
     for name in sorted(documents):
         overview = re.fullmatch(r"features/([^/]+)/index\.md", name)
@@ -704,9 +674,11 @@ def outline_check(project_dir: Path) -> list[str]:
     """Return mechanical outline failures of <project>/spec/; an empty list passes."""
     try:
         files = _snapshot(project_dir)
+        from productforge import spec_graph_inputs
+        problems, _ = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir), project_dir.name).check()
     except (OSError, ValueError) as error:
         return [str(error)]
-    return _outline_failures(files)
+    return [*_outline_failures(files), *(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a")]
 
 
 # --- Directions -----------------------------------------------------------------

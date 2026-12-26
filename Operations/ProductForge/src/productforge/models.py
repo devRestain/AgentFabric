@@ -158,7 +158,8 @@ class SpecFeatureInput:
     directions: list[AssignedDirection] = field(default_factory=list, metadata={"omit_empty": True})
     goal: str = field(default="", metadata={"omit_empty": True})
     references: list[ResolvedReference] = field(default_factory=list, metadata={"omit_empty": True})
-    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})  # assigned subset only
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})  # assigned subset
+    graph_contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
     blocked_by: list[str] = field(default_factory=list, metadata={"omit_empty": True})
 
 
@@ -219,4 +220,5 @@ class SpecFeatureState(TypedDict):
     goal: NotRequired[str]
     references: NotRequired[list[ResolvedReference]]
     contract_references: NotRequired[ContractReferences]
+    graph_contract_references: NotRequired[ContractReferences]
     blocked_by: NotRequired[list[str]]

@@ -51,6 +51,7 @@ class OutlineActivityInput:
 
     slice_plan: dict[str, Any] = field(default_factory=dict)
     authority_snapshot: dict[str, Any] = field(default_factory=dict)
+    contract_references: ContractReferences | None = None
 
 
 @dataclass
@@ -60,6 +61,7 @@ class OutlineCheckInput:
     worktree: str
     project: str
     commit: str = ""
+    contract_references: ContractReferences | None = None
 
 
 @dataclass
@@ -184,6 +186,7 @@ class PrepareCycleInput:
     scope_ref: str = ""
     slice_plan: dict[str, Any] = field(default_factory=dict)
     mode: str = field(default="", metadata={"omit_empty": True})
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -230,12 +233,13 @@ class MergePassedFeaturesInput:
     worktree: str
     project: str
     cycle: int
-    candidates: list[dict[str, str]] = field(default_factory=list)
+    candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
     decisions: dict[str, dict[str, str]] = field(default_factory=dict)
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_scope: dict[str, Any] = field(default_factory=dict)
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -302,6 +306,7 @@ class ReadinessGateV2Input:
     expected_commit: str = ""
     required_feature_passes: list[str] | None = None
     reached_features: list[str] | None = None
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -597,7 +602,7 @@ async def _commit_feature_after_writer(
         violating = list(res.get("violating_files", []))
         detail_msg = str(res.get("violation_detail", "")).strip()
         out["status"] = "scope_violation"
-        work_files = "the feature's work/ files (index.md, requirements.md, details/<name>.md)"
+        work_files = "the feature's work/ files (index.md, requirements.md, facts.md, details/<name>.md)"
         if detail_msg:
             finding_text = f"Scope violation in {node} for {work_files}: {detail_msg}"
             summary_text = "허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다."

@@ -309,10 +309,45 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8").replace("\r\n", "\n")
 
 
+def markdown_sections(text: str) -> dict[str, bytes]:
+    """Resolve Markdown heading anchors to their section, including subheadings."""
+    lines = text.splitlines(keepends=True)
+    visible, _ = _visible([line.rstrip("\r\n") for line in lines])
+    sections: dict[str, bytes] = {}
+    headings = [(n, len(m[1]), _slug(m[2])) for n, line in visible if (m := _HEADING.fullmatch(line))]
+    for idx, (start, level, slug) in enumerate(headings):
+        end = next((n for n, other, _ in headings[idx + 1:] if other <= level), len(lines) + 1)
+        anchor = slug
+        suffix = 0
+        while anchor in sections:
+            suffix += 1
+            anchor = f"{slug}-{suffix}"
+        sections[anchor] = "".join(lines[start - 1:end - 1]).encode()
+    return sections
+
+
+def external_pointers(files: Files) -> set[str]:
+    """Second-cell pointers in X rows, using the same Markdown grammar as check."""
+    try:
+        visible, _ = _visible(_decode(files.get("external.md", b"")).split("\n"))
+    except UnicodeDecodeError:
+        return set()
+    return {pointer for _, _, pointer in _external_rows(visible) if pointer}
+
+
+def _external_rows(visible: _Lines) -> Iterator[tuple[int, str, str]]:
+    for _, _, rows in _read_rows(visible):
+        for n, row in rows:
+            cells = [_plain(row[a:b]) for a, b in _cells(row)]
+            if cells and _X.fullmatch(cells[0]):
+                yield n, cells[0], cells[1] if len(cells) > 1 else ""
+
+
 def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = False,
              contract_names: Iterable[str] = ()) -> tuple[Graph, list[Problem], list[Note]]:
     # Lazy import: specs uses gate's record helpers; gate also consumes this graph.
-    from productforge.specs import _title, parse_feature_map_text
+    from productforge.specs import (_DEFINITION, _MALFORMED_REQ, _REQ as strict_req, _title, feature_of_spec_path,
+                                   parse_feature_map_text, pointer_only_requirements)
 
     problems: list[Problem] = []
     notes: list[Note] = []
@@ -329,7 +364,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
 
     def add(id: str, kind: str, path: str, line: int, title: str, *, feature: str = "") -> str:
         if id in nodes:
-            problems.append(Problem("a", id, path, line, f"Give this node a unique ID instead of {id!r}."))
+            problems.append(Problem("a", id, path, line, f"duplicate {id}. Give this node a unique ID."))
             return ""
         nodes[id] = Node(id, kind, feature or _feature(path), path, line, title, "", frozenset())
         content[id] = _Content()
@@ -358,7 +393,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         visible, unclosed = _visible(lines)
         documents[path] = visible
         if unclosed:
-            problems.append(Problem("a", "", path, len(lines), "Close the open code fence."))
+            problems.append(Problem("a", "", path, len(lines), "unclosed code fence; close it before the end of the file."))
         if path == "map.md" and lines:
             try:
                 parsed = parse_feature_map_text("\n".join(lines))
@@ -386,8 +421,11 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 physical = f"{slug}-{suffix}"
             slugs.add(physical)
             req = _REQ.fullmatch(title)
-            if title.startswith("REQ-") and (not req or level != 2 or path != f"features/{_feature(path)}/requirements.md"):
-                problems.append(Problem("a", "", path, n, "Write this requirement as a numbered H2 in its feature's requirements.md."))
+            if title.startswith("REQ-"):
+                if not req or level != 2 or not strict_req.fullmatch(lines[n - 1]):
+                    problems.append(Problem("a", "", path, n, "malformed REQ heading; use '## REQ-<n>: <title>'"))
+                elif path != f"features/{_feature(path)}/requirements.md":
+                    problems.append(Problem("a", "", path, n, f"{req[1]} must live in a feature's requirements.md"))
             if level == 2:
                 if req:
                     current = add(req[1], "req", path, n, req[3])
@@ -411,7 +449,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 current = add(f"{_feature(path) or 'shared'}/{title}", "fact", path, n,
                               name[1] if name else title)
                 owners[n] = current
-                if not name:
+                if current and not name:
                     problems.append(Problem("a", current, path, n, "Start this fact with a bold name ending in a period and its first sentence."))
             anchors[path, physical] = current or None
         landings[path] = owners.get(1) or None
@@ -429,17 +467,16 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     extras.append((id, item.line, row))
                 hidden.add(item.line)
         elif path == "external.md":
-            for _, _, rows in _read_rows(visible):
-                for n, row in rows:
-                    cells = [row[a:b].strip() for a, b in _cells(row)]
-                    if cells and _X.fullmatch(_plain(cells[0])):
-                        xid = _plain(cells[0])
-                        id = add(xid, "external", path, n, xid)
-                        if id:
-                            pointers[id] = _plain(cells[1]) if len(cells) > 1 else ""
-                            extras.append((id, n, row))
-                            anchors[path, xid.lower()] = id
-                        hidden.add(n)
+            for n, xid, pointer in _external_rows(visible):
+                id = add(xid, "external", path, n, xid)
+                if id:
+                    pointers[id] = pointer
+                    extras.append((id, n, lines[n - 1]))
+                    anchors[path, xid.lower()] = id
+                hidden.add(n)
+        for n, line in visible:
+            if _MALFORMED_REQ.match(line) and not (n in headings and headings[n][2].startswith("REQ-")):
+                problems.append(Problem("a", "", path, n, "malformed REQ heading; use '## REQ-<n>: <title>'"))
         assign(lines, owners, hidden)
         for id, n, row in extras:
             content[id].lines.append((n, row))
@@ -518,6 +555,9 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         if re.match(r"(?i)(https?|mailto):|//", target):
             return ()
         raw, mark, fragment = target.partition("#")
+        if raw.startswith("/") or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", raw):
+            problem("a", source, f"link must be relative and stay inside spec/: {target}", line)
+            return None
         if raw:
             # ADRs are project records, not children of spec/.
             source_path = source.path if source.kind == "adr" else f"spec/{source.path}"
@@ -525,12 +565,15 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             if resolved.startswith("spec/"):
                 resolved = resolved.removeprefix("spec/")
                 exists = resolved in files
+            elif resolved.startswith("decisions/"):
+                exists = resolved in landings
             else:
-                exists = resolved.startswith("decisions/") and resolved in landings
+                problem("a", source, f"link leaves spec/: {target}. Point it to an existing file or heading.", line)
+                return None
         else:
             resolved, exists = source.path, bool(mark)
         if not exists or (mark and (resolved, unquote(fragment)) not in anchors):
-            problem("a", source, f"Point the link {target!r} to an existing file or heading.", line)
+            problem("a", source, f"broken link: {target}. Point it to an existing file or heading.", line)
             return None
         id = anchors[resolved, unquote(fragment)] if mark else landings.get(resolved)
         return (id,) if id else ()
@@ -544,7 +587,9 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         if id in reqs:
             band = bands.get(node.feature)
             if not band or not band[0] <= reqs[id] <= band[1]:
-                problem("a", node, f"Place {id} inside the REQ band for its feature in map.md.")
+                message = (f"{id} is outside the band REQ-{band[0]}..REQ-{band[1]}" if band
+                           else f"{id} is outside the listed feature files")
+                problem("a", node, f"{message}. Place it inside the REQ band for its feature in map.md.")
         if node.kind == "external":
             pointer = pointers[id]
             if not re.fullmatch(r"[a-z][a-z0-9-]*/.*", pointer) or pointer not in contracts:
@@ -559,6 +604,8 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             block_refs: list[_Ref] = []
             tokens: list[tuple[int, str]] = []
             for n, line in block:
+                if definition := _DEFINITION.fullmatch(line):
+                    destination(node, definition[1].strip("<>"), n)
                 inline = list(_links(line))
                 for start, end, target, label in inline:
                     if (targets := destination(node, target, n)):
@@ -613,9 +660,15 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             text += "\n" + record.pinned.decode("utf-8", errors="replace")
         nodes[id] = replace(node, text=text, links=frozenset(links))
 
+    stubs = set()
+    if sliced and bands and any(item.feature for item in uncovered.values()):
+        try:
+            stubs = {feature_of_spec_path(path) for path in pointer_only_requirements(list(files.items()))}
+        except ValueError:
+            pass  # The layout check reports malformed authority or locators.
     for key, item in uncovered.items():
         node = nodes[f"page:{key}"]
-        if item.feature or (not sliced and item.table in _TABLES[1:3]):
+        if (item.feature and item.feature not in stubs) or (not sliced and item.table in _TABLES[1:3]):
             problem("b", node, "Name this owner item in a requirement's 근거 line.")
         else:
             notes.append(Note("b", node.id, node.path, node.line, "Review this owner item without requirement coverage."))
@@ -796,15 +849,21 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
     return [stage(group) for _, group in sorted(groups.items())] if len(groups) > 1 else [whole]
 
 
+def feature_dependencies(graph: Graph, feature: str) -> list[Node]:
+    """The external-to-feature nodes that are part of this feature's basis."""
+    prefix = f"features/{feature}/"
+    targets = {t for node in graph.nodes.values() if node.path.startswith(prefix) for t in node.links}
+    return [node for id in sorted(targets) if (node := graph.nodes[id])
+            and (node.kind in {"fact", "external", "adr"} or node.path == "ontology.md")
+            and not node.path.startswith(prefix)]
+
+
 def feature_basis(graph: Graph, feature: str) -> bytes:
     """Exact feature files and direct fact, X, ontology and ADR dependencies."""
     prefix = f"features/{feature}/"
     own = [(path, data) for path, data in sorted(graph._files.items()) if path.startswith(prefix)]
-    targets = {t for node in graph.nodes.values() if node.path.startswith(prefix) for t in node.links}
-    linked = [(id, _text(graph._content[id].lines).encode(), graph._content[id].pinned or b"")
-              for id in sorted(targets) if (graph.nodes[id].kind in {"fact", "external", "adr"}
-                                           or graph.nodes[id].path == "ontology.md")
-              and not graph.nodes[id].path.startswith(prefix)]
+    linked = [(node.id, _text(graph._content[node.id].lines).encode(), graph._content[node.id].pinned or b"")
+              for node in feature_dependencies(graph, feature)]
     parts = [b"spec-graph-feature-v1", b"directory", str(len(own)).encode()]
     for path, data in own:
         parts.extend((path.encode(), data))

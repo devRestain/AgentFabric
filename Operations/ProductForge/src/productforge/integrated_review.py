@@ -314,13 +314,13 @@ async def run_integrated_review(
         source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
         source_view = source
     specs.shared_contracts(worktree / project)  # refuse a spec/ without readable shared contracts
-    shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`"
-    intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`)"
+    shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/external.md` (if present)"
+    intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`), `spec/external.md` (if present)"
     feature_target = "`spec/features/<fid>/`"
     ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
     feature_line = (
         "- Each feature is `spec/features/<fid>/` (`index.md` overview, "
-        "`requirements.md` contract, `details/<name>.md` facts); shared documents also include "
+        "`requirements.md` contract, optional `facts.md` and `details/<name>.md`); shared documents also include "
         "`spec/contracts/` and `spec/background/`.\n"
     )
     prose_rule = f"- {_KOREAN_SPEC_RULE}\n- {_LAYER_REVIEW_RULE}"

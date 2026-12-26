@@ -972,10 +972,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
 
         spec_admission.cap_policy(content, method_id, inputs["mode"], cap)
         resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
-        if method_id == "spec_cycle" and spec_admission.unfiltered_full_cycle(inputs):
-            references = spec_references.pin_contract_references(base, project)
-            if references is not None and references["items"]:
-                inputs["contract_references"] = references
+        if references := spec_references.pin_contract_references(base, project):
+            inputs["contract_references"] = references
         if "slice" in inputs:
             plan = inputs["slice"]["plan"]
             if plan["source"]["repo"].casefold() != _TARGET_REMOTE.casefold():
