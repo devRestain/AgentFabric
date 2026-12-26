@@ -14,7 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import integration_plan, source_pin, spec_boundary, spec_graph, spec_graph_inputs, spec_references, spec_scope
+from productforge import integration_plan, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_references, spec_scope
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -1319,6 +1319,15 @@ async def integrated_review_activity(params: IntegratedReviewActivityInput) -> I
 # --- Mechanical Activities (Git, W1 specs/status/gate bridges) ---
 
 
+async def _approved_page(worktree: Path, commit: str, tree) -> bytes | None:
+    """Return the owner page that the owner last approved, or None before any approval."""
+    approvals = [row["id"] for row in spec_admission.project_directions(tree) if row["kind"] == "outline_approve"]
+    if not approvals:
+        return None
+    approved_at = await _introduced_at(worktree, commit, f"{tree.project}/directions/{approvals[-1]}.md")
+    return await _git_blob(worktree, approved_at, f"{tree.project}/spec/index.md")
+
+
 @activity.defn(name="v2_outline_check")
 async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     """Check the exact committed Outline, or the checkout for direct domain callers."""
@@ -1340,14 +1349,16 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         failures.extend(spec_graph_inputs.location(p) for p in problems
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
         page = files.get("index.md")
-        if (params.base_commit and page is not None and "map.md" in files
-                and page != await _git_blob(worktree, params.base_commit, f"{project}/spec/index.md")):
+        tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
+        if tree and page is not None and "map.md" in files and page != await _approved_page(worktree, params.commit, tree):
             try:
                 mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]
             except ValueError:
                 mapped = None  # The structure check already reports the map error.
             try:
-                failures.extend(await asyncio.to_thread(specs.owner_page_failures, page, mapped))
+                records = [name for name in tree.files if name.startswith(("directions/", "decisions/", "questions/", "cycles/"))]
+                known = specs.record_ids(records, files.values(), [raw for _, _, raw in tree.records("cycles", "C")])
+                failures.extend(await asyncio.to_thread(specs.owner_page_failures, page, mapped, known))
             except RuntimeError as error:
                 if activity.in_activity():
                     raise ApplicationError(str(error), type=DEFINITE_FAILURE, non_retryable=True) from error
@@ -1985,7 +1996,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "integrated_base": await review_base(integrated_base),
             "final_base": await review_base(final_base),
             "failed_final_before": (slice_id or params.outline_approval) in spec_scope.first_failed_finals(cycles),
-            "decided": decided_directions(cycles, params.outline_approval, directions),
+            "decided": decided_directions(cycles, directions),
             "decided_replacements": {row["id"]: sorted(integration_plan.replaced_choices([row]))
                                      for row in directions if row["id"] in adjustments},
             "pending_inbox": integration_plan.pending_inbox(cycles),

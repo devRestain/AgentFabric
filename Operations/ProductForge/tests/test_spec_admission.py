@@ -534,7 +534,7 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("blocker", ["dirty", "merge", "outline_pane", "child_pane", "shared_pane", "shared_dirty"])
+@pytest.mark.parametrize("blocker", ["dirty", "merge", "outline_pane", "child_pane", "shared_pane", "shared_dirty", "final_pane", "manager_pane"])
 async def test_stale_spec_project_lock_keeps_old_holder_until_checkout_and_panes_are_safe(
     spec_project, monkeypatch, fake_hc_cls, blocker,
 ):
@@ -575,12 +575,16 @@ async def test_stale_spec_project_lock_keeps_old_holder_until_checkout_and_panes
             intent.parent.mkdir(parents=True)
             intent.write_bytes(canonical({"effect_id": wf, "fencing_token": old["fence"]}))
         prompts = config.prompts_dir(wf)
+        if blocker == "final_pane":
+            node, prompts = "final_review-part-2-retry", config.prompts_dir(config.final_run_id(wf))
+        elif blocker == "manager_pane":
+            node, prompts = "spec_cycle_plan", config.run_dir(wf) / "compose/C-1/prompts"
         prompts.mkdir(parents=True)
         (prompts / f"{node}_r1.md").write_text("Prompt already saved; launch log not yet written")
         if blocker == "shared_dirty":
             from productforge.spec_shared import shared_worktree_path
 
-            branch, path = shared_worktree_path(target["repo"], PROJECT, 1)
+            branch, path = shared_worktree_path(target["repo"], PROJECT, 1, wf)
             path.parent.mkdir(parents=True, exist_ok=True)
             git(e.spec_checkout, "worktree", "add", "-b", branch, str(path), e.head)
             marker = path / "draft.md"

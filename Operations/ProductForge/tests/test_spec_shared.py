@@ -1,12 +1,14 @@
 """Shared task Git boundary and retry, without a provider."""
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from productforge import integration_plan, schemas, spec_shared
+from productforge.hc_client import PaneOutputError
 from productforge.spec_feature_graph import MergePassedFeaturesInput, PrepareCycleWorktreesInput, SharedRepairInput
 from productforge.spec_v2_activities import merge_passed_features_activity, prepare_cycle_worktrees_activity
-from test_spec_v2_workflows import commit, git, project, put
+from test_spec_v2_workflows import commit, direction, git, project, put
 
 
 def inputs(repo, path, *, affected=()):
@@ -119,6 +121,24 @@ async def test_shared_draft_cannot_introduce_new_outline_failures(tmp_path, monk
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("## 관계", "## 기타")))
     with pytest.raises(ValueError, match="missing non-empty.*관계"):
         await spec_shared.run_shared_repair(params, root=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_failed_shared_draft_does_not_block_the_next_work(tmp_path, monkeypatch):
+    repo = project(tmp_path, ["auth"])
+    path = "demo/spec/ontology.md"
+
+    async def refused(*, cwd, **_kwargs):
+        put(cwd, "demo/spec/index.md", "# 잘못 고친 페이지\n")
+        raise PaneOutputError("shared_repair", "pane", "지정되지 않은 파일을 바꿨습니다")
+
+    monkeypatch.setattr(spec_shared, "run_interactive_node", refused)
+    assert "errors" in await spec_shared.run_shared_repair(inputs(repo, "spec/ontology.md"), root=tmp_path)
+    direction(repo, "D-3", "adjust", "queued")  # The owner's new direction moves the base of the same cycle number.
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
+    params = replace(inputs(repo, "spec/ontology.md"), workflow_id="pf.demo.next")
+    result = await spec_shared.run_shared_repair(params, root=tmp_path)
+    assert git(repo, "rev-parse", result["commit"] + "^") == params.base_commit
 
 
 def test_direction_split_retains_only_owned_edits_and_waits_for_shared_answers():

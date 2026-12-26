@@ -11,11 +11,13 @@ import json
 from pathlib import Path
 import sys
 
+from productforge import spec_graph_inputs
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
+from productforge.integration_plan import open_directions
 from productforge.specs import (
-    FEATURE_MAP_PATH, _utc, current_outline_approval, parse_cycles, parse_decisions, parse_directions,
-    parse_questions, queued_adjustments,
+    FEATURE_MAP_PATH, _utc, current_outline_approval, final_review_gap, parse_cycles, parse_decisions,
+    parse_directions, parse_questions, queued_adjustments,
 )
 
 
@@ -116,7 +118,13 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("INTAKE", "intake_or_outline", *reasons)
 
     outline_stop = (under is not None and under["decision"] == "stop" and under["stop_reason"] == "outline")
-    if approval is None or outline_stop:
+    page_kept = False
+    if outline_stop and not under["detail"]["outline_proposals"]:
+        # The owner answered without a page revision, so the approved page stays and the Cycle can go on.
+        asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
+        page_kept = (bool(asked) and asked <= {item["id"] for item in questions if item["status"] == "answered"}
+                     and under["digest"] == spec_digest(project_dir))
+    if approval is None or (outline_stop and not page_kept):
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"
         elif pending:
@@ -132,19 +140,19 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        if under["digest"] != spec_digest(project_dir):
-            return result("CYCLE", "cycle", f"spec/ changed after {label} converged")
-        if not under["gate"]["ready"] or under.get("final", {}).get("verdict") != "pass":
-            return result("CYCLE", "cycle", f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다.")
+        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir)):
+            return result("CYCLE", "cycle", gap)
         return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
         return result("CYCLE", "cycle", f"{label} ended with continue")
+    if page_kept:
+        return result("CYCLE", "cycle", f"{label}의 질문에 답했고 제품 개요는 그대로입니다.")
     if under["stop_reason"] == "question":
         return result("CYCLE", "cycle", f"{label} stopped on questions that are no longer open")
     reason = under["stop_reason"]
     if reason == "invalid_directions":
         reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"
-    elif reason == "final_review":
+    elif reason in ("final_review", "error"):
         return result("HALTED", "report_halt", f"{label}: {under['summary']}")
     return result("HALTED", "report_halt", f"{label} stopped: {reason}")
 

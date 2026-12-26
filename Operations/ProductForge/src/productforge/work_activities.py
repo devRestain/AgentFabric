@@ -431,12 +431,13 @@ def _spec_launches(holder: dict, workflow_id: str) -> list[tuple[str, str, int]]
             workflow_ids.add(intent["effect_id"])
     launches = []
     for wf in sorted(workflow_ids):
-        # Prompts precede pane launch, even if no launch log or result survived.
-        for path in sorted(config.prompts_dir(wf).glob("*.md")):
-            match = re.fullmatch(r"(outline|outline-fix|integrated_review|shared_repair|detail|find_fix|feature_review|fix)_r([1-9][0-9]*)\.md", path.name)
-            if match:
-                node, round_num = match.groups()
-                launches.append((wf, node, int(round_num)))
+        # Prompts precede pane launch, even if no launch log or result survived. An unknown
+        # name raises, which keeps the lock.
+        for path in sorted([*config.prompts_dir(wf).glob("*.md"), *config.prompts_dir(config.final_run_id(wf)).glob("*.md"),
+                            *config.run_dir(wf).glob("compose/*/prompts/*.md")]):
+            node, _, round_num = path.stem.rpartition("_r")
+            schemas.resolve_schema_name(node)
+            launches.append((wf, node, int(round_num)))
     return launches
 
 
@@ -456,9 +457,9 @@ async def _reclaim_blocker(holder: dict, *, spec_workflow_id: str | None = None,
         if spec_target:
             from productforge.spec_shared import shared_worktree_path
 
-            for _, node, cycle in launches:
+            for wf, node, cycle in launches:
                 if node == "shared_repair":
-                    _, path = shared_worktree_path(spec_target["repo"], spec_target["integration_branch"], cycle)
+                    _, path = shared_worktree_path(spec_target["repo"], spec_target["integration_branch"], cycle, wf)
                     if path.exists():
                         await asyncio.to_thread(branch_locks._require_clean, path)
     except (RuntimeError, ValueError, OSError, KeyError, TimeoutError, subprocess.SubprocessError) as error:

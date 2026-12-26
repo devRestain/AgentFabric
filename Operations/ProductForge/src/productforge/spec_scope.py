@@ -11,8 +11,8 @@ import re
 from productforge.integration_plan import rejected_inbox, review_packet
 
 
-def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False) -> bool:
-    return not (bootstrap or first_failed_final)
+def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False, technical: bool = False) -> bool:
+    return not (bootstrap or first_failed_final or technical)
 
 
 def _final_budget_key(record: dict) -> str:
@@ -40,7 +40,8 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
         if rec["decision"] == "converged":
             break
         if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False),
-                                                     first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"]):
+                                                     first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"],
+                                                     technical=rec.get("stop_reason") == "error"):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]

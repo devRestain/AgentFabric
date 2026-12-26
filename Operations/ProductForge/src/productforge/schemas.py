@@ -382,7 +382,8 @@ NODE_SCHEMAS["feature_review"] = {
     },
 }
 
-_LEGACY_INTEGRATED_REVIEW = {
+# A scoped review judges its fixed scope only; the other reviews extend this shape.
+_SCOPED_INTEGRATED_REVIEW = {
     "type": "object",
     "required": ["summary", "verdict", "digest", "findings"],
     "additionalProperties": False,
@@ -441,8 +442,9 @@ _RECORDED_DIRECTION = _closed_object({**_REVIEW_DIRECTION["properties"], "id": _
                                       "question_id": _token(rf"Q-{NUMBER}")})
 _RECORDED_DIRECTION["required"] = [*_REVIEW_DIRECTION["required"], "id"]
 _PREVIOUS = _closed_object({"id": _IID, "status": {"enum": list(PREVIOUS_STATUSES)}, "note": {"type": "string"}})
+NODE_SCHEMAS["scoped_integrated_review"] = _SCOPED_INTEGRATED_REVIEW
 NODE_SCHEMAS["integrated_review"] = _closed_object({
-    **_LEGACY_INTEGRATED_REVIEW["properties"],
+    **_SCOPED_INTEGRATED_REVIEW["properties"],
     "directions": {"type": "array", "items": _REVIEW_DIRECTION},
     "previous": {"type": "array", "items": _PREVIOUS},
     "inbox_rulings": {"type": "array", "items": _closed_object({
@@ -451,7 +453,7 @@ NODE_SCHEMAS["integrated_review"] = _closed_object({
 })
 NODE_SCHEMAS["integrated_review"]["required"].remove("inbox_rulings")
 NODE_SCHEMAS["final_review"] = _closed_object({
-    **_LEGACY_INTEGRATED_REVIEW["properties"],
+    **_SCOPED_INTEGRATED_REVIEW["properties"],
     "directions": {"type": "array", "items": _REVIEW_DIRECTION},
     "items": {"type": "array", "items": _closed_object({
         "id": _NONBLANK, "status": {"enum": ["met", "partial", "missing"]},
@@ -459,14 +461,6 @@ NODE_SCHEMAS["final_review"] = _closed_object({
     })},
 })
 
-# The existing activity still reads its original prompt/result until the
-# integration-review worker switches it to the direction-producing protocol.
-legacy_integrated_review: ContextVar[bool] = ContextVar("legacy_integrated_review", default=False)
-
-
-def legacy_integrated_review_schema_json() -> str:
-    """Render the pre-direction activity prompt schema without changing its node id."""
-    return json.dumps(_LEGACY_INTEGRATED_REVIEW, indent=2)
 
 
 def _validate_shape(schema: dict, data: object) -> None:
@@ -537,9 +531,9 @@ _BUILD_TASK = {
 _BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
                   "description": "Explain the split and its rationale in two or three plain Korean sentences."}
 NODE_SCHEMAS["slice_integrated_review"] = {
-    **_LEGACY_INTEGRATED_REVIEW,
-    "required": [*_LEGACY_INTEGRATED_REVIEW["required"], "preservation"],
-    "properties": {**_LEGACY_INTEGRATED_REVIEW["properties"], "preservation": {
+    **_SCOPED_INTEGRATED_REVIEW,
+    "required": [*_SCOPED_INTEGRATED_REVIEW["required"], "preservation"],
+    "properties": {**_SCOPED_INTEGRATED_REVIEW["properties"], "preservation": {
         "type": "array", "maxItems": 64, "items": _closed_object({
             "obligation": {"type": "integer", "minimum": 1},
             "status": {"enum": ["supported", "failed", "missing"]},
@@ -593,10 +587,13 @@ eval_target_criteria: ContextVar[frozenset[str] | None] = ContextVar("eval_targe
 
 
 def resolve_schema_name(node: str) -> str:
-    """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key."""
+    """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key.
+
+    This is the one list of provider pane names; lock reclaim reads it too.
+    """
     if node in NODE_SCHEMAS:
         return node
-    if match := re.fullmatch(r"(integrated_review|slice_integrated_review|final_review)-part-[0-9]+", node):
+    if match := re.fullmatch(r"((?:scoped_|slice_)?integrated_review|final_review)(?:-part-[0-9]+)?(?:-retry)?", node):
         return match[1]
     if node.startswith("slice_outline-"):
         return "slice_outline"
@@ -637,10 +634,9 @@ def validate_node_result(
         raise ValueError(f"Expected a JSON object for {node}, got {type(data).__name__}")
     if validator := result_validator.get():
         validator(data)
-    legacy = schema_name == "integrated_review" and legacy_integrated_review.get()
-    _validate_shape(_LEGACY_INTEGRATED_REVIEW if legacy else NODE_SCHEMAS[schema_name], data)
+    _validate_shape(NODE_SCHEMAS[schema_name], data)
     _validate_summary(data["summary"])
-    if schema_name == "final_review" or (schema_name == "integrated_review" and not legacy):
+    if schema_name in ("integrated_review", "final_review"):
         _check_direction_fields(data["directions"], len(data["findings"]))
         if len({row["id"] for row in data.get("previous", [])}) != len(data.get("previous", [])):
             raise ValueError("previous: direction ids must be unique")
@@ -709,7 +705,7 @@ def validate_node_result(
         if validator := build_graph_validator.get():
             validator(data)
 
-    if schema_name in ("integrated_review", "slice_integrated_review", "final_review") and expected_digest is not None:
+    if (schema_name == "final_review" or schema_name.endswith("integrated_review")) and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
                 f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"

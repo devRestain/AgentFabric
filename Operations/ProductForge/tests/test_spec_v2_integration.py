@@ -311,7 +311,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
-    assert "spec/index.md:5: Remove emoji" in calls[1]["prompt"]
+    assert "spec/index.md:5: Write the meaning in words instead of emoji" in calls[1]["prompt"]
     assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
     page_lines = (harness.project / "spec/index.md").read_text().splitlines()
     for name in ("승인 시간", "승인 지연"):

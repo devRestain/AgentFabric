@@ -252,8 +252,9 @@ def obsolete_directions(directions: Mapping[str, OpenDirection], paths: Iterable
 
 
 def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
-    return {match[0] for row in adjustments if row["kind"] == "adjust" for text in row["directives"]
-            for match in re.finditer(rf"(?<![\w-]){DIRECTION_ID}(?![\w-])", text)}
+    """Only '<I-ID> 대신' replaces a choice; an adjust can mention one that stays."""
+    return {match[1] for row in adjustments if row["kind"] == "adjust" for text in row["directives"]
+            for match in re.finditer(rf"(?<![\w-])({DIRECTION_ID}) 대신(?!\w)", text)}
 
 
 def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
@@ -510,14 +511,15 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
     index = {fid: i for i, fid in enumerate(features)}
     ordered = sorted(rows, key=index.__getitem__)
     related: dict[str, set[str]] = {fid: set() for fid in rows}
+    blocking: dict[str, set[str]] = {fid: set() for fid in rows}
     users: dict[str, set[str]] = defaultdict(set)
     references: dict[str, set[tuple[str, str]]] = defaultdict(set)
     votes: Counter[str] = Counter()
 
-    def relate(a: str, b: str) -> None:
+    def relate(a: str, b: str, links: dict[str, set[str]]) -> None:
         if a != b and b in rows:
-            related[a].add(b)
-            related[b].add(a)
+            links[a].add(b)
+            links[b].add(a)
 
     for fid, assignment in rows.items():
         for adj in assignment["adjustments"]:
@@ -533,14 +535,18 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
                 if path:
                     references[fid].add((kind, path))
                     if owner := _feature_path(path):
-                        relate(fid, owner)
+                        relate(fid, owner, blocking)
     for item, fids in users.items():
+        # A shared adjust only orders its features, so later ones see earlier results.
         for a, b in combinations(fids, 2):
-            relate(a, b)
+            relate(a, b, blocking if item in directions else related)
         if item in directions:
             authority = directions[item]["authority"]
             if authority["kind"] == "feature" and (owner := _feature_path(authority["path"])):
                 votes[owner] += 1
+
+    for fid, peers in blocking.items():
+        related[fid] |= peers
 
     result: list[ChainStep] = []
     remaining = set(rows)
@@ -577,7 +583,7 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
             for kind, path in sorted(references[fid]):
                 owner = _feature_path(path)
                 refs.append({"kind": kind, "path": path, **({"feature": owner} if owner in earlier else {})})
-            result.append(ChainStep(fid, [peer for peer in earlier if peer in related[fid]], refs))
+            result.append(ChainStep(fid, [peer for peer in earlier if peer in blocking[fid]], refs))
             earlier.append(fid)
     return result
 

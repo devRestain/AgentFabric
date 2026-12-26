@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import zlib
 
@@ -17,7 +18,7 @@ from productforge.spec_references import CONFIG_PATH
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import example, git  # noqa: F401 (pytest fixture)
 from test_integrated_review import EXPERIENCE, FEATURES, FIXTURES, RELEASE
-from test_spec_v2_workflows import commit, direction, project, put, temporal_env  # noqa: F401 (pytest fixture)
+from test_spec_v2_workflows import commit, direction, legacy_cycle, project, put, temporal_env  # noqa: F401 (pytest fixture)
 from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -140,7 +141,7 @@ class Run:
                     assert "core-git-mailbox" in prompt
                 reply = lambda: dict(self.reviews[number](), digest=kwargs["expected_digest"], summary=SUMMARY)
                 key = (node, number)
-            elif node == "final_review":
+            elif node.removesuffix("-retry") == "final_review":
                 from stub_spec_review import final_pass, review_data
 
                 reply = lambda: {**final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=cwd),
@@ -477,7 +478,11 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             put(run.directory, "decisions/ADR-1.md", f"---\nstatus: accepted\ncontext: 인계\ndecision: {answer}\n"
                 f"consequences: 적용\nsource_question: questions/{qid}.md\n---\n# ADR-1: 인계\n")
             commit(run.checkout, "demo/questions", "demo/decisions")
-            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "OUTLINE_REVIEW"
+            # Answered without an Outline revision: the page stays, and the next review closes the direction.
+            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "CYCLE"
+            resumed = await run.execute(2)
+            assert resumed["outcome"] == "complete", run.cycles()[-1]["gate"]
+            assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "READY"
         else:
             assert terminal_mode == "HALTED" and rows[-1]["stop_reason"] == {
                 "no-progress": "no_progress", "budget": "cycle_budget", "bad-directions": "invalid_directions"}[scenario]
@@ -689,3 +694,71 @@ async def test_first_final_failure_reenters_loop_and_second_stops(example, monke
     assert last["stop_reason"] == result["stop_reason"] == "final_review" and not last["gate"]["ready"]
     assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "HALTED"
     assert spec_scope.cycle_budget_history([first, last], outline_approval=first["outline_approval"], adjustments=[]) == (1, [])
+
+
+async def test_unusable_final_is_retried_once_then_stops_without_a_charge(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "unusable-final")
+    run.reviews.update({1: review, 2: review})
+    run.final_reviews[1] = {"items": [{"id": "page:nope", "status": "met", "evidence": ["REQ-100"], "note": "없는 행"}]}
+    result = await run.execute(1)
+    [stopped] = run.cycles()
+    assert {"final_review", "final_review-retry"} <= {key[0] for key in run.calls}
+    assert result["outcome"] == "return_to_director" and stopped["stop_reason"] == "error" and "final" not in stopped
+    assert "명세가 통과하지 못했다는 뜻은 아니며" in stopped["summary"]
+    assert spec_scope.cycle_budget_history([stopped], outline_approval="D-2", adjustments=[]) == (0, [])
+    assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "HALTED"
+    assert (await run.execute(2))["outcome"] == "complete"
+
+
+async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(example, monkeypatch, fake_hc_cls, temporal_env):
+    """The graph migration of an old spec: one adjust, ordered writers, one definition of a shared name."""
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "graph-migration")
+    legacy_cycle(run.checkout, 1, "D-2")
+    record = run.directory / "cycles/C-1.md"
+    record.write_text(record.read_text().replace('"verdict": "fail"', '"verdict": "pass"'))
+    for fid in ("alpha", "bravo", "charlie"):
+        path = run.directory / f"spec/features/{fid}/requirements.md"
+        path.write_text(path.read_text() + "\n`batch_id`를 기록합니다.\n")
+    commit(run.checkout, "demo")
+    direction(run.checkout, "D-3", "adjust", "queued")
+    before = {fid: specs.feature_requirements(run.directory, fid) for fid in ("alpha", "bravo", "charlie")}
+
+    def feature(_wf, fid, node, cwd, task):
+        if node != "detail":
+            return None
+        reply = {**run.feature_reply("detail"), "findings_status": [],
+                 "adjustments": [{"directive": "D-3/D1", "status": "applied", "reason": "그래프로 옮겼습니다."}]}
+        path = cwd / "work/requirements.md"
+        if "[`batch_id`]" in path.read_text():
+            return reply
+        peers = [path.parent.name for path in (cwd / "ctx/references").glob("spec/features/*/facts.md")]
+        peers += re.findall(r"Link to ([a-z]+)/F-1", json.dumps(task.get("own_items", [])))
+        if fid == "alpha" and len(run.cycles()) == 1:
+            return {**reply, "outline_proposals": ["기록 방식을 확인해 주세요."]}  # This non-pass must not stop the others.
+        target = f"../{peers[0]}/facts.md#f-1" if peers else "facts.md#f-1"
+        path.write_text(path.read_text().replace("`batch_id`", f"[`batch_id`]({target})"))
+        if not peers:
+            put(cwd, "work/facts.md", "# 사실\n\n### F-1\n**묶음 번호.** 묶음마다 번호를 붙입니다.\n별명: `batch_id`\n")
+            index = cwd / "work/index.md"
+            index.write_text(index.read_text() + "\n[사실](facts.md)\n")
+        return reply
+
+    def ruled():
+        return {**review(), "verdict": "fail", "inbox_rulings": [
+            {"id": "C2-inbox-1", "direction": 0, "reason": "승인된 제품 개요가 이미 정했습니다."}]}
+
+    def assign(data):
+        plan = allocation(*((fid, []) for fid in ("alpha", "bravo", "charlie")))
+        for assignment in plan["assignments"]:
+            assignment["adjustments"] = list(data["rework"]["directives"])
+        return plan
+
+    run.feature = feature
+    run.reviews.update({2: ruled, 3: review, 4: review})
+    run.allocations.update({2: assign, 3: assign, 4: assign})
+    result = await run.execute(2, adjustments=["D-3"])
+    first = run.cycles()[1]
+    assert first["features"]["alpha"]["result"] == "outline_proposal" and first["merged"] == ["bravo", "charlie"]
+    assert result["outcome"] == "complete", [(c["stop_reason"], c["gate"]["failures"]) for c in run.cycles()]
+    assert [path.parent.name for path in run.directory.glob("spec/features/*/facts.md")] == ["bravo"]
+    assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before
