@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_impact, spec_scope, specs, status
+from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_scope, specs, status
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_specs import cycle_record
@@ -322,7 +322,6 @@ def test_map_stub_readers_and_actual_pass(tmp_path):
     assert specs.feature_authority(project, "unmapped") is None
     assert specs.feature_requirements(project, "save-note") == []
     assert specs.pointer_only_requirements(list(snapshot(project).items())) == {"features/save-note/requirements.md"}
-    spec_impact.compile_graph(list(snapshot(project).items()))
     digest = gate.spec_digest(project)
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
                   open_high_issues=0, outline_approved=True)

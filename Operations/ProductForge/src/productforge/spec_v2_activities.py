@@ -15,7 +15,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import integration_plan, source_pin, spec_boundary, spec_impact, spec_scope
+from productforge import integration_plan, source_pin, spec_boundary, spec_scope
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -936,8 +936,6 @@ link down. Never copy the same fact into two layers.
   `- **<규칙 이름>**: <규칙 한 문장>. 소유: <fid>. 관련: <fid>, <fid>.` With absolute words
   ("모든", "항상", "절대", "만"), state the exception or say the owner feature defines it. Put a
   rule's concrete conditions, formats and examples in `contracts/<name>.md` and link it.
-  A `RULE-` declaration never moves: its `###` heading and `toml spec-graph` block stay in
-  `contracts/index.md`. Only prose bodies without spec-graph blocks may move to `contracts/<name>.md`.
 - `ontology.md`: only terms used by several features or liable to misreading, one sentence each.
 - `background/<name>.md`: source documents, baseline commits, evidence priorities, detailed flows
   and other shared context that the owner does not need for the first read. Link from L1's

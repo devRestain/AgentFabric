@@ -312,7 +312,6 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
             "Never move text out of `requirements.md`",
             "Never create `details/` or any file in it.",
             "Moving existing text is allowed only among `index.md` documents, `contracts/` and `background/`",
-            "A `RULE-` declaration never moves: its `###` heading and `toml spec-graph` block stay in `contracts/index.md`. Only prose bodies without spec-graph blocks may move to `contracts/<name>.md`.",
         ]:
             assert phrase in flowed, phrase
         for token in ["6–8k", "Outline creates them only when moving existing text",

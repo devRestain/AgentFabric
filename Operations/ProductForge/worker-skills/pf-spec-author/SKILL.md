@@ -137,10 +137,8 @@ plain words and link down. **Never copy the same fact into two layers.**
   one sentence per rule:
   `- **<규칙 이름>**: <규칙 한 문장>. 소유: <fid>. 관련: <fid>, <fid>.`
   With absolute words ("모든", "항상", "절대", "만"), state the exception or say
-  the owner feature defines it. Keep every `RULE` `###` heading together with
-  its `toml spec-graph` block in `contracts/index.md`; only prose without
-  `spec-graph` blocks may move into `contracts/<name>.md` and be linked from
-  `contracts/index.md`.
+  the owner feature defines it. Long rule prose may move into
+  `contracts/<name>.md` and be linked from `contracts/index.md`.
 - **`ontology.md`:** only terms used by several features or liable to misreading,
   one sentence each.
 - **`background/<name>.md`:** source documents, baseline commits, evidence
