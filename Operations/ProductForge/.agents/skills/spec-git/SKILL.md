@@ -216,9 +216,8 @@ is not sufficient. Ordinary workflows retain their prior rules.
 
 ## 4. Draft and ready state
 
-For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
-latest cycle's decision, gate result, integrated verdict and passing final review against the digest
-below. Do not reinterpret a failed or absent gate as convergence. Require
+Require READY from `productforge-mode` and verify the recorded evidence for the
+exact candidate under `SPEC.md` §§6–7. Do not reinterpret a failed or absent gate as convergence. Require
 `$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
 For a slice Cycle, repeat step 3's cumulative scope check on this exact head, using
 `inputs.slice.specs_commit` as the original Work pin.

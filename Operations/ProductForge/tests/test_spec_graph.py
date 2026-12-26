@@ -340,6 +340,8 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
     ], "changed")
     assert neighbours(before, head, ["ADR-2"]) == ["REQ-11"]
     assert check(spec, adrs=ADR)[0] == []
+    block = {key: data.replace(b"status: accepted", b"status: |\n  accepted") for key, data in ADR.items()}
+    assert "ADR-2" in build(spec, adrs=block).nodes["REQ-11"].links
     proposed = {key: data.replace(b"accepted", b"proposed") for key, data in ADR.items()}
     assert check(spec, adrs=proposed)[0] == []
     assert "ADR-2" not in build(spec, adrs=proposed).nodes

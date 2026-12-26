@@ -1072,8 +1072,8 @@ def _plain(value: str) -> str:
         return value
 
 
-def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dict:
-    """Read an ADR's front matter, which may use indented block scalars."""
+def _decision_frontmatter(name: str, content: bytes) -> tuple[list[str], int, dict[str, str], str]:
+    """Parse the ADR fields and normalize status, including indented block scalars."""
     location = f"decisions/{name}"
     lines = _decode(location, content).splitlines()
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
@@ -1093,27 +1093,42 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
         key = match[1]
         fields[key] = [match[2]]
     values = {}
-    for field in _ADR_FIELDS:
-        parts = fields.get(field, [])
-        block = bool(parts and re.fullmatch(r"[|>][+-]?", parts[0]))
-        if block:
-            parts = parts[1:]
-        value = " ".join(part for part in parts if part).strip()
+    text = ""
+    for field, parts in fields.items():
+        block = bool(re.fullmatch(r"[|>][+-]?", parts[0]))
+        value = " ".join(part for part in (parts[1:] if block else parts) if part).strip()
         if field == "decision":
             text = value if block else _plain(value)
-        if value.strip("\"' ") in ("", "null", "~"):
-            raise ValueError(f"{location}: missing non-empty {field}")
         values[field] = value
-    status = values["status"].strip("\"'")
+    status = values.get("status", "").strip("\"'")
+    if status in ("", "null", "~"):
+        raise ValueError(f"{location}: missing non-empty status")
     if status not in ("proposed", "accepted", "superseded"):
         raise ValueError(f"{location}: status must be proposed, accepted or superseded")
+    return lines, end, {**values, "status": status}, text
+
+
+def decision_status(name: str, content: bytes) -> str | None:
+    """Read status without validating the rest of the record or its question link."""
+    try:
+        return _decision_frontmatter(name, content)[2]["status"]
+    except ValueError:
+        return None  # Record validation owns malformed ADRs.
+
+
+def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dict:
+    location = f"decisions/{name}"
+    lines, end, values, text = _decision_frontmatter(name, content)
+    for field in _ADR_FIELDS:
+        if values.get(field, "").strip("\"' ") in ("", "null", "~"):
+            raise ValueError(f"{location}: missing non-empty {field}")
     source = values["source_question"].strip("\"'")
     question = re.fullmatch(rf"(?:\.\./)?questions/(Q-{_ID}\.md)", source)
     if not question or not (Path(project_dir) / "questions" / question[1]).is_file():
         raise ValueError(f"{location}: source_question must point to an existing questions/Q-<n>.md")
     title = next((match[1] for line in lines[end + 1:]
                   if (match := re.fullmatch(r"# (\S.*?)\s*", line))), "")
-    return {"id": f"ADR-{n}", "n": n, "status": status, "source_question": question[1][:-3],
+    return {"id": f"ADR-{n}", "n": n, "status": values["status"], "source_question": question[1][:-3],
             "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title),
             "context": values["context"], "decision": values["decision"], "text": text,
             "consequences": values["consequences"]}
@@ -1130,16 +1145,13 @@ def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes]) -> str
 
     `adrs` holds the ADR files; the cycle pins the Git blob IDs of the accepted ones.
     """
-    from productforge import spec_graph
-
     label = f"C-{cycle['cycle']}"
     if cycle["digest"] != digest:
         return f"{label} 뒤에 명세가 바뀌었습니다."
     if not cycle["gate"]["ready"] or cycle.get("final", {}).get("verdict") != "pass":
         return f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다."
-    accepted = spec_graph.build({}, adrs=adrs).nodes
     blobs = {Path(name).stem: sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-             for name, raw in adrs.items() if Path(name).stem in accepted}
+             for name, raw in adrs.items() if decision_status(Path(name).name, raw) == "accepted"}
     if cycle["integrated"].get("pins", {}).get("decisions", {}) != blobs:
         return f"{label} 뒤에 승인된 결정 기록이 바뀌었습니다."
     return ""

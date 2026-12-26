@@ -77,9 +77,9 @@ boundary rules are default; owner may change):
 | 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for the owner to merge on GitHub; costs no model call. |
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
-| 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`, unless the owner answered every question of that finding and the page is unchanged. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
-| 7 | `READY` | Latest cycle ended `converged` with a passing final review at the current `spec/` digest and accepted ADRs, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
-| 8 | `HALTED` | Current outline is approved and latest cycle ended `stop` for a non-question, non-outline reason (no progress, cycle budget exhausted, invalid integration directions, slice scope or execution error), with no newer queued `adjust`. | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
+| 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`, unless the owner answered the open page questions and the current page matches the approved page blob. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
+| 7 | `READY` | Latest cycle ended `converged` and its review still meets §6, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
+| 8 | `HALTED` | Current outline is approved and the latest cycle stopped for a non-question, non-outline reason, with no newer queued `adjust`; or the owner kept the approved page after answering its questions but no ordinary cycle allowance remains (§5). | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
 | 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed (including page questions answered by keeping the page), the `spec/` digest or accepted ADRs changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation for a new proposal or following an unfinished returned or failed Work, regardless of the derived mode. |
 | 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
 
@@ -301,9 +301,8 @@ approved Specs workflow. Effective authority and transfers for continued targets
   results, open integration directions, recent allocation and deferrals, remaining cycle allowance,
   open questions, queued adjustments and `재개 지점` (resume point). The feature list
   shows `재검증 대기` when a later recorded change invalidates verification without a newer pass. STATUS is regenerated at the end of every workflow and whenever
-  `blacksmith` writes a record. Review evidence pins the `spec/` digest, so record and `STATUS.md`
-  commits outside `spec/` never invalidate a review. Generated STATUS is not readiness or
-  approval authority. When recorded, show the final verdict separately from integrated review
+  `blacksmith` writes a record. Generated STATUS does not itself change review inputs or grant
+  readiness or approval. When recorded, show the final verdict separately from integrated review
   and show every resolved decision made on the owner's behalf that no later `adjust` replaced.
   For slices it separates the map's destination from the observed default-branch
   authority and shows dated pending transfers from exact reviewed Specs-merge facts; reviewed
@@ -590,15 +589,17 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    necessary edits inside each assigned feature. If the direction packet is still invalid
    after one correction, retain findings, store `directions: []` without applying review status
    updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
-   IDs to the next review. A covered row points to a new direction; a rejection and its reason go
-   back to that feature as an own item. Only a direction needing a change to the owner page writes
+   IDs to the next review. A covered row points to a new direction. Reject only when existing
+   authority already answers; send that reason back to the feature as an own item. Record a
+   reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the owner page writes
    a blocking Q. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
    can supersede it, or all assigned participants merged. When code closes a direction because a
    path disappeared, its findings remain eligible for allocation and review. A newer approval
-   or owner answer can supersede an earlier direction, with a new direction for any edits still needed.
-   Open directions and outstanding deferrals prevent convergence.
+   or owner answer can supersede an earlier direction. If an answer keeps the approved page, the
+   next integrated review rejudges the page direction and issues a new direction for any edits still
+   needed before they can be dispatched. Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
    where configured; cap at 256 KiB per item and 512 KiB total, fail closed. Slice evidence has the
@@ -615,9 +616,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    is `not_run` until all other criteria pass. Then use the same admitted Opus executor in a fresh
    pane, outside the project checkout, with no earlier findings, integration directions, cycle records
    or verdicts. Supply the whole outline, owner intent records, pinned external contracts and the
-   resolved `decided` choices still in effect. If a pane gives no usable packet after its correction,
-   ask one more fresh pane; if that fails too, stop with `error`, record no final verdict and charge
-   neither the cycle allowance nor the approval's free failure. Compare to the last passing final review
+   resolved `decided` choices still in effect. If a pane gives no usable packet after its correction
+   or is confirmed finished without a result, ask one more fresh pane for that packet. If neither
+   gives a usable result, stop with `error`, record no final verdict and charge neither the cycle
+   allowance nor the approval's free failure. Provider limits and unknown outcomes follow the shared
+   Work rules above. Compare to the last passing final review
    of this project, or read every node if none has passed or the owner requested a full read. Judge
    current page items with changed requirements or dependencies, including changed page rows, or all
    items in a full read. Check the result's citations and bind it to the exact checked digest.
@@ -850,7 +853,8 @@ files fail closed):
 4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
    the gate.
 5. Structure: the spec tree and graph pass §4's checks, and the current outline has a confirmed `outline_approve`.
-6. The fresh final review passed at that same digest after items 1–5 passed (§5).
+6. The fresh final review passed at that same digest after items 1–5 passed (§5), and the current
+   accepted ADR set and blob contents still match the review's decision pins.
 
 For a slice, only the admitted mapped feature obligations need current passes; a preservation-only
 invariant needs supported evidence, not a synthetic feature pass. Only a question positively

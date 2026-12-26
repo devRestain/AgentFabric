@@ -15,7 +15,7 @@ import re
 import sys
 
 from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_scope, specs
-from productforge.config import operation_root, repo_root, validate_project_id
+from productforge.config import repo_root, validate_project_id
 from productforge.gate import _digest, spec_digest
 from productforge.modes import derive_mode
 
@@ -245,8 +245,7 @@ def _integration_lines(cycles: list[dict], mode: dict, directions: list[dict]) -
         if previous["status"] == "obsolete":
             lines.append(f"- 종료된 통합 방향 `{previous['id']}`: {_short(previous['note'])}")
     if approval := mode["outline_approval"]:
-        _, teams = registry._load_teams(operation_root(), None)
-        limit = teams["spec"]["continuation"]["max_segments"]
+        limit = registry.spec_cycle_allowance()
         slice_id = next((row["slice_plan"]["slice_id"] for row in reversed(directions)
                          if row["status"] in ("confirmed", "applied") and "slice_plan" in row), "")
         consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[], slice_id=slice_id)

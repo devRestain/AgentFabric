@@ -9,6 +9,8 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from productforge.specs import decision_status
+
 Files = Mapping[str, bytes]
 
 
@@ -531,18 +533,10 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             continue
         known_adrs.add(id)
         path = f"decisions/{id}.md"
-        try:
-            lines = _decode(data).split("\n")
-        except UnicodeDecodeError:
-            continue  # Record validation owns malformed ADRs.
-        body = 0
-        if lines[0] == "---":
-            if "---" not in lines[1:]:
-                continue  # Record validation owns malformed ADRs.
-            body = lines.index("---", 1) + 1
-            if not any(re.fullmatch(r"status:\s*(?:accepted|'accepted'|\"accepted\")\s*", line)
-                       for line in lines[1:body - 1]):
-                continue
+        if decision_status(f"{id}.md", data) != "accepted":
+            continue
+        lines = _decode(data).splitlines()
+        body = lines.index("---", 1) + 1
         title = next((line for line in lines[body:] if line.strip()), "")
         if add(id, "adr", path, 1, _title([title]) or id):
             assign(lines, {1: id}, set())
