@@ -192,8 +192,9 @@ def start(root: Path, window_id: str, kind: str, brief: Path, context: Path) -> 
             raise
         try:
             record["address"] = _launch(window_id, folder, [*record["argv"], "--", FIRST_TASK])
-        except ValueError:
-            started = [row for row in _hc("ls").get("terminals", []) if row.get("cwd") == str(folder)]
+        except (ValueError, subprocess.TimeoutExpired):
+            started = [row for row in _hc("ls", "--all")["terminals"]
+                       if row.get("name") == f"inv-{window_id}" and row.get("cwd") == str(folder)]
             if not started:  # hc answers and shows nothing, so the id stays free
                 shutil.rmtree(folder)
                 record_path.unlink()
@@ -251,6 +252,8 @@ def reopen(root: Path, window_id: str) -> dict:
 
 
 def _end(record_path: Path, record: dict) -> None:
+    if not record["address"]:
+        raise ValueError(f"the launch of inv-{record['id']} was never confirmed; look for it in hc ls --all")
     if record["address"] in _live():
         _hc("kill", record["address"], "--json")
         for _ in range(20):
