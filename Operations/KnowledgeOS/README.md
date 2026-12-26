@@ -109,10 +109,10 @@ M1의 세 단축어는 `KOS 캡처`, `KOS Pull`, `KOS Push`입니다. 별도 음
 make test TESTS="$(make -s trace-check | tail -n 1)"
 ```
 
-호스트 Runtime(`Runtimes/knowledgeos-runtime/.venv`)을 승인된 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
+호스트 Runtime(`Runtimes/knowledgeos/.venv`)을 승인된 소스 작업 트리에 맞춰 설치·갱신할 때는 `.pth` 우회 파일이 아니라 격리된 빌드 환경에서 고정 잠금(`--frozen --no-dev`)으로 설치합니다. 이 명령은 기존 서드파티 패키지를 바꾸지 않고 `knowledgeos`·`operationkit` 편집 가능 패키지만 설치하며, Owner 서비스를 시작하거나 State 기록을 고쳐 쓰지 않습니다.
 
 ```sh
-UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos-runtime/.venv \
+UV_PROJECT_ENVIRONMENT=/path/to/Runtimes/knowledgeos/.venv \
   uv sync --project /path/to/Operations/KnowledgeOS --frozen --no-dev
 ```
 
@@ -135,7 +135,7 @@ knowledgeos install service --config owner.json [--dry-run]   # Owner LaunchAgen
 {
   "vault": "/path/to/KnowledgeHub",
   "state": "/path/to/States/Operations/knowledgeos",
-  "runtime": "/path/to/Runtimes/knowledgeos-runtime",
+  "runtime": "/path/to/Runtimes/knowledgeos",
   "settings": {"runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"}}
 }
 ```

@@ -22,7 +22,7 @@ Obsidian plugin, profile and device work uses `knowledgeos-obsidian`.
 | What | Where |
 |---|---|
 | Source (editable install target) | `Operations/KnowledgeOS/`, `OperationKit/` in the live checkout |
-| Runtime | `Runtimes/knowledgeos-runtime/`: `.venv`, `logs/`, `owner.json` (the path passed as `--config`) |
+| Runtime | `Runtimes/knowledgeos/`: `.venv`, `logs/`, `owner.json` (the path passed as `--config`) |
 | State | `States/Operations/knowledgeos/` |
 | Vault | `Vaults/KnowledgeHub/` (a separate repository) |
 | pi agent directory | `Runtimes/knowledgeos/harness/pi/`, with only the owner's login linked from their pi configuration |
@@ -30,7 +30,7 @@ Obsidian plugin, profile and device work uses `knowledgeos-obsidian`.
 | Owner / ExOps | `127.0.0.1:8765` unless `owner.json` `port` says otherwise |
 
 Run from the live checkout root, with `R` its absolute path and
-`KOS="$R/Runtimes/knowledgeos-runtime/.venv/bin/knowledgeos"` (the console
+`KOS="$R/Runtimes/knowledgeos/.venv/bin/knowledgeos"` (the console
 script of `pyproject.toml`; `python -m knowledgeos.cli` is the same). `CFG` is
 the `owner.json` path. The LaunchAgent plist records the interpreter that ran
 `install service`, so run step 5 with this `$KOS`.
@@ -53,10 +53,10 @@ For the operating Mac's one-time Hermes-to-Work 3 transition, use the [Work 3 cu
 5. Credentials (System One, Host Notify bot, models) are the owner's: never
    read, print, copy or write them into config, plist, Git or the Vault.
 
-## 1. Runtime venv — writes only `Runtimes/knowledgeos-runtime/.venv`
+## 1. Runtime venv — writes only `Runtimes/knowledgeos/.venv`
 
 ```sh
-UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos-runtime/.venv" \
+UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos/.venv" \
   uv sync --project "$R/Operations/KnowledgeOS" --frozen --no-dev
 "$KOS" --help        # imports the package
 ```
@@ -64,11 +64,12 @@ UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos-runtime/.venv" \
 `--frozen` follows `uv.lock` without re-locking and `--no-dev` omits
 pytest/ruff; `knowledgeos` and `operationkit` install editable
 (`[tool.uv.sources]`). Use uv 0.8.14 (`mise.toml`). Add `--dry-run` first to
-see the plan. It does not start the Owner or rewrite State. A moved Runtime
-(`Runtimes/knowledgeos/` → `Runtimes/knowledgeos-runtime/`,
-`D_RUNTIME_PATH_CONVENTION_20261125`) is an owner-approved activation: new venv,
-updated `owner.json` paths, then step 5 again because the plist embeds absolute
-paths. The dedicated pi agent directory does not move with the venv.
+see the plan. It does not start the Owner or rewrite State. An installation still at
+the former `Runtimes/knowledgeos-runtime/` moves only in an owner-approved activation:
+create the new venv (a venv cannot be moved), copy `owner.json` with `runtime` and
+any path into the old folder updated, then step 5 again because the plist embeds
+absolute paths. Keep the old folder until the new Owner passes health. The pi agent
+directory `Runtimes/knowledgeos/harness/pi/` stays where it is.
 A runtime binding update is not a history migration. With ingress and jobs
 paused, verify that no Work or Action is still running in the old Temporal
 namespace/queue and that State has no admitted/running request or unresolved
@@ -89,7 +90,7 @@ default this Operation), `host` (`127.0.0.1` or `localhost` only), `port`
 {
   "vault": "/abs/Vaults/KnowledgeHub",
   "state": "/abs/States/Operations/knowledgeos",
-  "runtime": "/abs/Runtimes/knowledgeos-runtime",
+  "runtime": "/abs/Runtimes/knowledgeos",
   "settings": {
     "runtime": {"address": "127.0.0.1:7233", "namespace": "knowledgeos"},
     "pi": {"node": "/abs/node", "cli": "/abs/pi-1.10.0/dist/bundle/cli.js", "director_timeout_seconds": 600}
