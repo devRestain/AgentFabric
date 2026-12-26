@@ -87,7 +87,7 @@ async def _effect(run, name: str, params, eid: str, *, graph_id=None, options=_M
         payload.pop("scope_ref")
         payload.pop("slice_plan")
     if isinstance(params, (ReadinessGateV2Input, RenderStatusInput)):
-        for key in ("required_feature_passes", "reached_features", "authority_snapshot"):
+        for key in ("required_feature_passes", "reached_features", "authority_snapshot", "contract_references"):
             if payload.get(key) is None:
                 payload.pop(key, None)
     effect = await run.start_effect(name, payload, eid, graph_id=graph_id, activity_options=options)
@@ -192,7 +192,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         adjustments=adjustments, decisions=plan["feature_decisions"][fid],
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid], scope=_project_child_scope(scope, fid),
-        role_bindings=_cycle_role_bindings(segment.run),
+        role_bindings=_cycle_role_bindings(segment.run), graph_contract_references=inputs.get("contract_references"),
         first_scoped_review=bool(plan.get("slice")) and fid not in plan["review_baselines"], **task,
     ))
     if not plan.get("slice"):
@@ -245,11 +245,13 @@ def _merge_inputs(segment, *_):
     order = list(features)
     if allocation := plan.get("allocation"):
         order = [*allocation["order"], *(fid for fid in features if fid not in plan["managed_assignments"])]
-    payload = asdict(MergePassedFeaturesInput(
+    payload = cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
         decisions=plan["decision_blobs"], source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
         slice_scope=plan["scope"] if plan.get("slice") else {},
-        candidates=[{"feature": fid, "branch": row["branch"], "verified_commit": row["verified_commit"]}
+        contract_references=segment.run.admitted["context"]["method_inputs"].get("contract_references"),
+        candidates=[{"feature": fid, "branch": row["branch"], "verified_commit": row["verified_commit"],
+                     **({"references": row["references"]} if row.get("references") else {})}
                     for fid in order if (row := features[fid])["result"] == "pass"],
     ))
     if not plan.get("slice"):
@@ -495,11 +497,14 @@ class CycleMethod:
         plan, ref = await _effect(run, "v2_prepare_cycle", PrepareCycleInput(
             **_checkout(run), cycle=cycle, outline_approval=inputs["outline_approval"], adjustments=adjustments,
             features=inputs.get("features", []), scope=inputs["scope"], mode="full" if managed else "",
+            contract_references=inputs.get("contract_references"),
             **({"scope_ref": inputs["scope_ref"], "slice_plan": inputs["slice"]["plan"],
                 "source": inputs["source"]} if inputs.get("scope_ref") else {}),
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
         if plan["base_commit"] != run.head or not plan["outline_approved"]:
             raise TechnicalStop("Cycle preparation does not match the approved outline and pinned head")
+        if shared := plan.get("shared_graph_failures"):
+            raise DirectorStop("기능 작업 범위 밖의 명세 오류를 먼저 고쳐야 합니다: " + "; ".join(shared))
         scope = plan["scope"]
         if inputs["scope"] != scope:
             raise TechnicalStop("Cycle preparation changed the admitted scope")
@@ -664,6 +669,7 @@ class CycleMethod:
             **project, integrated={key: integrated[key] for key in ("verdict", "digest")}, feature_results=effective,
             open_high_issues=high, outline_approved=plan["outline_approved"], include_criteria=True,
             expected_commit=snapshot["commit"], required_feature_passes=required, reached_features=plan.get("reached_features"),
+            contract_references=run.admitted["context"]["method_inputs"].get("contract_references"),
         ), "gate")
         if assessment["digest"] != snapshot["digest"]:
             raise TechnicalStop("Readiness gate did not check the merged spec snapshot")

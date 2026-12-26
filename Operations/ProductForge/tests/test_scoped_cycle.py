@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import base64
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -30,7 +30,8 @@ from productforge.spec_v2_activities import (
     run_integrated_review,
     run_outline,
 )
-from test_spec_v2_activities import _init_v2_specs_repo, _migrate_and_commit
+from spec_tree import ground_requirements
+from test_spec_v2_activities import _init_v2_specs_repo
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -56,14 +57,13 @@ def _make_merged_feature_pass(
     fid: str,
     content: str,
     message: str,
-    layout: str = "legacy",
 ) -> str:
     """Create a real feature branch commit merged into the integration branch and return its verified SHA."""
     base = _git(repo, "rev-parse", "HEAD")
     branch = f"wt/{project}/{fid}-pass"
     _git(repo, "checkout", "-b", branch, base)
-    rel = f"{project}/spec/{specs.feature_requirements_path(layout, fid)}"
-    (repo / rel).write_text(content, encoding="utf-8")
+    rel = f"{project}/spec/{specs.feature_requirements_path(fid)}"
+    (repo / rel).write_text(ground_requirements(content, fid), encoding="utf-8")
     _git(repo, "add", rel)
     _git(repo, "commit", "-m", message)
     verified_sha = _git(repo, "rev-parse", "HEAD")
@@ -133,22 +133,24 @@ def _write_cycle_record(
 
 
 def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit: str = "",
-                           evidence: list[str] | None = None, legacy_ordered: bool = False) -> str:
-    from productforge import specs
+                           evidence: list[str] | None = None, old_basis: bool = False) -> str:
+    from productforge import spec_graph, specs
 
     project_dir = repo / project
-    feat_text = (project_dir / "spec" / "features" / f"{fid}.md").read_text(encoding="utf-8")
-    contracts_text = specs.shared_contracts(project_dir)["text"]
-    ontology_text = (project_dir / "spec" / "ontology.md").read_text(encoding="utf-8")
-    return spec_scope.basis_digest(
-        feature_text=feat_text,
-        contracts_text=contracts_text,
-        ontology_text=ontology_text,
-        decisions={},
-        source_commit=source_commit,
-        evidence=evidence or [],
-        legacy_ordered=legacy_ordered,
-    )
+    files = dict(specs._snapshot(project_dir))
+    if old_basis:
+        def packed(value):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        own = [[name, raw.decode()] for name, raw in sorted(files.items()) if name.startswith(f"features/{fid}/")]
+        shared = [[name, raw.decode()] for name, raw in sorted(files.items())
+                  if name.startswith("contracts/") and name != "contracts/index.md"]
+        contracts = files["contracts/index.md"].decode().partition("## 공유 계약")
+        old = ["evidence-set-v1", "layered-feature-v1\n" + packed(own),
+               "layered-contracts-v1\n" + packed([contracts[1] + contracts[2], shared]),
+               files["ontology.md"].decode(), [], source_commit, sorted(set(evidence or []))]
+        return "sha256:" + sha256(packed(old).encode()).hexdigest()
+    return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
+                                   decisions={}, source_commit=source_commit, evidence=evidence or [])
 
 
 @pytest.mark.asyncio
@@ -168,7 +170,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
                 {
                     "mode": "micro",
                     "base_commit": base_sha,
-                    "edits": [{"path": "spec/features/auth.md", "start": 1, "end": 2, "issue": "수정"}],
+                    "edits": [{"path": "spec/features/auth/requirements.md", "start": 1, "end": 2, "issue": "수정"}],
                     "verify": {"auth": "확인"},
                 },
             ),
@@ -246,17 +248,16 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     base_sha = await head_commit(wt)
     root = tmp_path / "repo"
 
-    index_lines = (wt / "demo" / "spec" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
-    # Line 11 in _init_v2_specs_repo's index.md is "## 공유 계약\n" -> line 13 is "공통 오류 형식을 따릅니다.\n"
+    contract_lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
     contract_line_idx = next(
-        idx for idx, line in enumerate(index_lines, start=1) if "공통 오류 형식" in line
+        idx for idx, line in enumerate(contract_lines, start=1) if "공통 오류 형식" in line
     )
     scope = {
         "mode": "focused",
         "base_commit": base_sha.upper(),
         "edits": [
             {
-                "path": "spec/index.md",
+                "path": "spec/contracts/index.md",
                 "start": contract_line_idx,
                 "end": contract_line_idx,
                 "issue": "공통 오류 코드 형식 명시",
@@ -268,14 +269,14 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     outline_res_dir = results_dir("wf-scoped-outline", root=root)
 
     def on_outline_send(hc: Any, pane: str, text: str) -> None:
-        lines = (wt / "demo" / "spec" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
         lines[contract_line_idx - 1] = "공통 오류 코드(`ERR-*`) 형식을 따릅니다.\n"
-        (wt / "demo" / "spec" / "index.md").write_text("".join(lines), encoding="utf-8")
+        (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
         (outline_res_dir / "outline_r1.json").write_text(
             json.dumps(
                 {
                     "summary": "공통 오류 코드 형식을 계획 범위 내에만 반영했습니다.",
-                    "files": ["demo/spec/index.md"],
+                    "files": ["demo/spec/contracts/index.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영"}],
@@ -309,14 +310,14 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
 
     # Attempt 2 (corrective retry) accepts own prior attempt commit ancestry!
     def on_fix_send(hc: Any, pane: str, text: str) -> None:
-        lines = (wt / "demo" / "spec" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
         lines[contract_line_idx - 1] = "공통 오류 코드(`ERR-4xx`/`ERR-5xx`) 형식을 따릅니다.\n"
-        (wt / "demo" / "spec" / "index.md").write_text("".join(lines), encoding="utf-8")
+        (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
         (outline_res_dir / "outline-fix_r1.json").write_text(
             json.dumps(
                 {
                     "summary": "보완 오류 코드 형식을 범위 내에 반영했습니다.",
-                    "files": ["demo/spec/index.md"],
+                    "files": ["demo/spec/contracts/index.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "수정"}],
@@ -344,33 +345,33 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     assert c2["committed"] is True
 
     # Reject mode change on scoped file.
-    os.chmod(wt / "demo" / "spec" / "index.md", 0o755)
+    os.chmod(wt / "demo" / "spec" / "contracts" / "index.md", 0o755)
     with pytest.raises(ValueError, match="mode"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    os.chmod(wt / "demo" / "spec" / "index.md", 0o644)
+    os.chmod(wt / "demo" / "spec" / "contracts" / "index.md", 0o644)
 
     # Reject out-of-span edit on cumulative check against scope.base_commit.
-    lines = (wt / "demo" / "spec" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
     lines[0] = "# tampered title\n"
-    (wt / "demo" / "spec" / "index.md").write_text("".join(lines), encoding="utf-8")
+    (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
     with pytest.raises(ValueError, match="before allowed span"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    _git(wt, "checkout", "--", "demo/spec/index.md")
+    _git(wt, "checkout", "--", "demo/spec/contracts/index.md")
 
     # Reject symlink replacement on disk before commit.
     target_outside = tmp_path / "evil.md"
     target_outside.write_text("# evil\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "index.md").unlink()
-    os.symlink(target_outside, wt / "demo" / "spec" / "index.md")
+    (wt / "demo" / "spec" / "contracts" / "index.md").unlink()
+    os.symlink(target_outside, wt / "demo" / "spec" / "contracts" / "index.md")
     with pytest.raises(ValueError, match="symlink"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    _git(wt, "checkout", "--", "demo/spec/index.md")
+    _git(wt, "checkout", "--", "demo/spec/contracts/index.md")
 
     # Reject unexpected HEAD change during run_outline provider execution.
     move_res_dir = results_dir("wf-scoped-outline-move", root=root)
@@ -383,7 +384,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
             json.dumps(
                 {
                     "summary": "수정",
-                    "files": ["demo/spec/index.md"],
+                    "files": ["demo/spec/contracts/index.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "ok"}],
@@ -471,11 +472,10 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         merged=["auth", "search", "billing"],
     )
 
-    # New outline approval D-5 updates shared contract text AND adds an unrelated AC gap in billing?
-    # Keep billing untouched first, update shared contracts only, and create new approval D-5.
-    index_path = repo / "demo" / "spec" / "index.md"
-    index_path.write_text(
-        index_path.read_text(encoding="utf-8") + "\n신규 공통 감사 로그를 남깁니다.\n",
+    # Edit shared prose that none of the features links to and record a new approval.
+    contracts_path = repo / "demo" / "spec" / "contracts" / "index.md"
+    contracts_path.write_text(
+        contracts_path.read_text(encoding="utf-8") + "\n신규 공통 감사 로그를 남깁니다.\n",
         encoding="utf-8",
     )
     (repo / "demo" / "directions" / "D-5.md").write_text(
@@ -483,7 +483,7 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         "## User words\n새 개요 승인\n\n## Directives\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/index.md", "demo/directions/D-5.md")
+    _git(repo, "add", "demo/spec/contracts/index.md", "demo/directions/D-5.md")
     _git(repo, "commit", "-m", "shared update and D-5 approval")
     pinned_base = await head_commit(repo)
 
@@ -493,7 +493,7 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         "base_commit": pinned_base.upper(),
         "edits": [
             {
-                "path": "spec/features/auth.md",
+                "path": "spec/features/auth/requirements.md",
                 "start": 4,
                 "end": 5,
                 "issue": "공통 감사 로그 규격을 auth에 반영",
@@ -516,7 +516,7 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     assert prep["detail_scope"] == ["auth"]
     assert prep["detail_reasons"] == {"auth": ["공통 감사 로그 규격을 auth에 반영"]}
     assert prep["verify_scope"] == ["auth", "search"]
-    # billing was reused across approvals AND despite shared contract change under explicit impact plan!
+    # Unlinked shared prose and a new approval do not invalidate billing's basis.
     assert prep["valid_passed_features"] == ["billing"]
     # Historical review_baselines are kept separate from valid_passed_features for in-scope targets too.
     assert prep["review_baselines"] == {
@@ -561,10 +561,11 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     assert prep_adr["scope_gaps"]["unpassed_features"] == ["billing"]
     _git(repo, "reset", "--hard", pinned_base)
 
-    # Now change billing's REQ band in index.md -> billing can no longer be reused across approvals!
-    index_text = index_path.read_text(encoding="utf-8").replace("REQ-300..REQ-399", "REQ-500..REQ-599")
-    index_path.write_text(index_text, encoding="utf-8")
-    _git(repo, "add", "demo/spec/index.md")
+    # Now change billing's REQ band in map.md -> billing can no longer be reused across approvals!
+    map_path = repo / "demo" / "spec" / "map.md"
+    map_text = map_path.read_text(encoding="utf-8").replace("REQ-300..REQ-399", "REQ-500..REQ-599")
+    map_path.write_text(map_text, encoding="utf-8")
+    _git(repo, "add", "demo/spec/map.md")
     _git(repo, "commit", "-m", "change billing REQ band")
     band_changed_base = await head_commit(repo)
     prep_band = await prepare_spec_cycle(
@@ -579,10 +580,10 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
 
 
 @pytest.mark.parametrize("scoped", [True, False])
-@pytest.mark.parametrize("format", ["set", "ordered-archive", "ordered-recovered"])
+@pytest.mark.parametrize("old_basis", [False, True])
 @pytest.mark.asyncio
 async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_invalidations(
-    tmp_path: Path, scoped: bool, format: str,
+    tmp_path: Path, scoped: bool, old_basis: bool,
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search", "billing"])
     root = tmp_path / "root"
@@ -608,7 +609,7 @@ async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_i
         features[fid] = {"result": "pass", "reviews": 1, "findings": [], "branch": f"wt/demo/{fid}-pass",
                          "commit": sha, "workflow_id": f"pf-demo-c1-f-{fid}", "verified_commit": sha,
                          "basis": _compute_feature_basis(repo, "demo", fid, source_commit=source["commit"],
-                                                         evidence=[a, b], legacy_ordered=format != "set")}
+                                                         evidence=[a, b], old_basis=old_basis)}
         source_pin.update_source_map("demo", fid, source, [a, b], updated_by="first", root=root)
         source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=root)
     _write_cycle_record(
@@ -622,28 +623,10 @@ async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_i
                                source=source, scope=scope if scoped else {})
     prep = await prepare_spec_cycle(params, root=root)
     assert prep["evidence"]["auth"] == [b, a]
-    assert prep["valid_passed_features"] == (["auth", "search"] if format == "set" else [])
-
-    if format != "set":
-        results = results_dir("pf-demo-c1", root=root)
-        results.mkdir(parents=True)
-        proof = {"base_commit": base, "evidence": {fid: [a, b] for fid in features}}
-        if format == "ordered-archive":
-            payload = base64.b64encode(json.dumps(proof).encode()).decode()
-            history = {"events": [
-                {"eventId": "4", "activityTaskScheduledEventAttributes": {"activityType": {"name": "v2_prepare_cycle"}}},
-                {"eventId": "6", "activityTaskCompletedEventAttributes": {"scheduledEventId": "4", "result": {
-                    "payloads": [{"data": payload}],
-                }}},
-            ]}
-            (results / "temporal-history.json").write_text(json.dumps(history), encoding="utf-8")
-        else:
-            path = results / "legacy-evidence-order.json"
-            path.write_text(json.dumps({**proof, "base_commit": "0" * 40}), encoding="utf-8")
-            assert (await prepare_spec_cycle(params, root=root))["valid_passed_features"] == []
-            path.write_text(json.dumps(proof), encoding="utf-8")
-        prep = await prepare_spec_cycle(params, root=root)
-        assert prep["valid_passed_features"] == ["auth", "search"]
+    assert prep["valid_passed_features"] == ([] if old_basis else ["auth", "search"])
+    if old_basis:
+        assert prep["verify_scope"] == (["billing"] if scoped else list(features))
+        return
     assert prep["verify_scope"] == ["billing"]  # The integrated finding still defeats the historical pass.
 
     source_pin.update_source_map("demo", "auth", source, [c], updated_by="new", root=root)
@@ -674,11 +657,11 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         message="pass search c1",
     )
     # Give billing an AC/Verify gap (REQ without AC) and an unscheduled carried finding.
-    (repo / "demo" / "spec" / "features" / "billing.md").write_text(
-        "# billing\n\n## REQ-300: billing 미완성\n",
+    (repo / "demo" / "spec" / "features" / "billing" / "requirements.md").write_text(
+        "# billing\n\n## REQ-300: billing 미완성\n근거: billing\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/features/billing.md")
+    _git(repo, "add", "demo/spec/features/billing/requirements.md")
     _git(repo, "commit", "-m", "billing ac gap")
     c1_final = await head_commit(repo)
     _write_cycle_record(
@@ -733,7 +716,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         )
 
     # 2. Scoped edit on shared file (spec/index.md) in cycle is rejected.
-    with pytest.raises(ValueError, match="spec/features/\\*\\.md"):
+    with pytest.raises(ValueError, match="spec/features/<fid>/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2"),
@@ -756,7 +739,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         "base_commit": base_sha,
         "edits": [
             {
-                "path": "spec/features/search.md",
+                "path": "spec/features/search/requirements.md",
                 "start": 4,
                 "end": 5,
                 "issue": "계획된 검색 응답 형식 보완",
@@ -790,12 +773,12 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
     base_sha = await head_commit(repo)
     root = tmp_path / "repo"
 
-    (repo / "demo" / "spec" / "features" / "auth.md").write_text(
+    (repo / "demo" / "spec" / "features" / "auth" / "requirements.md").write_text(
         "# auth\n\n## REQ-100: 토큰 발급\n- AC-100-1: 유효한 토큰을 발급한다.\n  - Verify: `true`\n\n"
         "## REQ-101: 토큰 만료\n- AC-101-1: 1시간 후 만료된다.\n  - Verify: `true`\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/features/auth.md")
+    _git(repo, "add", "demo/spec/features/auth/requirements.md")
     _git(repo, "commit", "-m", "update auth")
     review_sha = await head_commit(repo)
     expected_digest = spec_digest(repo / "demo")
@@ -821,7 +804,7 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
         "base_commit": base_sha,
         "edits": [
             {
-                "path": "spec/features/auth.md",
+                "path": "spec/features/auth/requirements.md",
                 "start": 7,
                 "end": 9,
                 "issue": "토큰 만료 시간을 1시간으로 명시",
@@ -875,34 +858,17 @@ def _pass_state(fid: str, verified: str, basis: str) -> dict[str, Any]:
     }
 
 
-def _layered_basis(repo: Path, fid: str) -> str:
-    project_dir = repo / "demo"
-    details = [
-        (f"contracts/{path.name}", path.read_bytes())
-        for path in sorted((project_dir / "spec" / "contracts").glob("*.md")) if path.name != "index.md"
-    ]
-    return spec_scope.basis_digest(
-        feature_text=spec_scope.feature_basis_text("layered", specs.feature_files(project_dir, fid)),
-        contracts_text=spec_scope.contracts_basis_text(
-            "layered", specs.shared_contracts(project_dir)["text"], details
-        ),
-        ontology_text=(project_dir / "spec" / "ontology.md").read_text(encoding="utf-8"),
-        decisions={}, source_commit="", evidence=[],
-    )
-
-
 @pytest.mark.asyncio
-async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
+async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
-    _migrate_and_commit(repo)
     root = tmp_path / "repo"
     overview = repo / "demo" / "spec" / "features" / "auth" / "index.md"
     base = await head_commit(repo)
     verified = {
         fid: _make_merged_feature_pass(
-            repo, fid=fid, layout="layered", message=f"pass {fid}",
+            repo, fid=fid, message=f"pass {fid}",
             content=f"# {fid}\n\n## REQ-{number}: 첫 요구\n- AC-{number}-1: 정상입니다.\n  - Verify: `true`\n\n"
                     f"## REQ-{number + 1}: 둘째 요구\n- AC-{number + 1}-1: 정상입니다.\n  - Verify: `true`\n",
         )
@@ -910,7 +876,7 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
     }
     _write_cycle_record(
         repo, cycle=1, approval="D-2", base_commit=base, final_commit=await head_commit(repo),
-        features={fid: _pass_state(fid, sha, _layered_basis(repo, fid)) for fid, sha in verified.items()},
+        features={fid: _pass_state(fid, sha, _compute_feature_basis(repo, "demo", fid)) for fid, sha in verified.items()},
         merged=["auth", "search"],
     )
     pinned = await head_commit(repo)
@@ -937,7 +903,7 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
 
     # An overview edit cannot be placed in one REQ, so the review keeps all of the feature's REQs.
     digest = spec_digest(repo / "demo")
-    result_dir = results_dir("wf-layered-int", root=root)
+    result_dir = results_dir("wf-feature-dir-int", root=root)
 
     def on_review(hc: Any, pane: str, text: str) -> None:
         (result_dir / "integrated_review_r2.json").write_text(
@@ -948,7 +914,7 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
     await run_integrated_review(
         _with_scope(
             IntegratedReviewActivityInput(
-                "wf-layered-int", "demo", str(repo), 2, digest, done["commit"], merged=["auth"]
+                "wf-feature-dir-int", "demo", str(repo), 2, digest, done["commit"], merged=["auth"]
             ),
             scope,
         ),
@@ -956,20 +922,17 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
         root=root,
     )
     prompt = (
-        root / "States" / "Operations" / "productforge" / "runs" / "wf-layered-int" / "prompts"
+        root / "States" / "Operations" / "productforge" / "runs" / "wf-feature-dir-int" / "prompts"
         / "integrated_review_r2.md"
     ).read_text(encoding="utf-8")
     for token in ("`demo/spec/features/auth/`", "`spec/map.md`", "`spec/contracts/index.md`",
-                  "each AC states one behavior", "concrete facts sit in details/",
-                  "each overview (index.md) matches its requirements", "All four are advisory",
-                  "readability of L1/L2 is advisory", "never as a failing finding",
-                  'Put that note in `"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.',
+                  "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
                   '"REQ-100"', '"REQ-101"'):
         assert token in prompt, token
-    assert "demo/spec/features/auth.md" not in prompt and "severity findings" not in prompt
+    assert "severity findings" not in prompt and "All four are advisory" not in prompt
 
     # Shared documents are still no cycle target.
-    with pytest.raises(ValueError, match="spec/features/\\*\\.md"):
+    with pytest.raises(ValueError, match="spec/features/<fid>/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(str(repo), "demo", 3, "D-2"),
@@ -981,42 +944,12 @@ async def test_scoped_layered_cycle_targets_documents_of_a_feature_directory(
 
 
 @pytest.mark.asyncio
-async def test_pre_migration_pass_is_not_a_layered_review_baseline(tmp_path: Path) -> None:
-    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth"])
-    root = tmp_path / "repo"
-    base = await head_commit(repo)
-    verified = _make_merged_feature_pass(
-        repo, fid="auth", message="pass auth",
-        content="# auth\n\n## REQ-100: 요구\n- AC-100-1: 정상입니다.\n  - Verify: `true`\n",
-    )
-    _write_cycle_record(
-        repo, cycle=1, approval="D-2", base_commit=base, final_commit=await head_commit(repo),
-        features={"auth": _pass_state("auth", verified, _compute_feature_basis(repo, "demo", "auth"))},
-        merged=["auth"],
-    )
-    _migrate_and_commit(repo)
-    full = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2"), root=root)
-    assert full["valid_passed_features"] == [] and full["verify_scope"] == ["auth"]
-    assert full["changed_features"] == ["auth"]
-    with pytest.raises(ValueError, match="verified SHA baseline"):
-        await prepare_spec_cycle(
-            _with_scope(
-                PrepareCycleInput(str(repo), "demo", 2, "D-2"),
-                {"mode": "focused", "base_commit": await head_commit(repo), "edits": [],
-                 "verify": {"auth": "이전 검증"}},
-            ),
-            root=root,
-        )
-
-
-@pytest.mark.asyncio
-async def test_scoped_layered_outline_prompt_names_layered_paths(
+async def test_scoped_outline_prompt_names_the_spec_paths(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
-    _migrate_and_commit(repo)
     root = tmp_path / "repo"
-    result_dir = results_dir("wf-layered-scoped-outline", root=root)
+    result_dir = results_dir("wf-scoped-outline-paths", root=root)
 
     def on_send(hc: Any, pane: str, text: str) -> None:
         (result_dir / "outline_r1.json").write_text(
@@ -1025,23 +958,57 @@ async def test_scoped_layered_outline_prompt_names_layered_paths(
             encoding="utf-8",
         )
 
-    out = await run_outline(
+    await run_outline(
         _with_scope(
-            OutlineActivityInput("wf-layered-scoped-outline", "demo", str(repo), round=1, attempt=1),
+            OutlineActivityInput("wf-scoped-outline-paths", "demo", str(repo), round=1, attempt=1),
             {"mode": "focused", "base_commit": await head_commit(repo), "verify": {"auth": "확인"},
              "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "제목 정리"}]},
         ),
         hc=fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_send),
         root=root,
     )
-    assert out["layout"] == "layered" and out["migrating"] is False
     prompt = (
-        root / "States" / "Operations" / "productforge" / "runs" / "wf-layered-scoped-outline" / "prompts"
+        root / "States" / "Operations" / "productforge" / "runs" / "wf-scoped-outline-paths" / "prompts"
         / "outline_r1.md"
     ).read_text(encoding="utf-8")
-    for token in ("This is a `layered` spec", "`spec/map.md`", "`spec/contracts/index.md`",
-                  "`spec/features/<fid>/requirements.md`", "Scoped Edit Plan"):
+    for token in ("`map.md`", "`contracts/index.md`", "`external.md`", "`features/<fid>/requirements.md`",
+                  "`features/<fid>/facts.md`", "`pf-spec-author`", "`pf-spec-graph`", "Scoped Edit Plan"):
         assert token in prompt, token
-    for token in ("`spec/features/<fid>.md`", "`spec/contracts.md`", "### A. Write for two readers",
-                  "### Layout migration"):
-        assert token not in prompt, token
+    assert "### A. Write for two readers" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_pass_from_a_commit_without_a_feature_map_is_no_reusable_baseline(tmp_path: Path) -> None:
+    """History may hold commits from before map.md existed; they are read, never reused, never an error."""
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search"])
+    current = {path.relative_to(repo / "demo/spec"): path.read_bytes()
+               for path in (repo / "demo/spec").rglob("*") if path.is_file()}
+    _git(repo, "rm", "-rq", "demo/spec")
+    for name in ("index.md", "ontology.md", "contracts.md", "features/auth.md", "features/search.md"):
+        path = repo / "demo/spec" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# 옛 문서\n\n## 공유 계약\n\n옛 규칙\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "old tree")
+    old = await head_commit(repo)
+    passed = {"result": "pass", "reviews": 1, "findings": [], "workflow_id": "pf-demo-c1-f", "commit": old,
+              "verified_commit": old, "basis": "sha256:" + "0" * 64}
+    _write_cycle_record(repo, cycle=1, approval="D-2", base_commit=old, final_commit=old,
+                        features={fid: {**passed, "branch": f"wt/demo/{fid}-c1"} for fid in ("auth", "search")},
+                        merged=["auth", "search"])
+    _git(repo, "rm", "-rq", "demo/spec")
+    for name, data in current.items():
+        path = repo / "demo/spec" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "map-based tree")
+    base = await head_commit(repo)
+
+    params = PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2")
+    prep = await prepare_spec_cycle(params, root=tmp_path / "root")
+    assert prep["valid_passed_features"] == [] and prep["review_baselines"] == {}
+    assert prep["verify_scope"] == ["auth", "search"]
+    scope = {"mode": "focused", "base_commit": base, "edits": [], "verify": {"auth": "다시 확인"}}
+    with pytest.raises(ValueError, match="verified SHA baseline"):
+        await prepare_spec_cycle(_with_scope(params, scope), root=tmp_path / "root")

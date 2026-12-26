@@ -35,7 +35,7 @@ from productforge.spec_feature_graph import (
 from productforge.spec_feature_nodes import commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
 
-from test_spec_feature_nodes import FEATURE_DETAILED, FEATURE_GAP, FID, PROJECT, git, make_repo
+from test_spec_feature_nodes import FEATURE_DETAILED, FEATURE_GAP, FID, PROJECT, git, make_repo, workspace_with
 
 FEATURE_SCOPED = (
     "# 검색\n"
@@ -80,13 +80,9 @@ class Script:
 
     def workspace(self, state: SpecFeatureState, text: str | None, extra: dict[str, str] | None = None) -> str:
         self._ws += 1
-        ws = self.repo.parent / "stub-ws" / str(self._ws)
-        (ws / "work").mkdir(parents=True)
         if text is None:  # unchanged: the committed file, byte for byte
-            text = git(self.repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}.md") + "\n"
-        (ws / "work" / f"{FID}.md").write_text(text, encoding="utf-8")
-        for name, body in (extra or {}).items():
-            (ws / "work" / name).write_text(body, encoding="utf-8")
+            text = git(self.repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}/requirements.md") + "\n"
+        ws = workspace_with(self.repo.parent / "stub-ws" / str(self._ws), text, extra=extra)
         return str(ws)
 
     def note(self, node: str, state: SpecFeatureState) -> None:
@@ -381,7 +377,7 @@ def _scoped_plan(
         "edits": (
             [
                 {
-                    "path": f"spec/features/{FID}.md",
+                    "path": f"spec/features/{FID}/requirements.md",
                     "start": 4,
                     "end": 5,
                     "issue": "REQ-200 검증 기준 보완",
@@ -474,7 +470,7 @@ async def test_focused_scoped_unrelated_write_is_rejected_before_copy_and_commit
     assert result["result"] == "scope_violation" and result["verified_commit"] == ""
     assert "find_fix" not in [c[0] for c in script.calls]
     assert git(repo, "status", "--porcelain") == ""
-    on_disk = (repo / PROJECT / "spec" / "features" / f"{FID}.md").read_text(encoding="utf-8")
+    on_disk = (repo / PROJECT / "spec" / "features" / FID / "requirements.md").read_text(encoding="utf-8")
     assert "무단으로 바꾼 정렬 규칙." not in on_disk
     if where == "detail":
         assert [c[0] for c in script.calls] == ["detail"]
@@ -554,7 +550,7 @@ def test_legacy_route_helpers_preserve_behavior_without_scope_key() -> None:
     assert _steps(legacy_detail) == 4 and _step(legacy_detail, "review") == 3  # type: ignore[arg-type]
 
 
-def test_feature_scope_edits_layered_directory_allowlist() -> None:
+def test_feature_scope_edits_directory_allowlist() -> None:
     edits = [
         {"path": f"spec/features/{FID}/index.md", "start": 1, "end": 2, "issue": "overview"},
         {"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "req"},
@@ -570,21 +566,20 @@ def test_feature_scope_edits_layered_directory_allowlist() -> None:
     ]
     scope = {"mode": "focused", "base_commit": "a" * 40, "edits": edits, "verify": {FID: "check"}}
 
-    # Layout-agnostic: accepts both layered directory edits and flat legacy/split edits,
-    # with and without the <project>/ prefix.
+    # Only documents of the feature directory, with and without the <project>/ prefix.
     assert [e["issue"] for e in feature_scope_edits(scope, FID, PROJECT)] == [
-        "overview", "req", "detail", "new", "flat",
+        "overview", "req", "detail", "new",
     ]
     assert [e["issue"] for e in feature_scope_edits(scope, FID)] == [
-        "overview", "req", "detail", "flat",
+        "overview", "req", "detail",
     ]
 
 
-def test_layered_route_helpers_work_without_layout_plumbing() -> None:
+def test_route_helpers_with_a_scope() -> None:
     detail_edit = {"path": f"spec/features/{FID}/details/limits.md", "start": 1, "end": 2, "issue": "fix"}
     shared_edit = {"path": "spec/contracts/rules.md", "start": 1, "end": 2, "issue": "shared"}
 
-    state_layered: dict[str, Any] = {
+    state_scoped: dict[str, Any] = {
         "project": PROJECT,
         "feature": FID,
         "run_detail": True,
@@ -596,21 +591,21 @@ def test_layered_route_helpers_work_without_layout_plumbing() -> None:
             "verify": {FID: "recheck"},
         },
     }
-    assert has_feature_edits(state_layered) is True
-    assert can_enter_fix(state_layered) is True
-    assert route_start(state_layered) == "detail"  # type: ignore[arg-type]
-    assert _steps(state_layered) == 3 and _step(state_layered, "feature_detail") == 1  # type: ignore[arg-type]
-    assert _effective_review_budget(state_layered) == 4
+    assert has_feature_edits(state_scoped) is True
+    assert can_enter_fix(state_scoped) is True
+    assert route_start(state_scoped) == "detail"  # type: ignore[arg-type]
+    assert _steps(state_scoped) == 3 and _step(state_scoped, "feature_detail") == 1  # type: ignore[arg-type]
+    assert _effective_review_budget(state_scoped) == 4
 
-    # Micro scope still disallows fix and caps budget at 1 even with layered feature edits.
-    state_micro = {**state_layered, "scope": {**state_layered["scope"], "mode": "micro"}}
+    # Micro scope still disallows fix and caps budget at 1 even with feature edits.
+    state_micro = {**state_scoped, "scope": {**state_scoped["scope"], "mode": "micro"}}
     assert has_feature_edits(state_micro) is True
     assert can_enter_fix(state_micro) is False
     assert _effective_review_budget(state_micro) == 1
 
-    # Shared-only edit in layered focused scope routes straight to review.
+    # Shared-only edit in focused scope routes straight to review.
     state_review_only = {
-        **state_layered,
+        **state_scoped,
         "scope": {"mode": "focused", "base_commit": "a" * 40, "edits": [shared_edit], "verify": {FID: "impact"}},
     }
     assert has_feature_edits(state_review_only) is False
@@ -620,14 +615,13 @@ def test_layered_route_helpers_work_without_layout_plumbing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_commit_feature_after_writer_layered_scope_violation_message(monkeypatch) -> None:
+async def test_commit_feature_after_writer_scope_violation_message(monkeypatch) -> None:
     from productforge import spec_feature_graph as sfg
 
     async def fake_execute_activity(name, arg, **kwargs):
         return {
             "scope_violation": True,
             "violating_files": ["other.md"],
-            "allowed_paths": ["index.md", "requirements.md", "details/<name>.md"],
         }
 
     monkeypatch.setattr(sfg.workflow, "execute_activity", fake_execute_activity)
@@ -644,7 +638,7 @@ async def test_commit_feature_after_writer_layered_scope_violation_message(monke
     out = await _commit_feature_after_writer(base_state, "detail", 0)  # type: ignore[arg-type]
     assert out["status"] == "scope_violation"
     msg = out["findings"][-1]["text"]
-    assert "index.md, requirements.md, details/<name>.md" in msg
+    assert "index.md, requirements.md, facts.md, details/<name>.md" in msg
     assert f"work/{FID}.md" not in msg
 
     async def fake_detail_violation(name, arg, **kwargs):
@@ -655,7 +649,7 @@ async def test_commit_feature_after_writer_layered_scope_violation_message(monke
         }
 
     monkeypatch.setattr(sfg.workflow, "execute_activity", fake_detail_violation)
-    scoped_layered_state = {
+    scoped_state = {
         **base_state,
         "scope": {
             "mode": "focused",
@@ -664,9 +658,6 @@ async def test_commit_feature_after_writer_layered_scope_violation_message(monke
             "verify": {FID: "check"},
         },
     }
-    out_detail = await _commit_feature_after_writer(scoped_layered_state, "fix", 1)  # type: ignore[arg-type]
-    assert "index.md, requirements.md, details/<name>.md" in out_detail["findings"][-1]["text"]
+    out_detail = await _commit_feature_after_writer(scoped_state, "fix", 1)  # type: ignore[arg-type]
+    assert "index.md, requirements.md, facts.md, details/<name>.md" in out_detail["findings"][-1]["text"]
     assert "out of span" in out_detail["findings"][-1]["text"]
-
-    out_legacy = await _commit_feature_after_writer(base_state, "fix", 1)  # type: ignore[arg-type]
-    assert f"work/{FID}.md" in out_legacy["findings"][-1]["text"]
