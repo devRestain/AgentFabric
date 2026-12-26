@@ -4,6 +4,7 @@
 
 - Follow [Core's common Operation rules](../../Core/docs/OPERATION_RULES.md) for every Operation and each adopted profile; this file adds only KnowledgeOS-specific rules.
 - Treat `Operations/KnowledgeOS/` in the AgentFabric monorepo as the KnowledgeOS control and source boundary.
+- `OBSIDIAN_VAULT_BLUEPRINT.md` §2 lists the related locations and who owns each; a listing grants no permission to write.
 - Bind the independent KnowledgeHub Vault, owner State (`States/Operations/knowledgeos/`) and host Runtime separately; never alias or nest them. Keep State, Runtime and credentials outside Git and the Vault.
 - Separate source Core adoption (`config/core-adoption.json`) from live owner State migration and Runtime activation.
 - Require an explicit `INTEROP_REQUEST` sender grant, sender-specific signature verification and KnowledgeOS recipient admission for C10 intake and queries through the `compact-http` binding.

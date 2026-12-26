@@ -102,12 +102,19 @@ Owner가 Mac의 실제 배포 체크아웃에서 승인할 remote/ref를 `git fe
 [5. 소스와 Runtime 갱신 — fast-forward 및 venv 동기화 승인]
 - Owner가 중지된 상태에서 이미 fetch하고 검토한 SHA로만 `git merge --ff-only <SHA>`를
   실행하라. ref를 다시 해석하지 마라. 갱신한 HEAD가 목표 SHA와 일치하는지 확인하라.
+- 새 Runtime 위치는 `Runtimes/knowledgeos/`다. 기존 Runtime이
+  `Runtimes/knowledgeos-runtime/`이면 이 단계에서 새 위치에 venv를 새로 만들고, 기존
+  폴더는 옮기거나 지우지 마라. 새 위치에 예전 venv·owner.json·로그가 이미 있으면
+  목록만 보여주고 멈춰 처리 방법을 승인받아라. `harness/pi/`는 그대로 둔다.
 - 운영 스킬 §§0–1의 seed check, 잠긴 venv 동기화와 CLI/import 검증을 실행하라.
   같은 Runtime의 CLI로 운영 스킬 §4의 bindings check를 실행하라. 예전 설정으로
   검사할 수 없는 경우 설정을 임의로 우회하지 말고 아래 [6]의 승인된 변경 뒤에 검사하라.
   통과하지 않은 채 LaunchAgent를 적용하거나 Owner를 시작하지 마라.
 
 [6. owner.json 및 pi — 변경할 키와 pi 설치/로그인 연결을 승인]
+- Runtime 위치가 바뀌면 승인받은 owner.json을 새 위치에 0600으로 복사하고 `runtime`과
+  옛 폴더를 가리키는 경로만 새 위치로 고쳐라. 원본은 복구용으로 남기고, 이후 단계의
+  CFG는 새 파일이다.
 - 운영 스킬 §§2, 4를 따른다. 머신별 값과 기존 Temporal/Vault/State 바인딩을
   유지하라. obsolete settings.hermes와 C8의 이전 Discord/명령 키는 제거하라.
   C9의 hermestrace_* 키를 대응하는 lemnosisland_* 키로 바꾸되 socket과
@@ -156,6 +163,8 @@ Owner가 Mac의 실제 배포 체크아웃에서 승인할 remote/ref를 `git fe
   실제 설치와 일치하고 별도로 삭제 승인을 받은 Hermes 홈·Runtime/launcher 및 이전
   역할 프로필만 host-provision 퇴역 절차에 따라 정리하라. 공유 홈 전체, 다른 서비스나
   개인 Hermes 설정은 삭제하지 마라.
+- 옛 `Runtimes/knowledgeos-runtime/`은 새 Owner가 healthy이고 LaunchAgent plist와
+  owner.json이 이 폴더를 가리키지 않음을 확인한 뒤, 별도 승인을 받아서만 삭제하라.
 
 [10. 정상 예약 실행 관찰]
 - 승인된 정상 예약 실행으로 한 밤을 관찰하라. Work 완료, 실제 notice 결과(Owner가
