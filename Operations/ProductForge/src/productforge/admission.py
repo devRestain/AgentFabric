@@ -27,7 +27,7 @@ from productforge.source_pin import _git
 
 _SPECS_REMOTE = "devRestain/SpecHub"
 _TARGET_REMOTE = "devRestain/AgentFabric"
-_HUMAN_REVIEWER = "devRestain"
+_HUMAN_OWNER = "devRestain"
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _SPEC_REF = re.compile(r"Specs@([0-9a-fA-F]{40})")
 _AC_ID = re.compile(r"ac-([1-9][0-9]*)-([1-9][0-9]*)")
@@ -135,11 +135,11 @@ def _ancestor(repo: Path, older: str, newer: str) -> bool:
 
 
 def merged_approval(specs: Path, project: str, pin: str, gh: Gh) -> dict:
-    """Verify exactly one human-reviewed merge of this exact project head."""
+    """Verify exactly one owner merge of this exact project head; that merge is the approval."""
     # Exact project ref in the owner repository, including historical PRs.
     api = f"repos/{_SPECS_REMOTE}/pulls"
     listing = _pages(gh("--paginate", "--slurp", "-X", "GET", api, "-f", "state=closed",
-                        "-f", "base=main", "-f", f"head={_HUMAN_REVIEWER}:{project}", "-F", "per_page=100"))
+                        "-f", "base=main", "-f", f"head={_HUMAN_OWNER}:{project}", "-F", "per_page=100"))
     merged = []
     for item in listing:
         head = item.get("head")
@@ -174,32 +174,15 @@ def merged_approval(specs: Path, project: str, pin: str, gh: Gh) -> dict:
             or not _ancestor(specs, merge, "refs/heads/main")):
         raise ValueError("Specs merge commit must contain the pin and be on local Specs main")
 
-    def timestamp(value: Any) -> datetime:
-        if not isinstance(value, str) or not value.endswith("Z"):
-            raise ValueError("gh returned an invalid Specs PR timestamp")
-        return datetime.fromisoformat(value)
-
-    merged_at = timestamp(pr.get("merged_at"))
-    reviews = _pages(gh("--paginate", "--slurp", f"{api}/{pr['number']}/reviews"))
-    decisions = []
-    for review in reviews:
-        user = review.get("user")
-        if (not isinstance(user, dict) or user.get("type") != "User"
-                or str(user.get("login", "")).casefold() != _HUMAN_REVIEWER.casefold()):
-            continue
-        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            at, review_id = timestamp(review.get("submitted_at")), review.get("id")
-            if type(review_id) is not int or review_id < 1:
-                raise ValueError("gh returned an invalid Specs review ID")
-            if at <= merged_at:
-                decisions.append((at, review_id, review))
-    if not decisions:
-        raise ValueError("Specs PR lacks a human approval at the pinned head")
-    review = max(decisions, key=lambda decision: decision[:2])[2]
-    if review["state"] != "APPROVED" or review.get("commit_id") != pin:
-        raise ValueError("Specs PR lacks a current human approval at the pinned head")
+    merger, merged_at = pr.get("merged_by"), pr.get("merged_at")
+    if (not isinstance(merger, dict) or merger.get("type") != "User"
+            or str(merger.get("login", "")).casefold() != _HUMAN_OWNER.casefold()):
+        raise ValueError("Specs PR must be merged by the owner's account; that merge is the approval")
+    if not isinstance(merged_at, str) or not merged_at.endswith("Z"):
+        raise ValueError("gh returned an invalid Specs PR timestamp")
+    datetime.fromisoformat(merged_at)
     return {"repository": _SPECS_REMOTE, "number": pr["number"], "merge_commit": merge,
-            "review_id": review["id"], "reviewer": review["user"]["login"], "merged_at": pr["merged_at"]}
+            "merged_by": merger["login"], "merged_at": merged_at}
 
 
 def _absolute(value: Any, field: str) -> Path:
@@ -473,7 +456,7 @@ def _reference_merge(repo: Path, default: str, path: str, ref: dict, gh: Gh) -> 
         citation = rf"ProductForge-Slice: {re.escape(_SPECS_REMOTE)}/{re.escape(ref['project'])}/D-[1-9][0-9]*@{ref['ref'].removeprefix('Specs@')}"
         if (len(markers) == 1 and re.fullmatch(citation, markers[0]) and pr.get("merged") is True and pr.get("merge_commit_sha") == introduced
                 and isinstance(merger, dict) and merger.get("type") == "User"
-                and str(merger.get("login", "")).casefold() == _HUMAN_REVIEWER.casefold()
+                and str(merger.get("login", "")).casefold() == _HUMAN_OWNER.casefold()
                 and isinstance(base, dict) and base.get("ref") == "main" and isinstance(base.get("repo"), dict)
                 and str(base["repo"].get("full_name", "")).casefold() == _TARGET_REMOTE.casefold()):
             confirmed.append(number)
@@ -692,7 +675,7 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
     pr, approved, approved_pin = matching[0]
     who, merge = pr.get("merged_by"), pr.get("merge_commit_sha")
     if (pr.get("merged") is not True or not isinstance(who, dict) or who.get("type") != "User"
-            or str(who.get("login", "")).casefold() != _HUMAN_REVIEWER.casefold()
+            or str(who.get("login", "")).casefold() != _HUMAN_OWNER.casefold()
             or not isinstance(merge, str) or not _SHA.fullmatch(merge) or not _ancestor(repo, merge, default)):
         raise ValueError(f"previous slice {old_id} was not owner-merged to the verified default branch")
     snapshot = _authority_snapshot(repo, default, spec_repo, approved, project, previous_plan, gh)

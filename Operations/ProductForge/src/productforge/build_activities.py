@@ -605,7 +605,7 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
 
     repo_id = approval["repository"]
     specs_repo = Path(handoff["specs_repo"])
-    if not _REF.fullmatch(pin) or not repo_id or not approval["number"] or not approval["review_id"]:
+    if not _REF.fullmatch(pin) or not repo_id or not approval["number"] or not approval["merged_by"]:
         raise ValueError("Slice BUILD is missing its admitted Specs approval")
     sha = pin.removeprefix("Specs@")
     files = load_spec_files(specs_repo, sha, project)

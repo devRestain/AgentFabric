@@ -38,17 +38,12 @@ class FakeGh:
         self.pr = {"number": 7, "state": "closed", "merged": True, "draft": False,
                    "head": {"sha": pin, "ref": PROJECT, "repo": remote},
                    "base": {"ref": "main", "repo": remote}, "merge_commit_sha": merge,
-                   "merged_at": "2026-12-10T12:00:00Z"}
-        self.reviews = [{"id": 20, "state": "APPROVED", "commit_id": pin,
-                         "user": {"login": "devRestain", "type": "User"},
-                         "submitted_at": "2026-12-10T11:00:00Z"}]
+                   "merged_by": {"login": "devRestain", "type": "User"}, "merged_at": "2026-12-10T12:00:00Z"}
         self.calls = []
 
     def __call__(self, *args):
         self.calls.append(args)
         api = "repos/devRestain/SpecHub/pulls"
-        if args[-1] == f"{api}/7/reviews":
-            return [[], deepcopy(self.reviews)]  # paginated REST output
         if args[-1] == f"{api}/7":
             return deepcopy(self.pr)
         assert api in args and f"head=devRestain:{PROJECT}" in args and "base=main" in args
@@ -121,7 +116,7 @@ def test_admit_and_verify_pinned_record(example):
     assert resolution["specs_repo"] == str(e.specs)
     assert list(resolution["input_pins"].values()) == e.draft["input_references"]
     assert resolution["specs_approval"]["merge_commit"] == e.merge
-    assert resolution["specs_approval"]["review_id"] == 20
+    assert resolution["specs_approval"]["merged_by"] == "devRestain"
     reg = registry.load_registry(op_root=e.op)
     snapshot, team_digest = admission.team_snapshot(reg)
     assert snapshot["team"] == reg.teams["build"]
@@ -360,28 +355,13 @@ def test_specs_pin_must_be_exact_merged_head_on_main(example, kind):
     assert_no_work(e)
 
 
-@pytest.mark.parametrize("case", ["bot", "machine_account", "other_human", "stale", "dismissed", "no_review",
-                                  "changes_requested", "after_merge"])
-def test_only_current_human_approval_of_exact_pin_counts(example, case):
-    e = example
-    review = e.gh.reviews[0]
-    if case == "bot":
-        review["user"]["type"] = "Bot"
-    elif case in ("machine_account", "other_human"):
-        review["user"]["login"] = "IridiumScape" if case == "machine_account" else "someone"
-    elif case == "stale":
-        review["commit_id"] = e.main
-    elif case == "dismissed":
-        review["state"] = "DISMISSED"
-    elif case == "no_review":
-        e.gh.reviews.clear()
-    elif case == "changes_requested":
-        e.gh.reviews.append(dict(review, id=21, state="CHANGES_REQUESTED", submitted_at="2026-12-10T11:30:00Z"))
-    else:
-        review["submitted_at"] = "2026-12-10T12:00:01Z"
-    with pytest.raises(ValueError, match="human approval"):
-        admit(e)
-    assert_no_work(e)
+@pytest.mark.parametrize("merger", [None, {"login": "devRestain", "type": "Bot"}, {"login": "IridiumScape", "type": "User"},
+                                    {"login": "someone", "type": "User"}])
+def test_only_a_merge_by_the_owner_is_an_approval(example, merger):
+    example.gh.pr["merged_by"] = merger
+    with pytest.raises(ValueError, match="merged by the owner's account"):
+        admit(example)
+    assert_no_work(example)
 
 
 def test_malformed_gh_data_fails_closed(example):
