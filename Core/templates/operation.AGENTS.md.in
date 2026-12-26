@@ -4,6 +4,14 @@
 
 - Treat this directory as the source and authoring boundary of Operation `@OPERATION_ID@`.
 - Follow Core `docs/OPERATION_RULES.md` for the common rules of every Operation and of each adopted profile; this file adds only what is specific to this Operation.
+- Related locations, and the only writer of each. Listing one grants no permission; add a Vault or pages when they exist.
+
+  | Location | Holds | Written by |
+  |---|---|---|
+  | `Operations/@OPERATION_NAME@/` | Source | Reviewed changes through Git |
+  | `States/Operations/@OPERATION_ID@/` | Operating records | This running Operation |
+  | `Runtimes/@OPERATION_ID@/` | Installed environment | Its install procedure |
+
 - Describe the domain input, output, evaluation, recovery and effects here as they become defined.
 
 ## Verify

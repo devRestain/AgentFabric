@@ -1,9 +1,9 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.13.0",
+  "core_release_version": "1.14.0",
   "profiles": {
     "kernel": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "previous_majors": [],
       "status": "required",
       "summary": "Identity, ownership, references, errors, limits, State and evidence rules every Operation adopts.",
@@ -11924,7 +11924,8 @@
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
       "source": "Operations/<OperationName>",
-      "runtime": "Runtimes/<operation_id>-runtime",
+      "runtime": "Runtimes/<operation_id>",
+      "pages": "Sites/<operation_id>",
       "state": "States/Operations/<operation_id>",
       "work": "States/Operations/<operation_id>/work",
       "artifact": "States/Operations/<operation_id>/artifacts",
