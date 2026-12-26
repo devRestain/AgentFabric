@@ -35,8 +35,8 @@ Replace `Demo` with an uppercase-led alphanumeric name. The optional `--id`
 uses lowercase letters and digits with single hyphen separators, starts with a
 letter, and defaults to the lowercased name. Keep the ID consistent with
 `/project id` in the ledger. The seed verifies the frozen Core, refuses name
-collisions ignoring case, and refuses IDs already in use (including legacy
-Sites collisions). It writes only these files under `Operations/<OperationName>/`:
+collisions ignoring case and IDs already declared by another Operation.
+It writes only these files under `Operations/<OperationName>/`:
 
 | File | Adaptation |
 |---|---|
@@ -46,8 +46,7 @@ Sites collisions). It writes only these files under `Operations/<OperationName>/
 | `config/core-adoption.json` | Starts at format 2 with only the required `kernel` range; use `adopt` for changes. |
 
 Do not add a speculative framework, dummy API, runtime scaffold or live State.
-A seed is not an implementation or a deployment. Sites is legacy only: the
-seed creates no Sites files or registrations, and `sites` cannot be adopted.
+A seed is not an implementation or a deployment.
 
 ## Declare implemented profiles and roles
 
@@ -104,9 +103,7 @@ make check
 
 `check` is read-only. Without a name it checks all Operations. It verifies Core,
 the required files, ledger, unique ID, adoption ranges and roles, and the absence
-of forbidden component `.gitignore` or `.gitattributes` files. If a legacy Sites
-registry exists, it also checks linkage for registered Operations and Operations
-with existing Sites namespaces. Checking all Operations also flags orphan IDs.
+of forbidden component `.gitignore` or `.gitattributes` files.
 
 For a local shape check, put a record in `records/ResourceReference.json`, for
 example:

@@ -14,7 +14,7 @@ python3 Core/tools/seed.py check Demo
 make check
 ```
 
-`init`은 catalog의 `host_layout.init_directories`와 `seed_profile.operation_structure.environment_files`에 따라 빠진 디렉터리와 환경 파일을 만들고, 기존 파일은 덮어쓰지 않는다. `new`는 Operation 문서와 채택 선언만 만든다. `Host/`, `OperationKit/`, `Sites/`는 선택적인 모노레포 구성 요소다. 호스트 프로비저닝은 Core 밖에서 관리한다. `Sites/`는 갱신이 중단된 레거시이며 seed에서 만들지 않고 새로 채택하지 않는다.
+`init`은 catalog의 `host_layout.init_directories`와 `seed_profile.operation_structure.environment_files`에 따라 빠진 디렉터리와 환경 파일을 만들고, 기존 파일은 덮어쓰지 않는다. `new`는 Operation 문서와 채택 선언만 만든다. `Host/`, `OperationKit/`, `Sites/`는 선택적인 모노레포 구성 요소다. 호스트 프로비저닝은 Core 밖에서 관리한다.
 
 | 명령 | 하는 일 |
 |---|---|
