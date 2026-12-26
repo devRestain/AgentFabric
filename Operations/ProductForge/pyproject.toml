@@ -21,6 +21,7 @@ operationkit = { path = "../../OperationKit", editable = true }
 dev = [
   "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
+  "pytest-xdist==3.8.0",
 ]
 
 [build-system]

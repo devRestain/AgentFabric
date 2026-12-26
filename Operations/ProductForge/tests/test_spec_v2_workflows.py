@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from operationkit import core, work
-from temporalio import activity, workflow
+from temporalio import activity
 from temporalio.client import WorkflowFailureError
 from temporalio.converter import DataConverter
 from temporalio.exceptions import ApplicationError, CancelledError
@@ -52,6 +52,7 @@ from productforge.spec_v2_activities import (
 from productforge.work_methods import SPEC_CAPABILITIES
 from productforge.work_workflow import WorkRunWorkflow
 from spec_tree import spec_tree, write_spec
+from stub_feature_workflow import StubFeatureWorkflow
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -94,15 +95,6 @@ def project(root: Path, features: list[str], *, approval: str = "D-2") -> Path:
     if approval:
         direction(repo, approval, "outline_approve", "confirmed")
     return repo
-
-
-@workflow.defn(name="SpecFeatureWorkflow")
-class StubFeatureWorkflow:
-    @workflow.run
-    async def run(self, params: SpecFeatureInput) -> dict[str, Any]:
-        return await workflow.execute_activity(
-            "stub_feature_step", params, start_to_close_timeout=timedelta(seconds=20),
-        )
 
 
 class StubFeatures:
