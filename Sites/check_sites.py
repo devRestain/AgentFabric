@@ -32,7 +32,7 @@ def check(root: Path) -> list[str]:
         def fail(message):
             failures.append(f"{page}: {message}")
 
-        def link(value, *, load=True):
+        def link(value, *, load=True, api=False):
             url = value.strip().replace("\t", "").replace("\n", "").replace("\r", "")
             try:
                 target = urlsplit(url)
@@ -46,7 +46,7 @@ def check(root: Path) -> list[str]:
                     fail(f"remote load {value!r}")
             elif target.path:
                 path = urlsplit(urljoin(page, url)).path
-                if not load and path.split("/")[2:3] == ["api"]:
+                if api and path.startswith(f"/{page.split('/')[1]}/api/"):
                     return  # routed to the Operation's backend
                 if read(path) is None and (path.endswith("/") or read(path + "/") is None):
                     fail(f"missing local target {value!r}")
@@ -68,11 +68,11 @@ def check(root: Path) -> list[str]:
                     if name.startswith("on"):
                         fail(f"inline event handler {name}")
                     elif name == "href":
-                        link(value, load=tag not in {"a", "area"})
+                        link(value, load=tag not in {"a", "area"}, api=tag in {"a", "area"})
                     elif name in LOAD_ATTRIBUTES:
                         link(value)
                     elif name in {"action", "formaction"}:
-                        link(value, load=False)
+                        link(value, api=True)
                     elif name == "srcset":
                         for candidate in value.split(","):
                             if parts := candidate.split():
