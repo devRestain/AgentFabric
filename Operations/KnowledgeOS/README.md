@@ -50,7 +50,7 @@ make state-check                                 # 루트 Core/tools/project_sta
 (cd ../.. && python3 Core/tools/seed.py check KnowledgeOS)  # Core 프로필 채택 범위 검사
 ```
 
-기능을 바꿀 때는 같은 변경에서 명세를 갱신합니다. 기존 Sites 발행본은 동결된 자료로, 현재 명세나 진행 상태의 기준이 아닙니다. 브랜치·PR 등 Git 절차는 [루트 AGENTS.md](../../AGENTS.md)의 Git 워크플로를 따릅니다.
+기능을 바꿀 때는 같은 변경에서 명세를 갱신합니다. 브랜치·PR 등 Git 절차는 [루트 AGENTS.md](../../AGENTS.md)의 Git 워크플로를 따릅니다.
 
 ### iPhone용 Obsidian 설정
 
