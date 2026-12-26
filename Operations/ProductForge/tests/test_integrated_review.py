@@ -196,7 +196,7 @@ async def test_prior_coverage_and_open_directions_prevent_convergence(review, fa
     assert "Current Outline approval: `D-2`" in prompt and "assigned or deferred" in prompt
     assert "If text still needs to change after an obsolete ruling" in prompt
     assert "for every edit still needed, shared files included" in prompt
-    assert "A direction that changes a shared file or has no `affected_features` is never assigned" in prompt
+    assert "An answered direction with affected features can be assigned even without listed edits" in prompt
     assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
     assert "For `needs_owner`, still list known places in `changes`" in prompt
     assert '"Q-1": {"path": "questions/Q-1.md", "accepted_decisions": []}' in prompt

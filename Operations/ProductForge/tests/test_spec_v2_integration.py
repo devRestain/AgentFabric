@@ -77,14 +77,14 @@ class FakeProviders:
                 if self.integrated_outline_finding:
                     result.update(verdict="fail", findings=[{
                         "requirement": "none", "feature": "", "level": "outline", "severity": "medium",
-                        "text": "공유 계약에 세션 규칙이 없습니다.",
+                        "text": "제품 개요에 세션 규칙이 없습니다.",
                     }])
                     if full_review:
                         result["directions"] = [{
                             "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
                             "authority": {"kind": "shared", "path": "spec/contracts/index.md", "heading": "공유 계약"},
                             "references": [], "changes": [{"feature": "", "requirement": "none",
-                                                           "path": "spec/contracts/index.md", "action": "세션 규칙을 명시합니다."}],
+                                                           "path": "spec/index.md", "action": "세션 규칙을 명시합니다."}],
                             "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": False, "question": "",
                         }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
@@ -482,9 +482,9 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     prompt = harness.providers.calls[-1]["prompt"]
     pins = recorded["integrated"]["pins"]
     assert json.dumps(pins, indent=2, ensure_ascii=False) in prompt
-    assert "Intent satisfaction" in prompt and prompt.count("`spec/contracts/index.md`") >= 2
+    assert "Intent satisfaction" in prompt and "`spec/contracts/index.md`" in prompt
     for token in [
-        "`spec/map.md`", "`spec/choices.md`", "fixable inside `spec/features/<fid>/`",
+        "`spec/map.md`", "`spec/choices.md`", "Use the finding levels defined in `pf-spec-macro-review`",
         "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
     ]:
         assert token in prompt, token
@@ -510,7 +510,7 @@ async def test_integrated_provider_checks_exact_input_and_echoes_pins(harness, t
     result = await activities.run_integrated_review(params, root=root)
     prompt = harness.providers.calls[0]["prompt"]
     assert json.dumps(params.pins, indent=2, ensure_ascii=False) in prompt
-    assert prompt.count("`spec/contracts/index.md`") >= 2 and "Target source (pinned)" in prompt
+    assert "`spec/contracts/index.md`" in prompt and "Target source (pinned)" in prompt
     assert result["pins"] == params.pins and result["digest"] == params.digest
     assert "digest mismatch" in harness.providers.corrections[0]
 

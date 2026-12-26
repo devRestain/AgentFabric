@@ -22,7 +22,8 @@ _BUILD_HANDLERS = {
     "build_review": "review",
 }
 _GUIDE_ROLES = frozenset({"build_implement", "build_review"})
-_SPEC_HANDLERS = {"spec_draft_full": "spec_outline_write", "spec_feature_loop": "spec_feature_loop"}
+_SPEC_HANDLERS = {"spec_draft_full": "spec_outline_write", "spec_feature_loop": "spec_feature_loop",
+                  "spec_feature_fixer": "spec_cycle_shared"}
 _SPEC_METHODS = {"spec_outline", "spec_cycle"}
 
 
@@ -157,8 +158,9 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
             raise RegistryError(f"{where}.methods: spec_cycle requires deterministic spec_readiness_gate v1")
         evaluators.extend((outline_evaluator, fallback))
         if (set(candidates) != _SPEC_HANDLERS.keys() or "spec_draft_full" not in executors.roles
-                or "spec_feature_loop" not in executors.composite_roles):
-            raise RegistryError(f"{where}.candidate_roles: expected interactive spec_draft_full and composite spec_feature_loop")
+                or "spec_feature_loop" not in executors.composite_roles or "spec_feature_fixer" not in executors.roles
+                or len(_role_refs(executors, "spec_feature_fixer")) != 1):
+            raise RegistryError(f"{where}.candidate_roles: expected spec_draft_full, composite spec_feature_loop and one spec_feature_fixer")
     else:
         if _method_id(team["method"], f"{where}.method") != "build":
             raise RegistryError(f"{where}.method: only build v1 is supported")
@@ -332,7 +334,11 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
             raise RegistryError(f"Team {name!r}: missing capability for handler {handler!r}")
         pins = profile_pins(reg, role, handler, capabilities[handler])
         candidates.extend(dict(pins, executor_id=executor_id(ref)) for ref in _role_refs(reg.executors, role))
-    roles = (manager, evaluator, *candidate_roles, *_internal_roles(reg.executors, candidate_roles))
+    if fixed and method["method_id"] == "spec_cycle":
+        handler = "spec_cycle_prepare"
+        pins = profile_pins(reg, manager, handler, capabilities[handler])
+        candidates.append(dict(pins, executor_id=executor_id(_role_refs(reg.executors, manager)[0])))
+    roles = tuple(dict.fromkeys((manager, evaluator, *candidate_roles, *_internal_roles(reg.executors, candidate_roles))))
     definition = {
         "target_kind": "team",
         "target_name": name,
@@ -347,6 +353,8 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
     }
     definition.update(manager_role=manager, manager_role_digest=_role_digest(reg, manager),
                       manager_executor_id=executor_id(_role_refs(reg.executors, manager)[0]))
+    if fixed and method["method_id"] == "spec_cycle":
+        definition["ordinary_cycle_allowance"] = team["continuation"]["max_segments"]
     if not fixed:
         definition["model_guide_digest"] = reg.model_guide.digest
     else:

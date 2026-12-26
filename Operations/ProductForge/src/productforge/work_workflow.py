@@ -524,10 +524,11 @@ class _Segment:
         def evidence(receipt, ref) -> None:
             self.evidence.append({"node_id": nid, "handler": name, "receipt": receipt, "result_reference": ref})
 
+        profile = nid in self.assignments and not handler.mechanical
         try:
-            if nid in self.assignments:
+            if profile:
                 run.require_profile_budget()
-            assignment = await self.assignment(call, gate, can_start)
+            assignment = await self.assignment(call, gate, can_start) if profile else self.assignments.get(nid)
             if not can_start():
                 return graphrun.NodeOutcome("not_started")
             generation = call.generation
@@ -537,7 +538,7 @@ class _Segment:
             if not can_start():
                 return graphrun.NodeOutcome("not_started")
             effect = await run.start_effect(handler.activity, inputs, effect_id, graph_id=self.graph_id,
-                                            generation=generation or 1, profile=assignment is not None,
+                                            generation=generation or 1, profile=profile,
                                             child_workflow=handler.child_workflow, activity_options=handler.activity_options,
                                             can_start=can_start)
         except Exception as error:
@@ -551,7 +552,7 @@ class _Segment:
         try:
             # start_effect issues the Activity/child handle before settlement;
             # settle shields that handle while reconciling its receipt.
-            if assignment and not handler.child_workflow:
+            if profile and not handler.child_workflow:
                 result, receipt, ref = await run.resume_limited(
                     effect, handler.activity, inputs, effect_id, gate, assignment["executor_id"], handler.success,
                     graph_id=self.graph_id, generation=generation, can_resume=can_start, on_limit=evidence,

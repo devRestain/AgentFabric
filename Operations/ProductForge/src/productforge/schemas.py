@@ -421,6 +421,7 @@ NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA] = _closed_object({
     "deferred": {"type": "array", "items": _PLAN_DEFERRAL},
     "summary": _SUMMARY_SCHEMA,
 })
+NODE_SCHEMAS["shared_repair"] = _closed_object({"summary": _SUMMARY_SCHEMA})
 
 _PATH = {"type": "string", "maxLength": 512}
 _HEADING = {"type": "string"}
@@ -433,10 +434,12 @@ _REVIEW_DIRECTION = _closed_object({
     "changes": {"type": "array", "items": _closed_object({"feature": _token(rf"(?:{FEATURE_ID})?"),
                                                             "requirement": _NONBLANK, "path": _PATH, "action": _NONBLANK})},
     "check": _NONBLANK, "needs_owner": {"type": "boolean"}, "question": {"type": "string"},
+    "decided": {"type": "string"},
 })
+_REVIEW_DIRECTION["required"].remove("decided")
 _RECORDED_DIRECTION = _closed_object({**_REVIEW_DIRECTION["properties"], "id": _IID,
                                       "question_id": _token(rf"Q-{NUMBER}")})
-_RECORDED_DIRECTION["required"].remove("question_id")
+_RECORDED_DIRECTION["required"] = [*_REVIEW_DIRECTION["required"], "id"]
 _PREVIOUS = _closed_object({"id": _IID, "status": {"enum": list(PREVIOUS_STATUSES)}, "note": {"type": "string"}})
 NODE_SCHEMAS["integrated_review"] = _closed_object({
     **_LEGACY_INTEGRATED_REVIEW["properties"],
@@ -492,13 +495,13 @@ def _check_direction_fields(directions: list[dict], finding_count: int) -> None:
             raise ValueError(f"{where}: reference and change paths must be safe relative paths or reference ids")
 
 
-def validate_recorded_review(integrated: dict, cycle: int) -> None:
+def validate_recorded_review(integrated: dict, cycle: int, *, direction_offset: int = 0) -> None:
     """Check optional C-record review extensions, including code-assigned ids."""
     if "directions" in integrated:
         rows = integrated["directions"]
         _validate_shape({"type": "array", "items": _RECORDED_DIRECTION}, rows)
         _check_direction_fields(rows, len(integrated["findings"]))
-        if [row["id"] for row in rows] != [direction_id(cycle, n) for n in range(1, len(rows) + 1)]:
+        if [row["id"] for row in rows] != [direction_id(cycle, n + direction_offset) for n in range(1, len(rows) + 1)]:
             raise ValueError(f"directions: ids must use I-{cycle}-<n> in one-based list order")
     if "previous" in integrated:
         rows = integrated["previous"]

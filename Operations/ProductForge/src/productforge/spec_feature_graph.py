@@ -19,7 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
-from productforge.integration_plan import OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
+from productforge.integration_plan import InboxItem, InboxRuling, OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
 from productforge.spec_references import ContractReferences
 
@@ -179,7 +179,6 @@ class PrepareCycleInput:
     cycle: int
     outline_approval: str
     adjustments: list[str] = field(default_factory=list)
-    features: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
 
@@ -225,6 +224,21 @@ class PrepareCycleWorktreesInput:
     cycle: int
     base_commit: str
     features: list[str]
+    shared_commit: str = ""
+
+
+@dataclass
+class SharedRepairInput:
+    specs_repo: str
+    project: str
+    cycle: int
+    base_commit: str
+    workflow_id: str
+    executor_ref: str
+    directions: dict[str, OpenDirection]
+    graph_repairs: dict[str, list[str]]
+    role_bindings: dict[str, list[str]]
+    contract_references: ContractReferences | None = None
 
 
 @dataclass
@@ -240,6 +254,7 @@ class MergePassedFeaturesInput:
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_scope: dict[str, Any] = field(default_factory=dict)
+    shared_commit: str = field(default="", metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
@@ -275,6 +290,7 @@ class IntegratedReviewActivityInput:
     earlier_findings: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})
     owner_can_supersede: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     goals: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    inbox: list[InboxItem] = field(default_factory=list, metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
@@ -289,6 +305,7 @@ class IntegratedReviewOutput(TypedDict):
     slice: NotRequired[dict[str, Any]]
     directions: NotRequired[list[ReviewDirection]]
     previous: NotRequired[list[Previous]]
+    inbox_rulings: NotRequired[list[InboxRuling]]
     removed_directions: NotRequired[list[str]]
     stop_reason: NotRequired[Literal["invalid_directions"]]
 

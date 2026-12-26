@@ -16,7 +16,7 @@ from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.git_ops import head_commit, is_ancestor, resolve_commit
 from productforge.hc_client import HcClient, PaneOutputError, run_interactive_node
-from productforge.integration_plan import FEATURE_ID, obsolete_directions
+from productforge.integration_plan import FEATURE_ID, obsolete_directions, shared_path
 from productforge.schemas import (
     legacy_integrated_review, legacy_integrated_review_schema_json, schema_json, validate_node_result,
 )
@@ -29,7 +29,7 @@ _DIRECTIONS_RULE = """- Before judging, make a working inventory of producer →
 - Write one exact `rule`: field names, permitted values and, where applicable, whether empty string, empty list, omitted field, or `null` is required. Prefer a single definition; have consumers link to it rather than restating it. Never choose by majority. Never claim what an external contract says without reading its supplied file.
 - Resolve coherence within existing product intent; never design missing Detail or invent behavior. If the authority does not settle a necessary choice, use `needs_owner: true` with a concrete `question`; otherwise use `needs_owner: false` and `question: ""`. For a question with no known authority use `{"kind":"shared","path":"","heading":""}`.
 - Use one `authority`: `feature` for a feature file, `shared` for another pinned project file, or `external` with a supplied contract ID as `path`. For `references`, cite pinned project paths or supplied contract IDs. Project paths are project-relative (e.g. `spec/...`); `heading` is exact Markdown heading text without the leading `#` marks, or `""` for a whole file.
-- Each `changes` entry names an existing `spec/` file, its owning `feature` (`""` for a shared outline file), `requirement` (use `"none"` if not tied to a requirement), and concrete `action`. Write a testable `check`. For `needs_owner`, still list known places in `changes`; leave it empty only when those places are unknown. Code uses named features of the resolved findings when `changes` is empty. Use `references: []` when none and `directions: []` when none. No omitted fields or `null` in the direction packet.
+- Each `changes` entry names an existing `spec/` file, its owning `feature` (`""` for a shared file), `requirement` (use `"none"` if not tied to a requirement), and concrete `action`. Write a testable `check`. For `needs_owner`, still list known places in `changes`; leave it empty only when those places are unknown. Code uses named features of the resolved findings when `changes` is empty. Use `references: []` when none and `directions: []` when none. No omitted fields or `null` in the direction packet.
 """
 _DIRECTION_REVIEW_CORE = ("summary", "verdict", "digest", "findings")
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(\S.*?)\s*$")
@@ -151,6 +151,8 @@ def _validate_review_directions(
                 errors.append(f"{target}.path: no reviewed spec file {path!r}")
             elif (owner := specs.feature_of_spec_path(path.removeprefix("spec/")) or "") != feature:
                 errors.append(f"{target}.feature: expected {owner!r} for {path!r}, got {feature!r}")
+            elif not owner and path != "spec/index.md" and not shared_path(path):
+                errors.append(f"{target}.path: not a permitted shared spec path: {path!r}")
 
     for n, finding in enumerate(result["findings"], 1):
         if finding["severity"] in ("high", "medium") and n not in covered:
@@ -172,8 +174,7 @@ def _direction_prompt(params: IntegratedReviewActivityInput, contracts: Mapping[
             "On unchanged text raise only contradictions or `high` findings. Return exactly one `previous` row per open ID: "
             "`resolved` (check now passes), `partial` (some progress), `unresolved` (no progress), or `obsolete` "
             "(removed text, or settled or superseded by an answered owner question or newer Outline approval). "
-            "Give a concrete `note`. A direction that changes a shared file or has no `affected_features` is never assigned. "
-            "An answered direction with affected features can be assigned even without listed edits. After a newer "
+            "Give a concrete `note`. An answered direction with affected features can be assigned even without listed edits. After a newer "
             "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`. "
             "If text still needs to change after an obsolete ruling, issue a new direction with concrete `changes` "
             "for every edit still needed, shared files included.\n"
@@ -304,8 +305,6 @@ async def run_integrated_review(
         source_view = source
     shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/external.md` (if present)"
     intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`), `spec/external.md` (if present)"
-    feature_target = "`spec/features/<fid>/`"
-    ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
     feature_line = (
         "- Each feature is `spec/features/<fid>/` (`index.md` overview, "
         "`requirements.md` contract, optional `facts.md` and `details/<name>.md`); shared documents also include "
@@ -398,10 +397,7 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 - Selected requirements (`selected_requirements` above) and affected interfaces (`verify` reasons, {_CONTRACTS_LABEL}, `spec/ontology.md`) for cross-feature contradictions and shared-contract drift.
 - Blocking regressions and structural readiness-gate integrity (`REQ-<n>` / `AC-<n>-<m>` / `Verify:` completeness) introduced by the scoped edits.
 - Do NOT explore unrelated out-of-scope features or invent unscheduled issues on unaffected text.
-- Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({_CONTRACTS_LABEL}), or {ontology_target} (stops cycles for owner outline review).
-- Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
+- Use the finding levels defined in `pf-spec-macro-review`.
 {graph_rule}
 
 ## Deliverables
@@ -446,10 +442,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ## What to Check
 - Intent satisfaction against the pinned `brief.md`, confirmed directions and accepted ADRs, {intent_docs}, {_CONTRACTS_LABEL}, and `spec/ontology.md`.
 - Cross-feature contradictions, shared-contract drift, missing cross-feature flows, and REQ/AC/Verify completeness.
-- Tag EVERY finding with `"level"`:
-  - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
-  - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({_CONTRACTS_LABEL}), or {ontology_target} (stops cycles for owner outline review).
-- Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
+- Use the finding levels defined in `pf-spec-macro-review`.
 {graph_rule}
 {_direction_prompt(params, contracts, answers)}
 ## Deliverables

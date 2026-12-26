@@ -158,7 +158,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
     plan = {"scope": {"verify": {"search": "change"}}, "source": {}, "slice": pins, "slice_manifest": {},
             "all_features": ["search", "save-note"], "required_feature_passes": ["search"], "verify_scope": ["search"],
             "detail_scope": ["search"], "valid_passed_features": [], "adjustments": [], "scope_gaps": {},
-            "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True}
+            "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True, "consumed_budget": 0}
     criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review"]
     integrated = {"verdict": "pass", "digest": digest, "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
     calls = []
@@ -184,7 +184,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
                                     "context": {"method_inputs": {"slice": {"plan": {}}}}},
                           spec={"work_id": "w", "spec_digest": "d", "acceptance_criteria": [{"criterion_id": c} for c in criteria]},
                           definition={"evaluator_executor_id": "eval", "fallback_evaluator_executor_id": "gate",
-                                      "executor_refs": {"eval": "pinned"}, "role_bindings": {}}, usage_refs=[],
+                                      "executor_refs": {"eval": "pinned"}, "role_bindings": {}, "ordinary_cycle_allowance": 3}, usage_refs=[],
                           require_profile_budget=lambda: None, usage_gate=lambda: None, gate_fixed=noop, notice=noop,
                           start_effect=start_effect, resume_limited=resume_limited, retain_evidence=noop)
     segment = SimpleNamespace(run=run, data={"plan": plan, "cycle": 1, "features": {"search": {"result": "pass"}},

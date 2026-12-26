@@ -75,7 +75,7 @@ STOP_LABELS = {
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
                "features", "merged", "integrated", "gate", "questions", "decision",
                "stop_reason", "summary")
-_CYCLE_OPTIONAL = ("final_commit", "adjustments_status")
+_CYCLE_OPTIONAL = ("final_commit", "adjustments_status", "shared_commit", "inbox", "inbox_rulings", "final")
 _CYCLE_FRONT = ("cycle", "workflow_id", "date", "base_commit", "outline_approval", "decision",
                 "stop_reason", "digest")
 _CYCLE_MARKER = "\n## 기록\n```json\n"
@@ -281,8 +281,8 @@ def _cells(line: str, source: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[1:-1])]
 
 
-def parse_feature_map_text(text: str) -> dict:
-    """Read the title and feature map of spec/map.md."""
+def parse_feature_map_text(text: str, *, link_cells: bool = False) -> dict:
+    """Read spec/map.md; shared repair can retain the full protected link cells."""
     source = f"spec/{FEATURE_MAP_PATH}"
     lines = text.splitlines()
     title = _title(lines)
@@ -335,6 +335,8 @@ def parse_feature_map_text(text: str) -> dict:
         if not row[3]:
             raise ValueError(f"{source}: feature {fid} needs a one-line description")
         feature = {"id": fid, "file": link[1], "band": [low, high], "summary": row[3]}
+        if link_cells:
+            feature["link"] = row[1]
         if opted_in:
             if row[4] not in {"target", "specs"}:
                 raise ValueError(f"{source}: feature {fid} 목표 권위 must be specs or target")
@@ -1340,12 +1342,64 @@ def _validate_adjustments_status(value: object) -> None:
                      f"{where}.directives must use {', '.join(DIRECTIVE_STATUSES)}")
 
 
+def _validate_cycle_reviews(record: dict) -> None:
+    from productforge.schemas import validate_recorded_review
+
+    inbox = record.get("inbox", [])
+    rulings = record.get("inbox_rulings", [])
+    _require(isinstance(inbox, list) and isinstance(rulings, list), "inbox and inbox_rulings must be lists")
+    ids = set()
+    for row in inbox:
+        _mapping(row, ("id", "feature", "kind", "text"), "inbox row")
+        _string_fields(row, tuple(row), "inbox row")
+        _require(bool(row["id"].strip() and row["text"].strip()) and row["id"] not in ids
+                 and bool(FEATURE_ID_RE.fullmatch(row["feature"]))
+                 and row["kind"] in ("question", "outline_proposal"), "invalid or duplicate inbox row")
+        ids.add(row["id"])
+    integrated = record["integrated"]
+    directions = integrated.get("directions", [])
+    direction_ids = {row["id"] for row in directions}
+    ruled = set()
+    for row in rulings:
+        _mapping(row, ("id", "direction", "reason"), "inbox ruling")
+        _string_fields(row, tuple(row), "inbox ruling")
+        _require(row["id"] in ids - ruled and (row["direction"] in direction_ids and row["reason"] == ""
+                 or row["direction"] == "" and bool(row["reason"].strip())), "invalid or duplicate inbox ruling")
+        ruled.add(row["id"])
+    if "inbox_rulings" in record:
+        _require(ruled == ids, "inbox_rulings must rule on every inbox entry")
+    if "final" not in record:
+        return
+    final = _mapping(record["final"], ("base_commit", "changed_nodes", "verdict", "digest", "summary", "items",
+                                       "findings", "directions"), "final")
+    _string_fields(final, ("base_commit", "summary"), "final")
+    _require(bool(re.fullmatch(r"(?:[0-9a-f]{40})?", final["base_commit"])), "final.base_commit must be a commit or empty")
+    _strings(final["changed_nodes"], "final.changed_nodes")
+    _require(final["verdict"] in ("pass", "fail"), "final.verdict must be pass or fail")
+    _digest_or_empty(final["digest"], "final.digest")
+    _require(bool(final["digest"]) and final["digest"] == integrated["digest"], "final must review the integrated digest")
+    _findings(final["findings"], "final.findings", integrated=True)
+    _require(isinstance(final["items"], list), "final.items must be a list")
+    items = set()
+    for item in final["items"]:
+        _mapping(item, ("id", "status", "evidence", "note"), "final item")
+        _string_fields(item, ("id", "status", "note"), "final item")
+        _strings(item["evidence"], "final item evidence")
+        _require(item["id"].startswith("page:") and item["id"] not in items
+                 and item["status"] in ("met", "partial", "missing"), "invalid or duplicate final item")
+        items.add(item["id"])
+    validate_recorded_review(final, record["cycle"], direction_offset=len(directions))
+    if final["verdict"] == "pass":
+        _require(not final["directions"] and all(row["status"] == "met" for row in final["items"])
+                 and all(row["severity"] == "low" for row in final["findings"]), "final pass has unresolved items")
+
+
 def _validate_cycle(record: object) -> dict:
     record = _mapping(record, _CYCLE_KEYS, "record", optional=_CYCLE_OPTIONAL)
-    if "final_commit" in record:
-        _require(isinstance(record["final_commit"], str)
-                 and bool(re.fullmatch(r"[0-9a-f]{40}", record["final_commit"])),
-                 "final_commit must be 40 lowercase hex digits")
+    for key in ("final_commit", "shared_commit"):
+        if key in record:
+            _require(isinstance(record[key], str) and bool(re.fullmatch(r"[0-9a-f]{40}", record[key])),
+                     f"{key} must be 40 lowercase hex digits")
     _require(type(record["cycle"]) is int and record["cycle"] >= 1, "cycle must be a positive integer")
     validate_workflow_id(record["workflow_id"])
     _require(isinstance(record["base_commit"], str)
@@ -1398,6 +1452,7 @@ def _validate_cycle(record: object) -> dict:
             validate_recorded_review(integrated, record["cycle"])
         except ValueError as error:
             raise ValueError(f"cycle record: integrated: {error}") from None
+    _validate_cycle_reviews(record)
     if inputs.get("bootstrap"):
         _require("directions" in integrated and integrated["verdict"] != "skipped",
                  "a bootstrap must record a full integrated review with directions")

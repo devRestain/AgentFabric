@@ -65,6 +65,18 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 4. When two places disagree, do not merge them silently. Record both statements with their locations and what you wrote. Decide only what the
    task lets you decide; otherwise return the question.
 
+### Shared repair in a Cycle
+
+Use only the listed directions and structural errors as your task. Read the project `spec/`,
+`brief.md`, accepted decisions and supplied external references as needed; do not use other projects
+or Git history. Read the approved page and relevant decisions before changing a shared rule.
+Edit only `editable_files`. Do not edit the owner page, feature list or any feature file, and do not
+stage or commit. Keep every existing REQ in its band; only change bands for features named by that
+map direction. Work on the owning node, keep its citations accurate, and leave feature edits to their
+writers. If you cannot make a listed repair, leave that text unchanged and explain the obstacle in
+one short Korean summary. On a corrective turn, fix the reported errors, including undoing any
+of your own edits outside `editable_files`.
+
 ## Example
 
 Repeated decision (wrong): both features state the value, and they already differ.

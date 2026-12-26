@@ -11,7 +11,7 @@
     },
     "spec": {
       "manager_role": "spec_method",
-      "candidate_roles": ["spec_draft_full", "spec_feature_loop"],
+      "candidate_roles": ["spec_draft_full", "spec_feature_loop", "spec_feature_fixer"],
       "evaluator_role": "spec_macro_review",
       "max_parallel_branches": 4,
       "methods": [

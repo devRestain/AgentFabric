@@ -1629,15 +1629,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 raise ValueError("Slice verify map is missing an edited or transferred feature")
             required = [fid for fid in all_features if fid in expected]
 
-        requested_features = list(params.features)
-        unknown = [fid for fid in requested_features if fid not in set(all_features)]
-        if unknown:
-            raise ValueError(f"Requested unknown feature(s): {unknown}")
-
         edit_issues_by_feature: dict[str, list[str]] = {}
         if scope:
-            if requested_features:
-                raise ValueError("PrepareCycleInput.features must be empty when scope is supplied")
             if base_commit != scope["base_commit"]:
                 raise ValueError(
                     f"Worktree HEAD {base_commit} does not match pinned scope.base_commit {scope['base_commit']}"
@@ -1687,7 +1680,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
-        managed = params.mode == "full" and not (scope or slice_plan or requested_features or index.get("slice"))
+        managed = params.mode == "full" and not (scope or index.get("slice"))
+        bootstrap = managed and integration_plan.is_bootstrap(cycles)
         consumed, new_adjustments = spec_scope.cycle_budget_history(
             cycles, outline_approval=params.outline_approval, adjustments=adjustments,
         )
@@ -1745,20 +1739,26 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                                                params.contract_references, root=resolved_root)
         graph = graph_inputs.build()
         problems, _ = graph_inputs.check()
-        graph_findings, shared_failures = [], []
+        graph_findings, graph_repairs, owner_failures = [], {}, []
         if params.contract_references and "external.md" not in files:
-            shared_failures.append("spec/external.md:1: Add a document for the admitted external contracts.")
+            graph_repairs["spec/external.md"] = ["Add a document for the admitted external contracts."]
+            graph_repairs["spec/map.md"] = ["Link the new external document if it is not yet reachable."]
         for problem in problems:
             text = spec_graph_inputs.location(problem)
             fid = spec_graph_inputs.feature_owner(graph, problem)
-            if fid in all_features:
+            path = f"spec/{problem.path}"
+            # A linked page row missing REQ coverage is fixed by its feature, not by editing the row.
+            if fid in all_features and (problem.path != "index.md" or problem.rule == "b"):
                 graph_findings.append({"feature": fid, "level": "detail", "severity": "high", "requirement": "none",
                                        "kind": "gate", "text": text})
+            elif integration_plan.shared_path(path):
+                graph_repairs.setdefault(path, []).append(text)
             else:
-                shared_failures.append(text)
-        if shared_failures:
-            return {"base_commit": base_commit, "outline_approved": outline_approved,
-                    "shared_graph_failures": shared_failures}
+                owner_failures.append(text)
+        if owner_failures:
+            return {"base_commit": base_commit, "outline_approved": outline_approved, "owner_graph_failures": owner_failures}
+        if scope and graph_repairs:
+            return {"base_commit": base_commit, "outline_approved": outline_approved, "scoped_graph_repairs": graph_repairs}
         graph_invalid = {item["feature"] for item in graph_findings}
         current_findings = [*history["carried_findings"], *graph_findings]
         evidence: dict[str, list[str]] = {}
@@ -1884,7 +1884,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             excluded_findings = history["excluded_findings"] + len(history["carried_findings"])
         else:
             detail_scope, detail_reasons = spec_scope.compute_detail_scope(
-                all_features=all_features, requested=requested_features,
+                all_features=all_features,
                 detail_done_before=history["detail_done_before"], carried_findings=current_findings,
                 answered_map=answered_map, ac_gap_features=ac_gap_features,
                 has_adjustments=bool(adjustments),
@@ -1895,7 +1895,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     valid_passed.append(fid)
                     review_baselines[fid] = prior["verified_commit"]
             verify_scope = spec_scope.compute_verify_scope(
-                all_features=all_features, requested=requested_features, detail_scope=detail_scope,
+                all_features=all_features, detail_scope=detail_scope,
                 changed_features=changed, carried_findings=current_findings, valid_passed=valid_passed,
             )
             scope_gaps = {}
@@ -1904,7 +1904,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         management = {}
         if not scope and not slice_plan:
-            # The direction protocol also runs on feature-filtered Cycles, which have no Manager.
             answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
                 adr["source_question"] for adr in decisions
             }
@@ -1925,13 +1924,15 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 opened=opened,
             ) if managed else {"directions": opened})
             if managed:
+                shared, feature = integration_plan.split_directions(opened, answered_questions=answered_questions)
+                rework["directions"] = feature
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
                     cycles, carried_findings, opened=opened,
                 ) if not item.get("feature") or item["feature"] in all_features]
             owner_can_supersede = [did for did, row in opened.items()
                                    if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
                                        cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
-            management = {"rework": rework, "obsolete_directions": obsolete, "consumed_budget": consumed,
+            management = {"rework": rework, "open_directions": opened, "obsolete_directions": obsolete,
                           "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}
             if earlier := integration_plan.earlier_review_findings(cycles, obsolete_ids=obsolete_ids):
                 management["earlier_findings"] = earlier
@@ -1944,9 +1945,11 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         row.get("result") == "pass" and fid in rec["merged"] for rec in cycles if (row := rec["features"].get(fid))
                     )],
                 )
-                if integration_plan.is_bootstrap(cycles):
+                if bootstrap:
                     management["bootstrap"] = True
                     new_adjustments = []
+                else:
+                    management.update(shared_directions=shared, graph_repairs=graph_repairs)
         blocking = _open_blocking_questions_on_disk(project_dir)
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
@@ -1967,8 +1970,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "all_features": all_features,
             "outline_approved": outline_approved,
             "existing_open_blocking_questions": blocking,
-            **({"required_feature_passes": required, "reached_features": sorted(reach), "slice": slice_context, "slice_manifest": manifest,
-                "consumed_budget": consumed} if slice_plan else {}),
+            "consumed_budget": consumed,
+            **({"required_feature_passes": required, "reached_features": sorted(reach), "slice": slice_context,
+                "slice_manifest": manifest} if slice_plan else {}),
             "source": source,
             "scope": scope,
             "scope_gaps": scope_gaps,
@@ -2023,13 +2027,50 @@ async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -
     """Materialize the graph's exact feature worktrees sequentially."""
     if await head_commit(params.worktree) != params.base_commit:
         _fail_fast(ValueError("Cycle head changed after graph planning"))
+    wt = Path(params.worktree)
+    candidate = params.shared_commit or params.base_commit
+    await _check_shared_parent(wt, params.base_commit, candidate)
     worktrees = {}
     for fid in params.features:
         _heartbeat({"stage": "prepare", "feature": fid})
         worktrees[fid] = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(
-            params.specs_repo, params.project, fid, params.cycle, params.base_commit,
+            params.specs_repo, params.project, fid, params.cycle, candidate,
         ))
-    return {"worktrees": worktrees}
+    result = {"worktrees": worktrees}
+    if candidate != params.base_commit:
+        prefix = f"{params.project}/"
+        result["spec_inventory"] = await _reference_inventory(wt, candidate, [prefix + "spec"], prefix=prefix)
+    return result
+
+
+async def _check_shared_parent(wt: Path, parent: str, candidate: str) -> None:
+    if candidate != parent:
+        code, raw, _ = await _run_git(wt, "rev-list", "--parents", "-n", "1", candidate)
+        if code or _decode(raw).split() != [candidate, parent]:
+            _fail_fast(ValueError("Shared candidate is not a single commit on the pinned integration parent"))
+
+
+async def _check_cycle_merge_head(wt: Path, parent: str, candidates: list[tuple[str, str]], shared: str) -> None:
+    """A retry may find this merge's exact prefix already applied, but never a new external parent."""
+    head = await head_commit(wt)
+    if not parent or head == parent:
+        return
+    code, raw, _ = await _run_git(wt, "log", "--no-show-signature", "--first-parent", "--reverse",
+                                  "--format=%H%x09%P%x09%s", f"{parent}..{head}")
+    remaining = iter(candidates)
+    if not code:
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            commit, parents, subject = line.split("\t", 2)
+            parts = parents.split()
+            if len(parts) != 2 or parts[0] != parent or (shared and parts[1] != shared):
+                break
+            if not any((parts[1], subject) == candidate for candidate in remaining):
+                break
+            parent, shared = commit, ""
+        else:
+            if parent == head:
+                return
+    _fail_fast(ValueError("Cycle integration parent moved before merge"))
 
 
 @activity.defn(name="v2_merge_passed_features")
@@ -2042,9 +2083,24 @@ async def merge_passed_features_activity(
     merged: list[str] = []
     conflicts: dict[str, list[str]] = {}
     bases: dict[str, str] = {}
+    candidate = params.shared_commit or params.base_commit
+    shared = candidate if candidate != params.base_commit else ""
+    def subject(task: str) -> str:
+        return f"spec({project}): merge {task} c{params.cycle}"
+
+    await _check_shared_parent(wt, params.base_commit, candidate)
+    ordered = [(row.get("verified_commit", ""), subject(row["feature"])) for row in params.candidates]
+    if shared:
+        ordered.insert(0, (shared, subject("shared repair")))
+    await _check_cycle_merge_head(wt, params.base_commit, ordered, shared)
+    if shared:
+        result = await merge_task_branch(wt, shared, message=subject("shared repair"))
+        if not result["merged"]:
+            await abort_merge(wt)
+            _fail_fast(ValueError("Could not merge the exact shared candidate: " + ", ".join(result["conflicted_files"])))
     base_files, adrs = ({}, {})
-    if params.base_commit and params.candidates:
-        base_files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, params.base_commit)
+    if candidate and params.candidates:
+        base_files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, candidate)
     for idx, cand in enumerate(params.candidates, start=1):
         fid = _validate_feature_id(cand["feature"])
         branch = cand["branch"]
@@ -2053,8 +2109,11 @@ async def merge_passed_features_activity(
         if not re.fullmatch(r"[0-9a-f]{40}", verified):
             conflicts[fid] = ["Missing exact verified commit; refusing merge"]
             continue
+        if candidate and not await is_ancestor(wt, candidate, verified):
+            conflicts[fid] = ["Verified commit is not based on this Cycle candidate"]
+            continue
         tip = await resolve_commit(wt, f"refs/heads/{branch}")
-        if tip != verified:
+        if tip != verified and not await is_ancestor(wt, verified, "HEAD"):
             # A previous attempt may have left this candidate's conflicted merge pending.
             if await merge_head(wt) == verified:
                 await abort_merge(wt)
@@ -2083,7 +2142,7 @@ async def merge_passed_features_activity(
                 conflicts[fid] = ["Verified commit does not contain the feature file"]
                 continue
             prefix = f"features/{fid}/"
-            view = await asyncio.to_thread(spec_graph_inputs.feature_view, base_files, wt, project, params.base_commit,
+            view = await asyncio.to_thread(spec_graph_inputs.feature_view, base_files, wt, project, candidate,
                                            fid, {name.removeprefix(prefix): raw for name, raw in files}, cand.get("references", ()))
             graph = (await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project, params.contract_references)).build()
             basis = spec_scope.basis_digest(
@@ -2091,9 +2150,8 @@ async def merge_passed_features_activity(
                 decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
                 evidence=params.evidence.get(fid, []),
             )
-        msg = f"spec({project}): merge {fid} c{params.cycle}"
         # Never merge by branch name, even if its ref moves after the check above.
-        res = await merge_task_branch(wt, verified, message=msg)
+        res = await merge_task_branch(wt, verified, message=subject(fid))
         if res["merged"]:
             merged.append(fid)
             bases[fid] = basis

@@ -9,7 +9,7 @@ import pytest
 from temporalio import activity
 
 from productforge import admission, config, integrated_review, integration_plan, modes, spec_manager, spec_scope, specs, worker
-from productforge import spec_feature_nodes, spec_graph, spec_v2_activities
+from productforge import spec_feature_nodes, spec_graph, spec_shared, spec_v2_activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import render
@@ -58,6 +58,7 @@ class Run:
         self.project = name = "lemnosisland" if c6 else "demo"
         self.calls, self.notices, self.manager_inputs, self.feature_tasks, self.panes = [], [], [], [], []
         self.reviews, self.allocations, self.feature = {}, {}, lambda *_: None
+        self.shared = lambda *_: {"summary": SUMMARY}
         self.review_prompts = {}
         self.approval = "D-9" if c6 else "D-2"
         copy_core(root)
@@ -138,6 +139,10 @@ class Run:
                     assert "core-git-mailbox" in prompt
                 reply = lambda: dict(self.reviews[number](), digest=kwargs["expected_digest"], summary=SUMMARY)
                 key = (node, number)
+            elif node == "shared_repair":
+                data = json.loads(prompt.split("Task data:\n")[1])
+                reply = lambda: self.shared(cwd, data)
+                key = (node, number)
             else:
                 fid = json.loads((cwd / "ctx/feature.json").read_text())["id"]
                 task_path = cwd / "ctx/task.json"
@@ -155,6 +160,7 @@ class Run:
             kwargs.pop("hc", None)
             return await run_interactive_node(role, node, prompt, result_path, hc=hc, trust_settle_delay=0, **kwargs)
 
+        monkeypatch.setattr(spec_shared, "run_interactive_node", run_provider)
         monkeypatch.setattr(spec_manager, "run_interactive_node", run_provider)
         monkeypatch.setattr(integrated_review, "run_interactive_node", run_provider)
         monkeypatch.setattr(spec_feature_nodes, "run_interactive_node", run_provider)
@@ -181,12 +187,14 @@ class Run:
     def cycles(self):
         return specs.parse_cycles(self.directory)
 
-    async def execute(self, cycle, **constraints):
+    async def execute(self, cycle, *, limit=None, **constraints):
         draft = {"objective": "Complete the approved specification.", "target_kind": "team", "target_name": "spec",
                  "method_contract_ref": {"owner_operation_id": "productforge", "method_id": "spec_cycle", "method_version": 1},
                  "input_references": [{"kind": "specs", "ref": "Specs@" + git(self.checkout, "rev-parse", "HEAD")}],
                  "constraints": json.dumps({"mode": "full", "cycle": cycle, **constraints})}
         fields = admission.spec_criteria(draft, self.project, root=self.root)
+        if limit is not None:
+            fields["continuation_policy"]["max_segments"] = limit
         serial = zlib.crc32(self.queue.encode()) + cycle
         receipt = admission.admit({**draft, **fields}, self.project, root=self.root, work_id=f"pf.{self.project}.b{serial}")
         params = WorkRunInput(receipt["work_id"], receipt["revision"])
@@ -315,18 +323,25 @@ async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(e
     assert spec_graph.check(dict(specs._snapshot(run.directory)))[0] == []
 
 
-async def test_cycle_returns_shared_graph_problem_before_dispatch(example, monkeypatch, fake_hc_cls, temporal_env):
+async def test_cycle_repairs_ownerless_graph_problem_before_first_detail(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "shared-graph")
     path = "spec/contracts/index.md"
     put(run.directory, path, "# 공유 규칙\n\n## 공유 계약\n\n"
         "### F-1\n**배치 번호.** 묶음마다 번호를 붙입니다.\n\n"
         "### F-2\n**배치 번호.** 번호는 바꾸지 않습니다.\n")
     commit(run.checkout, f"demo/{path}")
+    def repair(cwd, data):
+        assert data["directions"] == {}
+        [error] = data["graph_repairs"][path]
+        assert f"{path}:8:" in error and "duplicate claim" in error
+        file = cwd / "demo" / path
+        file.write_text(file.read_text().replace("**배치 번호.** 번호는", "**배치 번호 불변.** 번호는"))
+        return {"summary": SUMMARY}
+
+    run.shared, run.reviews[1] = repair, review
     result = await run.execute(1)
-    assert result["outcome"] == "return_to_director" and result["segments"] == 0
-    assert "기능 작업 범위 밖의 명세 오류" in result["summary"]
-    assert f"{path}:8:" in result["summary"] and "duplicate claim" in result["summary"]
-    assert run.calls == [] and run.cycles() == []
+    assert result["outcome"] == "complete" and result["segments"] == 1
+    assert run.calls[0] == ("shared_repair", 1) and run.cycles()[0]["shared_commit"]
 
 
 @pytest.mark.parametrize("scenario", ["defer", "deferred-resolved", "prerequisite", "no-progress", "budget",
@@ -497,28 +512,6 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
                 assert rows[-1]["integrated"]["directions"] == [] and rows[-1]["integrated"]["findings"] == first_findings
 
 
-@pytest.mark.parametrize("kind", ["question", "invalid", "rework"])
-async def test_feature_filtered_cycle_records_direction_protocol(example, monkeypatch, fake_hc_cls, temporal_env, kind):
-    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"filtered-{kind}")
-    path = "spec/features/bravo/requirements.md"
-    packet = row(1, "bravo", path, question="어느 값을 사용할까요?" if kind == "question" else "")
-    issue = finding("bravo")
-    run.reviews[1] = lambda: review([issue], [] if kind == "invalid" else [packet])
-    result = await run.execute(1, features=["alpha"], review_budget=1)
-    [record] = run.cycles()
-    assert result["outcome"] == "return_to_director" and record["decision"] == "stop"
-    assert record["stop_reason"] == {"question": "question", "invalid": "invalid_directions", "rework": "no_progress"}[kind]
-    assert not integration_plan.is_bootstrap([record]) and not run.manager_inputs
-    assert record["integrated"]["findings"] == [issue]
-    if kind == "invalid":
-        assert record["integrated"]["directions"] == [] and run.calls.count(("integrated_review", 1)) == 2
-    else:
-        [direction] = record["integrated"]["directions"]
-        assert direction["id"] == "I-1-1" and record["integrated"]["previous"] == []
-        if kind == "question":
-            assert direction["question_id"] == "Q-1" and modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "INTERVIEW"
-
-
 async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
     path = "spec/features/bravo/details/extra.md"
@@ -530,7 +523,7 @@ async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(ex
     authority = "spec/features/alpha/requirements.md"
     issue = finding("bravo", "bravo와 alpha의 인계 규칙이 여전히 어긋납니다.")
     run.reviews[1] = lambda: review([issue], [row(1, "bravo", path, authority=authority)])
-    assert (await run.execute(1, features=["alpha", "bravo"]))["outcome"] == "return_to_director"
+    assert (await run.execute(1, limit=1))["outcome"] == "return_to_director"
     (run.directory / path).unlink()
     index.write_text(before)
     commit(run.checkout, "demo/spec")
@@ -549,28 +542,86 @@ async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(ex
     assert final["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": f"경로 삭제: {path}"}]
 
 
-async def test_new_outline_can_replace_unassignable_direction_with_feature_work(example, monkeypatch, fake_hc_cls, temporal_env):
+async def test_mixed_direction_repairs_shared_first_and_pins_feature_references(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
-    path = "spec/features/bravo/requirements.md"
-    mixed = row(1, "bravo", path, also=("", "spec/ontology.md", "none"))
-    issue = finding("bravo")
-    run.reviews[1] = lambda: review([issue], [mixed])
-    assert (await run.execute(1))["stop_reason"] == "outline"
-    direction(run.checkout, "D-3", "outline_approve", "confirmed")
-    run.allocations[2] = lambda _: allocation(deferred=["I-1-1"])
+    path, shared_path = "spec/features/bravo/requirements.md", "spec/ontology.md"
+    mixed = row(1, "bravo", path, also=("", shared_path, "none"), references=[{"path": shared_path, "heading": ""}])
+    run.reviews[1] = lambda: review([{**finding("bravo"), "level": "outline"}], [mixed])
 
-    def revisit():
-        prompt = run.review_prompts[2]
-        assert 'A newer Outline approval or owner answer can supersede: ["I-1-1"]' in prompt
-        assert "Outline approval or an owner answer, mark a still-unassignable direction `obsolete`" in prompt
-        return review([issue], [row(1, "bravo", path)], [judged("I-1-1", "obsolete")])
+    def allocate(data):
+        [feature_edit] = data["rework"]["directions"]["I-1-1"]["changes"]
+        assert feature_edit["path"] == path
+        return allocation(("bravo", ["I-1-1"]))
 
-    run.reviews[2] = revisit
-    run.allocations[3] = lambda _: allocation(("bravo", ["I-2-1"]))
-    run.reviews[3] = lambda: review(previous=[judged("I-2-1", "resolved")])
-    result = await run.execute(2)
+    parent = None
+
+    def shared(cwd, data):
+        nonlocal parent
+        [shared_edit] = data["directions"]["I-1-1"]["changes"]
+        assert shared_edit["path"] == shared_path and data["editable_files"] == [f"demo/{shared_path}"]
+        parent = git(run.checkout, "rev-parse", "HEAD")
+        assert parent == data["base_commit"]
+        target = cwd / "demo" / shared_path
+        if run.calls.count(("shared_repair", 2)) == 1:
+            target.write_text(target.read_text().replace("## 관계", "## 기타"))
+        else:
+            target.write_text(target.read_text().replace("## 기타", "## 관계") + "\n공유 설명을 바로잡았습니다.\n")
+        return {"summary": SUMMARY}
+
+    def feature(_wf, fid, node, cwd, task):
+        if task.get("goal") and fid == "bravo" and node == "detail":
+            assert git(run.checkout, "rev-parse", "HEAD") == parent
+            ref = cwd / "ctx/references" / shared_path
+            assert ref.read_text().endswith("공유 설명을 바로잡았습니다.\n")
+            reqs = cwd / "work/requirements.md"
+            reqs.write_text(reqs.read_text() + "\n기능 설명을 바로잡았습니다.\n")
+
+    run.allocations[2], run.shared, run.feature = allocate, shared, feature
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", "resolved")])
+    result = await run.execute(1)
     assert result["outcome"] == "complete" and result["segments"] == 2
+    first, final = run.cycles()
+    assert first["integrated"]["findings"][0]["level"] == "detail"
+    assert set(final["features"]) == {"bravo"} and final["base_commit"] == parent
+    [_, pane] = next(item for item in run.panes if item[0] == ("shared_repair", 2))
+    assert len(pane.sent) == 2 and "Correct the reported draft errors" in pane.sent[1]
+    merges = git(run.checkout, "rev-list", "--first-parent", "--reverse", "--parents", f"{parent}..{final['final_commit']}")
+    assert [line.split()[2] for line in merges.splitlines()] == [final["shared_commit"], final["features"]["bravo"]["verified_commit"]]
     assert not integration_plan.open_directions(run.cycles())
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direction(
+    example, monkeypatch, fake_hc_cls, temporal_env, invalid,
+):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"shared-only-{invalid}")
+    path = "spec/ontology.md"
+    packet = {**row(1, "", path), "authority": {"kind": "shared", "path": path, "heading": ""}}
+    if invalid:
+        packet["changes"].append({"feature": "bravo", "path": "spec/features/bravo/requirements.md", "requirement": "none",
+                                  "action": "기능 설명을 보완합니다."})
+        run.allocations[2] = lambda _: allocation(("bravo", ["I-1-1"]))
+    run.reviews[1] = lambda: review([finding("")], [packet])
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", "unresolved")])
+
+    def shared(cwd, data):
+        target = "spec/index.md" if invalid else path
+        put(cwd, f"demo/{target}", (cwd / "demo" / target).read_text() + "\n새 설명\n")
+        return {"summary": SUMMARY}
+
+    run.shared = shared
+    result = await run.execute(1)
+    assert result["outcome"] == "return_to_director" and result["segments"] == 2
+    assert len(run.manager_inputs) == int(invalid)
+    assert list(integration_plan.open_directions(run.cycles())) == ["I-1-1"]
+    assert all(".s2." not in wf for wf, *_ in run.feature_tasks)
+    assert run.calls.count(("shared_repair", 2)) == (2 if invalid else 1)
+    if invalid:
+        assert "spec/index.md" in result["summary"] and "지정되지 않은 파일" in result["summary"]
+        assert len(run.cycles()) == 1 and ("integrated_review", 2) not in run.calls
+        assert git(run.checkout, "rev-parse", "HEAD") == result["integration_head"]
+    else:
+        assert result["stop_reason"] == "no_progress" and run.cycles()[-1]["features"] == {}
 
 
 async def test_answered_release_question_without_change_paths_converges_in_c8(example, monkeypatch, fake_hc_cls, temporal_env):

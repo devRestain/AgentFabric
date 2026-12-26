@@ -649,6 +649,7 @@ async def run_interactive_node(
     wait_timeout: int = HC_WAIT_TIMEOUT_SECS,
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
+    correct_draft: bool = False,
     slot: bool = False,
     slot_root: Path | None = None,
     slot_poll: float = pf_slots.SLOT_POLL_SECS,
@@ -671,6 +672,7 @@ async def run_interactive_node(
     - `check_files`: validate a whole-spec writer's files against `cwd` while the pane can still
       take a correction. Default: on for nodes named `outline*` / `detail*`; per-feature nodes
       pass False because the trusted commit Activity decides their scope violations.
+    - `correct_draft`: allow a corrective turn to fix writer draft files as well as the result.
     - `slot`: hold one per-harness provider slot (`max_panes` from the registry) from before
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
@@ -929,10 +931,11 @@ async def run_interactive_node(
             and not correction.exists()
         ):
             correction.touch()
+            fix = ("Correct the reported draft errors using the writer procedure, then write" if correct_draft
+                   else "Fix it now by writing")
             corrective = (
                 f"Your previous output at {result_p} failed validation: {err}. "
-                f"Fix it now by writing ONLY ONE valid JSON object matching the exact schema in {prompt_file} "
-                f"to {result_p}, then stop."
+                f"{fix} ONLY ONE valid JSON object matching the exact schema in {prompt_file} to {result_p}, then stop."
             )
             info = await _send_prompt_and_wait(
                 hc_client,
