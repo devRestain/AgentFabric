@@ -29,7 +29,8 @@ from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
 from test_admission import PROJECT, assert_no_work, example, git
 from test_specs import cycle_record
-from test_spec_v2_workflows import PARENT_ACTIVITIES, StubFeatures, StubFeatureWorkflow
+from stub_feature_workflow import StubFeatureWorkflow
+from test_spec_v2_workflows import PARENT_ACTIVITIES, StubFeatures
 from test_work_records import copy_core
 from test_work_workflow import temporal_env
 

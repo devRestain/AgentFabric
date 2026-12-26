@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from productforge.hc_client import HcClient, normalize_status
+
+
+# Throwaway repositories need no durable writes; fsync dominates their setup time.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.fsync", GIT_CONFIG_VALUE_0="none")
 
 
 class FakeHc(HcClient):

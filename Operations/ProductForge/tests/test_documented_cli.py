@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from importlib import import_module
+import inspect
 from pathlib import Path
 import re
-import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = [ROOT / "SPEC.md", *sorted((ROOT / ".agents/skills").glob("*/SKILL.md")),
@@ -24,26 +25,32 @@ def documented_calls() -> dict[tuple[str, str], set[str]]:
     return calls
 
 
-def _help(module: str, command: str) -> subprocess.CompletedProcess[str]:
+def _help(module: str, command: str, capsys) -> tuple[int, str]:
     """Help of `command`, or of its first word when the second is an argument rather than a subcommand."""
     words = command.split()
     while True:
-        result = subprocess.run([sys.executable, "-m", f"productforge.{module}", *words, "--help"],
-                                capture_output=True, text=True, timeout=120, cwd=ROOT)
-        if result.returncode == 0 or len(words) == 1:
-            return result
+        code = 0
+        try:
+            called = import_module(f"productforge.{module}").main([*words, "--help"])
+            if inspect.iscoroutine(called):
+                asyncio.run(called)
+        except SystemExit as exc:
+            code = exc.code or 0
+        output = capsys.readouterr().out
+        if code == 0 or len(words) == 1:
+            return code, output
         words = words[:1]
 
 
-def test_documented_commands_and_flags_exist() -> None:
+def test_documented_commands_and_flags_exist(capsys) -> None:
     calls = documented_calls()
     assert ("admission", "show") in calls
     problems = []
     for (module, command), flags in sorted(calls.items()):
-        result = _help(module, command)
-        if result.returncode != 0:
+        code, output = _help(module, command, capsys)
+        if code != 0:
             problems.append(f"productforge.{module} {command}: no such command")
             continue
         problems += [f"productforge.{module} {command} {flag}: no such option"
-                     for flag in sorted(flags) if not re.search(rf"(?<![\w-]){flag}(?![\w-])", result.stdout)]
+                     for flag in sorted(flags) if not re.search(rf"(?<![\w-]){flag}(?![\w-])", output)]
     assert not problems, "\n".join(problems)
