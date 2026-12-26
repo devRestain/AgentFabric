@@ -171,3 +171,21 @@ def test_schema_rejects_extra_fields_and_unbounded_back_edge(method):
     clean["edges"].append(dict(source="review1", target="task1", condition="failure", max_traversals=3))
     with pytest.raises(ValueError, match="greater than the maximum"):
         schemas.validate_node_result("build_graph_v1", clean)
+
+
+def test_an_operation_build_may_write_only_its_own_pages(method):
+    (method["target"] / "Sites").mkdir()
+    (method["target"] / "Sites/linked").symlink_to(method["target"], target_is_directory=True)
+    prefixes = ("Operations/LemnosIsland", "Sites/lemnosisland")
+
+    def errors(scope):
+        graph = graph_output(method["definition"])
+        graph["nodes"][0]["task"]["scope"] = scope
+        return build_method.validate_build_graph(graph, **method, target_prefixes=prefixes)
+
+    assert not errors(["Operations/LemnosIsland/src/", "Sites/lemnosisland/"])
+    for bad in ("Sites/", "Sites/assets/style.css", "Sites/lemnosisland2/app.js", "Sites/knowledgeos/index.html",
+                "Sites/lemnosisland/../assets/style.css", "Operations/KnowledgeOS/", "Sites/linked/AGENTS.md", "AGENTS.md"):
+        assert errors([bad]) == [f"task1: scope {bad!r} must be a relative path inside the target"]
+    (method["target"] / "Sites/lemnosisland").symlink_to(method["target"], target_is_directory=True)
+    assert errors(["Sites/lemnosisland/app.js"])

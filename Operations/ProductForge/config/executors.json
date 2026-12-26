@@ -125,7 +125,6 @@
       ],
       "repository": [
         "branch-flow",
-        "operation-wiki",
         "sites-publish",
         "operation-seed",
         "contract-change",

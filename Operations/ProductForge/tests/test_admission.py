@@ -462,3 +462,23 @@ def test_cli_admit_show_and_refuse_duplicate(example, monkeypatch, capsys):
     assert "no admitted Work" in capsys.readouterr().err
     assert admission.main(args) == 1
     assert "overwrite" in capsys.readouterr().err
+
+
+def test_page_roots_follow_the_pinned_project_id(tmp_path):
+    tmp_path = tmp_path / "repo"
+    base = init(tmp_path, "Operations/Island")
+    target = {"repo": str(tmp_path), "integration_branch": "Operations/Island"}
+    with pytest.raises(ValueError, match="no usable project id"):
+        admission._page_roots(target, base)
+    ledger = tmp_path / "Operations/Island/PROJECT_STATE.md"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text("---\n/project id=lemnos.island title=x\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "Ledger")
+    pinned = git(tmp_path, "rev-parse", "HEAD")
+    ledger.write_text("/project id=other\n", encoding="utf-8")
+    assert admission._page_roots(target, pinned) == ["Sites/lemnos.island"]
+    ledger.write_text('/project id="assets"\n', encoding="utf-8")
+    git(tmp_path, "commit", "-qam", "Reserved")
+    with pytest.raises(ValueError, match="no usable project id"):
+        admission._page_roots(target, git(tmp_path, "rev-parse", "HEAD"))

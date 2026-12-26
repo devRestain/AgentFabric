@@ -917,7 +917,9 @@ the project, and independent integrated review and exact digest/approval equalit
     account approves and merges specification and implementation PRs. A Specs approval is for
     the exact reviewed commit, subject to ruleset, CODEOWNERS and dismissal of stale reviews;
     the machine account authors branches and PRs only. See `spec-git` for Git procedure.
-- **AgentFabric Operation target** (unchanged): stream `dev/<operation_id>` with `branch-flow`;
+- **AgentFabric Operation target:** stream `dev/<operation_id>` with `branch-flow`. BUILD scopes stay
+  inside `Operations/<OperationName>/` and that Operation's own pages in `Sites/<operation_id>/`, so an
+  API and its page can change in one Work and PR. Slice BUILD keeps to its component;
   user approves and merges stream→`main`; ProductForge waits in `PENDING` until merge then syncs.
 - **External target** (unchanged): branches `pf/<project>` and `wt/pf/<project>/<task>`, worktrees
   at `Tmp/worktrees/External/<repo>/<branch>`, PRs under that repository's rules. Implementation

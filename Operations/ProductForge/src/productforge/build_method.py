@@ -68,23 +68,26 @@ def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> st
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
+- When a scope includes pages under `Sites/`, name the API paths, page states and phone and desktop widths to verify in the goals. The final check also runs `make -C Sites check`.
 {slice_rule}- Use a Team candidate for the node's handler. Pick from those whose usage is `allow` if any; otherwise leave limit handling to the interpreter. Never choose an evaluator.
 - If the admitted work is blocked, return `summary` and `questions` with at least one blocking question, instead of a graph.
 """
 
 
-def _scope_path(target: Path, raw: str, target_prefix: str | None) -> Path | None:
+def _scope_path(target: Path, raw: str, target_prefixes: tuple[str, ...]) -> Path | None:
     path = PurePosixPath(raw)
     if (not raw.strip() or path.is_absolute() or not path.parts or ".." in path.parts or ".git" in path.parts
             or "\\" in raw or re.match(r"^[A-Za-z]:", raw) or any(ord(char) < 32 or ord(char) == 127 for char in raw)):
         return None
-    boundary = target / target_prefix if target_prefix else target
+    prefix = next((prefix for prefix in target_prefixes if path.is_relative_to(prefix)), None)
+    if target_prefixes and prefix is None:
+        return None
+    boundary = target / prefix if prefix else target
     try:
         resolved = (target / path).resolve()
     except (OSError, RuntimeError):  # dangling or recursive local symlink
         return None
-    if (not resolved.is_relative_to(boundary) or ".git" in resolved.relative_to(boundary).parts
-            or (target_prefix and not path.is_relative_to(target_prefix))):
+    if not resolved.is_relative_to(boundary) or ".git" in resolved.relative_to(boundary).parts:
         return None
     return resolved
 
@@ -101,7 +104,7 @@ def _reachable(start: str, forward: dict[str, list[str]]) -> set[str]:
 
 def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], definition: dict,
                          guide: models.Guide, decisions: dict[str, str], target: Path,
-                         target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                         target_prefixes: tuple[str, ...] = (), target_paths: frozenset[str] | None = None,
                          protect_authority: bool = False) -> list[str]:
     """Return deterministic, verbatim correction messages for schema-checked data."""
     errors = []
@@ -148,7 +151,7 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
             errors.append(f"{nid}: task requires a non-blank goal and check")
         paths = []
         for raw in task["scope"]:
-            path = _scope_path(target, raw, target_prefix)
+            path = _scope_path(target, raw, target_prefixes)
             if path is None:
                 errors.append(f"{nid}: scope {raw!r} must be a relative path inside the target")
             elif target_paths is not None and (raw not in target_paths or path != target / raw):
@@ -239,11 +242,11 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
 def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_run_id: str, segment_index: int,
                   definition: dict, guide: models.Guide, decisions: dict[str, str], target: Path,
                   contract: core.AdoptedCore, selection_evidence_reference: dict | None = None,
-                  target_prefix: str | None = None, target_paths: frozenset[str] | None = None,
+                  target_prefixes: tuple[str, ...] = (), target_paths: frozenset[str] | None = None,
                   protect_authority: bool = False) -> dict:
     """Compile schema-checked Manager data, with no writes before both validations pass."""
     errors = validate_build_graph(output, spec=spec, criterion_ids=criterion_ids, definition=definition,
-                                  guide=guide, decisions=decisions, target=target, target_prefix=target_prefix,
+                                  guide=guide, decisions=decisions, target=target, target_prefixes=target_prefixes,
                                   target_paths=target_paths, protect_authority=protect_authority)
     aggregate = protect_authority or target_paths is not None
     if errors:
