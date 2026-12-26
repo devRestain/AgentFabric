@@ -64,11 +64,12 @@ def files_for_outline(intent, round_num, previous=None):
     files = {name: text for name, text in DOCUMENTS.items()
              if not name.startswith("features/") or name == "features/search/index.md"}
     files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
+    files["index.md"] = files["index.md"].replace("[메모 저장](features/save-note/index.md)", "메모 저장")
     files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
                        .replace("|---|---|---|---|", "|---|---|---|---|---|")
                        .replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |"))
     files["features/search/index.md"] += _json_section("Target locator", LOCATOR)
-    req = "## REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n"
+    req = "## REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: 검색\n"
     prefix = "## Change contract\n\n이번 변경만 검토합니다.\n\n" if intent == "target" else ""
     if previous:
         prefix += f"[이전 요구사항](https://github.com/devRestain/SpecHub/blob/{previous}/{PROJECT}/{REQS})\n\n"

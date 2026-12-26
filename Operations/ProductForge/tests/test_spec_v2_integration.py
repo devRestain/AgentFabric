@@ -18,7 +18,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
-from productforge import admission, gate, modes, source_pin, specs, work_activities
+from productforge import admission, gate, modes, source_pin, spec_graph, spec_scope, specs, work_activities
 from productforge import integrated_review, spec_v2_activities as activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
@@ -96,13 +96,14 @@ class FakeProviders:
         spec = cwd / prefix
         if not (spec / "map.md").is_file():
             put(spec, "index.md", "# 데모\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) "
-                "[규칙](contracts/index.md)\n\n- [인증](features/auth/index.md)\n")
+                "[규칙](contracts/index.md)\n\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
+                "| [인증](features/auth/index.md) | 로그인 |\n")
             put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
                 "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n")
             put(spec, "choices.md", "# 설계 선택\n\n## 설계 선택\n없음\n")
             put(spec, "ontology.md", "# 용어집\n\n## 용어\n사용자: 운영자\n\n## 관계\n사용자가 로그인합니다.\n")
             put(spec, "features/auth/index.md", "# 인증\n\n로그인을 맡습니다.\n\n[요구사항](requirements.md)\n")
-            put(spec, "features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n사용자가 로그인합니다.\n")
+            put(spec, "features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n사용자가 로그인합니다.\n근거: 인증\n")
         if not (spec / "contracts/index.md").is_file() and (not self.omit_contracts or node == "outline-fix"):
             put(spec, "contracts/index.md", "# 공통 규칙\n\n## 공유 계약\n오류 형식을 통일합니다.\n")
         if self.outline_hook is not None:
@@ -257,6 +258,11 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert harness.mode() == "INTAKE"
     harness.providers.omit_contracts = True
     harness.providers.outline_bad_file = True
+    def fix_fragment(cwd, node, _prompt):
+        anchor = "#관계" if node == "outline-fix" else "#없는-제목"
+        put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
+            f"[로그인](../../ontology.md{anchor})\n근거: 인증\n")
+    harness.providers.outline_hook = fix_fragment
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
     async with harness.worker():
         result = await harness.outline(directions=["D-1"])
@@ -288,6 +294,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
+    assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
     for call in calls:
         prompt = call["prompt"]
         for token in ("`pf-spec-author`", "`pf-spec-graph`",
@@ -461,13 +468,10 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     assert "Intent satisfaction" in prompt and prompt.count("`spec/contracts/index.md`") >= 2
     for token in [
         "`spec/map.md`", "`spec/choices.md`", "fixable inside `spec/features/<fid>/`",
-        "each AC states one behavior", "concrete facts sit in details/",
-        "each overview (index.md) matches its requirements", "All four are advisory",
-        "readability of L1/L2 is advisory", "never as a failing finding",
-        'Put that note in `"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.',
+        "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
     ]:
         assert token in prompt, token
-    assert "severity findings" not in prompt
+    assert "severity findings" not in prompt and "All four are advisory" not in prompt
     assert "digest mismatch" in harness.providers.corrections[0]
     assert all(not notice.thread for notice, _ in harness.notices)
     assert harness.notices[-1][0].status == "converged"
@@ -504,9 +508,13 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
     root.mkdir()
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
+    head = git(harness.repo, "rev-parse", "HEAD")
+    graph = spec_graph.build(dict(specs._snapshot(harness.project)))
+    basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
+                                   decisions={}, source_commit="", evidence=[])
     legacy_cycle(harness.repo, 1, "D-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1",
-        "commit": "", "workflow_id": "pf-demo-old-1-f-auth",
+        "commit": head, "verified_commit": head, "basis": basis, "workflow_id": "pf-demo-1-f-auth",
     }})
     harness.providers.integrated_outline_finding = True
     async with harness.worker():

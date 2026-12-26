@@ -327,7 +327,8 @@ def test_map_stub_readers_and_actual_pass(tmp_path):
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
                   open_high_issues=0, outline_approved=True)
     scoped = gate.check_v2(project, required_feature_passes=["search"], **fields)
-    assert scoped == {"ready": True, "failures": [], "digest": digest}
+    assert scoped == {"ready": True, "failures": [], "digest": digest,
+                      "notes": ["spec/index.md:16: Review this owner item without requirement coverage."]}
     assert not gate.check_v2(project, required_feature_passes=["search", "search"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["unknown"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]

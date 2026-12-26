@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import base64
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -132,23 +132,23 @@ def _write_cycle_record(
 
 
 def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit: str = "",
-                           evidence: list[str] | None = None, legacy_ordered: bool = False) -> str:
-    from productforge import specs
+                           evidence: list[str] | None = None, old_basis: bool = False) -> str:
+    from productforge import spec_graph, specs
 
     project_dir = repo / project
-    details = [
-        (f"contracts/{path.name}", path.read_bytes())
-        for path in sorted((project_dir / "spec" / "contracts").glob("*.md")) if path.name != "index.md"
-    ]
-    return spec_scope.basis_digest(
-        feature_text=spec_scope.feature_basis_text(specs.feature_files(project_dir, fid)),
-        contracts_text=spec_scope.contracts_basis_text(specs.shared_contracts(project_dir), details),
-        ontology_text=(project_dir / "spec" / "ontology.md").read_text(encoding="utf-8"),
-        decisions={},
-        source_commit=source_commit,
-        evidence=evidence or [],
-        legacy_ordered=legacy_ordered,
-    )
+    files = dict(specs._snapshot(project_dir))
+    if old_basis:
+        def packed(value):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        own = [[name, raw.decode()] for name, raw in sorted(files.items()) if name.startswith(f"features/{fid}/")]
+        shared = [[name, raw.decode()] for name, raw in sorted(files.items())
+                  if name.startswith("contracts/") and name != "contracts/index.md"]
+        old = ["evidence-set-v1", "layered-feature-v1\n" + packed(own),
+               "layered-contracts-v1\n" + packed([specs.shared_contracts(project_dir), shared]),
+               files["ontology.md"].decode(), [], source_commit, sorted(set(evidence or []))]
+        return "sha256:" + sha256(packed(old).encode()).hexdigest()
+    return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
+                                   decisions={}, source_commit=source_commit, evidence=evidence or [])
 
 
 @pytest.mark.asyncio
@@ -470,8 +470,7 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         merged=["auth", "search", "billing"],
     )
 
-    # New outline approval D-5 updates shared contract text AND adds an unrelated AC gap in billing?
-    # Keep billing untouched first, update shared contracts only, and create new approval D-5.
+    # Edit shared prose that none of the features links to and record a new approval.
     contracts_path = repo / "demo" / "spec" / "contracts" / "index.md"
     contracts_path.write_text(
         contracts_path.read_text(encoding="utf-8") + "\n신규 공통 감사 로그를 남깁니다.\n",
@@ -515,7 +514,7 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     assert prep["detail_scope"] == ["auth"]
     assert prep["detail_reasons"] == {"auth": ["공통 감사 로그 규격을 auth에 반영"]}
     assert prep["verify_scope"] == ["auth", "search"]
-    # billing was reused across approvals AND despite shared contract change under explicit impact plan!
+    # Unlinked shared prose and a new approval do not invalidate billing's basis.
     assert prep["valid_passed_features"] == ["billing"]
     # Historical review_baselines are kept separate from valid_passed_features for in-scope targets too.
     assert prep["review_baselines"] == {
@@ -579,10 +578,10 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
 
 
 @pytest.mark.parametrize("scoped", [True, False])
-@pytest.mark.parametrize("format", ["set", "ordered-archive", "ordered-recovered"])
+@pytest.mark.parametrize("old_basis", [False, True])
 @pytest.mark.asyncio
 async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_invalidations(
-    tmp_path: Path, scoped: bool, format: str,
+    tmp_path: Path, scoped: bool, old_basis: bool,
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search", "billing"])
     root = tmp_path / "root"
@@ -608,7 +607,7 @@ async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_i
         features[fid] = {"result": "pass", "reviews": 1, "findings": [], "branch": f"wt/demo/{fid}-pass",
                          "commit": sha, "workflow_id": f"pf-demo-c1-f-{fid}", "verified_commit": sha,
                          "basis": _compute_feature_basis(repo, "demo", fid, source_commit=source["commit"],
-                                                         evidence=[a, b], legacy_ordered=format != "set")}
+                                                         evidence=[a, b], old_basis=old_basis)}
         source_pin.update_source_map("demo", fid, source, [a, b], updated_by="first", root=root)
         source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=root)
     _write_cycle_record(
@@ -622,28 +621,10 @@ async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_i
                                source=source, scope=scope if scoped else {})
     prep = await prepare_spec_cycle(params, root=root)
     assert prep["evidence"]["auth"] == [b, a]
-    assert prep["valid_passed_features"] == (["auth", "search"] if format == "set" else [])
-
-    if format != "set":
-        results = results_dir("pf-demo-c1", root=root)
-        results.mkdir(parents=True)
-        proof = {"base_commit": base, "evidence": {fid: [a, b] for fid in features}}
-        if format == "ordered-archive":
-            payload = base64.b64encode(json.dumps(proof).encode()).decode()
-            history = {"events": [
-                {"eventId": "4", "activityTaskScheduledEventAttributes": {"activityType": {"name": "v2_prepare_cycle"}}},
-                {"eventId": "6", "activityTaskCompletedEventAttributes": {"scheduledEventId": "4", "result": {
-                    "payloads": [{"data": payload}],
-                }}},
-            ]}
-            (results / "temporal-history.json").write_text(json.dumps(history), encoding="utf-8")
-        else:
-            path = results / "legacy-evidence-order.json"
-            path.write_text(json.dumps({**proof, "base_commit": "0" * 40}), encoding="utf-8")
-            assert (await prepare_spec_cycle(params, root=root))["valid_passed_features"] == []
-            path.write_text(json.dumps(proof), encoding="utf-8")
-        prep = await prepare_spec_cycle(params, root=root)
-        assert prep["valid_passed_features"] == ["auth", "search"]
+    assert prep["valid_passed_features"] == ([] if old_basis else ["auth", "search"])
+    if old_basis:
+        assert prep["verify_scope"] == (["billing"] if scoped else list(features))
+        return
     assert prep["verify_scope"] == ["billing"]  # The integrated finding still defeats the historical pass.
 
     source_pin.update_source_map("demo", "auth", source, [c], updated_by="new", root=root)
@@ -943,13 +924,10 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
         / "integrated_review_r2.md"
     ).read_text(encoding="utf-8")
     for token in ("`demo/spec/features/auth/`", "`spec/map.md`", "`spec/contracts/index.md`",
-                  "each AC states one behavior", "concrete facts sit in details/",
-                  "each overview (index.md) matches its requirements", "All four are advisory",
-                  "readability of L1/L2 is advisory", "never as a failing finding",
-                  'Put that note in `"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.',
+                  "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
                   '"REQ-100"', '"REQ-101"'):
         assert token in prompt, token
-    assert "severity findings" not in prompt
+    assert "severity findings" not in prompt and "All four are advisory" not in prompt
 
     # Shared documents are still no cycle target.
     with pytest.raises(ValueError, match="spec/features/<fid>/"):
@@ -991,8 +969,8 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
         root / "States" / "Operations" / "productforge" / "runs" / "wf-scoped-outline-paths" / "prompts"
         / "outline_r1.md"
     ).read_text(encoding="utf-8")
-    for token in ("`spec/map.md`", "`spec/contracts/index.md`",
-                  "`spec/features/<fid>/requirements.md`", "Scoped Edit Plan"):
+    for token in ("`map.md`", "`contracts/index.md`", "`external.md`", "`features/<fid>/requirements.md`",
+                  "`features/<fid>/facts.md`", "`pf-spec-author`", "`pf-spec-graph`", "Scoped Edit Plan"):
         assert token in prompt, token
     assert "### A. Write for two readers" not in prompt
 

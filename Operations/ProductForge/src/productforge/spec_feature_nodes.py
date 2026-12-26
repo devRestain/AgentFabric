@@ -709,77 +709,14 @@ Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` 
 `work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
 
 
-_LAYER_RULES = """## Layers inside your feature
-Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
-(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). Keep each layer to its job:
-- `requirements.md`: each AC you write or rewrite states one observable behavior in one or two
-  sentences. Concrete values, formats, path lists, source citations, commits and long condition
-  tables that you newly add go into `details/<name>.md` (one topic per file), linked from the AC
-  or the REQ, also when you add them to an existing AC. Never drop a condition, exception or source.
-- `index.md`: keep it consistent with the requirements in friendly, unhurried Korean, following the
-  L2 rules (no IDs, paths, commits or numeric limits; one idea per sentence). Update it when the
-  feature's behavior changes; otherwise leave it alone. It keeps its link to `requirements.md`.
-- `details/`: precise and complete. Every `details/<name>.md` file must be linked from
-  `requirements.md` or another `details/` file of this feature (creating new
-  `details/<name>.md` files is allowed).
-Existing text (what `requirements.md` already holds when you start) stays where it is, even in an
-AC you rewrite. Move it into `details/` ONLY under an owner `adjust` directive applied in this run
-that asks to separate layers (L3/L4); then move it verbatim or more precise and link it from the
-AC or REQ it came from.
-"""
+_SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
+_MOVE_RULE = "\nMove existing text only as explicitly requested by an owner `adjust` directive applied in this run."
 
-_SCOPED_LAYER_RULES = """## Layers inside your feature
-Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
-(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). In this scoped run:
-- Text you write inside an admitted range follows its file's layer: an AC states one observable
-  behavior in one or two sentences; `index.md` is friendly, unhurried Korean without IDs, paths,
-  commits or numeric limits; `details/` files are precise and complete.
-- Move nothing between files and restructure nothing. Never drop a condition, exception or source.
-- If an admitted change makes `index.md` or another file outside the admitted ranges inconsistent,
-  leave that file unchanged and say so in `"summary"`.
-"""
-
-# Improvement Detail only: existing text changes layer when the owner asks, never on its own.
-_LAYER_SEPARATION_RULE = """
-
-### Separating layers (only when an owner adjustment asks)
-When a queued owner adjustment (`adjust` direction) that you apply asks to separate layers
-(L3/L4), moving text from `requirements.md` into `details/<name>.md` is allowed and is NOT a
-forbidden re-structure, within what that directive covers:
-- move the text verbatim or make it more precise; never drop a condition, exception or source;
-- link each `details/` file from the AC or REQ the text came from;
-- keep every `REQ-<n>` and `AC-<n>-<m>` with its `Verify:` in `requirements.md`.
-Without such a directive the rule above stands: move no existing text into `details/`; the layer
-rules apply only to the text you write or change for the listed work."""
-
-_LAYER_REVIEW_LINE = (
-    "Check the layers. Two layer checks are advisory: \"one behavior per AC\" "
-    "and \"concrete facts in `details/`\". Look at them only in text added or changed in this run "
-    "(`ctx/run.diff`) and report them only as non-blocking `low` notes: never `medium` or `high`, "
-    "never a reason to fail. Whether `index.md` still matches the requirements is advisory too: "
-    "report a stale overview only as a non-blocking `low` note, never `medium` or `high`, never a "
-    "reason to fail, and do not count it as a contradiction. The other rules still fail a review "
-    "as before (unverifiable AC/Verify, contract or ontology violations, band errors, "
-    "contradictions and the like). Also, readability of L1/L2 is advisory: report it only as a "
-    "non-blocking note, never as a failing finding."
-)
-
-# find_fix fixes what it reports and drops lows, so the advisory layer checks are no issues there.
-_LAYER_FIND_LINE = (
-    "\"One behavior per AC\" and \"concrete facts in `details/`\" are "
-    "advisory, for old and new text alike: report no `high` or `medium` issue only because AC text "
-    "packs several behaviors or keeps concrete facts inline. Whether `index.md` still matches the "
-    "requirements is advisory too: a stale overview is no `high` or `medium` issue and not a "
-    "contradiction; mention it only as a non-blocking note in `\"summary\"`. Also, readability of "
-    "L1/L2 is advisory: never report it as a failing finding."
-)
-
-_REVIEW_SCOPE = f"""## Feature files
+_REVIEW_SCOPE = """## Feature files
 "The file" in this task means every file of the feature under `work/`: `index.md`,
 `requirements.md`, `facts.md` and `details/<name>.md`. `ctx/review.diff`, when present, covers all of them,
-including added and removed files. The REQ/AC/Verify gate format applies to `requirements.md`.
-Text moved between these files must keep every condition, exception and source.
-{_LAYER_REVIEW_LINE}
+including added and removed files. `ctx/run.diff` shows the edits made in this run.
+When present, `ctx/graph-notes.md` contains non-blocking findings to consider.
 """
 
 
@@ -813,12 +750,9 @@ def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
 
 
 def _language_rules() -> str:
-    return f"""## Language and Acceptance Format Rules (parsed by the readiness gate)
-- {_KOREAN_SPEC_RULE}
-- Every requirement MUST have `- AC-<n>-<m>: <기준>` bullets, each immediately followed by an
-  indented `  - Verify: <검증 방법>` bullet (command in backticks with expected outcome, or
-  observable behavior).
-- Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only."""
+    return f"""## Specification procedure
+Follow the bound `pf-spec-graph` skill.
+- {_KOREAN_SPEC_RULE}"""
 
 
 def _result_rules(ws: NodeWorkspace, node: str, summary_role: str) -> str:
@@ -931,7 +865,7 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{_SCOPED_LAYER_RULES}
+{_SCOPED_MOVE_RULE}
 {task}
 
 {adjust_block}{source_section(state, ws, evidence)}
@@ -947,16 +881,13 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
                 "`ctx/directions.md`). Verify own items against the current files; for every own item report "
                 "`applied`, `already_resolved`, `obsolete` or `deferred` in `findings_status`. "
                 "Accepted decisions are binding context only, not additional work:\n" + decisions_text
-                + _LAYER_SEPARATION_RULE)
+                + _MOVE_RULE)
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
 `requirements.md` is an outline skeleton (REQ headings with one intent line each). Write the behavior,
 edge cases, boundary/error flows, `AC-<n>-<m>` and `Verify:` for every requirement of the
 feature, from `ctx/outline.md`, the linked nodes, the accepted decisions and the directions
-below. Facts about current implementation details (paths, versions, model names, default
-values, value lists, test names) belong HERE, in this feature's
-`details/<name>.md` files, with the source they come
-from — never in shared contracts, which you cannot edit anyway."""
+below. Preserve the source for claims about current implementation."""
     else:
         primary = _json(carried) if carried else "[]"
         secondary = (
@@ -985,7 +916,7 @@ Accepted decisions of this feature (apply the ones the files do not yet reflect)
 ### Secondary work: AC/Verify gaps
 {secondary}
 
-Do NOT re-inspect, re-structure or rewrite anything that is not listed above.{_LAYER_SEPARATION_RULE}"""
+Do NOT re-inspect, re-structure or rewrite anything that is not listed above.{_MOVE_RULE}"""
     decisions_block = (
         ""
         if not state.get("first_detail")
@@ -1002,7 +933,6 @@ isolated feature loop.
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{_LAYER_RULES}
 {task}
 {_task_rules(state)}
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}
@@ -1043,11 +973,9 @@ reviewer judges your result.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{_task_rules(state)}{_LAYER_RULES}
+{_task_rules(state)}
 ### Moving existing text in this node
 {move_note}
-
-{_LAYER_FIND_LINE}
 
 {structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
@@ -1243,9 +1171,9 @@ def build_fix_prompt(
     move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
     layer_block = (
-        _SCOPED_LAYER_RULES
+        _SCOPED_MOVE_RULE + "\n"
         if scoped_mode
-        else f"{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n"
+        else f"### Moving existing text in this node\n{move_note}\n"
     )
     scope_block = ""
     if scoped_mode:

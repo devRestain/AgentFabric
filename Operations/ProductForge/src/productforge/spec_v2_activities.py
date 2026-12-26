@@ -975,7 +975,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
 - Worktree: `{worktree}`
 - Project: `{project}`
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/ontology.md`, `spec/contracts/`, `spec/background/`, `spec/features/<fid>/`).
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/ontology.md`, `spec/external.md`, `spec/contracts/`, `spec/background/`, `spec/features/<fid>/`).
 - NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
@@ -1026,9 +1026,7 @@ def _scoped_outline_prompt(
 ) -> str:
     """Build a strictly bounded Outline prompt that only authorizes planned spans."""
     scope_json = json.dumps(dict(scope), indent=2, ensure_ascii=False)
-    format_rules = f"""- {_KOREAN_SPEC_RULE}
-- The feature map is `spec/map.md`. Keep shared contracts in {_CONTRACTS_LABEL} as one sentence per rule with owner and related features; keep `## REQ-` headings only inside `spec/features/<fid>/requirements.md`.
-- Keep each document to its layer: `spec/index.md` and `spec/features/<fid>/index.md` stay friendly overviews with no REQ/AC or record IDs, paths, commits or numeric limits; keep feature facts in `facts.md` and external rules in `spec/external.md`."""
+    format_rules = f"{_outline_format_rules(project)}\n{_OUTLINE_AUTHORING_RULES}"
     return OUTLINE_SCOPED_PROMPT.format(
         project=project, round_num=round_num, attempt=attempt, scope_mode=scope["mode"],
         worktree=worktree, base_commit=scope["base_commit"], result_path=result_path, scope_json=scope_json,
@@ -2114,8 +2112,7 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     gate = _load_gate_module()
     adrs = None
     if params.expected_commit:
-        tree = await asyncio.to_thread(spec_graph_inputs._ProjectTree, Path(params.worktree), project, params.expected_commit)
-        adrs = {name: raw for _, name, raw in tree.records("decisions", "ADR")}
+        adrs = await asyncio.to_thread(spec_graph_inputs.committed_adrs, Path(params.worktree), project, params.expected_commit)
     return await asyncio.to_thread(
         gate.check_v2, project_dir, adrs=adrs, contract_references=params.contract_references,
         integrated=params.integrated,

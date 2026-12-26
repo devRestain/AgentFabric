@@ -21,6 +21,13 @@ INDEX = """# 검색 서비스
 - [공유 규칙](contracts/index.md)
 - [용어](ontology.md)
 - [배경](background/sources.md)
+
+## 기능
+
+| 기능 | 설명 |
+|---|---|
+| [검색](features/search/index.md) | 글을 찾습니다. |
+| [메모 저장](features/save-note/index.md) | 메모를 남깁니다. |
 """
 
 MAP = """# 기능 지도
@@ -55,12 +62,14 @@ SEARCH = """# 검색
 ## REQ-100: 제목으로 찾기
 - AC-100-1: 제목이 같은 문서가 나옵니다.
   - Verify: `search title` 결과에 문서가 있습니다.
+근거: 검색
 
 ## REQ-101: 빈 결과
 - AC-101-1: 없으면 빈 목록이 나옵니다.
   - Verify: 목록 길이가 0입니다.
 
 [값](details/limits.md)
+근거: 검색
 """
 
 SAVE = """# 메모 저장
@@ -68,6 +77,7 @@ SAVE = """# 메모 저장
 ## REQ-200: 저장
 - AC-200-1: 메모가 저장됩니다.
   - Verify: `save` 명령이 0으로 끝납니다.
+근거: 메모 저장
 """
 
 DOCUMENTS = {

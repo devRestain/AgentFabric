@@ -127,7 +127,7 @@ def test_detail_scope():
                         ac_gap_features=["search"]) == (["search"], {"search": ["이전 지적 반영", "ADR-3 반영", "AC/Verify 보완"]})
 
 
-BASIS_INPUT = {"feature_text": "기능\r\n", "contracts_text": "공유 계약\n", "ontology_text": "개념\n",
+BASIS_INPUT = {"feature_basis": "기능\r\n".encode(),
                "decisions": {"ADR-2": "blob-2", "ADR-1": "blob-1"},
                "source_commit": BASE, "evidence": ["src/a.py", "src/b.py"]}
 
@@ -139,7 +139,7 @@ def test_basis_is_stable_across_adr_mapping_order():
 
 
 @pytest.mark.parametrize(("key", "value"), [
-    ("feature_text", "기능\n"), ("contracts_text", "고친 계약\n"), ("ontology_text", "새 개념\n"),
+    ("feature_basis", "기능\n".encode()),
     ("decisions", {"ADR-2": "blob-2", "ADR-1": "new-blob"}),
     ("decisions", {"ADR-3": "blob-2", "ADR-1": "blob-1"}),
     ("source_commit", "b" * 40), ("evidence", ["src/a.py"]),
@@ -149,46 +149,9 @@ def test_basis_changes_with_each_input(key, value):
     assert spec_scope.basis_digest(**BASIS_INPUT) != spec_scope.basis_digest(**{**BASIS_INPUT, key: value})
 
 
-def test_evidence_set_digest_ignores_order_and_duplicates_but_not_legacy_hash():
+def test_evidence_set_digest_ignores_order_and_duplicates():
     reordered = {**BASIS_INPUT, "evidence": ["src/b.py", "src/a.py", "src/a.py"]}
     assert spec_scope.basis_digest(**BASIS_INPUT) == spec_scope.basis_digest(**reordered)
-    assert spec_scope.basis_digest(**BASIS_INPUT) != spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True)
-    assert spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True) != spec_scope.basis_digest(**reordered, legacy_ordered=True)
-
-
-def match(record, **overrides):
-    return spec_scope.pass_is_valid(record, **{
-        "feature_text": BASIS_INPUT["feature_text"],
-        "current_shared": (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"]),
-        "decisions": BASIS_INPUT["decisions"], "source_commit": BASIS_INPUT["source_commit"],
-        "evidence": BASIS_INPUT["evidence"], **overrides,
-    })
-
-
-def test_existing_ordered_hash_needs_proof_to_ignore_order():
-    record = {"basis": spec_scope.basis_digest(**BASIS_INPUT, legacy_ordered=True)}
-    old_order = BASIS_INPUT["evidence"]
-    reverse = list(reversed(old_order))
-    assert match(record)  # Exact ordered hashes are still valid without an archive.
-    assert not match(record, evidence=reverse)
-    assert not match(record, evidence=reverse, prior_evidence=[*old_order, "src/extra.py"])
-    assert match(record, evidence=reverse, prior_evidence=old_order)
-    assert not match(record, evidence=["src/a.py"], prior_evidence=old_order)
-    assert not match(record, evidence=reverse, prior_evidence=old_order, source_commit="b" * 40)
-    assert not match(record, evidence=reverse, prior_evidence=old_order, feature_text="edited")
-    assert not match(record, evidence=reverse, prior_evidence=old_order, decisions={})
-    changed_shared = {"current_shared": ("new", "new"), "prior_shared": (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"])}
-    assert not match(record, evidence=reverse, prior_evidence=old_order, **changed_shared)
-    assert match(record, evidence=reverse, prior_evidence=old_order, allow_shared_change=True, **changed_shared)
-
-
-def test_pass_without_basis_is_only_valid_for_unpinned_full_cycles_with_shared_text_proof():
-    shared = (BASIS_INPUT["contracts_text"], BASIS_INPUT["ontology_text"])
-    assert match({}, source_commit="", prior_shared=shared)
-    assert not match({}, prior_shared=shared)
-    assert not match({}, source_commit="", prior_shared=shared, allow_shared_change=True)
-    assert not match({}, source_commit="", prior_shared=("changed", "changed"))
-    assert not match({}, source_commit="")
 
 
 def test_verify_scope_is_not_limited_by_detail_or_the_requested_subset():
@@ -202,108 +165,24 @@ def test_verify_scope_is_not_limited_by_detail_or_the_requested_subset():
     }) == ["sync", "import"]
 
 
-def test_feature_basis_text_covers_every_file() -> None:
-    f_a = ("features/search/index.md", b"# \xea\xb2\x80\xec\x83\x89\n")
-    f_b = ("features/search/requirements.md", b"## REQ-100: \xec\xa1\xb0\xed\x9a\x8c\n")
-    f_c = ("features/search/details/limits.md", b"# \xed\x95\x9c\xeb\x8f\x84\n10\n")
+def test_pass_digest_tracks_own_files_but_not_unlinked_shared_prose(tmp_path):
+    from productforge import spec_graph
 
-    basis1 = spec_scope.feature_basis_text([f_c, f_a, f_b])
-    basis2 = spec_scope.feature_basis_text([f_a, f_b, f_c])
-    assert basis1 == basis2
-    assert basis1 == (
-        'layered-feature-v1\n'
-        '[["features/search/details/limits.md","# 한도\\n10\\n"],'
-        '["features/search/index.md","# 검색\\n"],'
-        '["features/search/requirements.md","## REQ-100: 조회\\n"]]'
-    )
-    # Adding, removing, renaming, or editing a detail file changes the basis text.
-    assert basis1 != spec_scope.feature_basis_text([f_a, f_b])
-    assert basis1 != spec_scope.feature_basis_text(
-        [f_a, f_b, ("features/search/details/limits.md", b"# \xed\x95\x9c\xeb\x8f\x84\n20\n")]
-    )
-    assert basis1 != spec_scope.feature_basis_text(
-        [f_a, f_b, ("features/search/details/other.md", f_c[1])]
-    )
-
-
-def test_contracts_basis_text_covers_section_and_details() -> None:
-    shared = "- **규칙**: 항상 소문자.\n"
-    c1 = ("contracts/b.md", b"B\n")
-    c2 = ("contracts/a.md", b"A\n")
-    idx = ("contracts/index.md", b"# \xea\xb3\xb5\xec\x9c\xa0 \xea\xb3\x84\xec\x95\xbd\n")
-
-    cb1 = spec_scope.contracts_basis_text(shared, [c1, c2, idx])
-    cb2 = spec_scope.contracts_basis_text(shared, [c2, c1])
-    assert cb1 == cb2
-    assert cb1 == (
-        'layered-contracts-v1\n'
-        '["- **규칙**: 항상 소문자.\\n",[["contracts/a.md","A\\n"],["contracts/b.md","B\\n"]]]'
-    )
-    assert cb1 != spec_scope.contracts_basis_text(shared, [c2])
-    assert cb1 != spec_scope.contracts_basis_text(shared + "추가\n", [c1, c2])
-    empty_details = spec_scope.contracts_basis_text(shared, [])
-    assert empty_details != shared
-    assert empty_details == 'layered-contracts-v1\n["- **규칙**: 항상 소문자.\\n",[]]'
-
-
-def test_basis_texts_drive_basis_digest_and_pass_is_valid(tmp_path) -> None:
     project = make_project(tmp_path)
-    feat_files = specs.feature_files(project, "search")
-    shared = specs.shared_contracts(project)
-    contract_files = [
-        (p.relative_to(project / "spec").as_posix(), p.read_bytes())
-        for p in sorted((project / "spec" / "contracts").glob("*.md"))
-        if p.name != "index.md"
-    ]
-    ontology_text = (project / "spec" / "ontology.md").read_text(encoding="utf-8")
-    ft = spec_scope.feature_basis_text(feat_files)
-    ct = spec_scope.contracts_basis_text(shared, contract_files)
-    digest = spec_scope.basis_digest(
-        feature_text=ft,
-        contracts_text=ct,
-        ontology_text=ontology_text,
-        decisions={"ADR-1": "blob"},
-        source_commit="a" * 40,
-        evidence=["src/a.py"],
-    )
-    assert spec_scope.pass_is_valid(
-        {"basis": digest},
-        feature_text=ft,
-        current_shared=(ct, ontology_text),
-        decisions={"ADR-1": "blob"},
-        source_commit="a" * 40,
-        evidence=["src/a.py"],
-    )
+    def digest():
+        graph = spec_graph.build(dict(specs._snapshot(project)))
+        return spec_scope.basis_digest(**{**BASIS_INPUT, "feature_basis": spec_graph.feature_basis(graph, "search")})
 
-    # Editing a feature details file invalidates pass_is_valid.
-    (project / "spec" / "features" / "search" / "details" / "limits.md").write_text(
-        "# 한도\n\n변경됨\n", encoding="utf-8"
-    )
-    ft_changed = spec_scope.feature_basis_text(specs.feature_files(project, "search"))
-    assert not spec_scope.pass_is_valid(
-        {"basis": digest},
-        feature_text=ft_changed,
-        current_shared=(ct, ontology_text),
-        decisions={"ADR-1": "blob"},
-        source_commit="a" * 40,
-        evidence=["src/a.py"],
-    )
-
-    # Editing a contracts detail file invalidates pass_is_valid.
-    (project / "spec" / "contracts" / "identifiers.md").write_text("# 식별자\n\n변경됨\n", encoding="utf-8")
-    ct_changed = spec_scope.contracts_basis_text(
-        shared,
-        [
-            (p.relative_to(project / "spec").as_posix(), p.read_bytes())
-            for p in sorted((project / "spec" / "contracts").glob("*.md"))
-            if p.name != "index.md"
-        ],
-    )
-    assert not spec_scope.pass_is_valid(
-        {"basis": digest},
-        feature_text=ft,
-        current_shared=(ct_changed, ontology_text),
-        decisions={"ADR-1": "blob"},
-        source_commit="a" * 40,
-        evidence=["src/a.py"],
-    )
+    before = digest()
+    (project / "spec/contracts/identifiers.md").write_text("# 식별자\n\n변경됨\n")
+    assert digest() == before
+    detail = project / "spec/features/search/details/limits.md"
+    original = detail.read_bytes()
+    detail.write_text("# 한도\n\n변경됨\n")
+    assert digest() != before
+    detail.unlink()
+    assert digest() != before
+    detail.with_name("other.md").write_bytes(original)
+    assert digest() != before
+    detail.with_name("other.md").rename(detail)
+    assert digest() == before
