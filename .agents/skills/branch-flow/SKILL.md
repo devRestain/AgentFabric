@@ -1,6 +1,6 @@
 ---
 name: branch-flow
-description: Orchestrate AgentFabric Git work end to end — integration streams (dev/structure for Core, OperationKit, Host, Sites/_shared and root files; dev/<operation_id> per Operation), persistent per-unit work branches (Operations/<OperationName>, Sites/<operation_id>, …), parallel subagent task worktrees under Tmp/worktrees/, merges into the unit's local stream branch with the work branch fast-forwarded, the automatic push of that stream to its per-machine upstream and stream→main PR before the final answer, cleanup, and the stream/work-branch sync after the owner merges a PR. Use when planning, delegating, merging, pushing, cleaning or syncing branches and worktrees in this monorepo.
+description: Orchestrate AgentFabric Git work end to end — integration streams (dev/structure for Core, OperationKit, Host, Sites/_shared and root files; dev/<operation_id> per Operation), persistent per-unit work branches (Operations/<OperationName> with its own Sites pages, …), parallel subagent task worktrees under Tmp/worktrees/, merges into the unit's local stream branch with the work branch fast-forwarded, the automatic push of that stream to its per-machine upstream and stream→main PR before the final answer, cleanup, and the stream/work-branch sync after the owner merges a PR. Use when planning, delegating, merging, pushing, cleaning or syncing branches and worktrees in this monorepo.
 ---
 
 # Branch Flow
@@ -23,10 +23,9 @@ main                                   ← owner merges each stream's PR (merge 
 │  │  └─ wt/Core/feature-1             task branch: one subagent, ephemeral
 │  ├─ OperationKit · Host · Sites/_shared · _root
 ├─ dev/knowledgeos                     stream of Operation knowledgeos
-│  ├─ Operations/KnowledgeOS           work branch: persistent, local
-│  │  └─ wt/Operations/KnowledgeOS/feature-1
-│  └─ Sites/knowledgeos                opened after Operations/KnowledgeOS is in the stream
-├─ dev/productforge                    Operations/ProductForge · Sites/productforge
+│  └─ Operations/KnowledgeOS           work branch: persistent, local
+│     └─ wt/Operations/KnowledgeOS/feature-1
+├─ dev/productforge                    Operations/ProductForge
 └─ dev/lemnosisland                    Operations/LemnosIsland (after seeding)
 ```
 
@@ -35,8 +34,7 @@ main                                   ← owner merges each stream's PR (merge 
 | `dev/structure` | Core, OperationKit, Host | `Core`, `OperationKit`, `Host` | that directory |
 | `dev/structure` | Shared Sites | `Sites/_shared` | `Sites/` outside Operation dirs |
 | `dev/structure` | Root files | `_root` | root files, `.github/`, `.agents/`, `.pi/` |
-| `dev/<operation_id>` | Operation | `Operations/<OperationName>` | `Operations/<OperationName>/` |
-| `dev/<operation_id>` | Operation site | `Sites/<operation_id>` (lowercase id, as on disk) | `Sites/<operation_id>/` |
+| `dev/<operation_id>` | Operation | `Operations/<OperationName>` | `Operations/<OperationName>/` and its own pages in `Sites/<operation_id>/` |
 
 - Streams start from `main` and sync only with `main`; never merge one stream
   into another. A unit merges only into its own stream. A change that needs
@@ -46,8 +44,8 @@ main                                   ← owner merges each stream's PR (merge 
   through widen, migrate, narrow transitions on each Operation's own stream
   (`contract-change`), and OperationKit interfaces change the same way
   (`operationkit-change`). Only when that is impossible and the owner approves
-  it, a `dev/structure` change carries the affected `Operations/<OperationName>` and
-  `Sites/<operation_id>` units. Start it only when every affected Operation
+  it, a `dev/structure` change carries the affected `Operations/<OperationName>`
+  units. Start it only when every affected Operation
   stream equals `main` and its work branches are ancestors of `main`;
   otherwise stop and report. Those Operation streams resume after the owner
   merges the structure PR (step 0).
@@ -59,21 +57,18 @@ main                                   ← owner merges each stream's PR (merge 
   paths, so `Operations/KnowledgeOS` and `Operations/KnowledgeOS/feature-1`
   cannot coexist ("cannot lock ref … exists"). Hence the `wt/` prefix and the
   `dev/<stream>` names, and no branch may be a path prefix of another (no
-  `dev` beside `dev/structure`; no `Sites` beside `Sites/knowledgeos`).
+  `dev` beside `dev/structure`; no `Sites` beside `Sites/_shared`).
 - Worktree path is `Tmp/worktrees/<branch>` exactly, stream checkouts
   included (`Tmp/worktrees/dev/structure`); `wt/` keeps task worktrees from
   nesting inside an integration checkout.
 - A branch can be checked out in one worktree only. "already used by worktree"
   on a work branch means another orchestrator holds that unit: stop.
 - Within a stream, units merge in dependency order: `Core` → `OperationKit` →
-  `Host` → `Sites/_shared` (`_root` anywhere) in `dev/structure`;
-  `Operations/<OperationName>` → `Sites/<operation_id>` in an Operation stream.
-- An Operation and its own `Sites/<operation_id>` can ship together on the
-  same stream and PR, with separate unit commits.
+  `Host` → `Sites/_shared` (`_root` anywhere) in `dev/structure`.
 
 Run every command from the repository root checkout (`R`, the first entry of
 `git worktree list`) and address the stream checkout `SC` with `-C`. Branch
-names are also paths (`Sites/knowledgeos`), so end revisions with `--` in
+names are also paths (`Operations/KnowledgeOS`), so end revisions with `--` in
 `log`, `diff` and `show` (`git log "$W" --`).
 
 ## 0. Preflight and sync (stream checkout)
@@ -96,7 +91,7 @@ git fetch --prune "$REMOTE"
 git -C "$SC" merge --ff-only "$REMOTE/$UPSTREAM"     # fails only if diverged: stop
 git -C "$SC" merge --ff-only "$REMOTE/main" || git -C "$SC" merge --no-edit "$REMOTE/main"
 # Fast-forward this stream's work branches already merged into it; report the rest.
-UNITS="Operations/KnowledgeOS Sites/knowledgeos"   # dev/structure: Core OperationKit Host Sites/_shared _root
+UNITS="Operations/KnowledgeOS"   # dev/structure: Core OperationKit Host Sites/_shared _root
 for b in $UNITS; do
   git show-ref --verify --quiet "refs/heads/$b" || continue
   if git merge-base --is-ancestor "refs/heads/$b" "$D"; then
