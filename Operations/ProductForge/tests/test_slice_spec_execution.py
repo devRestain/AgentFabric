@@ -11,7 +11,7 @@ from productforge.gate import spec_digest
 from productforge.spec_cycle_method import _feature_inputs
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
 from test_spec_v2_activities import _git, _init_v2_specs_repo
-from test_specs import make_project, snapshot
+from test_specs import direction, make_project, snapshot
 
 pytestmark = pytest.mark.asyncio
 
@@ -120,7 +120,10 @@ async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp
     }])
     scope = {"mode": "focused", "base_commit": base, "edits": [{"path": "spec/features/search/requirements.md",
              "start": 3, "end": 3, "issue": "change search"}], "verify": {"search": "change"}}
-    params = PrepareCycleInput(str(wt), "demo", 1, "D-2", scope=scope, scope_ref="D-1", slice_plan=plan, source=source)
+    direction(wt / "demo", 4, "outline_approve")
+    base = _commit(wt, "demo/directions/D-4.md")
+    scope["base_commit"] = base
+    params = PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope, scope_ref="D-1", slice_plan=plan, source=source)
     prepared = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert prepared["all_features"] == ["search", "save-note"]
     assert prepared["verify_scope"] == prepared["required_feature_passes"] == ["search"]
@@ -208,7 +211,10 @@ async def test_integration_review_requires_preservation_on_exact_evidence(tmp_pa
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
     scope = {"mode": "focused", "base_commit": base, "edits": [], "verify": {"search": "review change"}}
-    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-2", scope=scope,
+    direction(wt / "demo", 4, "outline_approve")
+    base = _commit(wt, "demo/directions/D-4.md")
+    scope["base_commit"] = base
+    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope,
                          scope_ref="D-1", slice_plan=plan, source=source), root=tmp_path)
     digest = spec_digest(wt / "demo")
 

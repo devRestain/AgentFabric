@@ -116,13 +116,14 @@ def snapshot(project):
             for path in (project / "spec").rglob("*") if path.is_file()}
 
 
-def direction(project, n, kind, status=None, *, date=STAMP, words="사용자가 한 말", directives=None):
+def direction(project, n, kind, status=None, *, date=STAMP, words="사용자가 한 말", directives=None, replaces=None):
     status = status or {"adjust": "queued"}.get(kind, "confirmed")
     if directives is None:
         directives = [] if kind in ("outline_approve", "park", "resume") else ["검색을 먼저 만든다."]
     bullets = "".join(f"- D{k}: {text}\n" for k, text in enumerate(directives, 1))
+    target = f"replaces: {replaces}\n" if replaces is not None else ""
     return write(project, f"directions/D-{n}.md",
-                 f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\ndate: {date}\n---\n"
+                 f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\ndate: {date}\n{target}---\n"
                  f"## User words\n{words}\n\n## Directives\n{bullets}")
 
 

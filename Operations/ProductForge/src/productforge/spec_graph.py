@@ -68,6 +68,7 @@ class _Ref:
 
 
 _Lines = list[tuple[int, str]]
+_Tables = list[tuple[int, list[str], _Lines]]
 
 
 @dataclass
@@ -214,11 +215,11 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
         yield number, header, visible[start:cursor]
 
 
-def _page_rows(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
+def _page_rows(visible: _Lines, tables: _Tables | None = None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
     sections = [(n, m[2] if m[1] == "##" else "") for n, line in visible
                 if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
     section = 0
-    for number, header, rows in _read_rows(visible):
+    for number, header, rows in _read_rows(visible) if tables is None else tables:
         while section < len(sections) and sections[section][0] < number:
             section += 1
         table = sections[section - 1][1] if section else ""
@@ -243,7 +244,7 @@ def _page_rows(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int]
                    len(features) <= 1 and len(cells) == len(header))
 
 
-def _visible(lines: list[str]) -> tuple[_Lines, bool]:
+def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None) -> tuple[_Lines, bool]:
     from productforge.specs import _markdown
 
     # Keep locations and delegate matching fence lengths and closers to specs.
@@ -252,17 +253,21 @@ def _visible(lines: list[str]) -> tuple[_Lines, bool]:
     for line in lines:
         fence = _FENCE.fullmatch(line)
         markers.append(fence[1] + fence[2] if fence and (fence[1][0] == "~" or "`" not in fence[2]) else "")
-    visible, unclosed = _markdown(markers)
+    visible, unclosed = _markdown(markers, fences=fences)
     return [(n, lines[n - 1]) for n, _ in visible], unclosed
 
 
-def page_items(files: Files) -> list[PageItem]:
-    """List the judged owner rows in page order; check reports malformed input."""
-    try:
-        visible, _ = _visible(_decode(files.get("index.md", b"")).split("\n"))
-    except UnicodeDecodeError:
-        return []
-    return [item for item, _, _, _ in _page_rows(visible)]
+def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
+    """List the judged owner rows in page order, reusing Markdown tables if supplied."""
+    if markdown is None:
+        try:
+            visible, _ = _visible(_decode(files.get("index.md", b"")).split("\n"))
+        except UnicodeDecodeError:
+            return []
+        tables = None
+    else:
+        visible, tables = markdown
+    return [item for item, _, _, _ in _page_rows(visible, tables)]
 
 
 def _blocks(visible: _Lines, table_rows: set[int]) -> Iterator[_Lines]:

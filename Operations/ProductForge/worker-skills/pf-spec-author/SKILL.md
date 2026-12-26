@@ -16,22 +16,22 @@ Use the supplied plan and effective default-branch snapshot, not the integration
 
 ### B. Owner page (`spec/index.md`)
 
-Let the owner judge the product and its decisions without opening another file. Write the page in this order:
+Let the owner judge the product and its decisions without opening another file. Use these H2s exactly once and in this order, omitting only `주고받는 곳` when it is not needed:
 
 | Section | What to show |
 |---|---|
 | Opening, before the first H2 | Product title, what it does, whom it helps and why. Add a small summary table. |
-| `## 전체 흐름` | A Mermaid `flowchart` and a step table: who does what, in what order, with what result. Distinguish the owner's decisions. |
+| `## 전체 흐름` | A fenced `mermaid` diagram starting with `flowchart`, and a step table: who does what, in what order, with what result. Use the same plain names as the feature table and show where the owner decides. |
 | `## 주고받는 곳` (only when the structure needs explaining) | Where inputs and outputs go and who can use each place, with a Mermaid flowchart and a table. |
-| `## 기능` | A feature table with a `기능` column. Link every mapped feature by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
+| `## 기능` | A feature table with a `기능` column. In that column, link each mapped feature once by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
 | `## 소유자가 결정하는 것` | When the owner decides, what they see and what they decide. |
 | `## 이런 상황에서는` | Concrete situations, including failures or exceptions, and what happens. |
 | `## 이번 버전에서 되는 것` | What works now, what needs separate activation and what comes later. |
 | `## 하지 않는 일` | Explicit exclusions. |
-| `## 이 문서의 말` | Unfamiliar words with short, plain explanations. |
+| `## 이 문서의 말` | Everyday word, formal term and a short explanation. |
 | `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
 
-Use plain Markdown: no callouts, images, emoji, circled numbers or HTML outside Mermaid. Tables have at most four columns. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
+Use plain Markdown: no callouts, images, emoji, circled numbers or HTML outside Mermaid. Tables have at most four columns. Give each judged row a distinct readable name: in the `기능` column for features and in the first cell for owner decisions, situations, version scope and exclusions. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
 
 Before reporting, check the page as the owner:
 

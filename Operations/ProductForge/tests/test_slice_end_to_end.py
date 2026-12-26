@@ -9,7 +9,8 @@ import pytest
 from temporalio import activity
 
 from productforge import acceptance, admission, build_activities, config, evaluation, spec_feature_nodes, specs, status, work_activities, worker
-from productforge import integrated_review, spec_v2_activities as activities
+from productforge import integrated_review, mermaid, spec_v2_activities as activities
+from spec_tree import owner_page
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.work_workflow import WorkRunWorkflow
@@ -62,7 +63,9 @@ def files_for_outline(intent, round_num, previous=None):
     files = {name: text for name, text in DOCUMENTS.items()
              if not name.startswith("features/") or name == "features/search/index.md"}
     files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
-    files["index.md"] = files["index.md"].replace("[메모 저장](features/save-note/index.md)", "메모 저장")
+    files["index.md"] = owner_page({"search": "검색"}, title="이어 쓰기").replace(
+        "\n## 소유자가 결정하는 것", "| | 메모 저장 | 기존 방식 유지 |\n\n## 소유자가 결정하는 것")
+    files["index.md"] += "\n[흐름 설명](background/flow.md) [출처](background/sources.md)\n"
     files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
                        .replace("|---|---|---|---|", "|---|---|---|---|---|")
                        .replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |"))
@@ -110,6 +113,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     monkeypatch.setattr(worker, "notify_activity", notify)
     monkeypatch.setattr(worker, "observe_usage", usage)
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None] * len(diagrams))
     monkeypatch.setattr(activities, "repo_root", lambda: e.root)
     monkeypatch.setattr(integrated_review, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_feature_nodes, "HcClient", fake_hc_cls)

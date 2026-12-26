@@ -14,8 +14,8 @@ from pathlib import Path
 import re
 import sys
 
-from productforge import integration_plan, registry, spec_scope, specs
-from productforge.config import operation_root, validate_project_id
+from productforge import integration_plan, registry, spec_graph, spec_scope, specs
+from productforge.config import operation_root, repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.modes import derive_mode
 
@@ -189,6 +189,40 @@ def _cycle_lines(cycles: list[dict]) -> list[str]:
     return lines
 
 
+def decided_directions(cycles: list[dict], approval: str | None) -> dict[str, str]:
+    """Choices recorded and judged resolved under the current Outline approval."""
+    candidates: dict[str, str] = {}
+    resolved: dict[str, str] = {}
+    for cycle in cycles:
+        if cycle["outline_approval"] != approval:
+            continue
+        review = cycle["integrated"]
+        for row in review.get("previous", []):
+            did = row["id"]
+            if row["status"] == "resolved" and did in candidates:
+                resolved[did] = candidates[did]
+            elif row["status"] == "obsolete":
+                resolved.pop(did, None)
+        for packet in (review, cycle.get("final", {})):
+            for row in packet.get("directions", []):
+                if choice := row.get("decided"):
+                    candidates[row["id"]] = choice
+    return resolved
+
+
+def _decided_lines(cycles: list[dict], approval: str | None) -> list[str]:
+    return [f"- {did}: {specs._inline(choice)}" for did, choice in decided_directions(cycles, approval).items()]
+
+
+def _final_lines(cycle: dict) -> list[str]:
+    final = cycle.get("final")
+    if not final:
+        return []
+    result = f"- C-{cycle['cycle']}: {specs.VERDICT_LABELS[final['verdict']]}"
+    summary = specs._inline(final["summary"])
+    return [result + (f". {summary}" if summary else "")]
+
+
 def _short(value: str, limit: int = 100) -> str:
     text = specs._inline(value)
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
@@ -226,7 +260,7 @@ def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, direct
             lines.append(f"- 최근 배분: C-{record['cycle']}")
             for row in plan["assignments"]:
                 lines.append(f"  - `{row['feature']}` 목표: {_short(row['goal'])}")
-            pending = {*opened, *integration_plan.open_adjust_directives(directions, cycles)}
+            pending = {*opened, *integration_plan.open_adjust_directives(specs.queued_adjustments(directions), cycles)}
             for row in plan["deferred"]:
                 if row["item"] in pending or "findings" in row:
                     lines.append(f"  - `{row['item']}` 보류: {_short(row['reason'])}")
@@ -252,7 +286,8 @@ def _adjustment_lines(mode: dict, directions: list[dict], cycles: list[dict]) ->
     labels = {"applied": "반영됨", "not_needed": "반영 불필요", "not_applied": "미반영"}
     lines = []
     for item in queued:
-        lines.append(f"- {item['id']} ({item['date']})")
+        replaced = f", {item['replaces']} 대신 반영" if item.get("replaces") else ""
+        lines.append(f"- {item['id']} ({item['date']}{replaced})")
         lines.extend(f"  - {specs._inline(directive)}" for directive in item["directives"])
         number, state = latest.get(item["id"], (None, {}))
         if state.get("status") == "queued" and state["features"]:
@@ -325,11 +360,15 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     cycle_lines = _cycle_lines(cycles)
     if integration := _integration_lines(project_dir, cycles, mode, directions):
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
+    last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
+    decided = _decided_lines(cycles, mode["outline_approval"])
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
         ("기능 목록", _feature_lines(project_dir, cycles, directions, authority_snapshot=authority_snapshot)),
         ("사이클 결과", cycle_lines),
+        *([("최종 검토", _final_lines(last_final))] if last_final else []),
+        *([("대신 정한 것", decided)] if decided else []),
         ("열린 질문", _question_lines(questions)),
         ("대기 중인 조정", _adjustment_lines(mode, directions, cycles)),
         ("결정 기록", _decision_lines(decisions)),
@@ -343,6 +382,68 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     for heading, lines in sections:
         output += ["", f"## {heading}", "", *lines]
     return "\n".join(output) + "\n"
+
+
+def render_pr_body(repo: Path, project: str, head: str) -> str:
+    """Render review evidence from one immutable Specs tree."""
+    from productforge.spec_admission import _ProjectTree, project_directions
+
+    tree = _ProjectTree(repo, project, head)
+    page = tree.blob("spec/index.md")
+    text = specs._decode("spec/index.md", page)
+    approval = specs.current_outline_approval(project_directions(tree))
+    cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in sorted(tree.records("cycles", "C"))]
+    if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
+        raise ValueError("현재 제품 개요를 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
+    latest = cycles[-1]
+    title = specs._title(text.splitlines()) or project
+    sections = [f"# {specs._inline(title)}", "", f"명세 커밋: `Specs@{head}`", "",
+                specs._inline(latest["summary"])]
+    if flow := specs.owner_flowchart(text):
+        fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", flow)), default=0))
+        sections.extend(["", "## 전체 흐름", "", f"{fence}mermaid", flow, fence])
+    if final := latest.get("final"):
+        labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
+        by_id = {f"page:{item.key}": item for item in spec_graph.page_items({"index.md": page})}
+        if final["items"]:
+            sections.extend(["", "## 제품 개요와 근거", "", "| 항목 | 결과 | 근거 | 설명 |", "|---|---|---|---|"])
+            for row in final["items"]:
+                item = by_id.get(row["id"])
+                name = f"{item.table}: {item.name}" if item else row["id"]
+                evidence = ", ".join(row["evidence"])
+                sections.append(f"| {_cell(name)} | {labels[row['status']]} | {_cell(evidence)} | {_cell(row['note'])} |")
+    if decided := _decided_lines(cycles, approval["id"]):
+        sections.extend(["", "## 대신 정한 것", "", *decided])
+    findings = [*latest["integrated"]["findings"], *(final["findings"] if final else [])]
+    findings.extend(finding for feature in latest["features"].values() for finding in feature["findings"])
+    lows = list(dict.fromkeys(specs._inline(finding["text"]) for finding in findings if finding["severity"] == "low"))
+    if lows:
+        sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
+    sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
+                     f"- 상세 검증 기록: C-{latest['cycle']}",
+                     f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",
+                     f"- 승인 요청 조건: {'충족' if latest['gate']['ready'] else '미충족'}"])
+    sections.extend(f"  - {specs._inline(failure)}" for failure in latest["gate"]["failures"])
+    if final:
+        sections.extend(f"- 최종 검토 {line.removeprefix('- ')}" for line in _final_lines(latest))
+    sections.extend(["", "내용이 맞으면 병합해 주세요. 소유자가 병합하면 명세가 승인됩니다. "
+                     "GitHub에서 Create a merge commit을 선택하고, squash나 rebase로 병합하지 마세요."])
+    return "\n".join(sections) + "\n"
+
+
+def _pushed_pr_body(project: str) -> str:
+    from productforge.admission import _git_text, _spec_target
+
+    root = repo_root()
+    repo = root / "Vaults" / "Specs"
+    head = _git_text(repo, "rev-parse", "--verify", f"refs/heads/{project}")
+    target = _spec_target(repo, project, root, head)
+    checkout = Path(target["integration_worktree"])
+    upstream = _git_text(checkout, "rev-parse", "--symbolic-full-name", "@{upstream}")
+    if (_git_text(checkout, "status", "--porcelain") or not upstream.startswith("refs/remotes/")
+            or _git_text(checkout, "rev-parse", upstream) != head):
+        raise ValueError("PR 본문을 만들려면 프로젝트 작업 폴더를 정리하고 게시된 커밋과 일치하는지 확인하세요.")
+    return render_pr_body(repo, project, head)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -360,7 +461,15 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--pr-merged-at")
     command.add_argument("--observe-authority", action="store_true", help="verify slice authority with current GitHub facts")
     command.add_argument("--write", action="store_true", help="write <project>/STATUS.md instead of printing")
+    commands.add_parser("pr-body", help="render the review description at the clean pushed head").add_argument("project")
     args = parser.parse_args(argv)
+    if args.command == "pr-body":
+        try:
+            sys.stdout.write(_pushed_pr_body(validate_project_id(args.project)))
+        except (OSError, ValueError) as error:
+            print(f"PR 본문을 만들지 못했습니다: {error}", file=sys.stderr)
+            return 1
+        return 0
     extras = (args.pr_url, args.pr_draft, args.pr_approved, args.pr_merged_at)
     if args.pr_state is None and any(value is not None for value in extras):
         parser.error("--pr-state is required with other --pr-* options")

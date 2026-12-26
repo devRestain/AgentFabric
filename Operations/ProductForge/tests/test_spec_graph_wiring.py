@@ -8,7 +8,7 @@ from productforge.spec_feature_graph import (MergePassedFeaturesInput, OutlineCh
                                             ReadinessGateV2Input)
 from productforge.spec_v2_activities import (merge_passed_features_activity, outline_check_activity,
                                              prepare_spec_cycle, readiness_gate_v2_activity)
-from test_spec_v2_workflows import commit, git, legacy_cycle, project, put
+from test_spec_v2_workflows import commit, direction, git, legacy_cycle, project, put
 
 
 def pin_repository(tmp_path):
@@ -110,8 +110,10 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
 async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, monkeypatch):
     root, pin = pin_repository(tmp_path)
     monkeypatch.setattr(config, "repo_root", lambda: root)
-    repo = project(tmp_path, ["auth", "search"])
-    base = add_external(repo)
+    repo = project(tmp_path, ["auth", "search"], approval="")
+    add_external(repo)
+    direction(repo, "D-2", "outline_approve", "confirmed")
+    base = git(repo, "rev-parse", "HEAD")
     candidates = [{"feature": fid, "branch": f"fixture/{fid}", "verified_commit": base} for fid in ("auth", "search")]
     for row in candidates:
         git(repo, "branch", row["branch"], base)

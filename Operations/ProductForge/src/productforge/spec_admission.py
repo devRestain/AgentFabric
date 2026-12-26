@@ -178,8 +178,8 @@ class _ProjectTree:
 
 
 def project_directions(tree: _ProjectTree) -> list[dict]:
-    return [specs._parse_direction(name, number, specs._decode(name, blob))
-            for number, name, blob in sorted(tree.records("directions", "D"))]
+    return specs.validate_replacements([specs._parse_direction(name, number, specs._decode(name, blob))
+                                        for number, name, blob in sorted(tree.records("directions", "D"))])
 
 
 def project_spec_files(tree: _ProjectTree) -> list[tuple[str, bytes]]:
@@ -251,7 +251,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     approval = specs.current_outline_approval(directions)
     if approval is None or inputs.get("outline_approval", approval["id"]) != approval["id"]:
         raise ValueError("Cycle requires a confirmed outline_approve for the current outline")
-    queued = {row["id"] for row in directions if row["kind"] == "adjust" and row["status"] == "queued"}
+    queued = {row["id"] for row in specs.queued_adjustments(directions)}
     if set(inputs.get("adjustments", [])) - queued:
         raise ValueError("Cycle adjustments must name queued adjust directions")
     cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in tree.records("cycles", "C")]

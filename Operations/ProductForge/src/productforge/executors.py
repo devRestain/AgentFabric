@@ -653,9 +653,15 @@ def main(argv: list[str] | None = None) -> int:
                 before, after = registry.rebind_roles(op, updates)
                 print(f"{before.digest} -> {after.digest}")
             return 0
+        from productforge import mermaid
+
         reg = load_registry()
         if args.command == "check":
             problems = [p for launch in _all_launches(reg) for p in drift(launch)]
+            try:
+                mermaid.check_installation()
+            except (OSError, RuntimeError) as error:
+                problems.append(str(error))
             for name, role in reg.roles.items():
                 print(f"{name}: {', '.join(e.ref for e in role.executors)} | use {', '.join(role.use)}")
             for name, role in reg.composite_roles.items():
@@ -666,6 +672,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"drift: {problem}")
             return 1 if problems else 0
         if args.command == "install":
+            print(f"installed Mermaid checker in {mermaid.install()}")
             for launch in _all_launches(reg):
                 for path in materialize(launch):
                     print(f"wrote {path}")
