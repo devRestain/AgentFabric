@@ -433,23 +433,6 @@ def _is_pointer_stub(lines: list[str]) -> bool:
     return _title(lines) is not None and [line for line in lines[1:] if line.strip()] == ["[대상 권위](index.md)"]
 
 
-def shared_contracts_from_texts(index_text: str, contracts_text: str) -> str:
-    """Extract only the shared-contract section(s) of contracts/index.md, preserving their text verbatim."""
-    path = f"spec/{CONTRACTS_PATH}"
-    if _section_spans(index_text.splitlines(), "공유 계약"):
-        raise ValueError(f"spec/: '## 공유 계약' appears in both spec/index.md and {path}")
-    if not _has_section(contracts_text.splitlines(), "공유 계약"):
-        raise ValueError(f"{path}: missing non-empty '## 공유 계약' section")
-    lines = contracts_text.splitlines(keepends=True)
-    return "".join(line for start, end in _section_spans(contracts_text.splitlines(), "공유 계약")
-                   for line in lines[start - 1:end])
-
-
-def shared_contracts(project_dir: Path) -> str:
-    """Extract the project's shared-contract text."""
-    return shared_contracts_from_texts(_spec_file(project_dir, "index.md"), _spec_file(project_dir, CONTRACTS_PATH))
-
-
 def feature_text_has_ac_gap(text: str) -> bool:
     """Check for missing ACs or Verify methods with the readiness gate's grammar."""
     return _check_specs([("feature.md", text.encode("utf-8"))], [])

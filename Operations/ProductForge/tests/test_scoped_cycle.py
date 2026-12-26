@@ -30,6 +30,7 @@ from productforge.spec_v2_activities import (
     run_integrated_review,
     run_outline,
 )
+from spec_tree import ground_requirements
 from test_spec_v2_activities import _init_v2_specs_repo
 
 
@@ -62,7 +63,7 @@ def _make_merged_feature_pass(
     branch = f"wt/{project}/{fid}-pass"
     _git(repo, "checkout", "-b", branch, base)
     rel = f"{project}/spec/{specs.feature_requirements_path(fid)}"
-    (repo / rel).write_text(content, encoding="utf-8")
+    (repo / rel).write_text(ground_requirements(content, fid), encoding="utf-8")
     _git(repo, "add", rel)
     _git(repo, "commit", "-m", message)
     verified_sha = _git(repo, "rev-parse", "HEAD")
@@ -143,8 +144,9 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
         own = [[name, raw.decode()] for name, raw in sorted(files.items()) if name.startswith(f"features/{fid}/")]
         shared = [[name, raw.decode()] for name, raw in sorted(files.items())
                   if name.startswith("contracts/") and name != "contracts/index.md"]
+        contracts = files["contracts/index.md"].decode().partition("## 공유 계약")
         old = ["evidence-set-v1", "layered-feature-v1\n" + packed(own),
-               "layered-contracts-v1\n" + packed([specs.shared_contracts(project_dir), shared]),
+               "layered-contracts-v1\n" + packed([contracts[1] + contracts[2], shared]),
                files["ontology.md"].decode(), [], source_commit, sorted(set(evidence or []))]
         return "sha256:" + sha256(packed(old).encode()).hexdigest()
     return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
@@ -656,7 +658,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
     )
     # Give billing an AC/Verify gap (REQ without AC) and an unscheduled carried finding.
     (repo / "demo" / "spec" / "features" / "billing" / "requirements.md").write_text(
-        "# billing\n\n## REQ-300: billing 미완성\n",
+        "# billing\n\n## REQ-300: billing 미완성\n근거: billing\n",
         encoding="utf-8",
     )
     _git(repo, "add", "demo/spec/features/billing/requirements.md")

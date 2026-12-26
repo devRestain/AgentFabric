@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=2bef457 dirty=true updated=2026-12-26T17:31:31Z
+/checkpoint revision=66e3eaf dirty=true updated=2026-12-26T19:03:47Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -271,4 +271,4 @@
 /accept id=SPEC_REDESIGN.OPERATION_PAGES state=pass action="Admit and confine page changes to the pages of the target Operation offline" evidence=E_OPERATION_PAGES
 /accept id=SPEC_REDESIGN.OPERATION_PAGES_LIVE state=not_run action="Build the LemnosIsland review page and backend in one owner-approved Work" evidence=none
 /decision id=D_OWNER_MERGE_IS_APPROVAL state=accepted action="Treat a merge of the exact Specs head by the owner account as the specification approval without requiring a separate GitHub review because the machine account cannot satisfy it and target PRs already work this way" source=user_request
-/handoff state=incomplete action="Integrate the graph code and obtain owner approval of the SpecHub contract before live graph checks then continue the LemnosIsland Outline with the owner"
+/handoff state=incomplete action="Integrate the graph code and obtain owner approval of the SpecHub contract before live graph checks then continue the LemnosIsland Outline with the owner and migrate any project without a specification graph before its next Cycle"

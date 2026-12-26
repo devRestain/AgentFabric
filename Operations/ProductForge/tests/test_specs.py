@@ -204,44 +204,27 @@ def test_valid_outline_passes_and_index_is_typed(project):
         ],
     }
     assert specs.feature_requirements(project, "search") == ["REQ-100", "REQ-101"]
-    assert specs.shared_contracts(project) == CONTRACT_SECTION + "\n[식별자 형식](identifiers.md)\n"
 
-
-def test_contract_section_is_extracted_verbatim(project):
-    index = INDEX + "\n```md\n## 공유 계약\n```\n"
-    exceptions = "### 예외\n다른 식별자가 필요할 때의 규칙입니다. [형식](identifiers.md)\n\n"
-    contracts = "# 공통 규칙\n\n" + CONTRACT_SECTION + exceptions + "## 메모\n다른 절입니다.\n"
-    write(project, "spec/index.md", index)
-    write(project, "spec/contracts/index.md", contracts)
-    assert specs.outline_check(project) == []
-    assert (specs.shared_contracts(project) == specs.shared_contracts_from_texts(index, contracts)
-            == CONTRACT_SECTION + exceptions)
-    section = CONTRACT_SECTION.replace("\n", "\r\n")
-    windows = "# 제목\r\n\r\n" + section + "## 목적\r\n목적입니다.\r\n"
-    assert specs.shared_contracts_from_texts(index, windows) == section
 
 
 @pytest.mark.parametrize(("index", "contracts", "fragment"), [
     (INDEX, "", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
     (INDEX, "# 공유 계약\n\n## 공유 계약\n", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    (INDEX + "\n" + CONTRACT_SECTION, CONTRACTS, "appears in both spec/index.md and spec/contracts/index.md"),
+    (INDEX + "\n" + CONTRACT_SECTION, CONTRACTS, "spec/index.md: '## 공유 계약' belongs in"),
 ])
-def test_contract_extraction_refuses_invalid_texts(project, index, contracts, fragment):
-    with pytest.raises(ValueError, match=fragment):
-        specs.shared_contracts_from_texts(index, contracts)
+def test_outline_refuses_invalid_shared_contract_texts(project, index, contracts, fragment):
     write(project, "spec/index.md", index)
     write(project, "spec/contracts/index.md", contracts)
-    with pytest.raises(ValueError, match=fragment):
-        specs.shared_contracts(project)
-    assert any("## 공유 계약" in failure for failure in specs.outline_check(project))
+    assert_outline_failure(project, fragment)
 
 
 @pytest.mark.parametrize("name", ["map.md", "contracts/index.md"])
 def test_missing_map_or_contracts_is_reported(project, name):
     (project / "spec" / name).unlink()
     assert_outline_failure(project, f"spec/{name}: missing")
-    with pytest.raises(ValueError, match=f"spec/{name}"):
-        specs.parse_index(project) if name == "map.md" else specs.shared_contracts(project)
+    if name == "map.md":
+        with pytest.raises(ValueError, match="spec/map.md"):
+            specs.parse_index(project)
 
 
 @pytest.mark.parametrize("band", ["REQ-100..REQ-199", "REQ-100–REQ-199", "REQ-100 — REQ-199",

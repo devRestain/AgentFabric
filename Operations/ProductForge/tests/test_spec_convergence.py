@@ -9,7 +9,7 @@ import pytest
 from temporalio import activity
 
 from productforge import admission, config, integrated_review, integration_plan, modes, spec_manager, spec_scope, specs, worker
-from productforge import spec_feature_nodes, spec_v2_activities
+from productforge import spec_feature_nodes, spec_graph, spec_v2_activities
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import render
@@ -274,6 +274,59 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
     assert {"commit": producer, "path": EXPERIENCE, "blob": git(run.checkout, "rev-parse", f"{producer}:{run.project}/{EXPERIENCE}")} in refs
     assert final["decision"] == "converged" and final["integrated"]["verdict"] == "pass" and final["gate"]["ready"]
     assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "READY"
+
+
+async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(example, monkeypatch,
+                                                                          fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "graph-alias")
+    relative = "spec/features/bravo/requirements.md"
+    bravo_path = run.directory / relative
+    bravo_path.write_text(bravo_path.read_text() + "\n`batch_id`를 기록합니다.\n")
+    base = commit(run.checkout, f"demo/{relative}")
+    run.reviews.update({1: review, 2: review})
+
+    def assign(data):
+        (issue,) = data["rework"]["own_items"]["bravo"]
+        assert issue["severity"] == "high" and issue["text"].startswith(f"{relative}:")
+        assert "Link to alpha/F-1 beside the use of 'batch_id'" in issue["text"]
+        return allocation(("bravo", []))
+
+    def feature(wf, fid, node, cwd, task):
+        if node != "detail":
+            return
+        path = cwd / "work/requirements.md"
+        if ".s1." in wf and fid == "alpha":
+            put(cwd, "work/facts.md", "# 사실\n\n### F-1\n**배치 번호.** 묶음마다 번호를 붙입니다.\n별명: `batch_id`\n")
+            path.write_text(path.read_text() + "\n[배치 번호](facts.md#f-1)를 붙입니다.\n")
+        elif ".s2." in wf:
+            assert fid == "bravo" and task["own_items"] == run.manager_inputs[0]["rework"]["own_items"]["bravo"]
+            path.write_text(path.read_text().replace("`batch_id`", "[`batch_id`](../alpha/facts.md#f-1)"))
+
+    run.allocations[2] = assign
+    run.feature = feature
+    outcome = await run.execute(1)
+    assert outcome["outcome"] == "complete" and outcome["segments"] == 2
+    first, second = run.cycles()
+    assert first["features"]["bravo"]["result"] == "pass" and not first["gate"]["ready"]
+    assert any("Link to alpha/F-1" in message for message in first["gate"]["failures"])
+    assert git(run.checkout, "diff", base, first["final_commit"], "--", "demo/spec/features/bravo") == ""
+    assert second["detail"]["scope"] == second["merged"] == ["bravo"]
+    assert second["features"]["bravo"]["result"] == "pass" and second["gate"]["ready"]
+    assert spec_graph.check(dict(specs._snapshot(run.directory)))[0] == []
+
+
+async def test_cycle_returns_shared_graph_problem_before_dispatch(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "shared-graph")
+    path = "spec/contracts/index.md"
+    put(run.directory, path, "# 공유 규칙\n\n## 공유 계약\n\n"
+        "### F-1\n**배치 번호.** 묶음마다 번호를 붙입니다.\n\n"
+        "### F-2\n**배치 번호.** 번호는 바꾸지 않습니다.\n")
+    commit(run.checkout, f"demo/{path}")
+    result = await run.execute(1)
+    assert result["outcome"] == "return_to_director" and result["segments"] == 0
+    assert "기능 작업 범위 밖의 명세 오류" in result["summary"]
+    assert f"{path}:8:" in result["summary"] and "duplicate claim" in result["summary"]
+    assert run.calls == [] and run.cycles() == []
 
 
 @pytest.mark.parametrize("scenario", ["defer", "deferred-resolved", "prerequisite", "no-progress", "budget",

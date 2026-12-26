@@ -41,7 +41,7 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 - **Used by one requirement only:** leave it in that requirement or its `details/`, also when the owner page shows the value.
 - **Avoid hubs.** A general principle that every feature would link to belongs once in `contracts/index.md`; link it only where a requirement tests
   it. Every change to a hub sends all its users back to review.
-- **`별명:` claims names.** List comma-separated aliases, with code identifiers in backticks. Names and aliases belong to one fact only. Elsewhere a backticked alias needs the link to its fact in the same list item, table row or paragraph. If REQs or details of two features use the same backticked identifier, give it an owning fact unless it is a JSON literal, feature ID or pinned external name. Do not claim generic words such as `code` or `status`.
+- **`별명:` claims names.** List comma-separated aliases, with code identifiers in backticks. Names and aliases belong to one fact only. Elsewhere a backticked alias needs the link to its fact in the same list item, table row or paragraph. If REQs or details of two features use the same backticked identifier, give it an owning fact unless it is a JSON literal, feature ID or pinned external name. Drop the backticks instead of claiming an ordinary word or tool name, such as `status` or `pytest`.
 
 ## Writing a new specification
 

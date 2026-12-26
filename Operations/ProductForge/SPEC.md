@@ -174,13 +174,13 @@ Outline owns shared files and feature skeletons; Cycle writers edit only their a
 
 ### Specification graph
 
-Node identities: owner-table rows (`page:<key>`, linked feature ID or unlinked name in `기능`, otherwise the first cell without markup), requirements (`REQ-<n>`, not individual ACs), facts (`<fid>/F-<n>` or `shared/F-<n>`, numbered within each file), external rows (`X-<n>`, including the resolved text at the pinned commit), other sections (`path#heading`) and accepted ADRs (`ADR-<n>`). Links resolve to node identities; `근거:` lines and plain ADR citations also form edges. Define a shared decision once in its fact. The owner page may state a chosen value alongside a link to its definition; review checks agreement.
+[`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns node forms, graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the owner-page form, overview style and writing modes.
 
-Structural checks reject (a) broken links or fragments, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and pinned external names; (f) external rows without a resolvable pointer or target node. Other uncovered owner rows are review notes. `v2_outline_check` runs a, b for existing REQs, c and f; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning.
+Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and pinned external names; (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner rows are review notes.
 
-A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, ontology sections and ADRs. Graph changes compare text with links resolved to IDs, include deletions and ignore declared page-row renames. Review bundles use both graphs for neighbours, stage changed and deleted nodes with old text and provide an outline, linked excerpts and full nodes on demand. Oversized bundles split by feature with the same outline.
+`v2_outline_check` runs a, b, c and f; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Cycle preparation disallows pass reuse for features with graph findings and returns graph problems outside feature scope to the Director.
 
-[`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the owner-page form, overview style and writing modes.
+A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, shared contract and ontology sections, and accepted ADRs. An external rule that points at a feature's node also counts for that feature.
 
 ### Opt-in sliced map and feature authority
 
@@ -634,17 +634,7 @@ Reject a retained workspace with different membership from the pinned set. With 
 there is no source prompt section.
 
 The feature pass `basis` treats the selected repo-relative paths as a set **after** applying the cap.
-It serializes them in sorted order and versions the hash input (`evidence-set-v1`); the record still
-stores a `sha256:` digest. Adding, removing or replacing a file still changes the basis. The exact
-per-attempt review pin and the integrated `spec/` digest keep their separate roles.
-
-Older ordered hashes are accepted when reproduced exactly. To recover from a reorder, ProductForge
-reads the ordered prepare result from the historical run's `results/temporal-history.json` when
-retained. If no archive is available, an authorized operator can preserve independently recovered
-orders under that run's `results/legacy-evidence-order.json` with `base_commit` and `evidence`
-(a map from feature ID to its original ordered path list). In either case the original digest and
-current file membership must both match. Missing or unverifiable inputs do not restore a pass;
-existing cycle records are never rewritten.
+Adding, removing or replacing a file still changes the basis.
 
 ### BUILD (`WorkRunWorkflow`)
 

@@ -341,25 +341,25 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
                                           state.get("graph_contract_references"), root=root)
     graph = graph_input.build()
     problems, notes = graph_input.check()
-    def owned(finding):
-        node = graph.nodes.get(finding.node)
-        return finding.path.startswith(prefix) or (node is not None and node.kind == "page" and node.feature == fid)
 
     changes = _introduced_failures(specs._outline_failures(list(before.items())),
                                    specs._outline_failures(list(view.items()))) if view != before else []
-    failures = [*(spec_graph_inputs.location(p) for p in problems if owned(p)),
+    failures = [*(spec_graph_inputs.location(p) for p in problems if spec_graph_inputs.feature_owner(graph, p) == fid),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
     graph_files = {"outline.md": spec_graph.outline(graph)}
-    for node in spec_graph.feature_dependencies(graph, fid):
+    if specs.CONTRACTS_PATH in view:
+        graph_files[specs.CONTRACTS_PATH] = view[specs.CONTRACTS_PATH].decode("utf-8")
+    for node in spec_graph.feature_dependencies(graph, fid, for_basis=False):
         filename = quote(node.id, safe="") + ".md"
         path = node.path if node.kind == "adr" else f"spec/{node.path}"
         graph_files[f"nodes/{filename}"] = f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
     feature_text = tree["requirements.md"].decode("utf-8")
     return FeatureContext(project, fid, wt, head, tuple(entry["band"]), entry["summary"], feature_text,
                           list(dict.fromkeys(_REQ_HEADING.findall(feature_text))), tree, graph_files,
-                          [spec_graph_inputs.location(note) for note in notes if owned(note)], structure)
+                          [spec_graph_inputs.location(note) for note in notes
+                           if spec_graph_inputs.feature_owner(graph, note) == fid], structure)
 
 
 def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -695,22 +695,21 @@ Never delete or rename `work/index.md` or
 `work/requirements.md`. Leave no other file in `work/` (no notes, backups or temporary files):
 one disallowed or empty file rejects your WHOLE edit."""
     return f"""## Working folder
-Your working folder is `{ws.root}`. Read and edit only files inside this working folder. Do not
-open other features, the Specs repository, Git history or other paths; everything you need is
-here. Do not run git; do not launch subagents or extra terminals.
+Your working folder is `{ws.root}`. Read and edit only files inside this working folder.
+Do not open the Specs repository, Git history or unstaged files. Do not run git or launch subagents or extra terminals.
 - `{ws.root}/work/` your feature directory ({access}):
 {listing}{rules}
 {ctx_lines}{source_line}
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
-Read `ctx/outline.md` and the linked nodes in `ctx/nodes/` (read-only). Each node file names
-its ID and source path. Use the original spec-relative links in your edits, not workspace paths.
-Report needed edits outside your feature instead of changing those files.
+Read `ctx/outline.md` and the linked nodes staged read-only in `ctx/nodes/`. Each node file names
+its ID and source path. Open the full `ctx/contracts/index.md` when you need shared rules not shown
+in the outline, if that file is staged. Use original spec-relative links, not workspace paths.
+Report missing context or needed edits outside your feature.
 Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading lives in
 `work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
 
 
 _SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
-_MOVE_RULE = "\nMove existing text only as explicitly requested by an owner `adjust` directive applied in this run."
 
 _REVIEW_SCOPE = """## Feature files
 "The file" in this task means every file of the feature under `work/`: `index.md`,
@@ -718,35 +717,6 @@ _REVIEW_SCOPE = """## Feature files
 including added and removed files. `ctx/run.diff` shows the edits made in this run.
 When present, `ctx/graph-notes.md` contains non-blocking findings to consider.
 """
-
-
-_NO_SEPARATION_NOTE = (
-    "No owner `adjust` directive was applied in this run: move NO existing text into `details/`, "
-    "also when a finding or its `replacement` suggests it."
-)
-
-
-def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
-    """Which applied adjust directives could let a node after Detail move existing text."""
-    applied = merge_unique(
-        [
-            str(item.get("directive", ""))
-            for entry in state.get("node_log", [])
-            if entry.get("node") == "detail"
-            for item in entry.get("adjustments", [])
-            if item.get("status") == "applied"
-        ]
-    )
-    if not applied:
-        return _NO_SEPARATION_NOTE
-    text, _ = format_adjust_context(project_dir, merge_unique([item.split("/")[0] for item in applied]),
-                                    only=set(applied) if state.get("goal") else None)
-    return (
-        f"Detail applied these owner `adjust` directives in this run: {', '.join(applied)}. Only if "
-        "one of THOSE asks to separate layers (L3/L4) may you move existing text, within what it "
-        "covers. Otherwise move none, also when a finding or its `replacement` suggests it."
-        f"\n\n{text}"
-    )
 
 
 def _language_rules() -> str:
@@ -880,11 +850,10 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
                 "Use only the directions, adjust directives and own items in `ctx/task.json` (directive text is in "
                 "`ctx/directions.md`). Verify own items against the current files; for every own item report "
                 "`applied`, `already_resolved`, `obsolete` or `deferred` in `findings_status`. "
-                "Accepted decisions are binding context only, not additional work:\n" + decisions_text
-                + _MOVE_RULE)
+                "Accepted decisions are binding context only, not additional work:\n" + decisions_text)
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
-`requirements.md` is an outline skeleton (REQ headings with one intent line each). Write the behavior,
+`requirements.md` is an outline skeleton (REQ headings with intent and `근거:` lines). Write the behavior,
 edge cases, boundary/error flows, `AC-<n>-<m>` and `Verify:` for every requirement of the
 feature, from `ctx/outline.md`, the linked nodes, the accepted decisions and the directions
 below. Preserve the source for claims about current implementation."""
@@ -916,7 +885,7 @@ Accepted decisions of this feature (apply the ones the files do not yet reflect)
 ### Secondary work: AC/Verify gaps
 {secondary}
 
-Do NOT re-inspect, re-structure or rewrite anything that is not listed above.{_MOVE_RULE}"""
+Do NOT re-inspect, re-structure or rewrite anything that is not listed above."""
     decisions_block = (
         ""
         if not state.get("first_detail")
@@ -950,7 +919,6 @@ def build_find_fix_prompt(
     decisions_text: str,
     evidence: list[str],
     ctx_files: list[str],
-    move_note: str = _NO_SEPARATION_NOTE,
     structure: list[dict[str, Any]] | None = None,
 ) -> str:
     cap = int(state.get("issue_cap") or DEFAULT_ISSUE_CAP)
@@ -974,9 +942,6 @@ reviewer judges your result.
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
 {_task_rules(state)}
-### Moving existing text in this node
-{move_note}
-
 {structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
   `AC-<n>-<m>` / `Verify:` criteria in the feature files.
@@ -1168,16 +1133,11 @@ def build_fix_prompt(
     fix_round: int,
     scoped_mode: str = "",
     scoped_edits: list[dict[str, Any]] | None = None,
-    move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
-    layer_block = (
-        _SCOPED_MOVE_RULE + "\n"
-        if scoped_mode
-        else f"### Moving existing text in this node\n{move_note}\n"
-    )
     scope_block = ""
     if scoped_mode:
-        scope_block = f"""
+        scope_block = f"""{_SCOPED_MOVE_RULE}
+
 ## Admitted edit scope (strict `{scoped_mode}` boundary)
 - Edit ONLY inside the admitted 1-based inclusive line ranges below (measured cumulatively against
   the original base file at `scope.base_commit`, also in `ctx/scope.json`).
@@ -1199,7 +1159,7 @@ that carries a `replacement` may be applied as given when it is right.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')), scoped=bool(scoped_mode))}
 
-{layer_block}{scope_block}{_task_rules(state)}
+{scope_block}{_task_rules(state)}
 ## Open reviewer findings (the only work)
 ```json
 {_json(findings)}
@@ -1513,7 +1473,6 @@ async def run_feature_find_fix(
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
         )
-        move_note = separation_note(ctx.worktree / ctx.project, state)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1538,7 +1497,6 @@ async def run_feature_find_fix(
         decisions_text=decisions_text,
         evidence=evidence,
         ctx_files=_ctx_file_names(files),
-        move_note=move_note,
         structure=structure,
     )
     res = await _run_node(state, ctx, ws, node="find_fix", prompt=prompt, hc=hc_client, root=root)
@@ -1834,7 +1792,6 @@ async def run_feature_fix(
                 state["scope"], feature=ctx.fid, project=ctx.project
             )
             scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
-        move_note = separation_note(ctx.worktree / ctx.project, state)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1869,7 +1826,6 @@ async def run_feature_fix(
         fix_round=fix_round,
         scoped_mode=scoped_mode,
         scoped_edits=scoped_edits,
-        move_note=move_note,
     )
     res = await _run_node(state, ctx, ws, node="fix", prompt=prompt, hc=hc_client, root=root)
     return {

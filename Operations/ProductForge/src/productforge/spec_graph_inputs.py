@@ -70,6 +70,13 @@ def feature_view(files: dict[str, bytes], worktree: Path, project: str, base: st
             **{specs.feature_paths_prefix(feature) + name: raw for name, raw in own.items()}}
 
 
+def feature_owner(graph: spec_graph.Graph, finding: spec_graph.Problem | spec_graph.Note) -> str | None:
+    node = graph.nodes.get(finding.node)
+    if node is not None and node.kind == "page":
+        return node.feature or None
+    return specs.feature_of_spec_path(finding.path)
+
+
 def location(finding: spec_graph.Problem | spec_graph.Note) -> str:
     path = finding.path if finding.path.startswith("decisions/") else f"spec/{finding.path}"
     return f"{path}:{finding.line}: {finding.message}"

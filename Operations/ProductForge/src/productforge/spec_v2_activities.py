@@ -1208,8 +1208,6 @@ async def run_outline(
 
     specs = _load_specs_module()
     if scope:
-        if not slice_plan:
-            specs.shared_contracts(project_dir)  # refuses a base without readable shared contracts
         prompt = _scoped_outline_prompt(
             project=project,
             worktree=worktree,
@@ -1335,15 +1333,13 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
             adrs = spec_graph_inputs.decisions(worktree / project)
         failures = specs._outline_failures(list(files.items()))
         graph = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project, params.contract_references)
-        problems, notes = graph.check()
+        problems, _ = graph.check()
         if params.contract_references and "external.md" not in files:
             failures.append("spec/external.md:1: Add a document for the admitted external contracts.")
-        failures.extend(spec_graph_inputs.location(p) for p in problems
-                        if p.rule in {"a", "c", "f"} or (p.rule == "b" and p.node.startswith("REQ-")))
+        failures.extend(spec_graph_inputs.location(p) for p in problems if p.rule in {"a", "b", "c", "f"})
     except (OSError, ValueError) as error:
-        failures, notes = [str(error)], []
+        failures = [str(error)]
     return {"passed": not failures, "failures": failures,
-            **({"notes": list(map(spec_graph_inputs.location, notes))} if notes else {}),
             **({"commit": params.commit} if params.commit else {})}
 
 
@@ -1728,8 +1724,26 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 feature_decisions[fid].append(decision_id)
 
         files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base_commit)
-        graph = (await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project,
-                                         params.contract_references, root=resolved_root)).build()
+        graph_inputs = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project,
+                                               params.contract_references, root=resolved_root)
+        graph = graph_inputs.build()
+        problems, _ = graph_inputs.check()
+        graph_findings, shared_failures = [], []
+        if params.contract_references and "external.md" not in files:
+            shared_failures.append("spec/external.md:1: Add a document for the admitted external contracts.")
+        for problem in problems:
+            text = spec_graph_inputs.location(problem)
+            fid = spec_graph_inputs.feature_owner(graph, problem)
+            if fid in all_features:
+                graph_findings.append({"feature": fid, "level": "detail", "severity": "high", "requirement": "none",
+                                       "kind": "gate", "text": text})
+            else:
+                shared_failures.append(text)
+        if shared_failures:
+            return {"base_commit": base_commit, "outline_approved": outline_approved,
+                    "shared_graph_failures": shared_failures}
+        graph_invalid = {item["feature"] for item in graph_findings}
+        current_findings = [*history["carried_findings"], *graph_findings]
         evidence: dict[str, list[str]] = {}
         valid_passed: list[str] = []
         review_baselines: dict[str, str] = {}
@@ -1760,7 +1774,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             return True
 
         async def prior_matches(fid: str, prior: dict) -> bool:
-            if not prior["basis"]:
+            if fid in graph_invalid or not prior["basis"]:
                 return False
             rec = cycles_by_number[prior["cycle"]]
             tip = await cycle_tip(rec)
@@ -1839,7 +1853,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 edit_features=set(edit_issues_by_feature),
                 edit_issues_by_feature=edit_issues_by_feature,
                 ac_gap_features=ac_gap_features,
-                carried_findings=history["carried_findings"],
+                carried_findings=current_findings,
                 changed_features=changed,
                 answered_map=answered_map,
                 valid_passed=valid_passed,
@@ -1849,12 +1863,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             detail_reasons = scoped_plan["detail_reasons"]
             verify_scope = scoped_plan["verify_scope"]
             scope_gaps = scoped_plan["scope_gaps"]
-            carried_findings = []
+            carried_findings = [item for item in graph_findings if item["feature"] in verify_scope]
             excluded_findings = history["excluded_findings"] + len(history["carried_findings"])
         else:
             detail_scope, detail_reasons = spec_scope.compute_detail_scope(
                 all_features=all_features, requested=requested_features,
-                detail_done_before=history["detail_done_before"], carried_findings=history["carried_findings"],
+                detail_done_before=history["detail_done_before"], carried_findings=current_findings,
                 answered_map=answered_map, ac_gap_features=ac_gap_features,
                 has_adjustments=bool(adjustments),
             )
@@ -1865,10 +1879,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     review_baselines[fid] = prior["verified_commit"]
             verify_scope = spec_scope.compute_verify_scope(
                 all_features=all_features, requested=requested_features, detail_scope=detail_scope,
-                changed_features=changed, carried_findings=history["carried_findings"], valid_passed=valid_passed,
+                changed_features=changed, carried_findings=current_findings, valid_passed=valid_passed,
             )
             scope_gaps = {}
-            carried_findings = history["carried_findings"]
+            carried_findings = current_findings
             excluded_findings = history["excluded_findings"]
 
         management = {}

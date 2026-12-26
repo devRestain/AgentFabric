@@ -1230,8 +1230,10 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
 ) -> None:
     repo = make_repo(tmp_path)
     path = repo / PROJECT / "spec/features/search/requirements.md"
-    path.write_text(FEATURE_DETAILED + "\n[항목](../../ontology.md#용어-1)은 ADR-1을 따른다.\n")
-    git(repo, "commit", "-am", "Link ontology and decision")
+    path.write_text(FEATURE_DETAILED + "\n[항목](../../ontology.md#용어-1)은 ADR-1을 따른다.\n"
+                    "[공유 규칙](../../contracts/index.md#공유-계약) [오류](../../contracts/errors.md)\n"
+                    "[설계](../../choices.md#설계-선택-1) [인증](../auth/requirements.md#req-100)\n")
+    git(repo, "commit", "-am", "Link shared and peer nodes")
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True)
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
@@ -1240,14 +1242,18 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert read_tree(ws.work_dir) == {**TREE, "requirements.md": path.read_text()}
     linked = read_tree(ws.root / "ctx/nodes")
-    assert len(linked) == 2 and "ADR-1.md" in linked
+    assert len(linked) == 7
+    for prefix, text in (("ADR-1.md", "decision: 로컬"), ("REQ-100.md", "## REQ-100: 인증"),
+                         ("choices.md", "비공개 설계 메모"), ("contracts%2Findex.md", "오류 형식"),
+                         ("contracts%2Ferrors.md", "오류 상세 규칙"), ("page%3Asearch", "검색합니다")):
+        assert text in next(value for name, value in linked.items() if name.startswith(prefix))
     ontology = next(text for name, text in linked.items() if name.startswith("ontology.md"))
     assert "항목: 단위" in ontology and "항목은 목록에 속한다" not in ontology
-    assert "decision: 로컬" in linked["ADR-1.md"]
     assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
-    assert not (ws.root / "ctx/contracts").exists() and not (ws.root / "ctx/ontology.md").exists()
+    shared = ws.root / "ctx/contracts/index.md"
+    assert shared.read_text() == DOCS["contracts/index.md"] and shared.stat().st_mode & 0o777 == 0o444
     everything = "\n".join(read_tree(ws.root).values())
-    assert "비공개 배경" not in everything and "오류 상세 규칙" not in everything and "인증 비밀" not in everything
+    assert "비공개 배경" not in everything and "인증 비밀" not in everything
     feature = json.loads((ws.root / "ctx" / "feature.json").read_text(encoding="utf-8"))
     assert feature["band"] == "REQ-200..REQ-299" and feature["requirements"] == ["REQ-200"]
 
@@ -1256,7 +1262,8 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
                      "`work/facts.md`", "Never delete or rename `work/index.md`",
                      f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/nodes/ADR-1.md"):
         assert expected in prompt, expected
-    assert f"work/{FID}.md" not in prompt
+    assert f"work/{FID}.md" not in prompt and "everything you need" not in prompt
+    assert "Open the full `ctx/contracts/index.md`" in prompt
 
 
 @pytest.mark.asyncio
@@ -1273,70 +1280,18 @@ async def test_graph_skill_is_the_authoring_reference_for_each_node(
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     for node, run, result, extra, app in runs:
-        state = make_state(repo, workflow_id=f"wf-{node}", **extra)
+        state = make_state(repo, workflow_id=f"wf-{node}", adjustments=["D-3"],
+                           node_log=[{"node": "detail", "adjustments": [
+                               {"directive": "D-3/D1", "status": "applied", "reason": "r"},
+                           ]}], **extra)
         hc = fake_hc_cls(boot_status={"app": app, "state": "idle"},
                          on_send=responder(root, state, node, result))
         await run(state, hc=hc, root=root)
         prompt = prompt_of(root, state, node, 1)
         assert GRAPH_SKILL in prompt and "## Layers inside your feature" not in prompt, node
         assert "work/requirements.md" in prompt and f"work/{FID}.md" not in prompt, node
-
-
-@pytest.mark.asyncio
-async def test_only_improvement_detail_lets_an_adjust_directive_separate_layers(
-    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
-) -> None:
-    repo = make_repo(tmp_path)
-    root = tmp_path / "root"
-    rule = "Move existing text only as explicitly requested by an owner `adjust` directive applied in this run."
-    for label, first, present in (("improve", False, True), ("first", True, False)):
-        state = make_state(repo, workflow_id=f"wf-sep-{label}", run_detail=True, first_detail=first,
-                           adjustments=["D-3"])
-        hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
-                         on_send=responder(root, state, "detail", detail_result()))
-        await nodes.run_feature_detail(state, hc=hc, root=root)
-        prompt = prompt_of(root, state, "detail", 1)
-        assert (rule in prompt) is present, label
-        assert GRAPH_SKILL in prompt
-        if present:
-            assert prompt.index("Do NOT re-inspect, re-structure") < prompt.index(rule)
-
-
-@pytest.mark.asyncio
-async def test_writers_get_only_applied_directives_as_move_authority(
-    tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
-) -> None:
-    repo = make_repo(tmp_path)
-    root = tmp_path / "root"
-    findings = [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]
-
-    def detail_log(status: str) -> list[dict[str, Any]]:
-        return [{"node": "detail", "adjustments": [
-            {"directive": "D-3/D1", "status": status, "reason": "r"},
-            {"directive": "D-3/D2", "status": "not_needed", "reason": "r"},
-        ]}]
-
-    runs = (("find_fix", nodes.run_feature_find_fix, FIND_RESULT, {}),
-            ("fix", nodes.run_feature_fix, FIX_RESULT, {"reviews": 1, "findings": findings}))
-    for node, run, result, extra in runs:
-        for label, log in (("none", []), ("unapplied", detail_log("not_applied")), ("applied", detail_log("applied"))):
-            state = make_state(repo, workflow_id=f"wf-move-{node}-{label}", adjustments=["D-3"] if log else [],
-                               node_log=log, **extra)
-            hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"},
-                             on_send=responder(root, state, node, result))
-            await run(state, hc=hc, root=root)
-            prompt = prompt_of(root, state, node, 1)
-            for expected in (GRAPH_SKILL, "`work/facts.md`", "### Moving existing text in this node"):
-                assert expected in prompt, (node, label, expected)
-            assert "Move concrete" not in prompt
-            if label == "applied":
-                assert "applied these owner `adjust` directives in this run: D-3/D1." in prompt
-                assert "D-3/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt
-                assert "No owner `adjust` directive was applied" not in prompt
-            else:
-                assert "No owner `adjust` directive was applied in this run: move NO existing text" in prompt
-                assert "빈 검색어 입력" not in prompt
-            assert "concrete facts in `details/`" not in prompt
+        assert "Move existing text only" not in prompt and "Moving existing text in this node" not in prompt, node
+        assert "L3/L4" not in prompt, node
 
 
 @pytest.mark.asyncio

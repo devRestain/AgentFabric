@@ -503,6 +503,8 @@ class CycleMethod:
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
         if plan["base_commit"] != run.head or not plan["outline_approved"]:
             raise TechnicalStop("Cycle preparation does not match the approved outline and pinned head")
+        if shared := plan.get("shared_graph_failures"):
+            raise DirectorStop("기능 작업 범위 밖의 명세 오류를 먼저 고쳐야 합니다: " + "; ".join(shared))
         scope = plan["scope"]
         if inputs["scope"] != scope:
             raise TechnicalStop("Cycle preparation changed the admitted scope")

@@ -468,10 +468,14 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 hidden.add(item.line)
         elif path == "external.md":
             for n, xid, pointer in _external_rows(visible):
-                id = add(xid, "external", path, n, xid)
+                row = lines[n - 1]
+                cells = _cells(row)
+                start, end = cells[2] if len(cells) > 2 else (0, 0)
+                name = _plain(row[start:end])
+                id = add(xid, "external", path, n, name or xid)
                 if id:
                     pointers[id] = pointer
-                    extras.append((id, n, lines[n - 1]))
+                    extras.append((id, n, row))
                     anchors[path, xid.lower()] = id
                 hidden.add(n)
         for n, line in visible:
@@ -481,19 +485,21 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         for id, n, row in extras:
             content[id].lines.append((n, row))
 
+    known_adrs: set[str] = set()
     for key, data in sorted(adrs.items()):
         id = posixpath.basename(key).removesuffix(".md")
         if not _ADR.fullmatch(id):
             continue
+        known_adrs.add(id)
         path = f"decisions/{id}.md"
-        lines = read(path, data)
-        if not lines:
-            continue
+        try:
+            lines = _decode(data).split("\n")
+        except UnicodeDecodeError:
+            continue  # Record validation owns malformed ADRs.
         body = 0
         if lines[0] == "---":
             if "---" not in lines[1:]:
-                problems.append(Problem("a", id, path, 1, "Close this ADR's front matter."))
-                continue
+                continue  # Record validation owns malformed ADRs.
             body = lines.index("---", 1) + 1
             if not any(re.fullmatch(r"status:\s*(?:accepted|'accepted'|\"accepted\")\s*", line)
                        for line in lines[1:body - 1]):
@@ -502,10 +508,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         if add(id, "adr", path, 1, _title([title]) or id):
             assign(lines, {1: id}, set())
             landings[path] = id
-            visible, unclosed = _visible(lines)
-            documents[path] = visible
-            if unclosed:
-                problems.append(Problem("a", id, path, len(lines), "Close the open code fence."))
+            visible, _ = _visible(lines)  # Only index headings that spec links can target.
             for _, line in visible:
                 if m := _HEADING.fullmatch(line):
                     anchors[path, _slug(m[2])] = id
@@ -560,8 +563,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             return None
         if raw:
             # ADRs are project records, not children of spec/.
-            source_path = source.path if source.kind == "adr" else f"spec/{source.path}"
-            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source_path), unquote(raw)))
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(f"spec/{source.path}"), unquote(raw)))
             if resolved.startswith("spec/"):
                 resolved = resolved.removeprefix("spec/")
                 exists = resolved in files
@@ -581,6 +583,9 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     # Resolve each block once for structural checks and neighbour excerpts.
     for id, node in nodes.items():
         record = content[id]
+        if node.kind == "adr":
+            nodes[id] = replace(node, text=_text(record.lines))
+            continue
         links: set[str] = set()
         has_ground = False
         external_target = False
@@ -621,9 +626,9 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                                       *((start, end) for start, end, _, _ in inline)])
                 for match in _ADR.finditer(masked):
                     target = match[0]
-                    if target not in nodes:
-                        problem("a", node, f"Cite an accepted ADR instead of {target}.", n)
-                    elif target != id:
+                    if target not in known_adrs:
+                        problem("a", node, f"Unknown ADR: {target}. Cite an existing decision record.", n)
+                    elif target in nodes:
                         block_refs.append(_Ref(n, match.start(), match.end(), (target,)))
                 if node.kind == "req" and (ground := re.fullmatch(r"\s*근거:\s*(.*?)\s*", line)):
                     has_ground = True
@@ -653,7 +658,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                       and _IDENTIFIER.fullmatch(token)):
                     code_by_name[token].setdefault(node.feature, replace(node, line=n))
         if node.kind == "req" and not has_ground:
-            problem("b", node, "Add a 근거 line naming an owner item this requirement serves.")
+            problem("b", node, "Write `근거: <이름>` on its own plain line.")
         if node.kind == "external" and not external_target:
             problem("f", node, f"Link {id} to the specification node that acts on the external rule.")
         text = _text(record.lines)
@@ -676,7 +681,8 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     for token, uses in sorted(code_by_name.items()):
         if len(uses) > 1:
             for node in uses.values():
-                problem("e", node, f"Define {token!r} once as a fact alias and link its uses in each feature.")
+                problem("e", node, f"Define {token!r} once as a fact alias and link its uses in each feature, "
+                        "or drop the backticks if it is an ordinary word or tool name.")
 
     incoming: dict[str, list[str]] = defaultdict(list)
     for id, node in sorted(nodes.items()):
@@ -804,6 +810,9 @@ def outline(graph: Graph) -> str:
             first = _FACT_NAME.fullmatch(_first_line(graph._content[id]))
             sentence = re.split(r"(?<=[.!?])\s+", first[2], maxsplit=1)[0] if len(features) >= 2 and first else ""
             lines.append(f"- {id}: {node.title}" + (f" — {sentence}" if sentence else ""))
+    external = [f"- {id}: {node.title}" for id, node in graph.nodes.items() if node.kind == "external"]
+    if external:
+        lines += ["", "## 외부 규칙", *external]
     return "\n".join(lines).strip() + "\n"
 
 
@@ -850,17 +859,20 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
     return [stage(group) for _, group in sorted(groups.items())] if len(groups) > 1 else [whole]
 
 
-def feature_dependencies(graph: Graph, feature: str) -> list[Node]:
-    """The external-to-feature nodes that are part of this feature's basis."""
+def feature_dependencies(graph: Graph, feature: str, *, for_basis: bool = True) -> list[Node]:
+    """Direct dependencies outside the feature; staging also includes non-basis links."""
     prefix = f"features/{feature}/"
-    targets = {t for node in graph.nodes.values() if node.path.startswith(prefix) for t in node.links}
+    own = [node for node in graph.nodes.values() if node.path.startswith(prefix)]
+    targets = {target for node in own for target in node.links}
+    targets.update(user for node in own for user in graph.users(node.id) if graph.nodes[user].kind == "external")
     return [node for node in (graph.nodes[id] for id in sorted(targets))
-            if (node.kind in {"fact", "external", "adr"} or node.path == "ontology.md")
-            and not node.path.startswith(prefix)]
+            if not node.path.startswith(prefix)
+            and (not for_basis or node.kind in {"fact", "external", "adr"} or node.path == "ontology.md"
+                 or node.path.startswith("contracts/"))]
 
 
 def feature_basis(graph: Graph, feature: str) -> bytes:
-    """Exact feature files and direct fact, X, ontology and ADR dependencies."""
+    """Exact feature files and direct fact, X, contract, ontology and ADR dependencies."""
     prefix = f"features/{feature}/"
     own = [(path, data) for path, data in sorted(graph._files.items()) if path.startswith(prefix)]
     linked = [(node.id, _text(graph._content[node.id].lines).encode(), graph._content[node.id].pinned or b"")

@@ -147,7 +147,7 @@ def test_korean_spec_and_owner_keys(spec):
     (lambda s: append(s, FACTS, "### F-1\n**다른 값.** 선반에 둔다."), "unique ID"),
     (lambda s: append(s, "index.md", "## 전체 흐름\n두 번째 흐름"), "unique ID"),
     (lambda s: append(s, "choices.md", "[범위 밖](../../outside.md)"), "existing file or heading"),
-    (lambda s: append(s, "choices.md", "ADR-9에 따릅니다."), "accepted ADR"),
+    (lambda s: append(s, "choices.md", "ADR-9에 따릅니다."), "Unknown ADR: ADR-9"),
 ])
 def test_rule_a_links_bands_and_duplicate_ids(spec, mutation, expected):
     assert any(p.rule == "a" and expected in p.message for p in check(mutation(spec))[0])
@@ -201,9 +201,7 @@ def test_rule_a_fragment_and_markdown_boundaries(spec):
 def test_rule_a_bad_utf8_is_located_and_build_still_works(spec):
     spec["choices.md"] = b"# Title\n\xff"
     problems, _ = check(spec, adrs={"ADR-3.md": b"\xff"})
-    assert [(p.rule, p.path, p.line) for p in problems] == [
-        ("a", "choices.md", 2), ("a", "decisions/ADR-3.md", 1),
-    ]
+    assert [(p.rule, p.path, p.line) for p in problems] == [("a", "choices.md", 2)]
     assert "REQ-1" in build(spec).nodes
     assert page_items({"index.md": b"\xff"}) == []
 
@@ -219,6 +217,13 @@ def test_rule_b_owner_grounding_and_slice_relaxation(spec):
     assert {n.node for n in notes} >= {"page:대여 기간", "page:늦으면, 밤에는"}
     spec[LOAN] = spec[LOAN].replace(md("근거: 대여, 대여 기간"), md("근거: 대여\n근거: 대여 기간"))
     assert check(spec, sliced=True)[0] == []
+
+
+def test_rule_b_names_the_plain_grounding_line(spec):
+    spec[LOAN] = spec[LOAN].replace(md("근거: 대여\n근거: 대여 기간\n"), md("- 근거: 대여\n"))
+    assert [p.message for p in check(spec)[0] if p.node == "REQ-1"] == [
+        "Write `근거: <이름>` on its own plain line.",
+    ]
 
 
 def test_rule_c_names_and_aliases_share_one_namespace(spec):
@@ -264,8 +269,9 @@ def test_rule_e_uses_in_two_features_and_exemptions(spec):
     files = append(files, "features/notice/details/fields.md", "## 결과\n" + text)
     problems, _ = check(files, contract_names=iter(["allowed_name"]))
     assert len(problems) == 2
-    assert all(p.rule == "e" and "receipt_status" in p.message for p in problems)
-    files["features/notice/details/fields.md"] = files["features/notice/details/fields.md"].replace(b"`receipt_status`, ", b"")
+    assert all(p.rule == "e" and "receipt_status" in p.message and "or drop the backticks" in p.message
+               for p in problems)
+    files["features/notice/details/fields.md"] = files["features/notice/details/fields.md"].replace(b"`receipt_status`", b"receipt_status")
     assert check(files, contract_names=["allowed_name"])[0] == []
 
 
@@ -317,7 +323,14 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
     ], "changed")
     assert neighbours(before, head, ["ADR-2"]) == ["REQ-11"]
     assert check(spec, adrs=ADR)[0] == []
-    assert "ADR-2" not in build(spec, adrs={key: data.replace(b"accepted", b"proposed") for key, data in ADR.items()}).nodes
+    proposed = {key: data.replace(b"accepted", b"proposed") for key, data in ADR.items()}
+    assert check(spec, adrs=proposed)[0] == []
+    assert "ADR-2" not in build(spec, adrs=proposed).nodes
+    assert "ADR-2" not in build(spec, adrs=proposed).nodes["REQ-11"].links
+    linked = append(spec, NOTICE, "\n[결정](../../../decisions/ADR-2.md#세부-규칙)\n")
+    records = append(ADR, "decisions/ADR-2.md", "\n## 세부 규칙\n[질문](../questions/Q-1.md)\n")
+    assert check(linked, adrs=records)[0] == []
+    assert build(linked, adrs=records).nodes["ADR-2"].links == frozenset()
     packet, = bundle(before, head, ["choices.md#시작"], max_chars=20_000)
     assert "neighbours.md" not in packet.files
     assert any("도착 순서" in v for p, v in packet.files.items() if p.startswith("changed/"))
@@ -330,6 +343,29 @@ def test_h5_pin_changes_the_x_node_and_its_users_basis(spec):
     assert neighbours(base, head, ["X-1"]) == ["REQ-11"]
     assert feature_basis(base, "notice") != feature_basis(head, "notice")
     assert feature_basis(base, "loan") == feature_basis(head, "loan")
+
+
+@pytest.mark.parametrize(("path", "anchor", "hashed"), [
+    ("contracts/index.md", "shared", True),
+    ("contracts/window.md", "shared", True),
+    ("choices.md", "shared", False),
+    (LOAN, "req-1", False),
+])
+def test_m1_only_linked_contract_sections_add_to_the_basis(spec, path, anchor, hashed):
+    section = b"Text to change."
+    if path == LOAN:
+        spec[path] += b"\n" + section + b"\n"
+    else:
+        spec[path] = b"# Title\n\n## Shared\n" + section + b"\n\n## Unlinked\nOther text.\n"
+    spec = append(spec, NOTICE, f"\n[Rule](../../{path}#{anchor})\n")
+    graph = build(spec)
+    assert check(spec)[0] == []
+    basis = feature_basis(graph, "notice")
+    edited = {**spec, path: spec[path].replace(section, b"New rule text.")}
+    assert (feature_basis(build(edited), "notice") != basis) == hashed
+    if hashed:
+        unlinked = {**spec, path: spec[path].replace(b"Other text.", b"Changed unrelated text.")}
+        assert feature_basis(build(unlinked), "notice") == basis
 
 
 def test_m1_links_compare_by_id_and_fact_moves_do_not_mark_users(spec):
