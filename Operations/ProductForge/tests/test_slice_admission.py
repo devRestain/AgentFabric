@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import shutil
 
 import pytest
 
@@ -41,6 +42,7 @@ def _plan(commit, *, first=False):
 
 
 def _write_opted(checkout, *, intent="target"):
+    shutil.rmtree(checkout / PROJECT / "spec", ignore_errors=True)
     for name, body in DOCUMENTS.items():
         if name == "map.md":
             body = body.replace("| 설명 |", "| 설명 | 목표 권위 |").replace("|---|---|---|---|", "|---|---|---|---|---|")

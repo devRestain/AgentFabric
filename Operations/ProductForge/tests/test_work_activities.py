@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import json
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,7 @@ from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
 def compose_fixture(example):
     copy_core(example.root)
     project = example.specs / PROJECT
-    (project / "spec/index.md").unlink()
+    shutil.rmtree(project / "spec")
     make_project(example.specs, PROJECT)
     write(project, "spec/features/search/requirements.md",
           "# 검색\n\n## REQ-100: 검색\n\n- AC-100-1: [한도](details/limits.md)를 지킨다.\n  - Verify: 한도를 확인한다.\n")

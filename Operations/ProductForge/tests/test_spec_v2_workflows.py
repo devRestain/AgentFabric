@@ -877,7 +877,7 @@ async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
     commit(repo, "demo/spec")
     direction(repo, "D-3", "outline_approve", "confirmed")
     assert specs.outline_check(repo / "demo") == []
-    harness = CycleHarness(temporal_env, repo, "cycle-basis")
+    harness = CycleHarness(temporal_env, repo, "cycle-documents")
     harness.child.skip_edits.add("search")
     async with harness.worker():
         first = await harness.cycle(1, outline_approval="D-3")

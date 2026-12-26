@@ -51,7 +51,7 @@ def _direction(checkout, n, kind, status):
          + ("- D1: Clarify the specification.\n" if kind != "outline_approve" else ""))
 
 
-def _feature_map(checkout, n=1):
+def _feature_map(checkout, n):
     _put(checkout, "spec/map.md", feature_map({f"f{i}": (i, i) for i in range(1, n + 1)}))
 
 
@@ -69,8 +69,8 @@ def spec_project(example, monkeypatch):
     checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
     git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.pin)
-    _feature_map(checkout)
-    _put(checkout, "spec/features/f1/requirements.md", "# Feature\n\n## REQ-1: Demo\nEvidence.\n")
+    shutil.rmtree(checkout / PROJECT / "spec")
+    write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# Feature\n\n## REQ-1: Demo\nEvidence.\n")}))
     _direction(checkout, 1, "outline_approve", "confirmed")
     _direction(checkout, 2, "adjust", "queued")
     example.spec_checkout = checkout
