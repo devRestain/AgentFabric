@@ -126,7 +126,7 @@ confirmation (which the tiny scope proposal may carry jointly; never bypass Syst
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: admit a single-task BUILD Work citing the existing ACs (§5). |
 | Detail-level (absorbs former lanes 1–2) | ACs or feature behavior change without altering shared contracts, feature list, REQ bands or `ontology.md` | Queue `adjust` and run Cycle Work under §5, including the separate full-mode route for a layer-separation `adjust`. |
-| Outline-level (former lane 3) | New features, structural additions/redesign, layered layout migration, or changes to Outline-owned shared documents or REQ bands (§4) | Record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
+| Outline-level (former lane 3) | New features, structural additions/redesign, or changes to Outline-owned shared documents or REQ bands (§4) | Record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
 
 System 1 answers typed Noul questions over only
 the request, requirement titles and cited criteria (never target program output); code maps answers
@@ -171,11 +171,7 @@ Vaults/Specs/
   `## 기능 지도` in `spec/index.md`, flat `spec/features/<fid>.md`) or `legacy` (`## 공유 계약` and
   `## 기능 지도` in `spec/index.md`, flat `spec/features/<fid>.md`) applies and remains valid and
   unchanged in behavior. Mixing layouts fails `outline_check` (e.g., `map.md` with `contracts.md`,
-  flat `features/<fid>.md`, or `## 기능 지도`/`## 공유 계약` left in `index.md`). Keep existing
-  `legacy`/`split` projects as-is by default; migrate only on an owner-confirmed `outline_revise`
-  that explicitly asks for layered layout migration (full-mode Outline with
-  `layout_migration: "layered"`). The old move-to-`spec/contracts.md` migration route is retired;
-  a directive asking for migration without `layout_migration` returns `needs_human`.
+  flat `features/<fid>.md`, or `## 기능 지도`/`## 공유 계약` left in `index.md`).
 - **4 reading layers & editorial targets (never mechanical gates):**
   - **L1 (`spec/index.md`, ~2,000–4,000 Korean chars):** owner's ~3-minute overview linking to
     `map.md`, `choices.md`, `ontology.md`, `contracts/index.md`, every `features/<fid>/index.md`,
@@ -203,8 +199,7 @@ Vaults/Specs/
     Detail and `find_fix`/GPT writers may create (including `details/<name>.md`), edit, rename, or
     delete files only inside their assigned feature directory/file. New or rewritten text puts
     concrete facts in `details/`; existing text moves from `requirements.md` into `details/` only
-    under an applied `adjust` directive asking for layer separation (never automatically, also not
-    after a migration); see §5 for dispatch. Reviewers stay read-only and report layer and L1/L2
+    under an applied `adjust` directive asking for layer separation (never automatically); see §5 for dispatch. Reviewers stay read-only and report layer and L1/L2
     readability issues only as non-blocking notes on text changed in the run. Send needed shared
     changes to Outline (`outline_proposals`).
 - **Outline check rules (`layered`):** allowed paths are strictly the `layered` patterns above
@@ -478,7 +473,7 @@ An exact `scope` sets the edit and verification boundaries:
   against `base_commit` before publication or follow-up.
 - **Full mode (`scope` omitted):** only with explicit owner authorization and clear notice: first
   Outline/first Detail of a new/undetailed project, structural additions (new files/features or
-  REQ bands) or full structure changes, layered layout migration and its full verification cycle, or a
+  REQ bands) or full structure changes, or a
   layer-separation `adjust` with `features: [<named features>]` (never as `micro` or `focused`).
   The owner may also confirm an unfiltered full-mode Cycle to continue an approved, nonconverged
   project. On an unsliced map with open integration directions, only `mode: full` without
@@ -497,7 +492,7 @@ An exact `scope` sets the edit and verification boundaries:
   criteria limits. No other ArtifactReference or Core format is required.
 - A first Outline may start without a Specs baseline. Confirm the change, preserve (with evidence),
   exclude and where (target docs/code/tests/trace, spec files/hunks and REQs) with the owner. Use
-  only exact `spec_adds` and planned spans, not a layout migration or full fallback. Before or during
+  only exact `spec_adds` and planned spans, not a full fallback. Before or during
   drafting, a writer may request one read-only investigation per attempt (`feature`, `question`,
   exact `paths`). A trusted Activity stages bounded regular blobs at the source commit in a separate
   read-only context; only structured cited findings, disagreement and unknowns return to the writer.
@@ -514,28 +509,10 @@ An exact `scope` sets the edit and verification boundaries:
 
 ### Outline method (`spec_outline` v1)
 
-One Work is one Outline round. Each segment runs `write` → `commit`; the first segment prepends
-`migrate` when applicable. The writer edits the §4 layout under the admitted scope, using the
+One Work is one Outline round. Each segment runs `write` → `commit`. The writer edits the §4 layout under the admitted scope, using the
 brief and confirmed `outline_revise` directions, and reports each directive's status.
 
 1. **Write and commit.**
-   - **Deterministic layout migration (`constraints.layout_migration: "layered"`):** apply
-     the migration admission rules in §4 and the full-mode contract above. Before the writer
-     pane starts, a deterministic activity runs `migrate_to_layered` (CLI:
-     `python -m productforge.specs migrate-layered <specs-repo> <project>`) in the outline worktree
-     and commits `spec(<project>): migrate layout to layered`: moves `features/<fid>.md` to
-     `features/<fid>/requirements.md`, extracts `map.md` (rewriting file links to
-     `features/<fid>/index.md`), moves `## 공유 계약` to `contracts/index.md` (keeping `###`
-     numbers/titles) and `## 설계 선택` (or `없음`) to `choices.md`, creates placeholder
-     `features/<fid>/index.md`, keeps remaining `index.md` sections with `## 문서 안내` appended,
-     rewrites relative Markdown links (outside inline code/fences), keeps `REQ`/`AC`/`Verify` and
-     `toml spec-graph` blocks byte-identical, and validates the layered `outline_check` in memory
-     before writing. The writer then receives the migration prompt (rewriting `index.md` to L1,
-     moving machine facts into `background/<name>.md`, replacing placeholder feature overviews, and
-     optionally splitting long contract prose without `spec-graph` blocks into
-     `contracts/<name>.md` verbatim while keeping every `RULE` `###` heading and its
-     `toml spec-graph` block in `contracts/index.md`). The post-migration cycle verifies every
-     feature because its basis changed, but runs Detail only for the usual full-mode Detail scope.
    - **Editorial pass:** apply §2's language rule and §4's writing layers and file ownership.
      Write L1 last, keep new/undetailed REQs to one intent line without bullets, and never shrink,
      summarize or delete existing `AC`/`Verify`. Write each shared rule in one sentence with
@@ -556,7 +533,7 @@ brief and confirmed `outline_revise` directions, and reports each directive's st
 4. **Post-step:** write all returned questions, mark the non-declined confirmed `outline_revise`
    directions applied only after a passing check, regenerate `STATUS.md`, commit records and
    send the Outline round notice. The result carries status, final commit, mechanical failures,
-   question IDs, unapplied directions and proposals (plus migration evidence when applicable).
+   question IDs, unapplied directions and proposals.
 
 ### Cycle method (`spec_cycle` v1)
 
@@ -600,8 +577,7 @@ feature unless exact `scope.verify` bounds the graph.
      text and unchanged feature text (covering all files of the feature directory in `layered`),
      ADR blobs, source commit and selected evidence **set**.
      Later Detail changes, failed or unmerged verification, or integrated Detail findings still
-     invalidate a pass. Missing basis (or a layout migration, which changes every feature's basis)
-     is not reusable in a scoped or source-pinned run. In full mode,
+     invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. In full mode,
      reuse remains approval-local and requires the same REQ band. Managed segments additionally
      check recorded neighbor references for staleness and review assignments plus missing passes.
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
@@ -987,7 +963,7 @@ pin is drift, not a return to local authority.
 - **Activity limits:** feature child provider Activities and the integrated spec review allow 3h
   start-to-close, a 35s heartbeat timeout and up to 5 attempts, backing off from 30s to 10min
   (default; owner may change). The interpreter's default limits apply to BUILD effects and the
-  Outline writer, migration and commit nodes: 3h schedule-to-close, a 45s heartbeat timeout and
+  Outline writer and commit nodes: 3h schedule-to-close, a 45s heartbeat timeout and
   up to 3 attempts with backoff.
   Mechanical checks rerun idempotently on retry. After heartbeat loss, a pane Activity retry
   first adopts the surviving pane or its existing valid result.

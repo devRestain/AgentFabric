@@ -40,7 +40,7 @@ def review(repository):
     # Real C-6 findings plus a minimal citation fixture (only paths and headings,
     # not the SpecHub tree or its digest). Include a fake heading inside a fence.
     root = repository
-    checkout = project(root.parent, FEATURES, layered=True)
+    checkout = project(root.parent, FEATURES)
     for path, text in {
         EXPERIENCE: f"# 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
         RELEASE: "# 배포용 Skill Markdown 본문 구성 및 검증 기준\n",

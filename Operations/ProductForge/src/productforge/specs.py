@@ -282,6 +282,15 @@ def _has_section(lines: list[str], heading: str) -> bool:
                for start, end in _section_spans(lines, heading))
 
 
+def _definitions(lines: list[str]) -> dict[str, str]:
+    """Reference link definitions outside fences, by lowercase label."""
+    found: dict[str, str] = {}
+    for _, line in _markdown(lines)[0]:
+        if _DEFINITION.fullmatch(line):
+            found.setdefault(line.split("]:", 1)[0].strip()[1:].lower(), line)
+    return found
+
+
 def _title(lines: list[str]) -> str | None:
     match = re.fullmatch(r"# (\S.*?)\s*", lines[0]) if lines else None
     return match[1] if match else None
@@ -845,224 +854,6 @@ def outline_check(project_dir: Path) -> list[str]:
     except (OSError, ValueError) as error:
         return [str(error)]
     return _outline_failures(files)
-
-
-# --- Migration to the layered layout --------------------------------------------
-
-
-def _bare(line: str) -> str:
-    return line.splitlines()[0] if line else ""
-
-
-def _terminated(line: str) -> str:
-    return line if _bare(line) != line else line + "\n"
-
-
-def _anchors(lines: list[str]) -> dict[int, str]:
-    """Map the line index of each heading to its GitHub-style anchor."""
-    anchors: dict[int, str] = {}
-    seen: dict[str, int] = {}
-    for number, line in _markdown(lines)[0]:
-        heading = re.match(r" {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$", line)
-        if heading:
-            text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1]).lower()
-            slug = re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
-            count = seen.get(slug, 0)
-            seen[slug] = count + 1
-            anchors[number - 1] = f"{slug}-{count}" if count else slug
-    return anchors
-
-
-def _retarget(target: str, old_source: str, new_source: str, moved: dict[str, str],
-              sections: dict[str, tuple[str, str]]) -> str:
-    """Return the link target that reaches the same content after the move."""
-    bracketed = target.startswith("<")
-    inner = target[1:-1] if bracketed else target
-    if not inner or re.match(r"(?i)(https?|mailto):", inner):
-        return target
-    path, mark, fragment = inner.partition("#")
-    destination = _resolve_link(old_source, target) if path else old_source
-    anchor = fragment
-    wanted = unquote(fragment).lower()
-    if destination == "index.md" and wanted in sections:
-        # A heading of the old index.md may now live in another document.
-        destination, slug = sections[wanted]
-        if slug != wanted:
-            anchor = slug
-    else:
-        destination = moved.get(destination, destination)
-    if anchor == fragment:
-        reached = (posixpath.normpath(posixpath.join(posixpath.dirname(new_source), unquote(path)))
-                   if path else new_source)
-        if reached == destination:
-            return target
-    relative = ("" if not path and destination == new_source
-                else posixpath.relpath(destination, posixpath.dirname(new_source) or "."))
-    result = relative + (f"#{anchor}" if mark else "")
-    return f"<{result}>" if bracketed else result
-
-
-def _relink(lines: list[str], old_source: str, new_source: str, moved: dict[str, str],
-            sections: dict[str, tuple[str, str]]) -> str:
-    """Join lines, retargeting links outside fenced blocks and inline code only."""
-    visible = {number for number, _ in _markdown([_bare(line) for line in lines])[0]}
-    result = []
-    for number, line in enumerate(lines, 1):
-        if number in visible:
-            masked = _INLINE_CODE.sub(lambda code: "c" * len(code[0]), _bare(line))
-            spans = {match.span(1) for match in _INLINE_LINK.finditer(masked)}
-            definition = _DEFINITION.fullmatch(masked)
-            if definition:
-                spans.add(definition.span(1))
-            for start, end in sorted(spans, reverse=True):
-                target = _retarget(line[start:end], old_source, new_source, moved, sections)
-                line = line[:start] + target + line[end:]
-        result.append(line)
-    return "".join(result)
-
-
-def _definitions(lines: list[str]) -> dict[str, str]:
-    """Reference link definitions outside fences, by lowercase label."""
-    found: dict[str, str] = {}
-    for number, line in _markdown([_bare(line) for line in lines])[0]:
-        if _DEFINITION.fullmatch(line):
-            found.setdefault(line.split("]:", 1)[0].strip()[1:].lower(), _terminated(lines[number - 1]))
-    return found
-
-
-def _borrowed_definitions(lines: list[str], available: dict[str, str]) -> list[str]:
-    """Definitions these lines refer to but left behind in the old index.md."""
-    used = {label.lower() for _, line in _markdown([_bare(line) for line in lines])[0]
-            for label in re.findall(r"\[([^\[\]]+)\]", _INLINE_CODE.sub("code", line))}
-    missing = [line for label, line in available.items()
-               if label in used and label not in _definitions(lines)]
-    return ["\n", *missing] if missing else []
-
-
-def _layered_tree(files: dict[str, bytes]) -> dict[str, bytes]:
-    """Build the layered spec/ of a valid legacy or split snapshot in memory."""
-    layout = spec_layout_from_names(files)
-    index_lines = files["index.md"].decode("utf-8").splitlines(keepends=True)
-    plain = [_bare(line) for line in index_lines]
-    features = parse_feature_map_text("\n".join(plain), layout)["features"]
-    moved = {feature["file"]: feature_requirements_path("layered", feature["id"]) for feature in features}
-    if layout == "split":
-        moved["contracts.md"] = contracts_path("layered")
-    created = {"map.md", "choices.md", contracts_path("layered"), *moved.values(),
-               *(feature_doc_path("layered", feature["id"]) for feature in features)}
-    collisions = sorted(created & files.keys())
-    if collisions:
-        raise ValueError("migration would overwrite existing files: "
-                         + ", ".join(f"spec/{name}" for name in collisions))
-
-    def trimmed(numbers: list[int]) -> list[int]:
-        while numbers and not plain[numbers[-1]].strip():
-            numbers = numbers[:-1]
-        return numbers
-
-    def section(heading: str) -> list[int]:
-        return [index for start, end in _section_spans(plain, heading) for index in range(start - 1, end)]
-
-    parts = {"map.md": ("기능 지도", section("기능 지도")), "choices.md": ("설계 선택", section("설계 선택"))}
-    if layout == "legacy":
-        parts[contracts_path("layered")] = ("공유 계약", section("공유 계약"))
-    taken = {index for _, numbers in parts.values() for index in numbers}
-
-    # Each document is a list of (old index.md line index or None, line).
-    def copied(numbers: list[int]) -> list[tuple[int | None, str]]:
-        return [(index, _terminated(index_lines[index])) for index in trimmed(numbers)]
-
-    def written(*lines: str) -> list[tuple[int | None, str]]:
-        return [(None, line + "\n") for line in lines]
-
-    outputs = {name: written(f"# {heading}", "") + copied(numbers)
-               for name, (heading, numbers) in parts.items()}
-    if not any(plain[index].strip() and not re.fullmatch(r"## 설계 선택\s*", plain[index])
-               for index in parts["choices.md"][1]):
-        outputs["choices.md"] = written("# 설계 선택", "", "## 설계 선택", "", "없음")
-
-    # Only the file cells of the map's one table change; fenced examples stay.
-    for number, row in _markdown([_bare(line) for _, line in outputs["map.md"]])[0]:
-        if not row.lstrip().startswith("|"):
-            continue
-        index, line = outputs["map.md"][number - 1]
-        cells = re.split(r"(?<!\\)\|", line)
-        for feature in features:
-            if cells[1].strip() == f"`{feature['id']}`":
-                overview = feature_doc_path("layered", feature["id"])
-                cells[2] = cells[2].replace(cells[2].strip(), f"[{overview}]({overview})")
-                outputs["map.md"][number - 1] = (index, "|".join(cells))
-
-    titles = {feature["id"]: _title(files[feature["file"]].decode("utf-8").splitlines()) for feature in features}
-    guide = ["- [기능 지도](map.md)", "- [설계 선택](choices.md)", "- [공유 계약](contracts/index.md)",
-             "- [용어와 관계](ontology.md)"]
-    for fid, title in titles.items():
-        label = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("[", "").replace("]", "")
-        guide.append(f"- [{label}]({feature_doc_path('layered', fid)})")
-    kept = copied([index for index in range(len(plain)) if index not in taken])
-    outputs["index.md"] = kept + written("", "## 문서 안내", "", *guide)
-
-    # Where each heading anchor of the old index.md went.
-    old_anchors = _anchors(plain)
-    sections: dict[str, tuple[str, str]] = {}
-    for name, document in outputs.items():
-        for position, slug in _anchors([_bare(line) for _, line in document]).items():
-            index = document[position][0]
-            if index in old_anchors:
-                sections[old_anchors[index]] = (name, slug)
-
-    available = _definitions(index_lines)
-    tree = dict(files)
-    for name, content in files.items():
-        if name != "index.md" and name.endswith(".md"):
-            destination = moved.get(name, name)
-            del tree[name]
-            tree[destination] = _relink(content.decode("utf-8").splitlines(keepends=True),
-                                        name, destination, moved, sections).encode("utf-8")
-    for name, document in outputs.items():
-        lines = [line for _, line in document]
-        lines += _borrowed_definitions(lines, available)
-        tree[name] = _relink(lines, "index.md", name, moved, sections).encode("utf-8")
-    for feature in features:
-        fid = feature["id"]
-        overview = feature_doc_path("layered", fid)
-        summary = [feature["summary"] + "\n"]
-        summary += _borrowed_definitions(summary, available)
-        tree[overview] = (_relink([f"# {titles[fid]}\n"], feature["file"], overview, moved, sections) + "\n"
-                          + _relink(summary, "index.md", overview, moved, sections)
-                          + "\n- [요구사항과 인수 기준](requirements.md)\n").encode("utf-8")
-    return tree
-
-
-def migrate_to_layered(project_dir: Path) -> list[str]:
-    """Move a legacy or split spec/ to the layered layout without a writer.
-
-    Requirement text and spec-graph blocks keep their bytes; only relative link
-    targets change so they still reach the same content. Returns the sorted
-    spec/-relative paths created, rewritten or removed. ValueError (already
-    layered, or an outline check failing before or after) leaves spec/ untouched.
-    """
-    files = dict(_snapshot(project_dir))
-    if spec_layout_from_names(files) == "layered":
-        raise ValueError("spec/ is already layered")
-    failures = _outline_failures(sorted(files.items()))
-    if failures:
-        raise ValueError("outline check fails before migration:\n" + "\n".join(failures))
-    tree = _layered_tree(files)
-    failures = _outline_failures(sorted(tree.items()))
-    if failures:
-        raise ValueError("layered outline check fails after migration; nothing was written:\n"
-                         + "\n".join(failures))
-    changed = sorted(name for name in files.keys() | tree.keys() if files.get(name) != tree.get(name))
-    spec = Path(project_dir) / "spec"
-    for name in changed:
-        if name in tree:
-            (spec / name).parent.mkdir(parents=True, exist_ok=True)
-            _write_atomic(spec / name, tree[name])
-    for name in changed:
-        if name not in tree:
-            (spec / name).unlink()
-    return changed
 
 
 # --- Directions -----------------------------------------------------------------
@@ -1761,9 +1552,6 @@ def main(argv: list[str] | None = None) -> int:
     impact.add_argument("--source-base")
     impact.add_argument("--source-head")
     impact.add_argument("--graph", action="store_true", help="include the current typed graph in the report")
-    migrate = commands.add_parser("migrate-layered", help="move one project's spec/ to the layered layout")
-    migrate.add_argument("specs_repo", type=Path)
-    migrate.add_argument("project")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
@@ -1775,9 +1563,6 @@ def main(argv: list[str] | None = None) -> int:
             print("OK")
         elif args.command == "digest":
             print(spec_digest(args.project_dir))
-        elif args.command == "migrate-layered":
-            project_dir = args.specs_repo / validate_project_id(args.project)
-            print(json.dumps(migrate_to_layered(project_dir), ensure_ascii=False))
         elif args.command == "impact":
             from productforge.spec_impact import compare_revisions
 

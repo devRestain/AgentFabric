@@ -104,7 +104,7 @@ def _ids(data: dict, key: str, pattern: re.Pattern) -> list[str]:
 
 def _inputs(method_id: str, data: dict, pin: str) -> dict:
     outline = method_id == "spec_outline"
-    expected = {"round", "directions", "layout_migration"} if outline else {
+    expected = {"round", "directions"} if outline else {
         "cycle", "outline_approval", "adjustments", "features", "review_budget", "issue_cap", "max_parallel",
     }
     if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope", "scope_ref"}):
@@ -123,9 +123,6 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
     if mode == "micro" and not has_ref and scope.get("mode") != "micro":
         raise ValueError("micro mode requires a micro scope")
     if outline:
-        migration = data.get("layout_migration", "")
-        if migration not in ("", "layered") or (migration and mode != "full"):
-            raise ValueError("layout_migration must be 'layered' for a full Outline or absent")
         if mode == "scoped" and not (scope or has_ref):
             raise ValueError("scoped Outline requires scope")
         _ids(data, "directions", _D_ID)
@@ -208,8 +205,6 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         inputs.update(scope=scope, slice={"scope_ref": row["id"], "plan": plan, "cap": slice_cap})
         if cycle and plan["spec_adds"]:
             raise ValueError("exact structural additions belong to slice Outline, not Cycle")
-        if inputs.get("layout_migration"):
-            raise ValueError("Slice Outline does not migrate layouts")
         for path in plan["spec_adds"]:
             if (path in tree.files or any(slice_plan.under(path, existing) or slice_plan.under(existing, path)
                                           for existing in tree.files)):
@@ -252,10 +247,6 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             raise ValueError("confirmed slice Outline requires scope_ref")
         if "directions" in inputs and set(inputs["directions"]) != set(pending):
             raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
-        if inputs.get("layout_migration"):
-            if layout == "layered" or not pending:
-                raise ValueError("layout_migration requires an existing legacy or split outline and a confirmed outline revision")
-            tree.blob("spec/index.md")
         return {**inputs, "directions": pending}, [], 0
 
     approval = specs.current_outline_approval(directions)

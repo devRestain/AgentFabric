@@ -129,21 +129,6 @@ class RunTaskReviewInput:
 
 
 @dataclass
-class MigrateLayoutInput:
-    """Activity input for the deterministic layout migration that precedes an Outline writer.
-
-    The writer's own inputs are included so that a bad one is refused before spec/ changes.
-    """
-
-    workflow_id: str
-    project: str
-    worktree: str
-    directions: list[str] = field(default_factory=list)
-    brief: str = ""
-    source: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
 class SpecFeatureInput:
     """Child workflow input for one feature's isolated Detail -> find+fix -> review loop."""
 

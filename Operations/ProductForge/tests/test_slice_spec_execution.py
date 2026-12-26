@@ -85,7 +85,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
                                   slice_plan=plan, source=source, executor_ref="pinned")
     written = await activities.run_outline(params, root=tmp_path)
-    assert written["written_layout"] == "layered" and bool(written["investigations"]) == investigate
+    assert (wt / "demo/spec/map.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
                      else ["slice_outline-1"])
     assert _git(wt, "rev-parse", "HEAD") == base

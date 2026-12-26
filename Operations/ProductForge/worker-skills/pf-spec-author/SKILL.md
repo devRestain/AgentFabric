@@ -191,42 +191,12 @@ every feature group links to its feature overviews and that "더 읽을거리" l
 the lower documents. Then check that no fact was lost: everything removed from
 an upper layer exists in a lower one.
 
-### Layout migration (only when `layout_migration` was applied)
-
-ProductForge already moved the files mechanically: feature files are now
-`features/<fid>/requirements.md`, the feature map is in `map.md`, shared
-contracts in `contracts/index.md`, design choices in `choices.md`, and each
-feature has a placeholder `features/<fid>/index.md`. Do not undo or redo these
-moves and do not edit REQ/AC/Verify text or `toml spec-graph` blocks. Your job:
-
-1. Rewrite `index.md` as L1 following rules A–B. The current index still holds
-   the old overview prose; move every machine-level fact it contains (commits,
-   record numbers, source priorities, status markers, detailed flows, exhaustive
-   scope lists) into `background/<name>.md` documents with friendly titles, and
-   link them from L1. Drop nothing.
-2. Replace every placeholder `features/<fid>/index.md` with a real L2 overview
-   (rule C), written from that feature's `requirements.md`. Outline never moves
-   text out of `requirements.md` and never creates `details/`; splitting
-   existing requirement text into `details/` happens only later, under an
-   owner-confirmed `adjust` direction.
-3. Keep `contracts/index.md` sections, numbers, titles, and every `RULE` `###`
-   heading together with its `toml spec-graph` block (do not move `RULE-…`
-   headings or `toml spec-graph` blocks out of `contracts/index.md`). You may
-   move only long rule prose without `spec-graph` blocks into
-   `contracts/<name>.md` (verbatim) and leave the one-sentence summary plus a
-   link in place.
-4. Report every created `background/` and `contracts/` detail file in `files`.
-
-### Legacy and split layouts (when not migrated)
+### Legacy and split layouts
 
 Existing `legacy` (single `index.md` with `## 공유 계약`, `## 기능 지도` and
 `## 설계 선택`; flat `features/<fid>.md`) and `split` (`contracts.md` with
 `## 공유 계약`; `index.md` with `## 기능 지도` and `## 설계 선택`; flat
-`features/<fid>.md`) keep their layout unless `layout_migration` ran. The old
-route of moving `## 공유 계약` to `spec/contracts.md` is retired: never create
-`spec/contracts.md` in a `legacy` project and never hand-migrate a flat project
-to `layered`. If a directive asks for layout migration when `layout_migration`
-did not run, return `needs_human` with a blocking question.
+`features/<fid>.md`) keep their layout.
 
 Flat layouts follow the task prompt's existing flat rules plus **only** the
 sentence-style guidance of rule B for new or revised overview prose (do not
