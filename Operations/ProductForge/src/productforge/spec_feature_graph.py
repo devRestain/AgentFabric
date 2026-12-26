@@ -51,6 +51,7 @@ class OutlineActivityInput:
 
     slice_plan: dict[str, Any] = field(default_factory=dict)
     authority_snapshot: dict[str, Any] = field(default_factory=dict)
+    contract_references: ContractReferences | None = None
 
 
 @dataclass
@@ -60,6 +61,7 @@ class OutlineCheckInput:
     worktree: str
     project: str
     commit: str = ""
+    contract_references: ContractReferences | None = None
 
 
 @dataclass
@@ -80,7 +82,7 @@ class CommitV2SpecInput:
 
 @dataclass
 class CommitFeatureSpecInput:
-    """Activity input for copying back and committing one feature node's `work/<fid>.md`."""
+    """Activity input for copying back and committing one feature node's `work/` directory."""
 
     worktree: str
     project: str
@@ -184,6 +186,7 @@ class PrepareCycleInput:
     scope_ref: str = ""
     slice_plan: dict[str, Any] = field(default_factory=dict)
     mode: str = field(default="", metadata={"omit_empty": True})
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -230,12 +233,13 @@ class MergePassedFeaturesInput:
     worktree: str
     project: str
     cycle: int
-    candidates: list[dict[str, str]] = field(default_factory=list)
+    candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
     decisions: dict[str, dict[str, str]] = field(default_factory=dict)
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_scope: dict[str, Any] = field(default_factory=dict)
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -302,6 +306,7 @@ class ReadinessGateV2Input:
     expected_commit: str = ""
     required_feature_passes: list[str] | None = None
     reached_features: list[str] | None = None
+    contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass
@@ -410,7 +415,7 @@ def is_scoped(state: Mapping[str, Any]) -> bool:
     return bool(scope_mode(state))
 
 
-def _matches_layered_feature_path(path: str, feature: str, project: str) -> bool:
+def _matches_feature_path(path: str, feature: str, project: str) -> bool:
     prefixes = [f"spec/features/{feature}/"]
     if project:
         prefixes.append(f"{project}/spec/features/{feature}/")
@@ -431,15 +436,12 @@ def feature_scope_edits(
     raw_edits = scope.get("edits")
     if not raw_edits:
         return []
-    flat_allowed = {f"spec/features/{feature}.md"}
-    if project:
-        flat_allowed.add(f"{project}/spec/features/{feature}.md")
     matched: list[dict[str, Any]] = []
     for item in raw_edits:
         if not isinstance(item, Mapping):
             continue
         path = str(item.get("path", ""))
-        if path in flat_allowed or _matches_layered_feature_path(path, feature, project):
+        if _matches_feature_path(path, feature, project):
             matched.append(dict(item))
     return matched
 
@@ -573,7 +575,7 @@ async def _commit_feature_after_writer(
     *,
     discard: bool = False,
 ) -> dict[str, Any]:
-    """Workflow-side helper: copy the node's feature file back and commit it (trusted Activity)."""
+    """Workflow-side helper: copy the node's feature files back and commit it (trusted Activity)."""
     res = await workflow.execute_activity(
         "v2_commit_feature_spec",
         CommitFeatureSpecInput(
@@ -600,39 +602,15 @@ async def _commit_feature_after_writer(
         violating = list(res.get("violating_files", []))
         detail_msg = str(res.get("violation_detail", "")).strip()
         out["status"] = "scope_violation"
-        declared_edits = feature_scope_edits(
-            state.get("scope"), str(state.get("feature", "")), str(state.get("project", ""))
-        )
-        allowed_paths = [str(p) for p in (res.get("allowed_paths") or [])]
-        is_layered = any(
-            _matches_layered_feature_path(
-                str(item.get("path", "")), str(state.get("feature", "")), str(state.get("project", ""))
-            )
-            for item in declared_edits
-        ) or any(
-            p.endswith("/") or "/" in p or p in {"index.md", "requirements.md"}
-            for p in allowed_paths
-        )
+        work_files = "the feature's work/ files (index.md, requirements.md, facts.md, details/<name>.md)"
         if detail_msg:
-            target = (
-                "the feature's work/ files (index.md, requirements.md, details/<name>.md)"
-                if is_layered
-                else f"work/{state['feature']}.md"
-            )
-            finding_text = f"Scope violation in {node} for {target}: {detail_msg}"
+            finding_text = f"Scope violation in {node} for {work_files}: {detail_msg}"
             summary_text = "허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다."
         else:
-            if is_layered:
-                finding_text = (
-                    f"Scope violation in {node}: the writable directory must hold only "
-                    "the feature's work/ files (index.md, requirements.md, details/<name>.md); "
-                    f"found: {', '.join(violating)}"
-                )
-            else:
-                finding_text = (
-                    f"Scope violation in {node}: the writable directory must hold exactly "
-                    f"work/{state['feature']}.md; found: {', '.join(violating)}"
-                )
+            finding_text = (
+                f"Scope violation in {node}: the writable directory must hold only "
+                f"{work_files}; found: {', '.join(violating)}"
+            )
             summary_text = "허용된 기능 파일 밖을 수정해 범위 위반으로 중단했습니다."
         out["findings"] = [
             *state.get("findings", []),

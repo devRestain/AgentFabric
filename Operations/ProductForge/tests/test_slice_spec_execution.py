@@ -11,7 +11,7 @@ from productforge.gate import spec_digest
 from productforge.spec_cycle_method import _feature_inputs
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
 from test_spec_v2_activities import _git, _init_v2_specs_repo
-from test_specs_layered import make_layered, snapshot
+from test_specs import make_project, snapshot
 
 pytestmark = pytest.mark.asyncio
 
@@ -53,7 +53,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     _git(wt, "rm", "-r", "demo/spec")
     _git(wt, "commit", "-m", "empty project seed")
     base = _git(wt, "rev-parse", "HEAD")
-    files = snapshot(make_layered(tmp_path / "draft-fixture"))
+    files = snapshot(make_project(tmp_path / "draft-fixture"))
     adds = [f"spec/{path}" for path in files]
     plan = _plan(source, spec_adds=adds)
     scope = {**plan["spec_scope"], "base_commit": base}
@@ -85,7 +85,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
                                   slice_plan=plan, source=source, executor_ref="pinned")
     written = await activities.run_outline(params, root=tmp_path)
-    assert written["written_layout"] == "layered" and bool(written["investigations"]) == investigate
+    assert (wt / "demo/spec/map.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
                      else ["slice_outline-1"])
     assert _git(wt, "rev-parse", "HEAD") == base
@@ -112,7 +112,7 @@ async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):
 async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp_path, source, monkeypatch):
     wt = _init_v2_specs_repo(tmp_path / "specs")
     _git(wt, "rm", "-r", "demo/spec")
-    make_layered(wt)
+    make_project(wt)
     base = _commit(wt, "demo/spec")
     fname = "Operations/Demo/case.py"
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{
@@ -148,7 +148,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
     monkeypatch.setattr(spec_cycle_method.workflow, "info", lambda: SimpleNamespace(workflow_id="wf"))
     wt = _init_v2_specs_repo(tmp_path / "specs")
     _git(wt, "rm", "-r", "demo/spec")
-    make_layered(wt)
+    make_project(wt)
     head = _commit(wt, "demo/spec")
     digest = spec_digest(wt / "demo")
     pins = {"direction_id": "D-1"}
@@ -201,7 +201,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
 async def test_integration_review_requires_preservation_on_exact_evidence(tmp_path, source, monkeypatch, verdict):
     wt = _init_v2_specs_repo(tmp_path / "specs")
     _git(wt, "rm", "-r", "demo/spec")
-    make_layered(wt)
+    make_project(wt)
     base = _commit(wt, "demo/spec")
     fname = "Operations/Demo/case.py"
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{

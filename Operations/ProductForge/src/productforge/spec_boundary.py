@@ -9,17 +9,8 @@ from typing import Any
 from productforge import specs
 
 ALLOWED_MODES = frozenset({"focused", "micro"})
-SHARED_SPEC_PATHS = frozenset({"spec/index.md", "spec/contracts.md", "spec/ontology.md"})
-FEATURE_PATH_PREFIX = "spec/features/"
-FEATURE_PATH_SUFFIX = ".md"
-
 _FEATURE_ID_PATTERN = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID_PATTERN}\Z")
-_ALLOWED_SPEC_REL_RE = re.compile(
-    rf"(?:index|contracts|ontology|map|choices)\.md|"
-    rf"(?:contracts|background)/{_FEATURE_ID_PATTERN}\.md|"
-    rf"features/{_FEATURE_ID_PATTERN}(?:\.md|/(?:index|requirements|details/{_FEATURE_ID_PATTERN})\.md)"
-)
 COMMIT_RE = re.compile(r"\A[0-9a-fA-F]{40}\Z")
 
 _SCOPE_KEYS = frozenset({"mode", "base_commit", "edits", "verify"})
@@ -66,14 +57,12 @@ def _parse_spec_path(value: Any) -> tuple[str, str | None]:
         raise ValueError(f"edit.path must be a string: {value!r}")
     if value.startswith("spec/"):
         rel = value[len("spec/") :]
-        if _ALLOWED_SPEC_REL_RE.fullmatch(rel):
+        if specs.SPEC_PATH_RE.fullmatch(rel):
             return value, specs.feature_of_spec_path(rel)
     raise ValueError(
-        "edit.path must be spec/index.md, spec/contracts.md, spec/ontology.md, "
-        "spec/features/<fid>.md, or a layered spec path "
-        "(spec/map.md, spec/choices.md, spec/contracts/<name>.md, "
-        "spec/background/<name>.md, spec/features/<fid>/index.md, "
-        f"spec/features/<fid>/requirements.md, spec/features/<fid>/details/<name>.md): {value!r}"
+        "edit.path must be spec/index.md, spec/map.md, spec/choices.md, spec/ontology.md, spec/external.md, "
+        "spec/contracts/<name>.md, spec/background/<name>.md, spec/features/<fid>/index.md, "
+        f"spec/features/<fid>/requirements.md, spec/features/<fid>/facts.md or spec/features/<fid>/details/<name>.md: {value!r}"
     )
 
 

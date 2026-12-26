@@ -7,7 +7,6 @@ import pytest
 from productforge import modes, specs
 from productforge.gate import spec_digest
 from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
-from test_specs_layered import make_layered
 
 
 T1 = "2026-12-04T01:00:00Z"
@@ -136,7 +135,7 @@ def test_converged_current_digest_is_ready(project, pr):
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "STATUS.md", "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
-    write(project, "spec/features/search.md", "# 바뀜\n")
+    write(project, "spec/features/search/details/order.md", "# 바뀜\n")
     result = assert_mode(project, "CYCLE", "cycle", pr)
     assert "changed after" in result["reasons"][0]
 
@@ -335,19 +334,7 @@ def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):
     assert capsys.readouterr().err
 
 
-def test_layered_outline_follows_the_same_modes(tmp_path):
-    project = make_layered(tmp_path)
-    assert_mode(project, "OUTLINE_REVIEW", "outline_review")
-    approved(project)
-    assert_mode(project, "CYCLE", "cycle")
-    write_cycle(project, 1, decision="converged", digest=spec_digest(project))
-    assert_mode(project, "READY", "mark_ready")
-    write(project, "spec/features/search/details/order.md", "# 순서\n\n바뀐 순서입니다.\n")
-    assert_mode(project, "CYCLE", "cycle")
-
-
-def test_layered_feature_map_must_not_be_a_link(tmp_path):
-    project = make_layered(tmp_path)
+def test_feature_map_must_not_be_a_link(project, tmp_path):
     (project / "spec/map.md").rename(tmp_path / "map.md")
     (project / "spec/map.md").symlink_to(tmp_path / "map.md")
     with pytest.raises(ValueError, match="symbolic links"):
