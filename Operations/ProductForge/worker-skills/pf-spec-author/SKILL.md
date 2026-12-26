@@ -22,7 +22,7 @@ Let the owner judge the product and its decisions without opening another file. 
 |---|---|
 | Opening, before the first H2 | Product title, what it does, whom it helps and why. Add a small summary table. |
 | `## 전체 흐름` | A Mermaid `flowchart` and a step table: who does what, in what order, with what result. Distinguish the owner's decisions. |
-| `## 주고받는 곳` | Where inputs and outputs go and who can use each place. Use a Mermaid flowchart when it helps. |
+| `## 주고받는 곳` (only when the structure needs explaining) | Where inputs and outputs go and who can use each place, with a Mermaid flowchart and a table. |
 | `## 기능` | A feature table with a `기능` column. Link every mapped feature by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
 | `## 소유자가 결정하는 것` | When the owner decides, what they see and what they decide. |
 | `## 이런 상황에서는` | Concrete situations, including failures or exceptions, and what happens. |
@@ -35,11 +35,11 @@ Use plain Markdown: no callouts, images, emoji, circled numbers or HTML outside 
 
 Before reporting, check the page as the owner:
 
-1. Can I tell what this is, who will use it and why it matters?
-2. Can I follow the flow and see who gives what to whom?
-3. Can I find every feature and see where I must make a decision?
-4. Do I know what happens when things go wrong, what works now and what is out of scope?
-5. Can I read it without knowing internal names or opening another file, and find the next document if I need it?
+1. Can I see what I can actually do with this version?
+2. When I must decide something, does the page say where and how I will learn about it?
+3. Does it say what changes and what does not change when I approve?
+4. Is every new word explained in plain words where it first appears?
+5. On a revision: is every fact of the earlier page still there with the same meaning, on the page or in the node it links?
 
 ### Feature overviews
 
