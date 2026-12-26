@@ -130,4 +130,4 @@ report consumer checks as passed that were not run.
 
 Changed modules and interface, consumers found (step 2), `make -C OperationKit
 test` result, each consumer check run or explicitly not run (with the reason),
-and the follow-up units required (Operations, `Sites/_shared`, `Sites/<id>`).
+and the follow-up units required (Operations with their pages, `Sites/_shared`).

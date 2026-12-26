@@ -192,7 +192,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                     if exops.sites and asset is None and not path.endswith("/"):
                         if static_file(exops.static_root, path + "/", sites=True) is not None:
                             location = urlunsplit(("", "", path + "/", split.query, ""))
-                            self._send(308, b"", "text/plain", location=location)
+                            self._send(308, b"", "text/plain", csp=_SITES_CSP, location=location)
                             return
                 if asset is not None:
                     self._send(200, *asset, csp=_SITES_CSP if exops.sites else None)

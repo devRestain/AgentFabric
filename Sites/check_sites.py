@@ -20,6 +20,8 @@ def check(root: Path) -> list[str]:
 
     for file in sorted(root.rglob("*")):
         suffix = file.suffix
+        if file.is_symlink():
+            failures.append(f"/{file.relative_to(root).as_posix()}: links are not served")
         if suffix not in {".html", ".svg", ".css"}:
             continue
         page = "/" + quote(file.relative_to(root).as_posix())
@@ -44,7 +46,7 @@ def check(root: Path) -> list[str]:
                     fail(f"remote load {value!r}")
             elif target.path:
                 path = urlsplit(urljoin(page, url)).path
-                if path.split("/")[2:3] == ["api"]:
+                if not load and path.split("/")[2:3] == ["api"]:
                     return  # routed to the Operation's backend
                 if read(path) is None and (path.endswith("/") or read(path + "/") is None):
                     fail(f"missing local target {value!r}")
@@ -70,7 +72,7 @@ def check(root: Path) -> list[str]:
                     elif name in LOAD_ATTRIBUTES:
                         link(value)
                     elif name in {"action", "formaction"}:
-                        link(value)
+                        link(value, load=False)
                     elif name == "srcset":
                         for candidate in value.split(","):
                             if parts := candidate.split():
