@@ -1,4 +1,4 @@
-"""Serve only owner-authorized emitted Sites assets, never a repository source tree."""
+"""Serve frontends from an explicit static root, without directory listings."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 _OWNER = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*")
 STATIC_TYPES = {".html", ".js", ".css", ".svg", ".png", ".ico", ".json", ".woff2"}
+SITES_TYPES = STATIC_TYPES | {".mjs", ".webmanifest"}
 
 
 def _parts(name: str) -> tuple[str, ...]:
@@ -48,12 +49,16 @@ def _content_type(name: str) -> str:
     return kind + "; charset=utf-8" if kind.startswith("text/") or kind == "application/javascript" else kind
 
 
-def static_file(root: Path, request_path: str) -> tuple[bytes, str] | None:
-    """Owner-local frontend only; shared Sites must use ``PublishedSite`` instead."""
+def static_file(root: Path, request_path: str, *, sites: bool = False) -> tuple[bytes, str] | None:
+    """Read an allowed file; Sites mode adds directory indexes and hides private paths."""
     try:
         name = unquote(request_path.removeprefix("/"), errors="strict") or "index.html"
+        if sites and name.endswith("/"):
+            name += "index.html"
         parts = _parts(name)
-        if Path(name).suffix not in STATIC_TYPES:
+        if sites and any(part.startswith("_") for part in parts):
+            return None
+        if Path(name).suffix not in (SITES_TYPES if sites else STATIC_TYPES):
             return None
         return _read(root, parts), _content_type(name)
     except (OSError, ValueError, UnicodeError):
@@ -61,6 +66,8 @@ def static_file(root: Path, request_path: str) -> tuple[bytes, str] | None:
 
 
 class PublishedSite:
+    """Remove once KnowledgeOS no longer imports this manifest reader."""
+
     def __init__(self, root: Path, manifest: Path | None = None):
         self.root = Path(root).absolute()
         manifest = Path(manifest) if manifest is not None else self.root / "export-manifest.json"
@@ -117,15 +124,13 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--owner")
     parser.add_argument("--allowed-host", action="append", default=[])
     args = parser.parse_args()
     policy = ExposurePolicy(bind_host=args.host, bind_port=args.port, allowed_hosts=tuple(args.allowed_host))
-    server = ExOpsServer(policy=policy, site=PublishedSite(args.root, args.manifest), owner_operation_id=args.owner)
-    print(f"Published Sites listening on {server.url}", flush=True)
+    server = ExOpsServer(policy=policy, static_root=args.root, sites=True)
+    print(f"Sites listening on {server.url}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

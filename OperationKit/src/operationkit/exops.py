@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 from .sites import PublishedSite, static_file
 
 log = logging.getLogger("operationkit.exops")
+_SITES_CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
 
 
 @dataclass
@@ -107,13 +108,18 @@ class _RequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         log.debug("%s " + format, self.address_string(), *args)
 
-    def _send(self, status: int, data: bytes, content_type: str) -> None:
+    def _send(self, status: int, data: bytes, content_type: str, *,
+              csp: str | None = None, location: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        if csp is not None:
+            self.send_header("Content-Security-Policy", csp)
+        if location is not None:
+            self.send_header("Location", location)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -182,9 +188,15 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if method in ("GET", "HEAD") and not path.startswith(("/api/", "/interops/")):
                 asset = exops.site.read(path, owner=exops.owner_operation_id) if exops.site is not None else None
                 if asset is None and exops.static_root is not None:
-                    asset = static_file(exops.static_root, path)
+                    asset = static_file(exops.static_root, path, sites=exops.sites)
+                    if exops.sites and asset is None and not path.endswith("/"):
+                        if static_file(exops.static_root, path + "/", sites=True) is not None:
+                            location = urlunsplit(("", "", path + "/", split.query, ""))
+                            self._send(308, b"", "text/plain", location=location)
+                            return
                 if asset is not None:
-                    self._send(200, *asset)
+                    csp = _SITES_CSP if exops.sites and asset[1].startswith("text/html") else None
+                    self._send(200, *asset, csp=csp)
                     return
             self._json(404, {"error": "not found"})
             return
@@ -227,7 +239,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
 class ExOpsServer:
     def __init__(self, owner: Any = None, *, policy: ExposurePolicy | None = None, router: Router | None = None,
-                 static_root: Path | None = None, site: PublishedSite | None = None,
+                 static_root: Path | None = None, site: PublishedSite | None = None, sites: bool = False,
                  owner_operation_id: str | None = None,
                  on_error: Callable[[Exception], tuple[int, Any] | None] | None = None):
         self.owner = owner
@@ -237,6 +249,7 @@ class ExOpsServer:
         self.router = router or Router()
         self.static_root = Path(static_root).absolute() if static_root is not None else None
         self.site = site
+        self.sites = sites
         self.owner_operation_id = owner_operation_id
         self.on_error = on_error
         host = "127.0.0.1" if self.policy.bind_host == "localhost" else self.policy.bind_host

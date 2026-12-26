@@ -28,6 +28,50 @@ class SitesTest(unittest.TestCase):
         self.addCleanup(tempdir.cleanup)
         return Path(tempdir.name)
 
+    def test_sites_static_root_and_owner_static_root_are_distinct(self):
+        root = self.make_temp_dir()
+        for name in ("index.html", "sample/index.html", "sample/app.mjs", "sample/_source/private.html",
+                     "sample/.hidden/private.html", "sample/_private.html", "sample/source.md", "sample/code.py",
+                     "sample/Makefile", "sample/no-index/app.js"):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+        (root / "alias").symlink_to(root / "sample", target_is_directory=True)
+        sites = ExOpsServer(static_root=root, sites=True).start()
+        self.addCleanup(sites.stop)
+        owner = ExOpsServer(static_root=root).start()
+        self.addCleanup(owner.stop)
+
+        def request(server, path, method="GET"):
+            connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=3)
+            try:
+                connection.request(method, path)
+                response = connection.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+            finally:
+                connection.close()
+
+        csp = "Content-Security-Policy"
+        for method in ("GET", "HEAD"):
+            status, headers, body = request(sites, "/sample/", method)
+            self.assertEqual(status, 200)
+            self.assertEqual(body, b"sample/index.html" if method == "GET" else b"")
+            self.assertEqual(headers[csp], "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+                                           "base-uri 'none'; form-action 'self'")
+        status, headers, _ = request(sites, "/sample?view=demo")
+        self.assertEqual((status, headers["Location"]), (308, "/sample/?view=demo"))
+        self.assertEqual(request(sites, "/")[2], b"index.html")
+        self.assertEqual(request(sites, "/sample/app.mjs")[0], 200)
+        for path in ("/sample/_source/private.html", "/sample/.hidden/private.html", "/sample/%5fprivate.html",
+                     "/sample/source.md", "/sample/code.py", "/sample/Makefile", "/sample/no-index/",
+                     "/alias/", "/sample/%2e%2e/index.html"):
+            with self.subTest(path=path):
+                self.assertEqual(request(sites, path)[0], 404)
+        self.assertEqual(request(owner, "/sample/")[0], 404)
+        status, headers, _ = request(owner, "/sample/_private.html")
+        self.assertEqual(status, 200)
+        self.assertNotIn(csp, headers)
+
     def test_exact_emitted_paths_and_owner_scope(self):
         tmp_path = self.make_temp_dir()
         publish(tmp_path, {
