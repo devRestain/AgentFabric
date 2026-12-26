@@ -14,7 +14,7 @@
 
 ## Profiles
 
-- `kernel` is required; `interop`, `experience`, `work` and `exops` are optional; `sites` is legacy and never newly adopted. Each type is `stable` (implemented, breaking change needs a major), `draft` (free to change with a patch) or `legacy`.
+- `kernel` is required; `interop`, `experience`, `work` and `exops` are optional. Each type is `stable` (implemented, breaking change needs a major), `draft` (free to change with a patch) or `legacy`.
 - A profile references kernel types only and names other profiles' payloads by type name, never by embedding.
 - An Operation declares `^MAJOR.MINOR` ranges for the profiles and roles it implements now in `config/core-adoption.json`; planned profiles stay in its `PROJECT_STATE.md` goals. A range is satisfied by the current major with at least the declared minor, or by a major in `previous_majors` (any minor). `check` reports a migration notice for the latter; it still rejects unsatisfied entries. `adopt` requires a valid changed entry and only warns about other invalid or unsatisfied entries.
 - `core_release_version` is a display number derived by `release.py bump`; it never decides adoption.

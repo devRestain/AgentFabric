@@ -373,29 +373,31 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(changes, expected)
 
     def test_compat_legacy_removal_requires_no_capsule_or_adoption_requirements(self):
+        self.profiles["retiring"] = dict(version="1.0.0", status="legacy", summary="Fixture",
+                                         previous_majors=[], roles=[], owns=["/retiring"], types={})
+        self.catalog["retiring"] = {"policy": "fixture"}
+        self.save()
         base = self.history()
-        self.catalog["capsule_functions"][0]["required_by"].append("sites")
+        self.catalog["capsule_functions"][0]["required_by"].append("retiring")
         self.save()
         self.release("generate")
         capsule = self.commit(CATALOG, *schema_paths(self.catalog).values())
-        self.catalog["capsule_functions"][0]["required_by"].remove("sites")
-        self.catalog["profile_policy"]["adoption"]["required_profiles"].append("sites")
+        self.catalog["capsule_functions"][0]["required_by"].remove("retiring")
+        self.catalog["profile_policy"]["adoption"]["required_profiles"].append("retiring")
         self.save()
         adoption = self.commit(CATALOG)
-        self.catalog["profile_policy"]["adoption"]["required_profiles"].remove("sites")
-        self.profiles["sites"]["status"] = "optional"
+        self.catalog["profile_policy"]["adoption"]["required_profiles"].remove("retiring")
+        self.profiles["retiring"]["status"] = "optional"
         self.save()
         optional = self.commit(CATALOG)
-        version = self.profiles["sites"]["version"]
-        self.profiles["archived"] = self.profiles.pop("sites") | {"status": "legacy"}
+        del self.profiles["retiring"], self.catalog["retiring"]
         self.save()
         result = self.release("compat", "--base", base).stdout
-        self.assertIn(f"sites {version} -> -: requires none ok", result)
-        self.assertIn(f"archived - -> {version}: requires none ok", result)
+        self.assertIn("retiring 1.0.0 -> -: requires none ok", result)
         for revision in (capsule, adoption, optional):
             with self.subTest(revision=revision):
                 result = self.release("compat", "--base", revision, code=1).stdout
-                self.assertIn(f"sites {version} -> -: requires major FAIL", result)
+                self.assertIn("retiring 1.0.0 -> -: requires major FAIL", result)
 
     def test_major_bump_widens_and_narrow_bumps_minor(self):
         self.history()

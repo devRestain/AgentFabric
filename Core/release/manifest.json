@@ -1,9 +1,9 @@
 {
-  "core_release_version": "1.12.0",
+  "core_release_version": "1.13.0",
   "files": [
     {
       "path": "contracts/catalog.json",
-      "sha256": "43e5521aa534f4057447d84a2c59a379c4eb8aaeb4f1f65536339d6916f84d9b"
+      "sha256": "d29c4eba6f6e213e0de6e8f3a08e829eb4456332171b660a389ca5477aaf758c"
     },
     {
       "path": "contracts/source_ownership.json",
@@ -19,7 +19,7 @@
     },
     {
       "path": "schemas/ArtifactReference.schema.json",
-      "sha256": "75aebfd7c9b8f9dcd2277cdcf9eea1e588aaab41d1d13abc070438b29f6c2979"
+      "sha256": "68bb131bfce2f0db886aac2c9e020518a2b4e841460e9fad7b9d1441a064a1cf"
     },
     {
       "path": "schemas/CapabilityAdoptionLock.schema.json",
@@ -43,11 +43,11 @@
     },
     {
       "path": "schemas/CoreRelease.schema.json",
-      "sha256": "a8a5d80ac98eb2621f8c3a9096342bd574b13bd6e7ac1c0f2874c59bdc8c67b4"
+      "sha256": "1afec2f364bc20692698b7cf0b6f174eb6f75cc4457f30afd85f154335b8df59"
     },
     {
       "path": "schemas/ErrorRecord.schema.json",
-      "sha256": "bc350cbe05b88777ecd0b3ce339c04e4193117b1448d58c19ada9612572f9fd3"
+      "sha256": "632dfdd51e3774b5d981b648fcce6676387f5d78ecc19c7a9447a8b9ec6c4418"
     },
     {
       "path": "schemas/EvidenceObservation.schema.json",
@@ -91,7 +91,7 @@
     },
     {
       "path": "schemas/FabricIdentity.schema.json",
-      "sha256": "dbe14f4276acc35ff7e49d0f1fea0e2905b62d481f23a058e9f4fb92fd0e4802"
+      "sha256": "f99db967872074935af5591af94d0383934761c5d1fbed949028de3be9f48d6d"
     },
     {
       "path": "schemas/GraphAssignment.schema.json",
@@ -131,7 +131,7 @@
     },
     {
       "path": "schemas/HostBinding.schema.json",
-      "sha256": "f308af56f13dfe65639b05d6b30ab3698e2198538f70014d3297f32b697f7e45"
+      "sha256": "2145fc7a5612b8900e162c07e6f2a2736df05ab6cd9d2fcb2a051c3ca0d88a45"
     },
     {
       "path": "schemas/HumanActionRequest.schema.json",
@@ -147,11 +147,11 @@
     },
     {
       "path": "schemas/OperationManifest.schema.json",
-      "sha256": "cdf92bdd181789839a17cebb8fc4dc589c3b0fc6b0663976f307f22aac54b1b9"
+      "sha256": "6ce9f62823f25cb18a96f5b2edcde7ad7fbb2f864d664b516f29a2005861a942"
     },
     {
       "path": "schemas/PolicyDecision.schema.json",
-      "sha256": "a30fd6d90a342b3d893215f8de4706b8b70eae52d7f13b90cbb938c74c1c8b89"
+      "sha256": "69e0390a5c87753b3d8d84c435a45a84839e8808a609b2eabd37a5df6ac2858e"
     },
     {
       "path": "schemas/PrincipalBinding.schema.json",
@@ -159,7 +159,7 @@
     },
     {
       "path": "schemas/ProcessObservation.schema.json",
-      "sha256": "a53d8a42c0d8b4961d8da6c500959e5ca008c00ad37b1f299a47d88647883444"
+      "sha256": "fe22b56168f861e973d5426984c3e8a9f72699d05cde42a2a5715c37ce8849ce"
     },
     {
       "path": "schemas/RecoveryMarker.schema.json",
@@ -171,11 +171,11 @@
     },
     {
       "path": "schemas/ResourceBinding.schema.json",
-      "sha256": "5c93f83d3a6e3db58ec1d7519e3256df292109d380065eb69eeff37ff44abdee"
+      "sha256": "c22d895483b75d5475a67f3d2084a3beb70ee0b553602cdbffa26d99c08126b3"
     },
     {
       "path": "schemas/ResourceReference.schema.json",
-      "sha256": "00fa2ba8d5f86af8fd7abf936c9bba74c5bef08539daa9a5e7429e0ec933ed41"
+      "sha256": "9823db1ee86eea7705e97595f83730398f0924a609e08f698ecf083252f39292"
     },
     {
       "path": "schemas/RunEvaluation.schema.json",
@@ -191,7 +191,7 @@
     },
     {
       "path": "schemas/SemanticTerm.schema.json",
-      "sha256": "d1d13672f987204a8a74d9b3f16e9026810bd785f92648164f8e5b42cce847c5"
+      "sha256": "f2fa4f24593d46d92da22ab0e53cf992b1b5b7df62e8a3a7b2fdd6e038da9945"
     },
     {
       "path": "schemas/StatusSnapshot.schema.json",
@@ -228,14 +228,9 @@
       "version": "1.4.0"
     },
     "kernel": {
-      "digest": "sha256:116cb2c99d8e4c3c55e9f3d8c847ad3eec5232580abb4b1a0e7343b6ed6314e5",
+      "digest": "sha256:785d0fddfe1b68dac606a9a56a4fd3579afa196b28505c0d074179bd7e8b382c",
       "status": "required",
-      "version": "1.1.0"
-    },
-    "sites": {
-      "digest": "sha256:435736bef3eaa15204ef2e8bded28a8922edb43e876d253f3cdfecb985824355",
-      "status": "legacy",
-      "version": "1.0.0"
+      "version": "1.2.0"
     },
     "work": {
       "digest": "sha256:7f8b0203c948bc834cfef5f83f6d213c52013a6c42632bfd2e81fd202dc797f1",
@@ -243,5 +238,5 @@
       "version": "3.1.0"
     }
   },
-  "release_digest": "sha256:dc9ef55fa0e81cb325a94dcdb0f420e562497a648ce421d4483f3081755beb03"
+  "release_digest": "sha256:73d3d2d181090e5cb3e02011bb6f6b042b03246cbcec370e2f94ef9ce3bbfa05"
 }
