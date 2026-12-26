@@ -611,7 +611,8 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     if (targets := destination(node, target, n)):
                         # The page's visible captions can be owner-selected values.
                         block_refs.append(_Ref(n, start, end, targets, label if node.path == "index.md" else ""))
-                        if node.kind == "external" and any(nodes[t].kind != "external" for t in targets):
+                        if node.kind == "external" and any(nodes[t].path in files and nodes[t].path != "external.md"
+                                                           for t in targets):
                             external_target = True
                 labels_only = _mask(line, ((start + len(label) + 2 + (line[start] == "!"), end)
                                            for start, end, _, label in inline))
@@ -853,8 +854,8 @@ def feature_dependencies(graph: Graph, feature: str) -> list[Node]:
     """The external-to-feature nodes that are part of this feature's basis."""
     prefix = f"features/{feature}/"
     targets = {t for node in graph.nodes.values() if node.path.startswith(prefix) for t in node.links}
-    return [node for id in sorted(targets) if (node := graph.nodes[id])
-            and (node.kind in {"fact", "external", "adr"} or node.path == "ontology.md")
+    return [node for node in (graph.nodes[id] for id in sorted(targets))
+            if (node.kind in {"fact", "external", "adr"} or node.path == "ontology.md")
             and not node.path.startswith(prefix)]
 
 

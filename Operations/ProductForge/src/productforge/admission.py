@@ -761,6 +761,9 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     _require_component_paths(plan, repo, head)
     all_files = spec_admission.project_spec_files(tree)
     failures = spec_format._outline_failures(all_files)
+    from productforge import spec_graph_inputs
+    graph = spec_graph_inputs.inputs(dict(all_files), spec_graph_inputs.committed_adrs(spec_repo, project, pin), project)
+    failures.extend(spec_graph_inputs.location(p) for p in graph.check()[0] if p.rule == "a")
     gate._check_specs(all_files, failures)
     if failures:
         raise ValueError("invalid slice specification: " + "; ".join(dict.fromkeys(failures)))
