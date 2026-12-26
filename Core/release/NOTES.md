@@ -2,7 +2,7 @@
 
 ## Core 1.14.0 — `kernel` 1.3.0
 
-`host_layout.operation_paths` adds the optional `pages` location, `Sites/<operation_id>`. The seeded Operation `AGENTS.md` lists related locations and the only writer of each. Records and existing paths are unchanged.
+`host_layout.operation_paths` adds the optional `pages` location, `Sites/<operation_id>`, and names the default runtime `Runtimes/<operation_id>` without the former `-runtime` suffix. An installed runtime at the former path keeps working through its private configuration until its owner moves it. The seeded Operation `AGENTS.md` lists related locations and the only writer of each. Record shapes are unchanged.
 
 ## Core 1.13.0 — `kernel` 1.2.0
 
