@@ -14,6 +14,7 @@ from test_specs import make_project, question, replace, write
 VALID_SPEC = """# Example
 
 ## REQ-1: Save work
+근거: behavior
 - AC-1-1: The document is saved.
   - Verify: `save document` exits 0 and the document appears in the list.
 """
@@ -192,7 +193,7 @@ Where should documents be saved?
         self.assertTrue(self.run_gate()["ready"])
 
     def test_criteria_across_multiple_requirements_and_files(self):
-        second = VALID_SPEC.replace("REQ-1", "REQ-10").replace("AC-1-1", "AC-10-1")
+        second = VALID_SPEC.replace("REQ-1", "REQ-10").replace("AC-1-1", "AC-10-1").replace("근거: behavior", "근거: second")
         write_spec(self.project, spec_tree({"behavior": (1, 9, VALID_SPEC), "second": (10, 19, second)}))
         self.assertTrue(self.run_gate()["ready"])
 
@@ -293,7 +294,7 @@ Where should documents be saved?
     def test_multiple_failures_are_reported_together(self):
         self.question()
         self.write("spec/features/behavior/requirements.md", "# Example\n\n## REQ-1: Save work\n"
-                   "- AC-1-1: Save it.\n\n## REQ-2: List work\n")
+                   "근거: behavior\n- AC-1-1: Save it.\n\n## REQ-2: List work\n근거: behavior\n")
         result = self.run_gate(high=2, integrated={"verdict": "fail", "digest": "stale"})
         for expected in ("open blocking question", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
             self.assertTrue(any(expected in failure for failure in result["failures"]), result)

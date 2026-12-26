@@ -7,22 +7,15 @@ objects. The folder is a context scope (the node's context window holds only thi
 not a security boundary: the prompt tells the node to stay inside it.
 
 ```text
-work/             the feature directory: index.md, requirements.md, details/<name>.md
-                  (writable for detail/find_fix/fix, read-only for review)
-ctx/              contracts.md, contracts/<name>.md (shared-contract detail documents), ontology.md, feature.json, directions.md, decisions.md,
-                  findings.json, review.diff (only what the node needs)
+work/             the feature directory (writable for detail/find_fix/fix, read-only for review)
+ctx/              outline.md, linked nodes, task and review context (read-only)
 source/<path>     the allowed evidence files at the pinned commit (only when `source` is given)
 result/           the node's result JSON (the only other writable directory)
 ```
 
-The folder holds no spec-level `index.md` or `map.md`, no other feature, no background, no brief,
-no Git directory. After a writer node the trusted `v2_commit_feature_spec` Activity checks that
-the writable directory holds only the allowed names of the feature tree, copies it into the child's own feature worktree and commits it.
-
-The node that follows a writer (`find_fix`, `review`) also runs the outline
-structure check on the base spec tree with this feature's committed directory in it. A failure the
-base tree does not have is a `high` finding of kind `gate`: `find_fix` and `fix` must resolve it and
-a review cannot pass while it remains.
+The trusted `v2_commit_feature_spec` Activity checks and copies the feature edits to its worktree.
+The checked graph view includes the committed edits and the pinned inputs for the feature.
+Graph problems on this feature's nodes are corrective findings and prevent a passing review.
 """
 
 from __future__ import annotations
@@ -36,15 +29,16 @@ import os
 import re
 import shutil
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from temporalio import activity
 
 from productforge import executors as pf_executors
 from productforge import provider_slots as pf_slots
-from productforge import source_pin, spec_references, specs
+from productforge import source_pin, spec_graph, spec_graph_inputs, spec_references, specs
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
@@ -89,7 +83,6 @@ AC_GAP_REASON = "AC/Verify 보완"
 _REQ_HEADING = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b", re.MULTILINE)
 _DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-# Files every feature directory has; `details/<name>.md` is the only other allowed shape.
 _REQUIRED_FILES = ("index.md", "requirements.md")
 _REGULAR_GIT_MODES = ("100644", "100755")
 # Marks the findings that code, not a reviewer, raises and re-checks.
@@ -247,13 +240,9 @@ async def _commit_exists(wt: Path, rev: str) -> bool:
     return code == 0
 
 
-def _text(data: bytes | None) -> str:
-    return "" if data is None else data.decode("utf-8", errors="replace")
-
-
 def _is_feature_file(name: str) -> bool:
     """True for a feature-relative path a feature directory may hold."""
-    if name in _REQUIRED_FILES:
+    if name in (*_REQUIRED_FILES, "facts.md"):
         return True
     head, _, tail = name.partition("/")
     return head == "details" and tail.endswith(".md") and bool(specs.FEATURE_ID_RE.fullmatch(tail[:-3]))
@@ -290,22 +279,6 @@ async def _feature_tree(wt: Path, rev: str, project: str, fid: str) -> dict[str,
     return dict(sorted(files.items()))
 
 
-async def _contract_details(wt: Path, rev: str, project: str) -> dict[str, str]:
-    """`spec/contracts/<name>.md` other than `index.md`, keyed by file name."""
-    directory = f"{project}/spec/contracts"
-    documents: dict[str, str] = {}
-    for mode, name in await _git_tree(wt, rev, directory):
-        if name == "index.md" or not name.endswith(".md") or not specs.FEATURE_ID_RE.fullmatch(name[:-3]):
-            continue
-        if mode not in _REGULAR_GIT_MODES:
-            raise ValueError(f"{directory}/{name} is not an ordinary file at {rev[:12]}")
-        content = await _git_show(wt, rev, f"{directory}/{name}")
-        if content is None:
-            raise RuntimeError(f"git show failed for {directory}/{name} at {rev[:12]}")
-        documents[name] = content.decode("utf-8")
-    return documents
-
-
 def _introduced_failures(before: list[str], after: list[str]) -> list[str]:
     """Failures of `after` beyond those of `before`; an edit that only moves a line adds none."""
     known = Counter(_LINE_NUMBER.sub(r"\1", failure) for failure in before)
@@ -330,11 +303,11 @@ class FeatureContext:
     band: tuple[int, int]
     summary: str
     feature_text: str  # requirements.md
-    contracts_text: str
-    ontology_text: str
     requirements: list[str]
-    tree: dict[str, bytes] = field(default_factory=dict)  # the whole feature directory
-    contract_details: dict[str, str] = field(default_factory=dict)
+    tree: dict[str, bytes]
+    graph_files: dict[str, str]
+    graph_notes: list[str]
+    structure: list[dict[str, Any]]
 
     @property
     def rel(self) -> str:
@@ -346,102 +319,47 @@ class FeatureContext:
         return f"REQ-{self.band[0]}..REQ-{self.band[1]}"
 
 
-async def load_context(state: SpecFeatureState) -> FeatureContext:
-    """Read the feature directory at HEAD and the approved shared inputs at the base commit."""
+async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> FeatureContext:
+    """Read the feature at HEAD and the pinned graph view it is being reviewed against."""
     project = validate_project_id(state["project"])
     fid = _validate_feature_id(state["feature"])
     wt = Path(state["worktree"])
-    if not wt.is_dir():
-        raise RuntimeError(f"Feature worktree does not exist: {wt}")
-    base = str(state["base_commit"])
+    base = state["base_commit"]
     head = await head_commit(wt)
-    shared: dict[str, str] = {}
-    for name in ("index.md", specs.FEATURE_MAP_PATH, specs.CONTRACTS_PATH):
-        content = await _git_show(wt, base, f"{project}/spec/{name}")
-        if content is None:
-            raise ValueError(f"{project}/spec/{name} does not exist at base commit {base[:12]}")
-        shared[name] = content.decode("utf-8")
-    ontology_bytes = await _git_show(wt, base, f"{project}/spec/ontology.md")
     tree = await _feature_tree(wt, head, project, fid)
     for content in tree.values():
-        content.decode("utf-8")  # every file must be UTF-8 before a node may see it
-    contract_details = await _contract_details(wt, base, project)
-    parsed = specs.parse_feature_map_text(shared[specs.FEATURE_MAP_PATH])
+        content.decode("utf-8")
+    before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
+    prefix = specs.feature_paths_prefix(fid)
+    parsed = specs.parse_feature_map_text(before[specs.FEATURE_MAP_PATH].decode("utf-8"))
     entry = next((item for item in parsed["features"] if item["id"] == fid), None)
     if entry is None:
         raise ValueError(f"Feature {fid!r} is not in the feature map of {project}/spec/{specs.FEATURE_MAP_PATH}")
-    contracts_text = specs.shared_contracts_from_texts(shared["index.md"], shared[specs.CONTRACTS_PATH])
+    view = await asyncio.to_thread(spec_graph_inputs.feature_view, before, wt, project, base, fid, tree,
+                                   state.get("references", ()))
+    graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project,
+                                          state.get("graph_contract_references"), root=root)
+    graph = graph_input.build()
+    problems, notes = graph_input.check()
+    def owned(finding):
+        node = graph.nodes.get(finding.node)
+        return finding.path.startswith(prefix) or (node is not None and node.kind == "page" and node.feature == fid)
+
+    changes = _introduced_failures(specs._outline_failures(list(before.items())),
+                                   specs._outline_failures(list(view.items()))) if view != before else []
+    failures = [*(spec_graph_inputs.location(p) for p in problems if owned(p)),
+                *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
+    structure = [{"severity": "high", "requirement": "none", "kind": "gate",
+                  "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
+    graph_files = {"outline.md": spec_graph.outline(graph)}
+    for node in spec_graph.feature_dependencies(graph, fid):
+        filename = quote(node.id, safe="") + ".md"
+        path = node.path if node.kind == "adr" else f"spec/{node.path}"
+        graph_files[f"nodes/{filename}"] = f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
     feature_text = tree["requirements.md"].decode("utf-8")
-    return FeatureContext(
-        project=project,
-        fid=fid,
-        worktree=wt,
-        head=head,
-        band=(int(entry["band"][0]), int(entry["band"][1])),
-        summary=str(entry["summary"]),
-        feature_text=feature_text,
-        contracts_text=contracts_text,
-        ontology_text=_text(ontology_bytes),
-        requirements=list(dict.fromkeys(_REQ_HEADING.findall(feature_text))),
-        tree=tree,
-        contract_details=contract_details,
-    )
-
-
-async def structure_findings(ctx: FeatureContext, base: str, references=()) -> list[dict[str, Any]]:
-    """Outline structure failures that the committed feature adds to the spec tree at `base`.
-
-    The whole tree is checked, so a broken link in a document outside the feature (which no
-    feature node sees) counts too.
-    """
-    directory = f"{ctx.project}/spec"
-    before: dict[str, bytes] = {}
-    for mode, name in await _git_tree(ctx.worktree, base, directory):
-        if mode not in _REGULAR_GIT_MODES:
-            continue
-        content = await _git_show(ctx.worktree, base, f"{directory}/{name}")
-        if content is None:
-            raise RuntimeError(f"git show failed for {directory}/{name} at {base[:12]}")
-        before[name] = content
-    overlays = {}
-    for ref in references:
-        path = ref["path"]
-        fid = specs.feature_of_spec_path(path.removeprefix("spec/")) if path.startswith("spec/") else None
-        if not fid or fid == ctx.fid or ref["commit"] == base:
-            continue
-        content = await _git_show(ctx.worktree, ref["commit"], f"{ctx.project}/{path}")
-        if content is None:
-            raise ValueError(f"Missing verified reference: {path}")
-        overlays.setdefault(fid, {})[path.removeprefix("spec/")] = content
-    for fid, files in overlays.items():
-        peer_prefix = specs.feature_paths_prefix(fid)
-        before = {name: raw for name, raw in before.items() if not name.startswith(peer_prefix)}
-        before.update(files)
-    prefix = specs.feature_paths_prefix(ctx.fid)
-    after = {name: raw for name, raw in before.items() if not name.startswith(prefix)}
-    after.update({prefix + name: raw for name, raw in ctx.tree.items()})
-    if after == before:
-        return []
-    findings: list[dict[str, Any]] = []
-    for failure in _introduced_failures(
-        specs._outline_failures(sorted(before.items())), specs._outline_failures(sorted(after.items()))
-    ):
-        outside = not failure.startswith(f"spec/{prefix}")
-        note = (
-            " (that document is outside your feature and cannot be edited here: restore the file "
-            "name or the link in `work/` that it depends on)"
-            if outside
-            else ""
-        )
-        findings.append(
-            {
-                "severity": "high",
-                "requirement": "none",
-                "kind": "gate",
-                "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/") + note,
-            }
-        )
-    return findings
+    return FeatureContext(project, fid, wt, head, tuple(entry["band"]), entry["summary"], feature_text,
+                          list(dict.fromkeys(_REQ_HEADING.findall(feature_text))), tree, graph_files,
+                          [spec_graph_inputs.location(note) for note in notes if owned(note)], structure)
 
 
 def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -597,8 +515,7 @@ def _build_workspace(
         target = ws.root / "ctx" / rel
         target.parent.mkdir(exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        if target.parent.name == "contracts" or rel == "task.json":
-            target.chmod(0o444)
+        target.chmod(0o444)
     if with_source:
         (ws.root / "source").mkdir()
 
@@ -773,8 +690,8 @@ def _overview(
     else:
         access = "WRITABLE: the only files you may edit"
         rules = """
-You may create, rename or delete files ONLY as `work/details/<name>.md` (`<name>` is lowercase
-kebab-case such as `result-format`; no subfolders). Never delete or rename `work/index.md` or
+Optional files are `work/facts.md` and `work/details/<name>.md` (`<name>` is lowercase kebab-case).
+Never delete or rename `work/index.md` or
 `work/requirements.md`. Leave no other file in `work/` (no notes, backups or temporary files):
 one disallowed or empty file rejects your WHOLE edit."""
     return f"""## Working folder
@@ -785,84 +702,21 @@ here. Do not run git; do not launch subagents or extra terminals.
 {listing}{rules}
 {ctx_lines}{source_line}
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
-Links in `ctx/contracts.md` to `<name>.md` are the documents in `ctx/contracts/` (read-only).
-A link in your feature that points outside the feature directory cannot be opened here; keep it
-as it is.
+Read `ctx/outline.md` and the linked nodes in `ctx/nodes/` (read-only). Each node file names
+its ID and source path. Use the original spec-relative links in your edits, not workspace paths.
+Report needed edits outside your feature instead of changing those files.
 Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading lives in
 `work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
 
 
-_LAYER_RULES = """## Layers inside your feature
-Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
-(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). Keep each layer to its job:
-- `requirements.md`: each AC you write or rewrite states one observable behavior in one or two
-  sentences. Concrete values, formats, path lists, source citations, commits and long condition
-  tables that you newly add go into `details/<name>.md` (one topic per file), linked from the AC
-  or the REQ, also when you add them to an existing AC. Never drop a condition, exception or source.
-- `index.md`: keep it consistent with the requirements in friendly, unhurried Korean, following the
-  L2 rules (no IDs, paths, commits or numeric limits; one idea per sentence). Update it when the
-  feature's behavior changes; otherwise leave it alone. It keeps its link to `requirements.md`.
-- `details/`: precise and complete. Every `details/<name>.md` file must be linked from
-  `requirements.md` or another `details/` file of this feature (creating new
-  `details/<name>.md` files is allowed).
-Existing text (what `requirements.md` already holds when you start) stays where it is, even in an
-AC you rewrite. Move it into `details/` ONLY under an owner `adjust` directive applied in this run
-that asks to separate layers (L3/L4); then move it verbatim or more precise and link it from the
-AC or REQ it came from.
-"""
+_SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
+_MOVE_RULE = "\nMove existing text only as explicitly requested by an owner `adjust` directive applied in this run."
 
-_SCOPED_LAYER_RULES = """## Layers inside your feature
-Your feature is a directory: `index.md` (L2 overview for the owner), `requirements.md`
-(REQ/AC/Verify contract) and `details/<name>.md` (concrete facts). In this scoped run:
-- Text you write inside an admitted range follows its file's layer: an AC states one observable
-  behavior in one or two sentences; `index.md` is friendly, unhurried Korean without IDs, paths,
-  commits or numeric limits; `details/` files are precise and complete.
-- Move nothing between files and restructure nothing. Never drop a condition, exception or source.
-- If an admitted change makes `index.md` or another file outside the admitted ranges inconsistent,
-  leave that file unchanged and say so in `"summary"`.
-"""
-
-# Improvement Detail only: existing text changes layer when the owner asks, never on its own.
-_LAYER_SEPARATION_RULE = """
-
-### Separating layers (only when an owner adjustment asks)
-When a queued owner adjustment (`adjust` direction) that you apply asks to separate layers
-(L3/L4), moving text from `requirements.md` into `details/<name>.md` is allowed and is NOT a
-forbidden re-structure, within what that directive covers:
-- move the text verbatim or make it more precise; never drop a condition, exception or source;
-- link each `details/` file from the AC or REQ the text came from;
-- keep every `REQ-<n>` and `AC-<n>-<m>` with its `Verify:` in `requirements.md`.
-Without such a directive the rule above stands: move no existing text into `details/`; the layer
-rules apply only to the text you write or change for the listed work."""
-
-_LAYER_REVIEW_LINE = (
-    "Check the layers. Two layer checks are advisory: \"one behavior per AC\" "
-    "and \"concrete facts in `details/`\". Look at them only in text added or changed in this run "
-    "(`ctx/run.diff`) and report them only as non-blocking `low` notes: never `medium` or `high`, "
-    "never a reason to fail. Whether `index.md` still matches the requirements is advisory too: "
-    "report a stale overview only as a non-blocking `low` note, never `medium` or `high`, never a "
-    "reason to fail, and do not count it as a contradiction. The other rules still fail a review "
-    "as before (unverifiable AC/Verify, contract or ontology violations, band errors, "
-    "contradictions and the like). Also, readability of L1/L2 is advisory: report it only as a "
-    "non-blocking note, never as a failing finding."
-)
-
-# find_fix fixes what it reports and drops lows, so the advisory layer checks are no issues there.
-_LAYER_FIND_LINE = (
-    "\"One behavior per AC\" and \"concrete facts in `details/`\" are "
-    "advisory, for old and new text alike: report no `high` or `medium` issue only because AC text "
-    "packs several behaviors or keeps concrete facts inline. Whether `index.md` still matches the "
-    "requirements is advisory too: a stale overview is no `high` or `medium` issue and not a "
-    "contradiction; mention it only as a non-blocking note in `\"summary\"`. Also, readability of "
-    "L1/L2 is advisory: never report it as a failing finding."
-)
-
-_REVIEW_SCOPE = f"""## Feature files
+_REVIEW_SCOPE = """## Feature files
 "The file" in this task means every file of the feature under `work/`: `index.md`,
-`requirements.md` and `details/<name>.md`. `ctx/review.diff`, when present, covers all of them,
-including added and removed files. The REQ/AC/Verify gate format applies to `requirements.md`.
-Text moved between these files must keep every condition, exception and source.
-{_LAYER_REVIEW_LINE}
+`requirements.md`, `facts.md` and `details/<name>.md`. `ctx/review.diff`, when present, covers all of them,
+including added and removed files. `ctx/run.diff` shows the edits made in this run.
+When present, `ctx/graph-notes.md` contains non-blocking findings to consider.
 """
 
 
@@ -896,12 +750,9 @@ def separation_note(project_dir: Path, state: SpecFeatureState) -> str:
 
 
 def _language_rules() -> str:
-    return f"""## Language and Acceptance Format Rules (parsed by the readiness gate)
-- {_KOREAN_SPEC_RULE}
-- Every requirement MUST have `- AC-<n>-<m>: <기준>` bullets, each immediately followed by an
-  indented `  - Verify: <검증 방법>` bullet (command in backticks with expected outcome, or
-  observable behavior).
-- Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only."""
+    return f"""## Specification procedure
+Follow the bound `pf-spec-graph` skill.
+- {_KOREAN_SPEC_RULE}"""
 
 
 def _result_rules(ws: NodeWorkspace, node: str, summary_role: str) -> str:
@@ -1014,7 +865,7 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{_SCOPED_LAYER_RULES}
+{_SCOPED_MOVE_RULE}
 {task}
 
 {adjust_block}{source_section(state, ws, evidence)}
@@ -1030,16 +881,13 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
                 "`ctx/directions.md`). Verify own items against the current files; for every own item report "
                 "`applied`, `already_resolved`, `obsolete` or `deferred` in `findings_status`. "
                 "Accepted decisions are binding context only, not additional work:\n" + decisions_text
-                + _LAYER_SEPARATION_RULE)
+                + _MOVE_RULE)
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
 `requirements.md` is an outline skeleton (REQ headings with one intent line each). Write the behavior,
 edge cases, boundary/error flows, `AC-<n>-<m>` and `Verify:` for every requirement of the
-feature, from `ctx/contracts.md`, `ctx/ontology.md`, the accepted decisions and the directions
-below. Facts about current implementation details (paths, versions, model names, default
-values, value lists, test names) belong HERE, in this feature's
-`details/<name>.md` files, with the source they come
-from — never in shared contracts, which you cannot edit anyway."""
+feature, from `ctx/outline.md`, the linked nodes, the accepted decisions and the directions
+below. Preserve the source for claims about current implementation."""
     else:
         primary = _json(carried) if carried else "[]"
         secondary = (
@@ -1068,7 +916,7 @@ Accepted decisions of this feature (apply the ones the files do not yet reflect)
 ### Secondary work: AC/Verify gaps
 {secondary}
 
-Do NOT re-inspect, re-structure or rewrite anything that is not listed above.{_LAYER_SEPARATION_RULE}"""
+Do NOT re-inspect, re-structure or rewrite anything that is not listed above.{_MOVE_RULE}"""
     decisions_block = (
         ""
         if not state.get("first_detail")
@@ -1085,7 +933,6 @@ isolated feature loop.
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
 
-{_LAYER_RULES}
 {task}
 {_task_rules(state)}
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}
@@ -1126,16 +973,14 @@ reviewer judges your result.
 
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 
-{_task_rules(state)}{_LAYER_RULES}
+{_task_rules(state)}
 ### Moving existing text in this node
 {move_note}
-
-{_LAYER_FIND_LINE}
 
 {structure_block}## What to check
 - Contradictions, missing flows, ambiguous behavior, boundary/error gaps, and untestable
   `AC-<n>-<m>` / `Verify:` criteria in the feature files.
-- Compliance with `ctx/contracts.md`, the terms of `ctx/ontology.md` and this feature's band.
+- Compliance with the linked nodes in `ctx/nodes/` and this feature's band.
 - Findings carried over from earlier cycles (JSON; check they are still valid first):
 ```json
 {_json(carried)}
@@ -1167,8 +1012,8 @@ reviewer judges your result.
 
 _REVIEW_FULL = """## Review mode: FULL FILE
 Judge the whole file: every `REQ-<n>` stays in the band and has complete behavior, exact
-`- AC-<n>-<m>:` and concrete `  - Verify:` criteria, consistent with `ctx/contracts.md` and
-`ctx/ontology.md`. The listed items below are what the previous steps claim to have handled;
+`- AC-<n>-<m>:` and concrete `  - Verify:` criteria, consistent with the linked nodes in `ctx/nodes/`.
+The listed items below are what the previous steps claim to have handled;
 verify them too."""
 
 _REVIEW_DIFF = """## Review mode: DIFF
@@ -1176,7 +1021,7 @@ The file was already judged before. Judge ONLY:
 1. whether each enumerated item is really resolved at the place it cites;
 2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` of the file; you cannot
    run git) created new defects: a contradiction, damaged markers, a REQ outside the band, a
-   violation of `ctx/contracts.md`, or an AC that cannot be verified;
+   violation of a linked node, or an AC that cannot be verified;
 3. the gate format of the WHOLE file, mechanically: markers, REQ band, every requirement has
    AC and Verify;
 4. on UNCHANGED text report no new medium/low finding. The one exception is an existing defect
@@ -1190,9 +1035,9 @@ text. Judge ONLY:
    file — check every item EVEN IF `ctx/review.diff` is empty (`no change (empty diff)`);
 2. whether the changed hunks (`ctx/review.diff`, an exact `git diff` from the prior verified
    baseline; you cannot run git) introduced regressions: contradictions, damaged markers, a REQ outside the
-   band, violations of `ctx/contracts.md` or `ctx/ontology.md`, or unverifiable AC/Verify;
+   band, violations of linked nodes, or unverifiable AC/Verify;
 3. whether the file remains consistent with any stated shared dependency / verification reason
-   below (and with `ctx/contracts.md` / `ctx/ontology.md`), even if the diff is empty;
+   below and with the linked nodes, even if the diff is empty;
 4. the readiness-gate format of the WHOLE file, mechanically: exact `REQ`/`AC`/`Verify` markers,
    REQ band, and non-empty AC/Verify for every requirement;
 5. outside-scope blockers: on unchanged text outside the admitted edit ranges, do NOT add new
@@ -1326,9 +1171,9 @@ def build_fix_prompt(
     move_note: str = _NO_SEPARATION_NOTE,
 ) -> str:
     layer_block = (
-        _SCOPED_LAYER_RULES
+        _SCOPED_MOVE_RULE + "\n"
         if scoped_mode
-        else f"{_LAYER_RULES}\n### Moving existing text in this node\n{move_note}\n"
+        else f"### Moving existing text in this node\n{move_note}\n"
     )
     scope_block = ""
     if scoped_mode:
@@ -1487,7 +1332,7 @@ def _ctx_file_names(files: dict[str, str]) -> list[str]:
 
 def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
     files = {
-        "contracts.md": ctx.contracts_text,
+        **ctx.graph_files,
         "feature.json": _json(
             {
                 "id": ctx.fid,
@@ -1498,10 +1343,6 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
             }
         ),
     }
-    if ctx.ontology_text.strip():
-        files["ontology.md"] = ctx.ontology_text
-    for name, text in ctx.contract_details.items():
-        files[f"contracts/{name}"] = text
     if state.get("goal") or state.get("review_only"):
         directives = list(state.get("directives", []))
         files["task.json"] = _json({"goal": state.get("goal", ""), "review_only": bool(state.get("review_only")),
@@ -1605,6 +1446,8 @@ async def run_feature_detail(
         scoped_edits=scoped_edits,
         verify_reason=verify_reason,
     )
+    if ctx.structure:
+        prompt += "\n## Structure check failures\n" + "\n".join(f"- {item['text']}" for item in ctx.structure)
     res = await _run_node(state, ctx, ws, node="detail", prompt=prompt, hc=hc_client, root=root)
     adjustment_status, adjustment_entries = aggregate_adjustments(
         directive_ids, list(res.get("adjustments", []))
@@ -1674,7 +1517,7 @@ async def run_feature_find_fix(
     except ValueError as exc:
         _fail_fast(exc)
         raise
-    structure = await structure_findings(ctx, str(state["base_commit"]), state.get("references", ()))
+    structure = ctx.structure
     hc_client = hc or HcClient()
     ws = node_workspace(state["workflow_id"], "find_fix", 1, root=root)
     carried = feature_carried(list(state.get("carried_findings", [])), ctx.fid)
@@ -1855,6 +1698,8 @@ async def run_feature_review(
     if this_run is None:
         _fail_fast(ValueError(f"Run base commit {state['base_commit']!r} cannot be diffed"))
     files["run.diff"] = this_run[0]
+    if ctx.graph_notes:
+        files["graph-notes.md"] = "\n".join(f"- {note}" for note in ctx.graph_notes) + "\n"
     pin_extra = (
         {"source": dict(state.get("source") or {}), "evidence": list(state.get("evidence") or [])}
         if scoped_mode and state.get("source")
@@ -1889,7 +1734,7 @@ async def run_feature_review(
         review_only=review_only,
     )
     res = await _run_node(state, ctx, ws, node="feature_review", prompt=prompt, hc=hc_client, root=root)
-    structure = await structure_findings(ctx, str(state["base_commit"]), state.get("references", ()))
+    structure = ctx.structure
     verdict = "fail" if structure else str(res["verdict"])
     findings = [*res["findings"], *structure]
     summary = (

@@ -638,7 +638,7 @@ async def test_commit_feature_after_writer_scope_violation_message(monkeypatch) 
     out = await _commit_feature_after_writer(base_state, "detail", 0)  # type: ignore[arg-type]
     assert out["status"] == "scope_violation"
     msg = out["findings"][-1]["text"]
-    assert "index.md, requirements.md, details/<name>.md" in msg
+    assert "index.md, requirements.md, facts.md, details/<name>.md" in msg
     assert f"work/{FID}.md" not in msg
 
     async def fake_detail_violation(name, arg, **kwargs):
@@ -659,5 +659,5 @@ async def test_commit_feature_after_writer_scope_violation_message(monkeypatch) 
         },
     }
     out_detail = await _commit_feature_after_writer(scoped_state, "fix", 1)  # type: ignore[arg-type]
-    assert "index.md, requirements.md, details/<name>.md" in out_detail["findings"][-1]["text"]
+    assert "index.md, requirements.md, facts.md, details/<name>.md" in out_detail["findings"][-1]["text"]
     assert "out of span" in out_detail["findings"][-1]["text"]

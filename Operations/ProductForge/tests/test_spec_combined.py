@@ -349,21 +349,28 @@ async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in
     assert any(n.status == "skipped" and not n.thread for n in rig.harness.notices)
 
 
-async def test_shared_input_change_voids_every_pass_and_reverifies_without_detail(make_rig):
+async def test_fact_edit_reverifies_its_owner_and_linked_features_only(make_rig):
     features = ["auth", "search", "billing"]
     rig = make_rig(features)
+    fact = "demo/spec/features/auth/facts.md"
+    text = "# 사실\n\n### F-1\n**세션 기한.** 한 시간 동안 유지합니다.\n"
+    put(rig.repo, fact, text)
+    for fid, link in (("auth", "facts.md"), ("search", "../auth/facts.md")):
+        req = f"demo/spec/features/{fid}/requirements.md"
+        put(rig.repo, req, (rig.repo / req).read_text() + f"\n[세션 기한]({link}#f-1)을 확인합니다.\n")
+    commit(rig.repo, "demo/spec")
     async with rig.harness.worker():
         first = await rig.harness.cycle(1)
-        shared = "demo/spec/contracts/index.md"
-        put(rig.repo, shared, (rig.repo / shared).read_text() + "\n공통 입력 검사를 추가합니다.\n")
-        commit(rig.repo, shared)
+        assert first["merged"] == features and first["gate"]["ready"]
+        put(rig.repo, fact, text.replace("한 시간", "두 시간"))
+        commit(rig.repo, fact)
         rig.reset()
         second = await rig.harness.cycle(2)
     assert rig.sends("detail") == set()
-    assert rig.sends("find_fix") == set(features) == rig.sends("feature_review")
-    assert all(second["features"][f]["review_modes"] == ["full"] for f in features)  # no valid baseline left
-    assert all(second["features"][f]["basis"] != first["features"][f]["basis"] for f in features)
-    assert second["merged"] == features and second["gate"]["ready"]
+    assert rig.sends("find_fix") == {"auth", "search"} == rig.sends("feature_review")
+    assert all(second["features"][f]["review_modes"] == ["full"] for f in ("auth", "search"))
+    assert all(second["features"][f]["basis"] != first["features"][f]["basis"] for f in ("auth", "search"))
+    assert second["merged"] == ["auth", "search"] and "billing" not in second["features"] and second["gate"]["ready"]
 
 
 async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_rig):
@@ -566,7 +573,7 @@ async def test_real_children_commit_the_feature_directory_and_refuse_other_files
         refused = first["features"]["search"]
         assert refused["result"] == "scope_violation"
         finding = refused["findings"][-1]["text"]
-        assert "map.md" in finding and "requirements.md, details/<name>.md" in finding
+        assert "map.md" in finding and "requirements.md, facts.md, details/<name>.md" in finding
         assert {name: (spec / name).read_bytes() for name in before} == before
         prompt = rig.behavior.prompts[("auth", "detail", 1)]
         assert "work/requirements.md" in prompt

@@ -190,7 +190,7 @@ def test_scoped_cycle_reads_committed_range_and_adjustments(spec_project):
     e = spec_project
     _put(e.spec_checkout, "spec/features/f1/requirements.md", "changed checkout text\n")
     with pytest.raises(ValueError, match="out of range"):
-        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=5)))
+        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=6)))
     draft = _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e))
     with pytest.raises(ValueError, match="does not allow continuation"):
         _admit(e, dict(draft, continuation_policy={"max_segments": 1}))
@@ -341,24 +341,21 @@ def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_proje
     assert accepted["workspec"]["continuation_policy"]["max_segments"] == 2
 
 
-def test_cycle_contract_references_are_pinned_only_for_unfiltered_full(spec_project, monkeypatch):
+def test_contract_references_are_pinned_for_outline_and_all_cycle_modes(spec_project, monkeypatch):
     e = spec_project
     calls = []
     pin = {"commit": "a" * 40, "items": [{"id": "example", "path": "Core/docs/OPERATION_RULES.md"}]}
 
     def references(repository, project):
         calls.append((repository, project))
-        return pin
+        return pin if pin["items"] else None
 
     monkeypatch.setattr(spec_references, "pin_contract_references", references)
     for draft in (_draft(e), _draft(e, "spec_cycle", mode="micro", scope=_scope(e)),
-                  _draft(e, "spec_cycle", features=["f1"])):
+                  _draft(e, "spec_cycle", features=["f1"]), _draft(e, "spec_cycle")):
         _, admitted = _admit(e, draft)
-        assert "contract_references" not in admitted["receipt"]["resolution"]["method_inputs"]
-    assert not calls
-    _, admitted = _admit(e, _draft(e, "spec_cycle"))
-    assert calls == [(e.root, PROJECT)]
-    assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
+        assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
+    assert calls == [(e.root, PROJECT)] * 4
     pin["items"] = []
     _, admitted = _admit(e, _draft(e, "spec_cycle"))
     assert "contract_references" not in admitted["receipt"]["resolution"]["method_inputs"]

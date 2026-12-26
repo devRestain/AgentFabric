@@ -24,17 +24,6 @@ from productforge.spec_feature_graph import IntegratedReviewActivityInput, Integ
 from productforge.spec_references import stage_contract_references
 from productforge.work_records import publish_json
 
-# Every layer check is advisory here, and the rule says where a note can go, because every
-# integrated finding stops or reopens the cycle.
-_LAYER_REVIEW_RULE = (
-    "Also look at four layer checks: each AC states one behavior; concrete "
-    "facts sit in details/; each overview (index.md) matches its requirements; L1/L2 read well. "
-    "All four are advisory (readability of L1/L2 is advisory, and so are the other three): report "
-    "them only as a non-blocking note, never as a failing finding. Put that note in "
-    '`"summary"` only: do not add it to `"findings"` and do not let it change the `"verdict"`.'
-)
-
-
 _DIRECTIONS_RULE = """- Before judging, make a working inventory of producer → consumer handoffs: fields, states, errors, ownership, and preservation. Compare both sides and the owning contract. Do not return the inventory.
 - Every `high` or `medium` finding must be cited by at least one `directions[].resolves` (1-based finding positions). Do not return a direction's `id`, `question_id`, or code-derived `affected_features`.
 - Write one exact `rule`: field names, permitted values and, where applicable, whether empty string, empty list, omitted field, or `null` is required. Prefer a single definition; have consumers link to it rather than restating it. Never choose by majority. Never claim what an external contract says without reading its supplied file.
@@ -267,7 +256,7 @@ async def run_integrated_review(
 ) -> IntegratedReviewOutput:
     """Run the Opus integrated review (`spec_macro_review`) at the exact integrated `spec/` digest."""
     from productforge.spec_v2_activities import (
-        _CONTRACTS_LABEL, _KOREAN_SPEC_RULE, _KOREAN_SUMMARY_RULE, _fail_fast,
+        _CONTRACTS_LABEL, _KOREAN_SUMMARY_RULE, _fail_fast,
         _pinned_source, _preservation_path, _slice_reach, _source_context, _validate_raw_scope,
     )
 
@@ -314,16 +303,16 @@ async def run_integrated_review(
         source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
         source_view = source
     specs.shared_contracts(worktree / project)  # refuse a spec/ without readable shared contracts
-    shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`"
-    intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`)"
+    shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/external.md` (if present)"
+    intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`), `spec/external.md` (if present)"
     feature_target = "`spec/features/<fid>/`"
     ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
     feature_line = (
         "- Each feature is `spec/features/<fid>/` (`index.md` overview, "
-        "`requirements.md` contract, `details/<name>.md` facts); shared documents also include "
+        "`requirements.md` contract, optional `facts.md` and `details/<name>.md`); shared documents also include "
         "`spec/contracts/` and `spec/background/`.\n"
     )
-    prose_rule = f"- {_KOREAN_SPEC_RULE}\n- {_LAYER_REVIEW_RULE}"
+    graph_rule = "- Follow the bound `pf-spec-graph` skill when reviewing the files in scope."
     await _assert_review_snapshot(worktree, project, params)
     pins_json = json.dumps(params.pins, indent=2, ensure_ascii=False)
     merged_text = ", ".join(params.merged) if params.merged else "(none)"
@@ -414,7 +403,7 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
   - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
   - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({_CONTRACTS_LABEL}), or {ontology_target} (stops cycles for owner outline review).
 - Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-{prose_rule}
+{graph_rule}
 
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
@@ -462,7 +451,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
   - `"detail"`: fixable inside {feature_target} in the next cycle without altering shared contracts, ontology, or feature list.
   - `"outline"`: requires changing the feature list, REQ bands, shared contracts ({_CONTRACTS_LABEL}), or {ontology_target} (stops cycles for owner outline review).
 - Tag `"feature"` with the affected feature ID (or `""` for shared/cross-cutting outline findings).
-{prose_rule}
+{graph_rule}
 {_direction_prompt(params, contracts, answers)}
 ## Deliverables
 Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:

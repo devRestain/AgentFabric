@@ -22,7 +22,7 @@ from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 C6_HEAD = "eab3f5952933fa2d577148889a398d7f8cbe2580"
-RULE = "`all_operations`에서 `affected_operations`는 생략하거나 `[]`로 둡니다."
+RULE = "all_operations에서 affected_operations는 생략하거나 빈 배열로 둡니다."
 PR = {"state": "open", "draft": True, "approved": False}
 SUMMARY = "현재 스냅샷을 확인했습니다."
 
@@ -96,9 +96,13 @@ class Run:
             git(example.specs, "worktree", "add", "-b", name, str(checkout), example.main)
             shutil.copytree(mini / "demo", self.directory)
             if c6:
+                page = self.directory / "spec/index.md"
+                page.write_text(page.read_text().replace("[지도](map.md)", "[지도](map.md) [외부 계약](external.md)"))
+                put(self.directory, "spec/external.md", "# 외부 계약\n\n" + "\n".join(
+                    f"위임: {item['id']}의 세부 사항은 외부 계약을 따른다." for item in entries) + "\n")
                 for path, text, feature in (
-                    (EXPERIENCE, "# 등급 분류\n\n`affected_operations`는 비워 둘 수 있습니다.\n", "experience-synthesis"),
-                    (RELEASE, "# 배포 형식\n\n`affected_operations`는 `null`이어야 합니다.\n", "release-review"),
+                    (EXPERIENCE, "# 등급 분류\n\naffected_operations는 비워 둘 수 있습니다.\n", "experience-synthesis"),
+                    (RELEASE, "# 배포 형식\n\naffected_operations는 null이어야 합니다.\n", "release-review"),
                 ):
                     put(self.directory, path, text)
                     index = self.directory / f"spec/features/{feature}/index.md"
@@ -230,7 +234,7 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
             if node == "detail":
                 target = cwd / "work/details" / Path(RELEASE).name
                 text = target.read_text()
-                text = text.replace("`affected_operations`는 `null`이어야 합니다.", "")
+                text = text.replace("affected_operations는 null이어야 합니다.", "")
                 text = text.replace("`all_operations`는 `target_operation`과 `affected_operations`를 생략하거나 `null`로 두어야 한다",
                                     "`all_operations`는 `target_operation`을 생략하거나 `null`로 두며, `affected_operations`는 생략하거나 `[]`로 둔다")
                 text = text.replace("`target_operation`과 `affected_operations`는 생략 또는 `null`만 허용하고",
@@ -244,7 +248,7 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
     def integrated_pass():
         assert (run.directory / EXPERIENCE).read_text().endswith(RULE + "\n")
         consumer = (run.directory / RELEASE).read_text()
-        assert consumer.endswith(RULE + "\n") and "`affected_operations`는 `null`이어야 합니다." not in consumer
+        assert consumer.endswith(RULE + "\n") and "affected_operations는 null이어야 합니다." not in consumer
         assert "`target_operation`과 `affected_operations`는 생략 또는 `null`만 허용" not in consumer
         return review(previous=[judged("I-7-1", "resolved")])
 

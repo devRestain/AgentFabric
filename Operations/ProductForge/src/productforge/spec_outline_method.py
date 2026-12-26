@@ -36,6 +36,7 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
+            **({"contract_references": inputs["contract_references"]} if inputs.get("contract_references") else {}),
             **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
                 "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
@@ -129,7 +130,10 @@ class OutlineMethod:
         else:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
-            check, ref = await _effect(run, segment, "outline_check", {**_checkout(run), "commit": run.head},
+            payload = {**_checkout(run), "commit": run.head}
+            if references := _inputs(run).get("contract_references"):
+                payload["contract_references"] = references
+            check, ref = await _effect(run, segment, "outline_check", payload,
                                        lambda result: result.get("commit") == run.head)
             evidence.append(ref)
             mechanical = check["failures"]

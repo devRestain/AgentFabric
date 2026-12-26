@@ -744,6 +744,9 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     _require_component_paths(plan, repo, head)
     all_files = spec_admission.project_spec_files(tree)
     failures = spec_format._outline_failures(all_files)
+    from productforge import spec_graph_inputs
+    graph = spec_graph_inputs.inputs(dict(all_files), spec_graph_inputs.committed_adrs(spec_repo, project, pin), project)
+    failures.extend(spec_graph_inputs.location(p) for p in graph.check()[0] if p.rule == "a")
     gate._check_specs(all_files, failures)
     if failures:
         raise ValueError("invalid slice specification: " + "; ".join(dict.fromkeys(failures)))
@@ -955,10 +958,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
 
         spec_admission.cap_policy(content, method_id, inputs["mode"], cap)
         resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
-        if method_id == "spec_cycle" and spec_admission.unfiltered_full_cycle(inputs):
-            references = spec_references.pin_contract_references(base, project)
-            if references is not None and references["items"]:
-                inputs["contract_references"] = references
+        if references := spec_references.pin_contract_references(base, project):
+            inputs["contract_references"] = references
         if "slice" in inputs:
             plan = inputs["slice"]["plan"]
             if plan["source"]["repo"].casefold() != _TARGET_REMOTE.casefold():

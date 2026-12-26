@@ -372,7 +372,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             [payload] = await DataConverter.default.decode(attributes.input.payloads)
             expected = legacy_children[payload["feature"]]
             for key in ("first_scoped_review", "review_only", "goal", "directives", "directions", "references",
-                        "contract_references", "blocked_by"):
+                        "contract_references", "graph_contract_references", "blocked_by"):
                 del expected[key]
             assert payload == expected
         if event.HasField("activity_task_scheduled_event_attributes"):
@@ -574,20 +574,20 @@ async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_qu
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_changed_shared_basis_reverifies_every_pass_without_detail_and_applies_complete_adjust(temporal_env, tmp_path):
+async def test_unlinked_shared_edit_reuses_passes_and_applies_complete_adjust(temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
     harness = CycleHarness(temporal_env, repo, "cycle-basis")
     harness.child.skip_edits.update(["auth", "search"])
     async with harness.worker():
         first = await harness.cycle(1)
+        assert first["merged"] == ["auth", "search"]
         shared = "demo/spec/contracts/index.md"
         put(repo, shared, (repo / shared).read_text() + "\n공통 입력 검사를 추가합니다.\n")
         commit(repo, shared)
         harness.child.inputs.clear()
         second = await harness.cycle(2)
-        assert second["detail"]["skipped"] and second["merged"] == ["auth", "search"]
-        assert all(not p.review_baseline for p in harness.child.inputs)
-        assert first["features"]["auth"]["basis"] != second["features"]["auth"]["basis"]
+        assert second["detail"]["skipped"] and second["merged"] == []
+        assert not harness.child.inputs and second["gate"]["ready"]
         direction(repo, "D-3", "adjust", "queued")
         third = await harness.cycle(3, adjustments=["D-3"])
     assert third["adjustments_status"]["D-3"] == {
@@ -813,7 +813,7 @@ async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(
 
 
 @pytest.mark.asyncio
-async def test_legacy_pass_recovers_introduction_commit_and_invalidates_on_ontology_change(tmp_path):
+async def test_missing_basis_is_not_reusable_even_before_any_shared_change(tmp_path):
     repo = project(tmp_path, ["auth"])
     legacy_cycle(repo, 1, "D-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1", "commit": "",
@@ -821,8 +821,8 @@ async def test_legacy_pass_recovers_introduction_commit_and_invalidates_on_ontol
     }})
     params = PrepareCycleInput(str(repo), "demo", 2, "D-2")
     prep = await prepare_spec_cycle(params)
-    assert prep["valid_passed_features"] == ["auth"] and prep["verify_scope"] == []
-    assert prep["review_baselines"]["auth"] == ""
+    assert prep["valid_passed_features"] == [] and prep["verify_scope"] == ["auth"]
+    assert prep["review_baselines"] == {}
     ontology = "demo/spec/ontology.md"
     put(repo, ontology, (repo / ontology).read_text() + "\n함께 쓸 수 있습니다.\n")
     commit(repo, ontology)
@@ -899,8 +899,8 @@ async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         put(repo, errors, "# 오류\n\n오류에는 이유와 다음 행동을 담습니다.\n")
         commit(repo, errors)
         fourth = await harness.cycle(4, outline_approval="D-3")
-    assert {p.feature for p in harness.child.inputs} == {"auth", "search"}
-    assert fourth["detail"]["changed_features"] == [] and fourth["merged"] == ["auth", "search"]
+    assert not harness.child.inputs
+    assert fourth["detail"]["changed_features"] == [] and fourth["merged"] == [] and fourth["gate"]["ready"]
 
 
 def test_scope_edits_reach_the_feature_that_owns_the_path():

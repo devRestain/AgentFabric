@@ -224,14 +224,15 @@ def feature_criterion_id(feature: str) -> str:
 
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
              open_high_issues: int, outline_approved: bool, include_criteria: bool = False,
-             required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None) -> dict:
+             required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None,
+             contract_references=None, adrs: dict[str, bytes] | None = None) -> dict:
     """Check the five readiness conditions; optionally return their failure evidence by criterion.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
     """
     # specs builds on this module's grammar, so it is imported at call time.
-    from productforge import specs
+    from productforge import spec_graph_inputs, specs
 
     project_dir = Path(project_dir)
     questions_failures: list[str] = []
@@ -240,6 +241,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     project_failures: list[str] = []
     review_failures: list[str] = []
     structure_failures: list[str] = []
+    notes: list[str] = []
     digest = ""
     features: list[str] | None = None
     stub_features: set[str] = set()
@@ -259,6 +261,16 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         else:
             digest = _digest(files)
             structure_failures.extend(specs._outline_failures(files))
+            try:
+                graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
+                                                project_dir.name, contract_references)
+                problems, graph_notes = graph.check()
+                if contract_references and "external.md" not in graph.files:
+                    structure_failures.append("spec/external.md: missing for the admitted external contracts")
+                structure_failures.extend(map(spec_graph_inputs.location, problems))
+                notes = list(map(spec_graph_inputs.location, graph_notes))
+            except (OSError, ValueError) as error:
+                structure_failures.append(str(error))
             stubs = set()
             try:
                 contents = dict(files)
@@ -323,6 +335,8 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         *project_failures, *review_failures, *approval_failures,
     ]))
     result = {"ready": not failures, "failures": failures, "digest": digest}
+    if notes:
+        result["notes"] = notes
     if include_criteria:
         result["criterion_failures"] = {
             "gate-no-blocking-question": questions_failures,

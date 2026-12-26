@@ -1,0 +1,137 @@
+"""Pinned graph inputs and deterministic checks at the workflow boundaries."""
+import json
+
+import pytest
+
+from productforge import config, gate, spec_references
+from productforge.spec_feature_graph import (MergePassedFeaturesInput, OutlineCheckInput, PrepareCycleInput,
+                                            ReadinessGateV2Input)
+from productforge.spec_v2_activities import (merge_passed_features_activity, outline_check_activity,
+                                             prepare_spec_cycle, readiness_gate_v2_activity)
+from test_spec_v2_workflows import commit, git, legacy_cycle, project, put
+
+
+def pin_repository(tmp_path):
+    root = tmp_path / "agentfabric"
+    root.mkdir()
+    git(root, "init", "-b", "main")
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "test@example.invalid")
+    git(root, "config", "commit.gpgsign", "false")
+    put(root, spec_references.CONFIG_PATH, json.dumps({"demo": [
+        {"id": "gateway", "path": "contract.json", "pointer": "/rules"},
+        {"id": "handbook", "path": "handbook.md"},
+    ]}))
+    put(root, "contract.json", '{"rules":{"retry":3,"rate":4},"not_admitted":true}')
+    put(root, "handbook.md", "# Handbook\n\n## Window\nThree days.\n\n## Next\nIndependent.\n")
+    commit(root, spec_references.CONFIG_PATH, "contract.json", "handbook.md")
+    return root, spec_references.pin_contract_references(root, "demo")
+
+
+def add_external(repo):
+    path = "demo/spec/index.md"
+    put(repo, path, (repo / path).read_text().replace("[지도](map.md)", "[지도](map.md) [외부](external.md)"))
+    put(repo, "demo/spec/external.md", "# 외부 계약\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
+        "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](features/auth/requirements.md#req-100) |\n"
+        "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](features/auth/requirements.md#req-100) |\n"
+        "위임: gateway의 나머지 규칙을 따릅니다.\n위임: handbook의 나머지 규칙을 따릅니다.\n")
+    path = "demo/spec/features/auth/requirements.md"
+    put(repo, path, (repo / path).read_text() + "\n[재시도](../../external.md#x-1)와 [기간](../../external.md#x-2)을 따릅니다.\n")
+    return commit(repo, "demo/spec")
+
+
+@pytest.mark.asyncio
+async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatch):
+    root, pin = pin_repository(tmp_path)
+    monkeypatch.setattr(config, "repo_root", lambda: root)
+    repo = project(tmp_path, ["auth", "search"])
+    good = add_external(repo)
+    path = "demo/spec/features/auth/requirements.md"
+    text = (repo / path).read_text()
+    put(repo, path, text + "\nADR-1에 따릅니다.\n")
+    adr = "demo/decisions/ADR-1.md"
+    put(repo, adr, "---\nstatus: accepted\n---\n# ADR-1: 결정\n")
+    accepted = commit(repo, path, adr)
+
+    async def outline(head, pin=pin):
+        return await outline_check_activity(OutlineCheckInput(str(repo), "demo", head, pin))
+
+    async def readiness():
+        return await readiness_gate_v2_activity(ReadinessGateV2Input(
+            str(repo), "demo", {"verdict": "pass", "digest": gate.spec_digest(repo / "demo")},
+            {"auth": "pass", "search": "pass"}, 0, True, include_criteria=True,
+            expected_commit=git(repo, "rev-parse", "HEAD"), contract_references=pin,
+        ))
+
+    assert (await outline(good))["passed"] and (await outline(accepted))["passed"]
+    assert (await readiness())["ready"]
+    put(repo, adr, "# ADR-1: not a decision record\n")
+    bare = commit(repo, adr)
+    assert not (await outline(bare))["passed"]
+    put(repo, adr, "---\nstatus: superseded\n---\n# ADR-1: 결정\n")
+    superseded = commit(repo, adr)
+    assert (await outline(accepted))["passed"]  # reads the ADR at the checked commit, not the current checkout
+    assert (await outline(superseded))["failures"] == [f"spec/{path.removeprefix('demo/spec/')}:10: Cite an accepted ADR instead of ADR-1."]
+    put(repo, path, text)
+    external = "demo/spec/external.md"
+    original = (repo / external).read_text()
+    put(repo, external, original.replace("gateway/retry", "gateway/not_admitted"))
+    broken = commit(repo, path, external)
+    check = await outline(broken)
+    assert not check["passed"] and check["failures"][0].startswith("spec/external.md:5:")
+    assert "resolvable pinned contract-id/pointer" in check["failures"][0]
+    result = await readiness()
+    assert not result["ready"] and result["criterion_failures"]["gate-structure"] == check["failures"]
+
+    put(repo, external, original)
+    page = "demo/spec/index.md"
+    before_page = (repo / page).read_text()
+    put(repo, page, before_page.replace(" [외부](external.md)", ""))
+    put(repo, path, text.split("\n[재시도]", 1)[0])
+    unreachable = commit(repo, page, path, external)
+    assert (await outline(unreachable))["failures"] == ["spec/external.md: not reachable from spec/index.md"]
+    put(repo, page, before_page + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n")
+    # Rule d belongs to full-graph readiness, not Outline. The decision row is not yet covered.
+    fact = "demo/spec/features/auth/facts.md"
+    put(repo, fact, "# 사실\n\n### F-1\n**승인 시간.** 아침에 승인합니다.\n별명: `start_at`\n")
+    put(repo, path, text + "\n[승인](facts.md#f-1)합니다.\n\n`start_at`을 기록합니다.\n")
+    uncovered = commit(repo, "demo/spec")
+    assert (await outline(uncovered))["passed"]
+    result = await readiness()
+    assert not result["ready"]
+    assert any("Link to auth/F-1" in p for p in result["criterion_failures"]["gate-structure"])
+    assert any("Name this owner item" in p for p in result["criterion_failures"]["gate-structure"])
+
+
+@pytest.mark.asyncio
+async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, monkeypatch):
+    root, pin = pin_repository(tmp_path)
+    monkeypatch.setattr(config, "repo_root", lambda: root)
+    repo = project(tmp_path, ["auth", "search"])
+    base = add_external(repo)
+    candidates = [{"feature": fid, "branch": f"fixture/{fid}", "verified_commit": base} for fid in ("auth", "search")]
+    for row in candidates:
+        git(repo, "branch", row["branch"], base)
+    merged = await merge_passed_features_activity(MergePassedFeaturesInput(
+        str(repo), "demo", 1, candidates, base_commit=base, contract_references=pin,
+    ))
+    assert merged["merged"] == ["auth", "search"]
+    legacy_cycle(repo, 1, "D-2", merged=merged["merged"], features={row["feature"]: {
+        "result": "pass", "reviews": 1, "findings": [], "branch": row["branch"], "commit": base,
+        "verified_commit": base, "workflow_id": f"pf-demo-1-f-{row['feature']}", "basis": merged["bases"][row["feature"]],
+    } for row in candidates})
+
+    async def reuse(references):
+        return await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2", contract_references=references),
+                                        root=root)
+
+    assert (await reuse(pin))["valid_passed_features"] == ["auth", "search"]
+    put(root, "contract.json", '{"rules":{"retry":3,"rate":99},"not_admitted":true}')
+    commit(root, "contract.json")
+    assert (await reuse(spec_references.pin_contract_references(root, "demo")))["valid_passed_features"] == ["auth", "search"]
+    put(root, "contract.json", '{"rules":{"retry":5,"rate":99},"not_admitted":true}')
+    commit(root, "contract.json")
+    changed = await reuse(spec_references.pin_contract_references(root, "demo"))
+    assert changed["valid_passed_features"] == ["search"] and changed["verify_scope"] == ["auth"]
+    assert not changed["detail_scope"]
+    assert (await reuse(pin))["valid_passed_features"] == ["auth", "search"]  # does not consult moving main

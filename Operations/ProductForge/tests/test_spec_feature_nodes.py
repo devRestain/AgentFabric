@@ -23,17 +23,20 @@ FID = "search"
 HEAD_SUMMARY = "작업을 마쳤습니다."
 
 FEATURE_SKELETON = (
-    "# 검색\n\n## REQ-200: 검색 기본\n\n검색은 결과 목록을 돌려준다.\n"
+    "# 검색\n\n## REQ-200: 검색 기본\n\n검색은 결과 목록을 돌려준다.\n근거: 검색\n"
 )
 FEATURE_DETAILED = (
     "# 검색\n\n## REQ-200: 검색 기본\n- AC-200-1: 결과를 돌려준다.\n  - Verify: `true`\n"
-    "\n- [한도](details/limits.md)\n"
+    "\n- [한도](details/limits.md)\n근거: 검색\n"
 )
 FEATURE_GAP = FEATURE_DETAILED.replace("  - Verify: `true`\n", "")
 DOCS = {
     "index.md": (
         "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](ontology.md)\n"
         "- [계약](contracts/index.md)\n- [배경](background/history.md)\n"
+        "\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
+        "| [인증](features/auth/index.md) | 인증을 합니다. |\n"
+        "| [검색](features/search/index.md) | 검색합니다. |\n"
     ),
     "map.md": (
         "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
@@ -46,7 +49,7 @@ DOCS = {
     "contracts/errors.md": "# 오류\n\n오류 상세 규칙.\n",
     "background/history.md": "# 배경\n\n비공개 배경.\n",
     "features/auth/index.md": "# 인증 비밀\n\n- [요구사항](requirements.md)\n",
-    "features/auth/requirements.md": "# 인증 비밀\n\n## REQ-100: 인증\n",
+    "features/auth/requirements.md": "# 인증 비밀\n\n## REQ-100: 인증\n근거: 인증\n",
     "features/search/index.md": "# 검색\n\n검색 개요.\n\n- [요구사항](requirements.md)\n",
     "features/search/requirements.md": FEATURE_DETAILED,
     "features/search/details/limits.md": "# 한도\n\n최대 20개.\n",
@@ -246,7 +249,8 @@ async def test_first_detail_runs_in_its_own_working_folder(
     assert launches[0]["command"] == list(ex.resolve("spec_draft_full").argv) and launches[0]["command"][0] == "agy"
 
     tree = launches[0]["tree"]
-    assert "work/requirements.md" in tree and "ctx/contracts.md" in tree and "ctx/ontology.md" in tree
+    assert "work/requirements.md" in tree and "ctx/outline.md" in tree
+    assert "ctx/contracts.md" not in tree and "ctx/ontology.md" not in tree
     assert "ctx/feature.json" in tree and "ctx/directions.md" in tree and "ctx/decisions.md" in tree
     assert "source" not in tree
     everything = "\n".join(
@@ -255,8 +259,9 @@ async def test_first_detail_runs_in_its_own_working_folder(
     assert "인증 비밀" not in everything  # no other feature
     assert "비공개 설계 메모" not in everything and "비공개 요약" not in everything  # no index body, no brief
     assert not any(".git" in part for p in ws.root.rglob("*") for part in p.parts)
-    contracts = (ws.root / "ctx" / "contracts.md").read_text(encoding="utf-8")
-    assert "[형식](errors.md)을 따른다." in contracts and "# 데모" not in contracts and "# 계약" not in contracts
+    outline = ws.root / "ctx/outline.md"
+    assert "# 데모" in outline.read_text() and "REQ-200: 검색 기본" in outline.read_text()
+    assert outline.stat().st_mode & 0o777 == 0o444
 
     prompt = prompt_of(root, state, "detail", 1)
     assert nodes.IMPROVEMENT_OPENING not in prompt and "first Detail" in prompt
@@ -752,10 +757,11 @@ FEATURE_CRLF = (
     "## REQ-200: 검색 기본\r\n"
     "- AC-200-1: 결과를 돌려준다.\r\n"
     "  - Verify: `true`\r\n"
-    "\r\n"
+    "근거: 검색\r\n\r\n"
     "## REQ-201: 정렬\r\n"
     "- AC-201-1: 최신순으로 정렬한다.\r\n"
     "  - Verify: `true`\r\n"
+    "근거: 검색\r\n\r\n[한도](details/limits.md)\r\n"
 ).encode("utf-8")
 
 
@@ -965,7 +971,7 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     assert len(hc_relaunch.launched) == 1
 
     # Changes already present at scope admission are still reviewed against the prior pass.
-    edited_bytes = FEATURE_CRLF.replace(b"`true`\r\n\r\n## REQ-201", b"`pytest -k search`\r\n\r\n## REQ-201")
+    edited_bytes = FEATURE_CRLF.replace(b"`true`", b"`pytest -k search`", 1)
     (repo / PROJECT / "spec" / "features" / FID / "requirements.md").write_bytes(edited_bytes)
     git(repo, "commit", "-am", "detail edit")
     new_head = git(repo, "rev-parse", "HEAD")
@@ -1033,8 +1039,8 @@ async def test_scoped_commit_validates_cumulative_edits_against_base_blob_and_pr
     # 1. Valid in-scope CRLF edit in detail commits exact raw CRLF bytes with no silent edits.
     ws1 = tree_workspace(tmp_path / "1", TREE)
     detail_bytes = FEATURE_CRLF.replace(
-        "  - Verify: `true`\r\n\r\n## REQ-201".encode("utf-8"),
-        "  - Verify: `pytest -k search`\r\n  - 비고: 빈 입력\r\n\r\n## REQ-201".encode("utf-8"),
+        "  - Verify: `true`\r\n근거: 검색\r\n\r\n## REQ-201".encode("utf-8"),
+        "  - Verify: `pytest -k search`\r\n  - 비고: 빈 입력\r\n근거: 검색\r\n\r\n## REQ-201".encode("utf-8"),
     )
     (ws1 / "work" / "requirements.md").write_bytes(detail_bytes)
     res1 = await commit(repo, ws1, node="detail", scope=plan)
@@ -1094,8 +1100,7 @@ def responder(root: Path, state: SpecFeatureState, node: str, result: dict[str, 
 
 FIND_RESULT = {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False, "questions": []}
 FIX_RESULT = {"summary": HEAD_SUMMARY, "addressed": [], "needs_human": False, "questions": []}
-ADVISORY = "readability of L1/L2 is advisory"
-LAYERS = "## Layers inside your feature"
+GRAPH_SKILL = "Follow the bound `pf-spec-graph` skill."
 
 
 @pytest.mark.asyncio
@@ -1138,9 +1143,9 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
     state = make_state(repo, base_commit=base, goal="빈 값 정합성", directives=["D-3/D1"], adjustments=["D-3"],
                        directions=[direction], contract_references=external,
                        references=[*pins, {"path": "Core/rule.json", "commit": external["commit"], "blob": "2" * 40}])
-    ctx = await nodes.load_context(state)
-    assert any("broken link" in row["text"] for row in await nodes.structure_findings(ctx, base))
-    assert await nodes.structure_findings(ctx, base, pins) == []
+    ctx = await nodes.load_context({**state, "references": []})
+    assert any("broken link" in row["text"] for row in ctx.structure)
+    assert (await nodes.load_context(state)).structure == []
     root = tmp_path / "af"
     responses = {
         "detail": (nodes.run_feature_detail, detail_result()),
@@ -1220,38 +1225,42 @@ async def test_managed_review_only_runs_one_review_and_blocked_child_launches_no
 
 
 @pytest.mark.asyncio
-async def test_workspace_holds_the_feature_tree_and_contract_details(
+async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
+    path = repo / PROJECT / "spec/features/search/requirements.md"
+    path.write_text(FEATURE_DETAILED + "\n[항목](../../ontology.md#용어-1)은 ADR-1을 따른다.\n")
+    git(repo, "commit", "-am", "Link ontology and decision")
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True)
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                      on_send=responder(root, state, "detail", detail_result()))
     await nodes.run_feature_detail(state, hc=hc, root=root)
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
-    assert read_tree(ws.work_dir) == TREE
-    contracts = (ws.root / "ctx" / "contracts.md").read_text(encoding="utf-8")
-    assert contracts.startswith("## 공유 계약") and "[형식](errors.md)" in contracts
-    assert read_tree(ws.root / "ctx" / "contracts") == {"errors.md": DOCS["contracts/errors.md"]}
-    assert not (ws.root / "ctx" / "contracts" / "errors.md").stat().st_mode & 0o222
-    assert not (ws.root / "ctx" / "background").exists()
+    assert read_tree(ws.work_dir) == {**TREE, "requirements.md": path.read_text()}
+    linked = read_tree(ws.root / "ctx/nodes")
+    assert len(linked) == 2 and "ADR-1.md" in linked
+    ontology = next(text for name, text in linked.items() if name.startswith("ontology.md"))
+    assert "항목: 단위" in ontology and "항목은 목록에 속한다" not in ontology
+    assert "decision: 로컬" in linked["ADR-1.md"]
+    assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
+    assert not (ws.root / "ctx/contracts").exists() and not (ws.root / "ctx/ontology.md").exists()
     everything = "\n".join(read_tree(ws.root).values())
-    assert "비공개" not in everything and "인증 비밀" not in everything
+    assert "비공개 배경" not in everything and "오류 상세 규칙" not in everything and "인증 비밀" not in everything
     feature = json.loads((ws.root / "ctx" / "feature.json").read_text(encoding="utf-8"))
     assert feature["band"] == "REQ-200..REQ-299" and feature["requirements"] == ["REQ-200"]
 
     prompt = prompt_of(root, state, "detail", 1)
-    for expected in (LAYERS, "`requirements.md` is an outline skeleton", "`details/<name>.md` files, with the source",
-                     "ONLY as `work/details/<name>.md`", "Never delete or rename `work/index.md`",
-                     f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/contracts/errors.md",
-                     "Never drop a condition, exception or source"):
+    for expected in (GRAPH_SKILL, "`requirements.md` is an outline skeleton", "Preserve the source",
+                     "`work/facts.md`", "Never delete or rename `work/index.md`",
+                     f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/nodes/ADR-1.md"):
         assert expected in prompt, expected
-    assert f"work/{FID}.md" not in prompt and ADVISORY not in prompt
+    assert f"work/{FID}.md" not in prompt
 
 
 @pytest.mark.asyncio
-async def test_layer_prompt_sections_of_each_node(
+async def test_graph_skill_is_the_authoring_reference_for_each_node(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     runs = (
@@ -1261,7 +1270,6 @@ async def test_layer_prompt_sections_of_each_node(
         ("fix", nodes.run_feature_fix, FIX_RESULT,
          {"reviews": 1, "findings": [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]}, "pi"),
     )
-    expected = {"detail": (True, False), "find_fix": (True, True), "feature_review": (False, True), "fix": (True, False)}
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     for node, run, result, extra, app in runs:
@@ -1270,7 +1278,7 @@ async def test_layer_prompt_sections_of_each_node(
                          on_send=responder(root, state, node, result))
         await run(state, hc=hc, root=root)
         prompt = prompt_of(root, state, node, 1)
-        assert (LAYERS in prompt, ADVISORY in prompt) == expected[node], node
+        assert GRAPH_SKILL in prompt and "## Layers inside your feature" not in prompt, node
         assert "work/requirements.md" in prompt and f"work/{FID}.md" not in prompt, node
 
 
@@ -1280,7 +1288,7 @@ async def test_only_improvement_detail_lets_an_adjust_directive_separate_layers(
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
-    heading = "### Separating layers (only when an owner adjustment asks)"
+    rule = "Move existing text only as explicitly requested by an owner `adjust` directive applied in this run."
     for label, first, present in (("improve", False, True), ("first", True, False)):
         state = make_state(repo, workflow_id=f"wf-sep-{label}", run_detail=True, first_detail=first,
                            adjustments=["D-3"])
@@ -1288,18 +1296,14 @@ async def test_only_improvement_detail_lets_an_adjust_directive_separate_layers(
                          on_send=responder(root, state, "detail", detail_result()))
         await nodes.run_feature_detail(state, hc=hc, root=root)
         prompt = prompt_of(root, state, "detail", 1)
-        assert (heading in prompt) is present, label
+        assert (rule in prompt) is present, label
+        assert GRAPH_SKILL in prompt
         if present:
-            # The general ban stays; the exception follows it and is conditional on the directive.
-            assert prompt.index("Do NOT re-inspect, re-structure") < prompt.index(heading)
-            for expected in ("is NOT a\nforbidden re-structure", "verbatim or make it more precise",
-                             "never drop a condition, exception or source", "from the AC or REQ",
-                             "Without such a directive the rule above stands"):
-                assert expected in prompt, expected
+            assert prompt.index("Do NOT re-inspect, re-structure") < prompt.index(rule)
 
 
 @pytest.mark.asyncio
-async def test_writers_place_new_facts_in_details_and_move_existing_text_only_when_directed(
+async def test_writers_get_only_applied_directives_as_move_authority(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
@@ -1322,9 +1326,7 @@ async def test_writers_place_new_facts_in_details_and_move_existing_text_only_wh
                              on_send=responder(root, state, node, result))
             await run(state, hc=hc, root=root)
             prompt = prompt_of(root, state, node, 1)
-            for expected in ("that you newly add go into `details/<name>.md`",
-                             "Existing text (what `requirements.md` already holds when you start) stays",
-                             "### Moving existing text in this node"):
+            for expected in (GRAPH_SKILL, "`work/facts.md`", "### Moving existing text in this node"):
                 assert expected in prompt, (node, label, expected)
             assert "Move concrete" not in prompt
             if label == "applied":
@@ -1334,13 +1336,11 @@ async def test_writers_place_new_facts_in_details_and_move_existing_text_only_wh
             else:
                 assert "No owner `adjust` directive was applied in this run: move NO existing text" in prompt
                 assert "빈 검색어 입력" not in prompt
-            if node == "find_fix":
-                assert "are advisory, for old and new text alike" in prompt
-                assert "report no `high` or `medium` issue only because AC text packs several behaviors" in prompt
+            assert "concrete facts in `details/`" not in prompt
 
 
 @pytest.mark.asyncio
-async def test_review_limits_the_advisory_layer_check_to_text_of_this_run(
+async def test_review_gets_run_diff_and_nonblocking_graph_notes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
@@ -1348,6 +1348,11 @@ async def test_review_limits_the_advisory_layer_check_to_text_of_this_run(
     base = git(repo, "rev-parse", "HEAD")
     requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
     requirements.write_text(TREE["requirements.md"] + "\n이번 실행의 문장.\n", encoding="utf-8")
+    fact = requirements.with_name("facts.md")
+    fact.write_text("# 사실\n\n### F-1\n**검색 제한.** 최대 스무 건을 보여 줍니다.\n")
+    overview = requirements.with_name("index.md")
+    overview.write_text(overview.read_text() + "\n[검색 제한](facts.md#f-1)\n")
+    git(repo, "add", "--", str(fact))
     git(repo, "commit", "-am", "detail")
     state = make_state(repo, base_commit=base)  # no earlier baseline: a full review
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
@@ -1358,13 +1363,10 @@ async def test_review_limits_the_advisory_layer_check_to_text_of_this_run(
     run_diff = (ws.root / "ctx" / "run.diff").read_text(encoding="utf-8")
     assert "+이번 실행의 문장." in run_diff and "+- AC-200-1" not in run_diff
     prompt = prompt_of(root, state, "feature_review", 1)
-    for expected in ('Two layer checks are advisory: "one behavior per AC" and "concrete facts in `details/`"',
-                     "only in text added or changed in this run (`ctx/run.diff`)",
-                     "non-blocking `low` notes: never `medium` or `high`, never a reason to fail",
-                     "unverifiable AC/Verify, contract or ontology violations, band errors"):
-        assert expected in prompt, expected
-    # Neither layer check is also stated as something the review requires.
-    assert "check that AC text stays one behavior per AC" not in prompt
+    assert GRAPH_SKILL in prompt and "`ctx/run.diff` shows the edits made in this run" in prompt
+    assert "`ctx/graph-notes.md` contains non-blocking findings" in prompt
+    assert "spec/features/search/facts.md:3: Keep this fact" in (ws.root / "ctx/graph-notes.md").read_text()
+    assert out["verdict"] == "pass" and out["findings"] == []
 
 
 @pytest.mark.asyncio
@@ -1377,6 +1379,7 @@ async def test_review_diff_pin_and_tamper_check_cover_every_feature_file(
     directory = repo / PROJECT / "spec" / "features" / FID
     (directory / "details" / "limits.md").unlink()
     (directory / "details" / "format.md").write_text("# 형식\n\n목록 형식.\n", encoding="utf-8")
+    (directory / "requirements.md").write_text(TREE["requirements.md"].replace("details/limits.md", "details/format.md"))
     (directory / "index.md").write_text(TREE["index.md"] + "\n새 설명.\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "edit")
@@ -1615,7 +1618,7 @@ async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
 
 
 @pytest.mark.asyncio
-async def test_renamed_linked_details_file_is_reported_inside_and_outside_the_feature(
+async def test_renamed_linked_details_file_reports_only_the_feature_nodes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
@@ -1635,18 +1638,17 @@ async def test_renamed_linked_details_file_is_reported_inside_and_outside_the_fe
                for text in texts), texts
     assert any("work/details/max.md: not reachable" in text for text in texts), texts
 
-    # Relinked inside the feature, the Outline-owned link alone stays broken and still counts.
+    # The readiness gate owns the remaining broken link on an Outline-owned node.
     renamed["requirements.md"] = TREE["requirements.md"].replace("details/limits.md", "details/max.md")
     assert (await commit(repo, tree_workspace(tmp_path / "2", renamed), node="fix"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "outside-link")
-    [finding] = out["findings"]
-    assert out["verdict"] == "fail" and out["verified_commit"] == ""
-    assert "spec/background/history.md:" in finding["text"] and "details/limits.md" in finding["text"]
-    assert "outside your feature" in finding["text"]
+    assert out["verdict"] == "pass" and out["findings"] == []
+    assert any("spec/background/history.md:" in failure and "details/limits.md" in failure
+               for failure in specs.outline_check(repo / PROJECT))
 
 
 @pytest.mark.asyncio
-async def test_structure_failures_the_base_tree_already_has_are_not_the_features(
+async def test_graph_failures_of_the_feature_block_a_pass_even_if_already_present(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
@@ -1660,17 +1662,18 @@ async def test_structure_failures_the_base_tree_already_has_are_not_the_features
     shifted = {**TREE, "requirements.md": old.replace("\n", "\n\n새 줄.\n", 1)}  # moves the broken link down
     assert (await commit(repo, tree_workspace(tmp_path, shifted), node="detail"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "shifted")
-    assert out["verdict"] == "pass" and out["findings"] == []
+    assert out["verdict"] == "fail" and len(out["findings"]) == 1
+    assert "broken link: details/gone.md" in out["findings"][0]["text"]
 
-    # A second copy of the same broken link is new.
+    # Both occurrences are located separately.
     doubled = {**shifted, "requirements.md": shifted["requirements.md"] + "\n[또](details/gone.md)\n"}
     assert (await commit(repo, tree_workspace(tmp_path / "2", doubled), node="fix"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "doubled")
-    assert out["verdict"] == "fail" and len(out["findings"]) == 1
+    assert out["verdict"] == "fail" and len(out["findings"]) == 2
 
 
 @pytest.mark.asyncio
-async def test_a_stale_overview_is_advisory_in_feature_review_and_find_fix_prompts(
+async def test_valid_graph_does_not_create_fixable_failures_in_writer_prompts(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
@@ -1684,9 +1687,5 @@ async def test_a_stale_overview_is_advisory_in_feature_review_and_find_fix_promp
     find = prompt_of(root, state, "find_fix", 1)
 
     for prompt in (review, find):
-        assert "Whether `index.md` still matches the requirements is advisory too" in prompt
-        assert "check that `index.md` matches the requirements" not in prompt
-    assert "report a stale overview only as a non-blocking `low` note" in review
-    assert "do not count it as a contradiction" in review
-    assert "a stale overview is no `high` or `medium` issue and not a contradiction" in find
+        assert GRAPH_SKILL in prompt and "## Layers inside your feature" not in prompt
     assert "## Structure check failures" not in find
