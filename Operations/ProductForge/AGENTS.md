@@ -54,7 +54,7 @@ Put each rule in its owner below; link to it instead of restating it.
 - Read `PROJECT_STATE.md` and the applicable Core contracts before substantive work. Run live workflows only from the primary checkout, using `Runtimes/productforge/.venv`; use an isolated test environment and State in task worktrees, never the live State.
 - Invoke Experience only in the Work CLI hooks, using the supplied outbound notice adapter. No Worker, workflow, provider or ingress integration. Keep the binding, credentials and journal private; source verification never uses live State or transport.
 - Keep the TypeSafe key only in `States/Operations/productforge/typesafe.json` (0600 in a private directory); `productforge-runtime` owns entry and rotation. Host owns the outbound bot credential at `States/System/Notify/bots/productforge.json`; follow `host-provision` for its setup. Keep credentials out of tracked files, env files, logs and reports.
-- Keep the legacy Sites namespace frozen. Use `branch-flow` on `dev/productforge` for source work, not for `Vaults/Specs` or external targets.
+- A BUILD for an AgentFabric Operation may also write that Operation's own pages in `Sites/<operation_id>/`, following `Sites/AGENTS.md`: ProductForge owns their function and correct display. Shared Sites files and other Operations' pages stay out of scope, and a slice BUILD covers only its component. Use `branch-flow` on `dev/productforge` for source work, not for `Vaults/Specs` or external targets.
 - Before handoff run root `make check`, `make -C Operations/ProductForge test`, `git diff --check` and applicable skill checks. Report unrun checks; earlier runs are not evidence for changes.
 - Update the vendored official `typesafe-ai` skill only by replacing the entire directory.
 

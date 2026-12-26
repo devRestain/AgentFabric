@@ -17,7 +17,10 @@ Use `R`, `PY` and `PROJECT` from `productforge-mode` §1. Read the target's
 `AGENTS.md` and use its Git procedure to prepare a clean integration checkout,
 verify repository identity, branch and PR state, and record the full HEAD SHA.
 For AgentFabric use `branch-flow` steps 0–2 for the target Operation; the
-checkout is under `$R/Tmp/worktrees` on the Operation work branch. For an
+checkout is under `$R/Tmp/worktrees` on the Operation work branch, which also
+holds the Operation's own pages in `Sites/<operation_id>/`. When the work changes
+pages, include `make -C Sites check` in the verification and follow
+`Sites/AGENTS.md`. For an
 external target use the branch/worktree layout in [SPEC.md §7](../../../SPEC.md#7-targets-and-git).
 
 ## 2. Draft and admit

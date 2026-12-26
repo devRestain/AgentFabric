@@ -241,6 +241,17 @@ def _target(target: dict, pin: dict, project: str, root: Path, specs_common: Pat
     return dict(target, repo=str(repo), integration_worktree=str(checkout), worktree_root=str(worktrees))
 
 
+def _page_roots(target: dict, base: str) -> list[str]:
+    """The Operation's own page folder, named by the project id its pinned ledger declares."""
+    ledger = f"{target['integration_branch']}/PROJECT_STATE.md"
+    shown = _git(Path(target["repo"]), "--no-replace-objects", "show", f"{base}:{ledger}")
+    found = re.search(r'(?m)^/project id="?([a-z][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*)"?(?=\s|$)',
+                      shown.stdout.decode("utf-8", errors="replace"))
+    if shown.returncode or not found or found[1] == "assets":  # shared pages own Sites/assets
+        raise ValueError(f"target base declares no usable project id in {ledger}")
+    return [f"Sites/{found[1]}"]
+
+
 def _pins(draft: dict, *, spec_team: bool = False) -> tuple[dict, dict | None, str]:
     refs = draft.get("input_references", [])
     if not isinstance(refs, list) or any(not isinstance(ref, dict) for ref in refs):
@@ -988,6 +999,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             raise ValueError("#50 blocks external slice Admission")
         resolution["input_pins"]["target"] = target_pin
         if default_pin is None:
+            if resolution["target"]["kind"] == "agentfabric":
+                resolution["page_roots"] = _page_roots(resolution["target"], target_pin["commit"].lower())
             _criteria(draft, specs, project, sha)
         elif opted_map:
             resolution["authority_snapshot"] = _pure_fix(

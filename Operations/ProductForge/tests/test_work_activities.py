@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 
 import pytest
 from operationkit import core
@@ -307,3 +308,71 @@ async def test_team_digest_drift_returns_before_launch(compose_fixture, fake_hc_
     assert out["outcome"] == "return_to_director"
     assert out["errors"] == ["admitted Team digest differs from the current registry"]
     assert not hc.launched and not (config.work_dir(WORK_ID, example.root) / "usage").exists()
+
+
+def test_target_context_covers_an_operation_and_its_pages(tmp_path):
+    target = {"kind": "agentfabric", "repo": str(tmp_path), "integration_branch": "Operations/LemnosIsland"}
+    older = {"target": target}
+    assert work_activities._target_prefixes(older) == ("Operations/LemnosIsland",)
+    prefixes = work_activities._target_prefixes(older | {"page_roots": ["Sites/lemnosisland"]})
+    assert prefixes == ("Operations/LemnosIsland", "Sites/lemnosisland")
+    assert work_activities._target_prefixes({"target": target | {"kind": "external"}}) == ()
+
+    def context():
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-qm", "Target")
+        pins = {"target": {"commit": git(tmp_path, "rev-parse", "HEAD")}}
+        return work_activities._target_context({"target": target, "input_pins": pins}, prefixes)
+
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "test@example.invalid")
+    git(tmp_path, "config", "user.name", "Test")
+    write(tmp_path, "Operations/LemnosIsland/AGENTS.md", "Backend rules")
+    write(tmp_path, "Sites/AGENTS.md", "Page rules")
+    write(tmp_path, "Sites/knowledgeos/index.html", "neighbor")
+    first = context()
+    assert first["top_level_paths"] == ["Operations/LemnosIsland/AGENTS.md"]
+    assert first["scope_roots"] == list(prefixes)
+    assert first["agents_excerpts"] == {"Operations/LemnosIsland/AGENTS.md": "Backend rules", "Sites/AGENTS.md": "Page rules"}
+    write(tmp_path, "Sites/lemnosisland/app.js", "page")
+    assert context()["top_level_paths"] == ["Operations/LemnosIsland/AGENTS.md", "Sites/lemnosisland/app.js"]
+
+
+@pytest.mark.asyncio
+async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
+    async def worker(_params, **_kwargs):
+        return {"changed_paths": ["src/a.py", "other.py"], "scope_violations": ["other.py"]}
+
+    monkeypatch.setattr(work_activities, "_read_task", lambda *_: {"goal": "Fix", "scope": ["src/"], "check": "true",
+                                                                   "criterion_ids": []})
+    monkeypatch.setattr(work_activities, "_worker_slice", lambda handoff: handoff)
+    async def admitted(*_):
+        return SimpleNamespace(bindings=SimpleNamespace(roles={}))
+
+    monkeypatch.setattr(work_activities, "_admitted_registry", admitted)
+    monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
+    monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
+    monkeypatch.setattr(work_activities.models, "resolve", lambda *_: ["worker"])
+    monkeypatch.setattr(work_activities.build_activities, "run_worker_task", worker)
+    result = await work_activities.run_work_node(dict(
+        work_id="w", work_spec_revision=1, executor_ref="worker",
+        node={"handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x",
+        "requirements": []}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
+        dependencies={}, rework_findings=[]))
+    assert result["scope_violations"] == ["other.py"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope, pages", [(["Operations/A/"], False), (["Operations/A/", "Sites/a/"], True)])
+async def test_page_changes_always_run_the_sites_check(monkeypatch, scope, pages):
+    async def run_checks(_target, _head, commands):
+        return commands
+
+    monkeypatch.setattr(work_activities, "_read_task", lambda _params, row, _root: (
+        {"check": "make unit", "scope": scope} if row["node_id"] == "task1" else {"check": "make all", "scope": []}))
+    monkeypatch.setattr(work_activities.build_activities, "run_checks", run_checks)
+    commands = await work_activities.run_work_node(dict(
+        node={"node_id": "check", "handler_id": "productforge.check"}, context={}, target={}, assignment=None,
+        effect_id="e", project="p", segment=1, integration_head="h", implement_nodes=[{"node_id": "task1"}]))
+    assert commands[:2] == [("task1", "make unit"), ("check", "make all")]
+    assert commands[2:] == ([("check", "make -C Sites check")] if pages else [])
