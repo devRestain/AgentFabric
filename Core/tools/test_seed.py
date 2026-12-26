@@ -104,10 +104,13 @@ class SeedTest(unittest.TestCase):
             "profiles": {"exops": {"range": self.ranges["exops"], "roles": ["notify"]}}})
         self.seed("check")
 
-    def test_portable_make_check_verifies_seeded_operations(self):
+    @unittest.skipUnless(shutil.which("make"), "make is required to run the generated Makefile")
+    def test_portable_make_check_verifies_release_and_operations(self):
         self.demo()
         check = ("make", "check", f"PYTHON={shlex.quote(sys.executable)}")
-        self.assertIn("conformance of Demo", self.command(*check).stdout)
+        output = self.command(*check).stdout
+        self.assertIn("release_digest ", output)
+        self.assertIn("conformance of Demo", output)
 
         (self.operation / "README.md").unlink()
         result = subprocess.run(check, cwd=self.root, capture_output=True, text=True, timeout=30)
