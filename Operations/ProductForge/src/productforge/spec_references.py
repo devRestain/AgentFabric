@@ -136,12 +136,15 @@ def _reference_files(repository: Path, references: ContractReferences) -> dict[s
     return files
 
 
+def _selections(repository: Path, project: str, commit: str) -> list[ContractReference]:
+    config = _blob(repository, commit, CONFIG_PATH)
+    return load_contract_references(config.decode("utf-8"), project=project) if config is not None else []
+
+
 def pin_contract_references(repository: Path, project: str, *, commit: str = "") -> ContractReferences | None:
     """Read and verify selections at the given AgentFabric commit or admitted main."""
-    validate_project_id(project)
     commit = commit or _git(repository, "rev-parse", "--verify", f"{SOURCE_REF}^{{commit}}").decode("ascii").strip()
-    config = _blob(repository, commit, CONFIG_PATH)
-    if config is None or not (items := load_contract_references(config.decode("utf-8"), project=project)):
+    if not (items := _selections(repository, project, commit)):
         return None
     references: ContractReferences = {"commit": commit, "items": items}
     _reference_files(repository, references)
@@ -188,21 +191,10 @@ def _pinned_files(repository: Path, references: ContractReferences, *, project: 
     return _reference_files(repository, references)
 
 
-def graph_contracts(repository: Path, project: str, references: ContractReferences | None,
-                    pointers: set[str]) -> tuple[dict[str, bytes], set[str]]:
-    """Resolve X pointers relative to admitted excerpts; leave unknown pointers for rule f.
-
-    The names are those of shared contracts. An Operation's own documents describe the specified
-    product, so words in them do not excuse a repeated name from having one owning fact.
-    """
+def _resolve_pointers(files: dict[str, tuple[str, bytes]], pointers: set[str]) -> dict[str, bytes]:
     from productforge.spec_graph import markdown_sections
 
-    if not references:
-        return {}, set()
-    files = _pinned_files(repository, references, project=project)
     texts = {id: (name, raw.decode("utf-8")) for id, (name, raw) in files.items()}
-    shared = {item["id"] for item in references["items"] if not item["path"].startswith("Operations/")}
-    names = {token.rstrip(".:/") for id, (_, text) in texts.items() if id in shared for token in re.findall(r"[^\W\d][\w./:-]*", text)}
     resolved = {}
     sections: dict[str, dict[str, bytes]] = {}
     for key in sorted(pointers):
@@ -220,7 +212,26 @@ def graph_contracts(repository: Path, project: str, references: ContractReferenc
                 sections[id] = markdown_sections(text)
             if pointer in sections[id]:
                 resolved[key] = sections[id][pointer]
-    return resolved, names
+    return resolved
+
+
+def graph_contracts(repository: Path, project: str, references: ContractReferences | None,
+                    pointers: set[str]) -> tuple[dict[str, bytes], set[str]]:
+    """Resolve X pointers for rule f and collect name exceptions from shared contracts only."""
+    if not references:
+        return {}, set()
+    files = _pinned_files(repository, references, project=project)
+    shared = {item["id"] for item in references["items"] if not item["path"].startswith("Operations/")}
+    names = {token.rstrip(".:/") for id in shared
+             for token in re.findall(r"[^\W\d][\w./:-]*", files[id][1].decode("utf-8"))}
+    return _resolve_pointers(files, pointers), names
+
+
+def cited_excerpts(repository: Path, project: str, commit: str, pointers: set[str]) -> dict[str, bytes]:
+    """Resolve only excerpts used by current X rows, without reopening unrelated reference files."""
+    ids = {pointer.partition("/")[0] for pointer in pointers}
+    items = [item for item in _selections(repository, project, commit) if item["id"] in ids] if commit else []
+    return _resolve_pointers(_reference_files(repository, {"commit": commit, "items": items}), pointers)
 
 
 def stage_contract_references(repository: Path, references: ContractReferences, destination: Path) -> dict[str, Path]:

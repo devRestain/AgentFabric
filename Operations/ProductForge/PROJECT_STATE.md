@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=16b0602 dirty=true updated=2026-12-26T21:17:55Z
+/checkpoint revision=7112289 dirty=true updated=2026-12-26T22:01:08Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -286,5 +286,7 @@
 /evidence id=E_SLICE_GRAPH class=static result=pass source="tests/test_slice_end_to_end.py;tests/test_slice_admission.py;tests/test_spec_graph.py;tests/test_final_review.py" observed="Run the ProductForge suite and exercise the shared slice workflow with fake providers and disposable Git fixtures"
 /accept id=SPEC_REDESIGN.SLICE_FIXES state=pass action="Verify repeated slice Outlines approval of an unchanged page changes after the last cycle record and slice stops offline" evidence=E_SLICE_FIXES
 /evidence id=E_SLICE_FIXES class=static result=pass source="tests/test_slice_admission.py;tests/test_slice_spec_execution.py;tests/test_slice_end_to_end.py;tests/test_final_review.py;tests/test_spec_references.py;make check" observed="Pass the full ProductForge suite with 2066 tests and three skips for missing optional tools and pass root checks with fake providers and disposable Git"
+/accept id=SPEC_REDESIGN.SLICE_BOUNDARIES state=pass action="Retain pending slice obligations and recheck the current review and BUILD basis before admission offline" evidence=E_SLICE_BOUNDARIES
+/evidence id=E_SLICE_BOUNDARIES class=static result=pass source="tests/test_slice_admission.py;tests/test_slice_end_to_end.py;tests/test_admission.py;tests/test_status.py" observed="Pass 630 focused tests including slice amendments withdrawn plans late brief and question records locator validation and drift of cited contract excerpts with disposable Git and scripted providers"
 /accept id=SPEC_REDESIGN.SLICE_GRAPH_LIVE state=not_run action="Observe owner approval of the graph slice contract and run the deployed slice workflow" evidence=none
 /handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract before deploying graph slices or starting the first KnowledgeOS slice"

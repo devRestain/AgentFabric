@@ -519,6 +519,8 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
             if ("section" in locator and sum(bool(re.fullmatch(r"#{1,6} " + re.escape(locator["section"]), line))
                                              for _, line in spec_format._markdown(text.splitlines())[0]) != 1):
                 raise ValueError(f"{fid}: local normative section is missing or ambiguous")
+            if ("symbol" in locator and not re.search(r"(?<![\w])" + re.escape(locator["symbol"]) + r"(?![\w])", text)):
+                raise ValueError(f"{fid}: local target symbol is missing")
         features[fid] = {"authority": "target", "locator": locator}
     return {"repo": _TARGET_REMOTE, "branch": "main", "commit": default, "features": features}
 
@@ -621,6 +623,14 @@ def _slice_prs(spec_repo: Path, project: str, slice_id: str, gh: Gh) -> list[tup
     return matching
 
 
+def _require_unmerged_slice(spec_repo: Path, project: str, slice_id: str, gh: Gh) -> None:
+    for pr, _, _ in _slice_prs(spec_repo, project, slice_id, gh):
+        if pr.get("merged") is True:
+            raise ValueError(f"slice {slice_id} is already implemented on the default branch; start a new slice")
+        if pr.get("merged") is not False:
+            raise ValueError(f"could not verify target merge status for slice {slice_id}")
+
+
 def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tree: spec_admission._ProjectTree,
                     plan: slice_plan.SlicePlan, gh: Gh, *, abandonment: dict | None = None) -> None:
     """Prove prior disposition, or withdrawal before writing an abandonment Outline."""
@@ -696,9 +706,10 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
             raise ValueError(f"previous slice {old_id} authority drift for {fid}")
 
 
-def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
-                     files: list[tuple[str, bytes]], source: dict) -> None:
-    cycles = [spec_format._parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]
+def _converged_slice(tree: spec_admission._ProjectTree, main: spec_admission._ProjectTree, row: dict,
+                     files: list[tuple[str, bytes]], source: dict) -> dict:
+    pin = tree.pin
+    cycles = spec_admission.project_cycles(tree)
     current = spec_format.current_outline_approval(spec_admission.project_directions(tree))
     latest = max(cycles, key=lambda rec: rec["cycle"], default=None)
     basis = latest.get("inputs", {}).get("slice", {}) if latest else {}
@@ -718,10 +729,12 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
             or not _ancestor(tree.repo, latest["base_commit"], final) or not _ancestor(tree.repo, final, pin)):
         raise ValueError("slice BUILD requires exact scoped convergence at the approved Specs head")
     slice_plan.check_cycle_diff(tree, pin, latest, cycles, plan)
-    from productforge import spec_graph_inputs
-    if gap := spec_format.final_review_gap(latest, gate._digest(files),
-                                           spec_graph_inputs.committed_adrs(tree.repo, tree.project, pin)):
-        raise ValueError(f"slice BUILD requires the final review of the approved Specs head: {gap}")
+    reached = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
+    digest = gate._digest(files)
+    for candidate in (tree, main):
+        spec_admission.require_no_blocking_questions(candidate, reached)
+        if gap := spec_admission.review_gap(candidate, latest, digest):
+            raise ValueError(f"slice BUILD requires the final review of the approved Specs head: {gap}")
     required = slice_plan.writable_features(plan) | plan["spec_scope"]["verify"].keys()
     prior = spec_scope.summarize_prior_cycles(sorted(required), cycles, outline_approval=current["id"],
                                               current_cycle=latest["cycle"])["prior_pass_records"]
@@ -745,15 +758,52 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
                 or not 1 <= verdict["line"] <= evidence.get(item["feature"], {}).get(verdict["path"], {}).get("lines", 0)
                 for item, verdict in zip(plan["preserve"], rows)):
             raise ValueError("slice BUILD requires supported preservation at the reviewed source pin")
-    reached = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
     if (evidence.keys() != reached or any(item["evidence"]["path"] not in evidence[item["feature"]] for item in plan["preserve"])
             or any(source_pin.evidence_manifest(source, paths) != paths for paths in evidence.values())
             or gate._digest(spec_admission.project_spec_files(spec_admission._ProjectTree(tree.repo, tree.project, final)))
             != latest["digest"]):
         raise ValueError("slice BUILD requires exact reviewed snapshot and preservation evidence")
+    return latest
 
 
-def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target: dict, base_pin: dict,
+def _require_current_slice(tree: spec_admission._ProjectTree, main: spec_admission._ProjectTree, row: dict) -> None:
+    path = f"directions/{row['id']}.md"
+    # The selector rejects both a superseded plan and a later withdrawal of the same slice.
+    slice_plan.select_plan(spec_admission.project_directions(main), row["id"], stage="build")
+    if main.files.get(path) != tree.files[path] or main.spec_entries() != tree.spec_entries():
+        raise ValueError("slice BUILD requires the same plan and spec tree on verified Specs main")
+
+
+def _require_cited_excerpts(repo: Path, project: str, base: str, cycle: dict, files: list[tuple[str, bytes]]) -> None:
+    from productforge.spec_graph import external_pointers
+
+    if pointers := external_pointers(dict(files)):
+        reviewed = spec_references.cited_excerpts(repo, project, cycle["inputs"].get("contract_commit", ""), pointers)
+        commit = _git_text(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
+        if reviewed.keys() != pointers or reviewed != spec_references.cited_excerpts(repo, project, commit, pointers):
+            raise ValueError("Cited external rules changed at the BUILD base; review the current excerpts in a new Cycle")
+
+
+def _require_current_review(spec_repo: Path, project: str, pin: str, repo: Path, base: str, *,
+                            reached: set[str] | None = None) -> None:
+    tree = spec_admission._ProjectTree(spec_repo, project, pin)
+    main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main", missing_ok=True)
+    cycles = spec_admission.project_cycles(tree)
+    # Historical owner merges may predate final review. Recheck the proof where it was recorded.
+    latest = cycles[-1] if any("final" in cycle for cycle in cycles) else None
+    if latest is None and tree.files.get("brief.md") != main.files.get("brief.md"):
+        raise ValueError("승인 뒤에 프로젝트 브리프가 바뀌었습니다. 상세 검증을 다시 실행해 주세요.")
+    files = spec_admission.project_spec_files(tree) if latest else []
+    digest = gate._digest(files)
+    for candidate in (tree, main):
+        spec_admission.require_no_blocking_questions(candidate, reached)
+        if latest and (gap := spec_admission.review_gap(candidate, latest, digest)):
+            raise ValueError(f"BUILD requires the final review of the approved Specs head: {gap}")
+    if latest:
+        _require_cited_excerpts(repo, project, base, latest, files)
+
+
+def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_ref: str, target: dict, base_pin: dict,
                  default_pin: dict, cap: int, gh: Gh) -> tuple[dict, dict, dict]:
     repo, checkout = Path(target["repo"]), Path(target["integration_worktree"])
     if _absolute(default_pin["repo"], "target_default.repo") != repo:
@@ -765,10 +815,15 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     if (_git_text(checkout, "rev-parse", "HEAD") != head
             or _git(checkout, "status", "--porcelain", "--untracked-files=all", check=True).stdout):
         raise ValueError("slice BUILD requires the exact clean integration HEAD")
-    plan = slice_plan.load_plan(spec_repo, project, pin, scope_ref=scope_ref)
     tree = spec_admission._ProjectTree(spec_repo, project, pin)
-    row = slice_plan.select_plan(spec_admission.project_directions(tree), scope_ref, stage="build")
+    directions = spec_admission.project_directions(tree)
+    row = slice_plan.select_plan(directions, scope_ref, stage="build")
+    plan = row["slice_plan"]
+    main = spec_admission._ProjectTree(spec_repo, project, main_pin)
+    _require_current_slice(tree, main, row)
+    _require_unmerged_slice(spec_repo, project, plan["slice_id"], gh)
     slice_plan.check_cap(plan, cap)
+    slice_plan.check_retained_changes(tree, row, directions)
     _check_slice_owner(spec_repo, project, plan)
     _previous_slice(repo, default, spec_repo, project, tree, plan, gh)
     if plan["source"]["component_root"] != target["integration_branch"]:
@@ -785,8 +840,9 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     gate._check_specs(all_files, failures)
     if failures:
         raise ValueError("invalid slice specification: " + "; ".join(dict.fromkeys(failures)))
-    _converged_slice(tree, pin, row, all_files, source)
-    features = set(plan["edited_features"]) | plan["transfers"].keys()
+    latest = _converged_slice(tree, main, row, all_files, source)
+    _require_cited_excerpts(repo, project, head, latest, all_files)
+    features = slice_plan.writable_features(plan)
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, plan, gh)
     chosen = {}
     obligations = plan["change"] + plan["preserve"]
@@ -1007,9 +1063,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             selected = slice_plan.select_plan(spec_admission.project_directions(tree), inputs["scope_ref"])
             _previous_slice(base, default, specs, project, tree, plan, gh,
                             abandonment=selected if "abandoned" in selected else None)
-            if "abandoned" not in selected and any(
-                    pr.get("merged") is True for pr, _, _ in _slice_prs(specs, project, plan["slice_id"], gh)):
-                raise ValueError(f"slice {plan['slice_id']} is already implemented on the default branch; start a new slice")
+            if "abandoned" not in selected:
+                _require_unmerged_slice(specs, project, plan["slice_id"], gh)
             inputs["authority_snapshot"] = _authority_snapshot(base, default, specs, tree, project, plan, gh,
                                                                drafting=method_id == "spec_outline")
         resolution["method_inputs"] = inputs
@@ -1022,21 +1077,27 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             raise ValueError("#50 blocks external slice Admission")
         resolution["input_pins"]["target"] = target_pin
         if default_pin is None:
+            contract_base = spec_references.SOURCE_REF
             if resolution["target"]["kind"] == "agentfabric":
-                resolution["page_roots"] = _page_roots(resolution["target"], target_pin["commit"].lower())
+                contract_base = target_pin["commit"].lower()
+                resolution["page_roots"] = _page_roots(resolution["target"], contract_base)
             _criteria(draft, specs, project, sha)
+            _require_current_review(specs, project, sha, base, contract_base)
         elif opted_map:
             resolution["authority_snapshot"] = _pure_fix(
                 draft, resolution["target"], target_pin, default_pin, specs, project, sha, opted_map, gh,
             )
             resolution["input_pins"]["target_default"] = default_pin
             _criteria(draft, specs, project, sha)
+            _require_current_review(specs, project, sha, base, target_pin["commit"].lower(),
+                                    reached=set(resolution["authority_snapshot"]["features"]))
         else:
             if build_inputs["change_level"] == "none":
                 raise ValueError("an authoritative pure fix uses the active Specs pin without scope_ref")
             resolution["slice_contract_commit"] = require_slice_contract(specs, gh)
             binding, snapshot, approved = _slice_build(
-                specs, project, sha, build_inputs["scope_ref"], resolution["target"], target_pin, default_pin, _cap(base), gh,
+                specs, project, sha, resolution["slice_contract_commit"], build_inputs["scope_ref"],
+                resolution["target"], target_pin, default_pin, _cap(base), gh,
             )
             _criteria(draft, specs, project, sha, approved=approved)
             resolution["input_pins"]["target_default"] = default_pin

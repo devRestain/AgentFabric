@@ -159,6 +159,9 @@ class _ProjectTree:
         if not self.files and not missing_ok:
             raise ValueError(f"Project {project!r} does not exist as a directory at the Specs pin")
 
+    def spec_entries(self) -> dict:
+        return {path: entry for path, entry in self.files.items() if path.startswith("spec/")}
+
     def blob(self, path: str) -> bytes:
         mode, oid = self.files.get(path, (None, None))
         if mode not in REGULAR_FILE_MODES:
@@ -182,7 +185,31 @@ def project_directions(tree: _ProjectTree) -> list[dict]:
 
 
 def project_spec_files(tree: _ProjectTree) -> list[tuple[str, bytes]]:
-    return [(path.removeprefix("spec/"), tree.blob(path)) for path in sorted(tree.files) if path.startswith("spec/")]
+    return [(path.removeprefix("spec/"), tree.blob(path)) for path in sorted(tree.spec_entries())]
+
+
+def project_cycles(tree: _ProjectTree) -> list[dict]:
+    return [specs._parse_cycle_file(n, name, raw) for n, name, raw in sorted(tree.records("cycles", "C"))]
+
+
+def review_gap(tree: _ProjectTree, cycle: dict, digest: str) -> str:
+    from productforge.spec_graph_inputs import _decision_documents
+
+    brief = specs.git_blob_id(tree.blob("brief.md")) if "brief.md" in tree.files else ""
+    return specs.final_review_gap(cycle, digest, _decision_documents(tree.records("decisions", "ADR")), brief=brief)
+
+
+def require_no_blocking_questions(tree: _ProjectTree, reached: set[str] | None = None) -> None:
+    unrelated = gate.unrelated_requirements(dict(project_spec_files(tree)), reached) if reached is not None else set()
+    questions = [specs._parse_question(name, n, raw) for n, name, raw in sorted(tree.records("questions", "Q"))]
+    if blocked := [q["id"] for q in questions if q["status"] == "open" and q["blocking"] and q["requirement"] not in unrelated]:
+        raise ValueError("답하지 않은 차단 질문을 먼저 해결해 주세요: " + ", ".join(blocked))
+
+
+def require_promotion_locators(tree: _ProjectTree, plan: slice_plan.SlicePlan) -> None:
+    for fid, dest in plan["transfers"].items():
+        if dest == "specs" and not (specs.feature_authority(tree, fid) or {}).get("locator"):
+            raise ValueError(f"{fid}: moving authority to Specs requires a Target locator for the current target behavior")
 
 
 def approved_page(tree: _ProjectTree) -> bytes | None:
@@ -215,9 +242,10 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if not cycle:
             # The plan was written against the tree at its confirmation. An unfinished Outline Work may
             # have committed part of it since; a repeated Work continues that draft inside the same plan.
-            confirmed = source_pin.changed_at(repo, pin, f"{project}/directions/{row['id']}.md")
+            confirmed = slice_plan.confirmed_at(tree, row)
             origin = _ProjectTree(repo, project, confirmed)
             inputs["scope"] = slice_plan.normalize_scope(plan, confirmed)
+        slice_plan.check_retained_changes(origin, row, directions)
         for path in ([] if cycle else plan["spec_adds"]):
             if any(slice_plan.under(path, existing) or slice_plan.under(existing, path) for existing in origin.files):
                 raise ValueError(f"spec_adds path already existed when the plan was confirmed: {path}")
@@ -266,7 +294,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     queued = {row["id"] for row in specs.queued_adjustments(directions)}
     if set(inputs.get("adjustments", [])) - queued:
         raise ValueError("Cycle adjustments must name queued adjust directions")
-    cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in tree.records("cycles", "C")]
+    cycles = project_cycles(tree)
     previous = max((row["cycle"] for row in cycles), default=0)
     if inputs["cycle"] != previous + 1:
         raise ValueError(f"constraints.cycle must be the next record number ({previous + 1})")
@@ -291,6 +319,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         for fid, transfer in plan["transfers"].items():
             if specs.feature_authority(tree, fid)["authority"] != transfer:
                 raise ValueError(f"transfer intent does not match the feature map: {fid}")
+        require_promotion_locators(tree, plan)
         # Only selected passes are Work criteria; preservation without a pass remains in the plan.
         inputs["required_feature_passes"] = cycle_candidates
         inputs["reached_features"] = sorted(reach)

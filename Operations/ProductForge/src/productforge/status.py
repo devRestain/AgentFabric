@@ -381,17 +381,24 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
 
 def render_pr_body(repo: Path, project: str, head: str) -> str:
     """Render review evidence from one immutable Specs tree."""
-    from productforge.spec_admission import _ProjectTree, project_directions, project_spec_files
+    from productforge import slice_plan
+    from productforge.spec_admission import (_ProjectTree, project_cycles, project_directions, project_spec_files,
+                                             require_no_blocking_questions, review_gap)
 
     tree = _ProjectTree(repo, project, head)
     page = tree.blob("spec/index.md")
     text = specs._decode("spec/index.md", page)
     directions = project_directions(tree)
     approval = specs.current_outline_approval(directions)
-    cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in sorted(tree.records("cycles", "C"))]
+    cycles = project_cycles(tree)
     if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
         raise ValueError("현재 제품 개요를 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
     latest = cycles[-1]
+    reached = None
+    if binding := latest["inputs"].get("slice"):
+        plan = slice_plan.select_plan(directions, binding["direction_id"], stage="cycle")["slice_plan"]
+        reached = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
+    require_no_blocking_questions(tree, reached)
     title = specs._title(text.splitlines()) or project
     sections = [f"# {specs._inline(title)}", "", f"명세 커밋: `Specs@{head}`", "",
                 specs._inline(latest["summary"])]
@@ -418,8 +425,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     lows = list(dict.fromkeys(specs._inline(finding["text"]) for finding in findings if finding["severity"] == "low"))
     if lows:
         sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
-    gap = specs.final_review_gap(latest, _digest(project_spec_files(tree)),
-                                 spec_graph_inputs.committed_adrs(repo, project, head))
+    gap = review_gap(tree, latest, _digest(project_spec_files(tree)))
     sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
                      f"- 상세 검증 기록: C-{latest['cycle']}",
                      f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",

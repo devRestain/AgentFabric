@@ -153,10 +153,13 @@ Every `outline_revise` in a sliced project carries a plan. A new slice uses its 
 `slice_scope` stop) is a new D record with the same `slice_id`: put what the Outline must write
 now in `spec_scope.edits` and `spec_adds`, and leave both empty when only the Cycle or BUILD
 scope changes. An Outline that failed or did not finish needs no new record: propose it again
-with the same D ID. After the slice's implementation is merged, start a new slice.
+with the same D ID. Keep earlier changes under the same plan until restored (`SPEC.md` §4).
+After the slice's implementation is merged, start a new slice.
 
 Confirm the canonical target, initiating source pin, changes, preserved invariants with
-citations, exclusions, exact Outline/BUILD paths and REQ joins. If the slice uses shared
+citations, exclusions, exact Outline/BUILD paths and REQ joins. For a promotion, confirm the
+current local path and heading or symbol for the writer's `Target locator` (`SPEC.md` §7).
+If the slice uses shared
 contracts configured for the project, include `spec/external.md` in `spec_adds` when it does not
 exist: a Cycle cannot create a missing shared file. Show the current owner page, when it exists,
 and name the existing rows that may gain a feature link. If its text calls such a row
@@ -184,8 +187,9 @@ Do not record approval until the owner agrees. On cap overflow propose independe
 For withdrawal, prove the candidate cannot land, then record the restoration as an
 abandonment Outline and follow its separate review (§7), not an `adjust`.
 
-Apply §1. Continue the conversation for a draft; for confirmed revisions,
-approvals or queued adjusts, hand off to `productforge-spec` §1.
+Before recording any `outline_approve`, run the full `specs check "$PW/$PROJECT"` from the
+ProductForge venv. A record-only check does not approve a draft. Apply §1. Continue the conversation
+for a draft; for confirmed revisions, approvals or queued adjusts, hand off to `productforge-spec` §1.
 
 ## 5. Question interview
 

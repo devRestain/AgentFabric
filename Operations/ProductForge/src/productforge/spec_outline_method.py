@@ -131,6 +131,8 @@ class OutlineMethod:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
             payload = {**_checkout(run), "commit": run.head}
+            if scope_ref := _inputs(run).get("scope_ref"):
+                payload["scope_ref"] = scope_ref
             if references := _inputs(run).get("contract_references"):
                 payload["contract_references"] = references
             check, ref = await _effect(run, segment, "outline_check", payload,

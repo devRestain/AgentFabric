@@ -61,6 +61,7 @@ class OutlineCheckInput:
     project: str
     commit: str = ""
     contract_references: ContractReferences | None = None
+    scope_ref: str = ""
 
 
 @dataclass

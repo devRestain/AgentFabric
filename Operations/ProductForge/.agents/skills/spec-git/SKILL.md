@@ -109,10 +109,11 @@ squash/rebase merge; report them.
 At the workflow boundary, validate the records written by the calling skill.
 Inspect changed and staged paths before committing, substituting the exact
 record paths for the example below. Any other changed path stops the commit.
+Use the record-only check here so malformed Outline drafts do not block owner records.
 Regenerate STATUS from the resulting commit, with the observed PR facts:
 
 ```sh
-"$PY" -m productforge.specs check "$PW/$PROJECT"
+"$PY" -m productforge.specs check "$PW/$PROJECT" --records-only
 git -C "$SPECS" -C "$PW" status --short
 git -C "$SPECS" -C "$PW" add -- "$PROJECT/directions/D-4.md"
 git -C "$SPECS" -C "$PW" diff --cached --stat
@@ -231,6 +232,7 @@ for independent human review of that limited PR, using the same head/ready check
 Do not call it Cycle convergence or use the reviewed restoration as a BUILD input.
 
 ```sh
+"$PY" -m productforge.specs check "$PW/$PROJECT"
 "$PY" -m productforge.specs digest "$PW/$PROJECT"
 git -C "$SPECS" fetch --prune "$REMOTE"
 HEAD_SHA=$(git -C "$SPECS" rev-parse "$PROJECT")
@@ -244,6 +246,7 @@ For convergence, update the body with:
 BODY=$(mktemp)
 "$PY" -m productforge.status pr-body "$PROJECT" > "$BODY"
 grep -Fx "명세 커밋: \`Specs@$HEAD_SHA\`" "$BODY"
+grep -Fx -- '- 승인 요청 조건: 충족' "$BODY"
 gh pr edit --repo "$REPO" "$PR_NUMBER" --body-file "$BODY"
 ```
 

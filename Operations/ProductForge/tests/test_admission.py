@@ -143,6 +143,41 @@ def test_admit_and_verify_pinned_record(example):
     assert (saved / "workspec.json").read_bytes() == canonical(spec)
 
 
+@pytest.mark.parametrize("later,error", [("brief", "프로젝트 브리프"), ("question", "차단 질문")])
+def test_unsliced_build_rechecks_owner_records(example, later, error):
+    from productforge import gate, specs
+    from stub_spec_review import final_pass
+    from test_specs import STAMP, cycle_record, question, write
+
+    e = example
+    checkout = e.root / "checkout"
+    git(e.specs, "worktree", "add", "--detach", str(checkout), e.pin)
+    project = checkout / PROJECT
+
+    def owner_merge(parent):
+        git(checkout, "add", "--", PROJECT)
+        git(checkout, "commit", "-qm", "New records")
+        head = git(checkout, "rev-parse", "HEAD")
+        merge = git(e.specs, "commit-tree", f"{head}^{{tree}}", "-p", parent, "-p", head, "-m", "Owner merge")
+        git(e.specs, "update-ref", "refs/heads/main", merge)
+        return head, merge
+
+    digest = gate.spec_digest(project)
+    record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
+    write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
+    head, merge = owner_merge(e.merge)
+    e.gh = FakeGh(head, merge)
+    e.draft["input_references"][0]["ref"] = f"Specs@{head}"
+    assert admit(e)["work_id"]
+    if later == "brief":
+        write(project, "brief.md", "# Revised brief\n\nhttps://example.invalid/brief\n")
+    else:
+        question(project)
+    owner_merge(merge)
+    with pytest.raises(ValueError, match=error):
+        admit(e)
+
+
 @pytest.mark.parametrize("removed_alias", ["unrelated", "used"])
 def test_reload_scopes_alias_validation_to_admitted_team(example, removed_alias):
     # A pre-fix receipt recorded all roles. It must still load after pruning

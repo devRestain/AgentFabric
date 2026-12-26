@@ -174,6 +174,71 @@ def writable_features(plan: SlicePlan) -> set[str]:
     return set(plan["edited_features"]) | plan["transfers"].keys()
 
 
+def confirmed_at(tree, row: dict) -> str:
+    from productforge.source_pin import changed_at
+
+    path = f"{tree.project}/directions/{row['id']}.md"
+    confirmed = changed_at(tree.repo, tree.pin, path)
+    if row["status"] == "applied":
+        # Applying changes only the status. Read the preceding committed version if present.
+        confirmed = changed_at(tree.repo, f"{confirmed}^1", path) or confirmed
+    return confirmed
+
+
+def check_retained_changes(tree, row: dict, directions: list[dict]) -> None:
+    """Keep the feature and transfer obligations of every unshipped change in this slice."""
+    from productforge import source_pin, specs
+    from productforge.spec_admission import _ProjectTree
+
+    plan = row["slice_plan"]
+    sid = plan["slice_id"]
+    added = source_pin._text(source_pin._git(
+        tree.repo, "--no-replace-objects", "log", "-1", "--format=%H", "--diff-filter=A", tree.pin,
+        "--", f"{tree.project}/directions/{sid}.md", check=True,
+    ).stdout)
+    if not added:
+        raise ValueError(f"Cannot find the initial plan of slice {sid}")
+    baseline = _ProjectTree(tree.repo, tree.project, f"{added}^1", missing_ok=True)
+
+    def features(snapshot):
+        result = {}
+        for path, entry in snapshot.files.items():
+            if path.startswith("spec/") and (fid := specs.feature_of_spec_path(path[5:])):
+                result.setdefault(fid, {})[path] = entry
+        if "spec/map.md" in snapshot.files:
+            # Compare rows even if a draft map currently fails its structure check.
+            lines = snapshot.blob("spec/map.md").decode().splitlines()
+            spans = specs._section_spans(lines, "기능 지도")
+            for number, line in specs._markdown(lines)[0]:
+                if spans and not any(start < number <= end for start, end in spans):
+                    continue
+                if match := re.match(rf"\s*\|\s*`({FID.pattern})`\s*\|", line):
+                    result.setdefault(match[1], {}).setdefault("map", []).append(line.strip())
+        return result
+
+    before, after = features(baseline), features(tree)
+    changed = {fid for fid in before.keys() | after.keys() if before.get(fid) != after.get(fid)}
+    if missing := changed - writable_features(plan):
+        raise ValueError(f"Slice {sid} must retain changed features or restore them first: {', '.join(sorted(missing))}")
+    if "abandoned" in row or not changed:
+        return
+    transfers = {}
+    for record in directions:
+        if (record["n"] > row["n"] or record["status"] not in {"confirmed", "applied"}
+                or record.get("slice_plan", {}).get("slice_id") != sid):
+            continue
+        if transfers:
+            # A confirmation can drop or change a transfer only after its feature is back at baseline.
+            snapshot = _ProjectTree(tree.repo, tree.project, confirmed_at(tree, record))
+            at_confirmation = features(snapshot)
+            transfers = {fid: dest for fid, dest in transfers.items() if at_confirmation.get(fid) != before.get(fid)}
+        for fid, dest in record["slice_plan"]["transfers"].items():
+            if fid in changed:
+                transfers.setdefault(fid, dest)
+    if missing := {fid for fid, dest in transfers.items() if plan["transfers"].get(fid) != dest}:
+        raise ValueError(f"Slice {sid} must retain changed transfers or restore them first: {', '.join(sorted(missing))}")
+
+
 def cycle_path(path: str, writable: set[str]) -> bool:
     from productforge.integration_plan import shared_path
     from productforge.specs import SPEC_PATH_RE, feature_of_spec_path
@@ -218,8 +283,7 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
                    for did in (row["id"], row.get("replaces")) if did)
     writes = writable_features(plan)
     recorded = changed_at(tree.repo, head, f"{tree.project}/cycles/C-{latest['cycle']}.md")
-    reviewed, current = ({path: entry for path, entry in root.files.items() if path.startswith("spec/")}
-                         for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
+    reviewed, current = (root.spec_entries() for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
     if reviewed != current:
         raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
     raw = _git(tree.repo, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", pin, recorded, check=True).stdout

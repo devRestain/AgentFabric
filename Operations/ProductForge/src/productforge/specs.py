@@ -1140,19 +1140,23 @@ def parse_decisions(project_dir: Path) -> list[dict]:
             for n, name, content in _record_files(project_dir, "decisions", "ADR")]
 
 
-def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes]) -> str:
-    """Say in Korean why this converged cycle's final review no longer covers the spec, or return ''.
+def git_blob_id(raw: bytes) -> str:
+    return sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
 
-    `adrs` holds the ADR files; the cycle pins the Git blob IDs of the accepted ones.
-    """
+
+def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes], *, brief: str) -> str:
+    """Say why the final review no longer covers the spec or its pinned owner records, or return ''."""
     label = f"C-{cycle['cycle']}"
     if cycle["digest"] != digest:
         return f"{label} 뒤에 명세가 바뀌었습니다."
     if not cycle["gate"]["ready"] or cycle.get("final", {}).get("verdict") != "pass":
         return f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다."
-    blobs = {Path(name).stem: sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-             for name, raw in adrs.items() if decision_status(Path(name).name, raw) == "accepted"}
-    if cycle["integrated"].get("pins", {}).get("decisions", {}) != blobs:
+    pins = cycle["integrated"].get("pins", {})
+    if pins.get("brief", "") != brief:
+        return f"{label} 뒤에 프로젝트 브리프가 바뀌었습니다. 상세 검증을 다시 실행해 주세요."
+    blobs = {Path(name).stem: git_blob_id(raw) for name, raw in adrs.items()
+             if decision_status(Path(name).name, raw) == "accepted"}
+    if pins.get("decisions", {}) != blobs:
         return f"{label} 뒤에 승인된 결정 기록이 바뀌었습니다."
     return ""
 
@@ -1623,8 +1627,8 @@ def parse_cycles(project_dir: Path) -> list[dict]:
 # --- CLI ------------------------------------------------------------------------
 
 
-def check_project(project_dir: Path) -> list[str]:
-    """Return every malformed record and, once an outline exists, its failures."""
+def check_project(project_dir: Path, *, records_only: bool = False) -> list[str]:
+    """Check project records and, unless committing only records, the existing Outline."""
     project_dir = Path(project_dir)
     if project_dir.is_symlink() or not project_dir.is_dir():
         return [f"{project_dir}: expected an ordinary project directory"]
@@ -1663,8 +1667,8 @@ def check_project(project_dir: Path) -> list[str]:
         except (OSError, ValueError) as error:
             errors.append(str(error))
     spec = project_dir / "spec"
-    if spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
-                                for name in ("index.md", "map.md")):
+    if not records_only and (spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
+                                                     for name in ("index.md", "map.md"))):
         errors.extend(outline_check(project_dir))
     return errors
 
@@ -1674,6 +1678,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="validate every record of one project directory")
     check.add_argument("project_dir", type=Path)
+    check.add_argument("--records-only", action="store_true", help="skip Outline checks when committing owner records")
     digest = commands.add_parser("digest", help="print the digest of a project's spec/ directory")
     digest.add_argument("project_dir", type=Path)
     following = commands.add_parser("next", help="print the next free record number")
@@ -1717,7 +1722,7 @@ def main(argv: list[str] | None = None) -> int:
             print("OK")
         elif args.command == "check":
             validate_project_id(Path(os.path.abspath(args.project_dir)).name)
-            errors = check_project(args.project_dir)
+            errors = check_project(args.project_dir, records_only=args.records_only)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1

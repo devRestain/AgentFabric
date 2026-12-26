@@ -243,8 +243,10 @@ approved Specs workflow. Effective authority and transfers for continued targets
   The latest confirmed plan of a slice is the one in effect. Amend it by adding a D record with the
   same slice ID and target, never by rewriting a confirmed plan. While that plan has unapplied
   Outline changes, or the slice has no applied Outline yet, it needs an Outline Work; Cycle and BUILD
-  wait. An amendment without Outline changes only sets the Cycle and BUILD scope. A slice can repeat
-  Outlines this way until its implementation is merged; later changes need a new slice.
+  wait. An amendment without Outline changes only sets the Cycle and BUILD scope. Keep each feature
+  and transfer whose feature directory or map row differs from the tree before the initiating D record.
+  To drop an obligation, first restore both to that tree. The current plan still has the same feature cap (§5).
+  A slice can repeat Outlines until its implementation is merged; later changes need a new slice.
   Abandonment uses a confirmed `outline_revise` with the original slice ID and a second fenced `json` block under `## Slice abandonment` listing all
   restored feature IDs (§7); it is not a Cycle/BUILD plan.
 - **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
@@ -455,8 +457,8 @@ An exact `scope` sets the edit and verification boundaries:
   failed verify-only feature with no permitted repair left stops as `slice_scope`; the summary names each.
 - Publication and BUILD check the paths the latest Cycle Work changed, from its admission pin to its last
   cycle record. After that record `spec/` must stay identical; owner records and merges from Specs `main`
-  may follow. BUILD also requires the ADRs its final review read. Edits between two Works of one slice are not
-  path-checked again: the later Work's reviews read them.
+  may follow subject to the readiness checks (§6). The later Work's reviews cover intervening edits;
+  the feature and transfer obligations retained between Works follow §4.
 - Admission pins the target documents named for the project in `config/spec-references.json`.
   Both review panes receive the documents as read-only files, opened when needed and not pasted into the
   prompt. In final review an unlinked feature row is `met` only with a `path:line` citation of a passage in a
@@ -748,11 +750,16 @@ not an Officer. `productforge-build` supplies the Director procedure.
    authorization must go through Admission again. Slice BUILD additionally names the confirmed
    `scope_ref` and a `{kind:"target_default",repo,branch:"main",commit}` pin. Verify the current
    remote default tip and local ancestry to the clean integration base; resync and re-pin if needed.
-   Require exact scoped convergence at the reviewed Specs head. Take all final AC/Verify for each
+   Recheck the approved head's final review evidence and blocking questions on the approved pin and
+   current Specs `main` (§6). Historical owner merges without final-review records still supply their
+   approved criteria. A slice additionally requires exact scoped convergence, the same latest plan and
+   `spec/` tree on verified Specs `main`, and no merged target PR for that slice. Take all final AC/Verify for each
    transfer or target change contract; otherwise join the explicitly named final REQs to their ACs.
    Preserve-only BUILD checks must join ACs owned by a touched feature without granting neighbor
    writes. Reject a subset or arbitrary old criteria. The BUILD base may be a clean descendant of
-   the Outline source pin only if the declared source-root trees are identical. In a slice Admission
+   the Outline source pin only if the declared source-root trees are identical. Compare the excerpts
+   cited by the spec's `X-n` rows between the reviewed reference pin and the BUILD base; unrelated
+   external text does not invalidate the review. In a slice Admission
    receipt, spec Work stores `authority_snapshot` and `source` directly under `resolution.method_inputs`,
    while BUILD stores them at `resolution.authority_snapshot` and `resolution.method_inputs.slice.source`,
    respectively. An authoritative pure fix needs the default pin and uses its exact active Specs pin,
@@ -853,8 +860,8 @@ files fail closed):
 4. The integrated review (`spec_macro_review`) passed at the exact `spec/` digest checked by
    the gate.
 5. Structure: the spec tree and graph pass §4's checks, and the current outline has a confirmed `outline_approve`.
-6. The fresh final review passed at that same digest after items 1–5 passed (§5), and the current
-   accepted ADR set and blob contents still match the review's decision pins.
+6. The fresh final review passed at that same digest after items 1–5 passed (§5). The current brief
+   and accepted ADR blobs still match the review's owner-record pins.
 
 For a slice, only the admitted mapped feature obligations need current passes; a preservation-only
 invariant needs supported evidence, not a synthetic feature pass. Only a question positively
@@ -876,9 +883,7 @@ the project, and independent integrated review and exact digest/approval equalit
     Generate the ready body from that clean pushed head via `productforge.status pr-body`:
     the owner page's flowchart, recorded checks, remaining low findings, and (when recorded)
     the final result, its item evidence and decisions made on the owner's behalf.
-  - For a slice Cycle, publication and BUILD Admission check the whole committed diff from the
-    original Work admission pin including earlier segments, not only the last segment's diff.
-    Allow only the admitted feature directories, permitted shared changes and that Work's records.
+  - For a slice Cycle, check the cumulative diff at publication as specified in §5.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human
     account merges specification and implementation PRs, and that merge is the approval: Admission
     requires a merge by the owner's account whose PR head is the exact pinned commit. A separate
@@ -908,7 +913,9 @@ re-pin, owner confirmation and verification, not just ancestry. Only an observed
 the verified default branch can activate or replace the reference. A missing or conflicting former
 pin is drift, not a return to local authority.
 
-- **Promotion:** inventory the full observable post-change behavior of the touched feature,
+- **Promotion:** before the Cycle, the feature overview must contain a `Target locator` (§4) for the
+  still-effective target behavior, checked against the verified target default branch. Inventory the
+  full observable post-change behavior of the touched feature,
   preserving still-valid examples, failures/recovery, limits, dependency and privacy rules. Distinguish
   actual, intended and disputed behavior; send contradictions to Q/ADR. Preserve stable IDs only
   where meaning is unchanged; map local handles to exact accepted criteria without copying prose.

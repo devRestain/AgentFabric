@@ -1350,6 +1350,17 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
         page = files.get("index.md")
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
+        if tree and params.scope_ref and not failures:
+            from productforge import slice_plan
+
+            directions = await asyncio.to_thread(spec_admission.project_directions, tree)
+            row = slice_plan.select_plan(directions, params.scope_ref, stage="outline")
+            try:
+                await asyncio.to_thread(slice_plan.check_retained_changes, tree, row, directions)
+                if "abandoned" not in row:
+                    await asyncio.to_thread(spec_admission.require_promotion_locators, tree, row["slice_plan"])
+            except ValueError as error:
+                failures.append(str(error))
         if tree and page is not None and "map.md" in files and page != await asyncio.to_thread(spec_admission.approved_page, tree):
             try:
                 mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]

@@ -494,6 +494,7 @@ async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_p
     tip = _target(e)
     gh = SliceGh(tip, specs_main=_slice_contract(e))
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
+    _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
     plan["spec_adds"] = ["spec/index.md"]
     plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}

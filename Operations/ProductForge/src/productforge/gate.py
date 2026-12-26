@@ -218,6 +218,16 @@ def _check_question(name: str, content: bytes, failures: list[str], *, unrelated
         failures.append(f"{location}: open blocking question ({fields['requirement']})")
 
 
+def unrelated_requirements(files: dict[str, bytes], reached: set[str]) -> set[str]:
+    """Only a REQ defined by a mapped feature outside the slice can exclude a question."""
+    from productforge import specs
+
+    features = specs.parse_feature_map_text(files[specs.FEATURE_MAP_PATH].decode())["features"]
+    return {match[1] for row in features if row["id"] not in reached
+            for _, line in specs._markdown(files[specs.feature_requirements_path(row["id"])].decode().splitlines())[0]
+            if (match := _REQ.fullmatch(line))}
+
+
 def feature_criterion_id(feature: str) -> str:
     return f"feature-{feature}-pass"
 
@@ -284,10 +294,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
                             or not set(required_feature_passes) <= set(reached_features)):
                         project_failures.append("invalid admitted question reach")
                     elif not structure_failures:
-                        for fid in set(features) - set(reached_features):
-                            text = contents[specs.feature_requirements_path(fid)].decode("utf-8")
-                            unrelated.update(match[1] for _, line in specs._markdown(text.splitlines())[0]
-                                             if (match := _REQ.fullmatch(line)))
+                        unrelated = unrelated_requirements(contents, set(reached_features))
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks
             _check_specs(files, verify_failures, allow_empty=bool(stubs) and stub_features == set(features or ()))

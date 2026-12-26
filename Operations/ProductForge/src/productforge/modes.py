@@ -17,7 +17,7 @@ from productforge.gate import spec_digest
 from productforge.integration_plan import open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
-    FEATURE_MAP_PATH, _utc, current_outline_approval, final_review_gap, parse_cycles, parse_decisions,
+    FEATURE_MAP_PATH, _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, parse_cycles, parse_decisions,
     parse_directions, parse_questions, queued_adjustments,
 )
 
@@ -151,7 +151,9 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir)):
+        brief = project_dir / "brief.md"
+        brief_blob = git_blob_id(_ordinary_text(brief).encode()) if brief.exists() or brief.is_symlink() else ""
+        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir), brief=brief_blob):
             return result("CYCLE", "cycle", gap)
         return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
