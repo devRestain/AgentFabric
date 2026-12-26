@@ -20,8 +20,8 @@ to text that still repeats the value are worthless, so remove the repetition fir
 An AC belongs to its REQ and is not a node. `details/<name>.md` holds long content that only one REQ needs. F numbers are unique in their file;
 the file says whose fact it is. A feature without shared facts has no `facts.md`.
 
-Link with readable words and the short anchor: `[현재 반납 예정일](../loan/facts.md#f-2)`. Write one `근거: <이름>` line per owner item, with the name
-exactly as the owner page has it, as plain text.
+Link with readable words and the short anchor of the node: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `external.md#x-1`. Write one `근거: <이름>` line per owner item, with the name
+exactly as the owner page shows it (for a 기능 row, the link text), as plain text.
 
 **The owner page is the one exception to single definition.** The owner approves values there, so a row states the value the owner chose in
 plain words and links the node that owns it. The two must agree; changing such a value changes the page and needs the owner. Never put a
@@ -38,7 +38,7 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 - **The owner is the feature that would have to change its behaviour** if the decision changed. A consumer never owns it.
 - **Users are requirements that link to the fact.** Links from other facts, `external.md` or the owner page do not count. A hand-off between two
   features always counts as two users, even when only one requirement reads it.
-- **Used by one requirement only:** leave it in that requirement or its `details/`.
+- **Used by one requirement only:** leave it in that requirement or its `details/`, also when the owner page shows the value.
 - **Avoid hubs.** A general principle that every feature would link to belongs once in `contracts/index.md`; link it only where a requirement tests
   it. Every change to a hub sends all its users back to review.
 - **`별명:` claims names.** List the code identifiers in backticks and other names that mean this fact. Code then refuses that identifier anywhere
@@ -55,9 +55,9 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the fact in that
    sentence and do not repeat the value, not even in Verify or in an example. Describe a boundary relative to the fact:
    "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
-4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; the contract
-   owns the value, so it appears only there. End each contract with one `위임:` line saying that every other rule is left to it. Report a rule that
-   the product must act on but that no requirement covers.
+4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; that row is
+   the only place in the specification that shows the contract's value. End each contract with one `위임:` line saying that every other rule is left to it. A rule the
+   product must act on but the inputs never mention gets the simplest requirement behaviour under step 5, and is reported.
 5. When the inputs leave a case open, choose the simplest behaviour that keeps the owner page true and report the choice with its reason. If
    the answer would change the owner page, do not choose; return the question.
 6. Read your nodes alone, without the neighbours. A fact must make sense by itself; an AC must make sense with only the facts it links.
