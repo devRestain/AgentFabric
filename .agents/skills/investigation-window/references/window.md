@@ -38,7 +38,8 @@ At most ten lines. The answer first, then your confidence and what would change 
 A table of the options with advantages, disadvantages and your recommendation.
 
 ## 전제와 빠진 정보
-A list. Start every point with `[확인]` (which context file), `[가정]`, `[모름]` or
+A list. Start every point with `[확인]` (which context file
+or follow-up), `[가정]`, `[모름]` or
 `[모순]`. For the last three, say how the answer changes.
 
 ## 근거

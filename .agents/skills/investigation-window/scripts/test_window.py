@@ -63,7 +63,14 @@ class WindowTest(unittest.TestCase):
             self.calls.append(args)
             if args[0] == "ls":
                 return {"terminals": self.live}
-            return self.status if args[0] == "get" else {"address": "t1"}
+            if args[0] == "kill":
+                self.live = [row | {"state": "finished"} if row["address"] == args[1] else row for row in self.live]
+            if args[0] == "rm":
+                self.live = [row for row in self.live if row["address"] != args[1]]
+            if args[0] == "run":
+                self.live.append({"name": args[args.index("--name") + 1], "address": f"t{len(self.calls)}", "state": "live"})
+                return {"address": self.live[-1]["address"]}
+            return self.status if args[0] == "get" else {}
 
         patch = mock.patch.object(window, "_hc", side_effect=hc)
         self.hc = patch.start()
@@ -80,7 +87,7 @@ class WindowTest(unittest.TestCase):
 
     def test_start_confines_the_window_to_its_folder(self) -> None:
         folder = self.open()
-        run = self.calls[-1]
+        run = next(call for call in self.calls if call[0] == "run")
         self.assertEqual(run[run.index("--cwd") + 1], str(folder.resolve()))
         self.assertEqual(run[run.index("--name") + 1], "inv-topic")
         argv = list(run[run.index("--") + 1:])
@@ -105,7 +112,7 @@ class WindowTest(unittest.TestCase):
         for bad in ("../x", "A", "a_b", "a" * 27, "topic-w"):
             with self.assertRaisesRegex(ValueError, "id must be"):
                 window.start(self.root, bad, "research", self.brief, self.context)
-        self.live = [{"name": f"inv-{n}", "state": "live"} for n in "abc"] + [{"name": "inv-a-w", "state": "live"}]
+        self.live = [{"name": f"inv-{n}", "address": n, "state": "live"} for n in "abc"]
         with self.assertRaisesRegex(ValueError, "already open: inv-a, inv-b, inv-c"):
             window.start(self.root, "fourth", "research", self.brief, self.context)
         self.live.pop(0)
@@ -202,7 +209,8 @@ class WindowTest(unittest.TestCase):
         mock.patch.object(window.time, "sleep").start()
         self.addCleanup(mock.patch.stopall)
         gets = iter({"state": "live", "status": {"state": state}, "turn": turn} for state, turn in rows)
-        self.hc.side_effect = lambda *args: next(gets) if args[0] == "get" else {"reason": "status"}
+        plain = self.hc.side_effect
+        self.hc.side_effect = lambda *args: next(gets) if args[0] == "get" else plain(*args)
 
     def test_wait_ignores_idle_startup(self) -> None:
         self.open()
@@ -210,27 +218,44 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(window.wait(self.root, "topic")["sources"], 1)
 
     def test_wait_after_a_follow_up_skips_the_earlier_turn(self) -> None:
-        folder = self.open()
+        self.open()
         self.brief.write_text("추가 질문", encoding="utf-8")
-        self.live = [{"name": "inv-topic", "state": "live"}]
-        self.assertEqual(window.ask(self.root, "topic", self.brief)["window"], "inv-topic")
-        self.assertEqual(self.calls[-1], ("send", "inv-topic", window.FOLLOW_UP + "추가 질문"))
-        self.live = []
-        self.statuses(("done", 1), ("working", 1), ("done", 2))
-        window.wait(self.root, "topic")
-        self.status = {"state": "live", "status": {"state": "working"}, "turn": 2}
-        self.hc.side_effect = lambda *args: ({"terminals": [{"name": "inv-topic", "state": "live"}]} if args[0] == "ls"
-                                             else self.status)
+        address = window.ask(self.root, "topic", self.brief)["address"]
+        self.assertEqual(self.calls[-1], ("send", address, window.FOLLOW_UP + "추가 질문"))
+        self.status = {"state": "live", "status": {"state": "working"}, "turn": 1}
         with self.assertRaisesRegex(ValueError, "still working"):
             window.ask(self.root, "topic", self.brief)
-        self.assertTrue(folder.exists())
+        self.statuses(("done", 1), ("working", 1), ("done", 2))
+        window.wait(self.root, "topic")
+        self.assertEqual(self.live, [])
+
+    def test_a_follow_up_sent_while_waiting_keeps_the_window(self) -> None:
+        self.open()
+        plain = self.hc.side_effect
+        seen = []
+
+        def hc(*args: str) -> dict:
+            if args[0] == "wait" and not seen:
+                seen.append(window.ask(self.root, "topic", self.brief))
+            return plain(*args)
+
+        self.hc.side_effect = hc
+        with mock.patch.object(window.time, "sleep", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            window.wait(self.root, "topic")
+        self.assertEqual(len(self.live), 1)
+
+    def test_research_follow_ups_get_the_same_reminder(self) -> None:
+        self.open()
+        self.brief.write_text("/home/me 를 보세요", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "describe this instead"):
+            window.ask(self.root, "topic", self.brief)
 
     def test_start_requires_an_accounted_context(self) -> None:
         index = self.context / "INDEX.md"
         for old, new, message in (
             ("| 환경 | facts.md | 관측 | 명령, 2026-12-22 |\n", "", "filled row for: 환경"),
             ("| 결정 | facts.md | 원문 | ADR-1 |", "| 결정 | facts.md | 원문 | |", "filled row for: 결정"),
-            ("facts.md", "other.md", "does not list: facts.md"),
+            ("facts.md", "other.md", "rows and files differ: facts.md, other.md"),
             ("## 확인하지 못한 것", "", "needs the section"),
         ):
             with self.subTest(message=message):
@@ -238,11 +263,13 @@ class WindowTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     window.start(self.root, "topic", "reason", self.brief, self.context)
         index.write_text(INDEX, encoding="utf-8")
-        for private in ("/home/me/x", "host.tail1.ts.net", "me@example.com", "192.168.0.4", "100.64.0.1"):
+        self.assertIsNone(window.PRIVATE_RE.search("버전 10.2.3, 172.2.3.4, 100.2.3.4, 문서 192.0.2.1"))
+        for private in ("/home/me/x", "host.tail1.ts.net", "me@example.com", "192.168.0.4", "10.0.0.4", "100.101.2.3"):
             (self.context / "facts.md").write_text(private, encoding="utf-8")
             with self.subTest(private=private), self.assertRaisesRegex(ValueError, "describe this instead"):
                 window.start(self.root, "topic", "research", self.brief, self.context)
         self.assertFalse(self.root.exists())
+        (self.context / "facts.md").write_text("192.168.0.4", encoding="utf-8")
         window.start(self.root, "topic", "reason", self.brief, self.context)
 
     def test_check_refuses_a_changed_context_and_returns_open_premises(self) -> None:
@@ -253,26 +280,42 @@ class WindowTest(unittest.TestCase):
 
     def test_wait_closes_the_window_and_ask_resumes_its_session(self) -> None:
         self.open()
-        rows = iter([[{"name": "inv-topic", "state": "live"}]] + [[]] * 9)
-        self.hc.side_effect = lambda *args: (self.calls.append(args), {"terminals": next(rows)} if args[0] == "ls"
-                                             else self.status if args[0] == "get" else {"address": "t2"})[1]
+        other = {"name": "inv-topic", "address": "other-root", "state": "live"}
+        self.live.append(other)
         window.wait(self.root, "topic")
-        self.assertEqual([call[0] for call in self.calls[-4:]], ["ls", "kill", "ls", "rm"])
+        self.assertEqual(self.live, [other])
         window.ask(self.root, "topic", self.brief)
-        argv = self.calls[-1][self.calls[-1].index("--") + 1:]
+        run = [call for call in self.calls if call[0] == "run"][-1]
+        argv = run[run.index("--") + 1:]
         started = json.loads((self.root / "topic.json").read_text(encoding="utf-8"))["argv"]
         self.assertEqual(argv[argv.index("--resume") + 1], started[-1])
         self.assertEqual(argv[-2:], ("--", window.FOLLOW_UP + "질문"))
         self.assertNotIn("--session-id", argv)
         self.assertIn("--restricted", argv)
 
-    def test_a_window_reopened_for_the_owner_stays_open(self) -> None:
+    def test_a_window_reopened_for_the_owner_stays_open_until_close(self) -> None:
         self.open()
+        window.wait(self.root, "topic")
         window.reopen(self.root, "topic")
         self.assertNotIn(window.FIRST_TASK, self.calls[-1])
-        self.calls.clear()
         window.wait(self.root, "topic")
-        self.assertNotIn("kill", [call[0] for call in self.calls])
+        self.assertEqual(len(self.live), 1)
+        window.close(self.root, "topic")
+        window.ask(self.root, "topic", self.brief)
+        window.wait(self.root, "topic")
+        self.assertEqual(self.live, [])
+
+    def test_a_window_from_the_first_version_can_only_be_closed(self) -> None:
+        self.open()
+        record = self.root / "topic.json"
+        old = json.loads(record.read_text(encoding="utf-8"))
+        del old["context_sha256"], old["keep"]
+        record.write_text(json.dumps(old), encoding="utf-8")
+        for call in (window.check, window.reopen, window.wait):
+            with self.assertRaisesRegex(ValueError, "no context folder"):
+                call(self.root, "topic")
+        window.close(self.root, "topic")
+        self.assertEqual(self.live, [])
 
     def test_wait_reports_a_blocked_ended_or_endless_window(self) -> None:
         self.open()
