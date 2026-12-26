@@ -95,7 +95,7 @@ def slice_case(tmp_path):
     context = {"pin": pin, "criteria": {"ac-10-1": acceptance.parse_acceptance([(REQ_PATH, REQ.encode())])["AC-10-1"]},
                "slice": {"plan": plan, "authority_snapshot": snapshot, "specs_repo": str(spec_repo),
                          "base_commit": base, "pure_fix": False,
-                         "specs_approval": {"repository": SPEC_REPO, "number": 1, "review_id": 2}}}
+                         "specs_approval": {"repository": SPEC_REPO, "number": 1, "merged_by": "devRestain"}}}
     target = {"kind": "agentfabric", "repo": str(target_repo), "integration_worktree": str(target_repo),
               "integration_branch": COMPONENT}
     return target_repo, spec_repo, target, context

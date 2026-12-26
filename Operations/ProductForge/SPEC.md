@@ -58,9 +58,9 @@ executor operations and `blacksmith-profile` for Director setup.
 4. **Cycle n & continuation:** the `spec_cycle` method takes the approved outline through Detail
    and verification (§5). Owner adjustments queue for the next admitted Work.
 5. **Converged, PENDING & BUILD:** on convergence (§6), `blacksmith` marks the draft PR ready for
-   review and waits in `PENDING` until the human approves and merges (`APPROVED`). An explicit owner
+   review and waits in `PENDING` until the owner merges (`APPROVED`). An explicit owner
    build request enters BUILD against the approved `Specs@<sha>` (§5). A spec defect returns to
-   the Director for `INTERVIEW` and spec revision (requiring fresh human approval).
+   the Director for `INTERVIEW` and spec revision (requiring a new owner merge).
 
 ### Derived modes
 
@@ -74,7 +74,7 @@ boundary rules are default; owner may change):
 |---:|---|---|---|
 | 1 | `PARKED` | Latest confirmed `park`/`resume` direction is `park` (no newer `resume`, cycle or PR merge). | Inactive; owner switches project or opens a fresh session. `resume` records a `resume` direction and re-derives mode. |
 | 2 | `INTERVIEW` | Any `questions/Q-<n>.md` has `blocking: true` and `status: open`. | `blacksmith` interviews the owner directly, records answers in `Q-<n>.md` and promotes them to `decisions/ADR-<n>.md`. |
-| 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for human approval and merge on GitHub; costs no model call. |
+| 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for the owner to merge on GitHub; costs no model call. |
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
 | 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
@@ -784,9 +784,9 @@ the project, and independent integrated review and exact digest/approval equalit
     committed history together in cycle order. Mark the PR ready only on convergence (§6), at the
     pushed head with no newer queued `adjust`; return it to draft before another revision.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human
-    account approves and merges specification and implementation PRs. A Specs approval is for
-    the exact reviewed commit, subject to ruleset, CODEOWNERS and dismissal of stale reviews;
-    the machine account authors branches and PRs only. See `spec-git` for Git procedure.
+    account merges specification and implementation PRs, and that merge is the approval: Admission
+    requires a merge by the owner's account whose PR head is the exact pinned commit. A separate
+    GitHub review is optional and never replaces the merge. The machine account authors branches and PRs only. See `spec-git` for Git procedure.
 - **AgentFabric Operation target:** stream `dev/<operation_id>` with `branch-flow`. BUILD scopes stay
   inside `Operations/<OperationName>/` and that Operation's own pages in `Sites/<operation_id>/`, so an
   API and its page can change in one Work and PR. Slice BUILD keeps to its component;

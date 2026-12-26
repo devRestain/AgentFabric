@@ -39,8 +39,6 @@ class ProviderFacts(SliceGh):
         if "state=closed" in args:
             return [[{"number": n, "head": facts.pr["head"]} for n, facts in self.approvals.items()]]
         for number, facts in self.approvals.items():
-            if url == f"repos/devRestain/SpecHub/pulls/{number}/reviews":
-                return [deepcopy(facts.reviews)]
             if url == f"repos/devRestain/SpecHub/pulls/{number}":
                 return deepcopy(facts.pr)
         if url.startswith(f"repos/{REPO}/pulls/"):
@@ -234,15 +232,11 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
                      acceptance_criteria=[{"criterion_id": cid.lower(), "description": f"{cid}: {row['text']}"}
                                           for cid, row in acs.items()])
         if stale:
-            original = facts.reviews[0]["commit_id"]
-            facts.reviews[0]["commit_id"] = "a" * 40
-            with pytest.raises(ValueError, match="current human approval"):
+            owner = facts.pr["merged_by"]
+            facts.pr["merged_by"] = {"login": "IridiumScape", "type": "User"}
+            with pytest.raises(ValueError, match="merged by the owner's account"):
                 admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
-            facts.reviews[0]["commit_id"] = original
-            facts.reviews.append(dict(facts.reviews[0], id=100, state="CHANGES_REQUESTED"))
-            with pytest.raises(ValueError, match="current human approval"):
-                admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
-            facts.reviews.pop()
+            facts.pr["merged_by"] = owner
         admitted = admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
         loaded = await work_activities.run_load_admission(WorkRunInput(admitted["work_id"], 1), root=e.root)
         snapshot = loaded["context"]["slice"]["authority_snapshot"]

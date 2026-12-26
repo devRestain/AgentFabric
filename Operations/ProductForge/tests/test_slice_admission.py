@@ -201,7 +201,7 @@ def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
     assert res["authority_snapshot"]["commit"] == e.tip
     assert res["authority_snapshot"]["features"]["search"] == {"authority": "target", "locator": LOCATOR}
     assert res["specs_approval"]["merge_commit"] == e.merge
-    assert len(e.gh.approve.calls) == 3
+    assert len(e.gh.approve.calls) == 2
     assert shown["workspec"]["input_references"][2]["source_revision"] == e.tip
 
 
@@ -422,13 +422,10 @@ def test_second_same_ref_merged_approval_uses_exact_historical_head(example):
     git(e.specs, "update-ref", "refs/heads/main", e2_merge)
     first, second = FakeGh(e.pin, e.merge), FakeGh(e2_pin, e2_merge)
     second.pr["number"] = 8
-    second.reviews[0]["id"] = 21
 
     def fake(*args):
         if "state=closed" in args:
             return [[{"number": p.pr["number"], "head": deepcopy(p.pr["head"])} for p in (first, second)]]
-        if args[-1].endswith("/8/reviews"):
-            return [second.reviews]
         if args[-1].endswith("/8"):
             return second.pr
         return first(*args)

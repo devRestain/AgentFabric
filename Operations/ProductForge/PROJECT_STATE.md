@@ -270,4 +270,5 @@
 /evidence id=E_OPERATION_PAGES class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py" observed="Pass the full ProductForge suite with 2082 tests and one gitleaks skip including the admitted page folder the refusal of shared and neighboring pages and the mandatory Sites check"
 /accept id=SPEC_REDESIGN.OPERATION_PAGES state=pass action="Admit and confine page changes to the pages of the target Operation offline" evidence=E_OPERATION_PAGES
 /accept id=SPEC_REDESIGN.OPERATION_PAGES_LIVE state=not_run action="Build the LemnosIsland review page and backend in one owner-approved Work" evidence=none
+/decision id=D_OWNER_MERGE_IS_APPROVAL state=accepted action="Treat a merge of the exact Specs head by the owner account as the specification approval without requiring a separate GitHub review because the machine account cannot satisfy it and target PRs already work this way" source=user_request
 /handoff state=incomplete action="Integrate the graph code and obtain owner approval of the SpecHub contract before live graph checks then continue the LemnosIsland Outline with the owner"
