@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=3f2aa98cd9a1dcc33e401453e17a7c9238a929dd dirty=true updated=2026-12-22T10:34:31Z
+/checkpoint revision=2394536a468463ede73757e7ed95353318a8915b dirty=true updated=2026-12-26T17:18:02Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -186,6 +186,8 @@
 /evidence id=E_BLACKSMITH_PI_LIVE class=runtime result=pass source=unretained observed="Preserve the Hermes records untracked then apply and start blacksmith on pi with five skills three prompts and only the guard extension and observe HC variables child-exit wake steer between tool calls 87.8 percent cache refusal of pane messages as instructions and the owner session in the project while the model itself refused stage-all spec writes and rm so tool-level blocks rest on the disposable pi probes"
 /decision id=D_LAYERED_SPECS state=accepted action="Keep the human overview short friendly and free of machine identifiers and place machine contracts and concrete facts in linked lower layers with size limits as editorial targets only" source="user_request;SPEC.md"
 /decision id=D_ONE_SPEC_TREE state=accepted action="Keep one map-based spec tree and delete the legacy and split layouts the layout migration and the advisory impact report with its annotation syntax" source=user_request
+/accept id=SPEC_REDESIGN.ONE_SPEC_TREE state=pass action="Accept only the map-based spec tree and read a pinned commit without a feature map as no reusable baseline" evidence=E_ONE_SPEC_TREE
+/evidence id=E_ONE_SPEC_TREE class=static result=pass source="SPEC.md;src/productforge/specs.py;src/productforge/spec_v2_activities.py;tests/test_specs.py;tests/test_scoped_cycle.py;tests/spec_tree.py;make test;make check" observed="Pass the ProductForge suite and root checks and match pass reuse hashes and cycle preparation of the previous code on one map-based fixture project"
 /decision id=D_LAYER_SPLIT_BY_ADJUST state=accepted action="Move existing requirement text into details only through an owner-confirmed adjust run as an authorized unscoped cycle and keep layer and readability review notes advisory" source="user_request;SPEC.md"
 /blocker id=B_SPECS_CONTRACT state=open action="Publish the Specs repository policy for the layered layout from its local contract task branch through the contract PR after owner authorization" source="user_request;.agents/skills/spec-git/SKILL.md"
 /accept id=CORE_100_ADOPTION.RANGES state=pass action="Declare only kernel and exops notify ranges that ProductForge implements now" evidence=E_CORE_100_SEED_CHECK
