@@ -1,6 +1,6 @@
 # AgentFabric
 
-AgentFabric의 공통 계약과 Operation seed, 공통 구현, Operation 소스와 Sites 표현을 하나의 Git 저장소에서 관리하는 monorepo입니다. 한 기능에 필요한 계약·구현·소비자·문서 변경을 하나의 커밋과 하나의 PR로 검토할 수 있습니다.
+AgentFabric의 공통 계약과 Operation seed, 공통 구현, Operation 소스와 Sites 표현을 하나의 Git 저장소에서 관리하는 monorepo입니다. Operation과 해당 프런트엔드는 한 PR에서 함께 검토할 수 있습니다.
 
 ## 디렉터리
 
@@ -9,7 +9,7 @@ AgentFabric의 공통 계약과 Operation seed, 공통 구현, Operation 소스�
 | `Core/` | 이식 가능한 seed: profile별로 버전을 매기는 계약(catalog·schema·ontology), 작성 지침, 템플릿, 그리고 환경 준비·Operation 생성·채택·검사 도구(`Core/tools/`). `Core/`만 복사해도 다른 기기에서 Operation을 만들 수 있음 | 추적 |
 | `Operations/` | Core에서 생성한 Operation 소스. `KnowledgeOS/`와, 경험을 받아 소유자 선호를 정리할 예정인 LemnosIsland(HermesTrace 대체)가 기반 Operation | 추적 |
 | `OperationKit/` | Operation과 Sites가 함께 쓰는 Python 구현. 표준 라이브러리를 사용하며, 선택 모듈 `graphrun`만 Temporal과 LangGraph를 사용함 | 추적 |
-| `Sites/` | 레거시 정적 게시물. 기존 내용은 동결되어 갱신하지 않으며, 새 Operation은 Sites를 만들지 않음 | 추적 |
+| `Sites/` | 공유 홈과 각 Operation이 소유하는 정적 프런트엔드 | 추적 |
 | `Host/` | 공유 Temporal과 Operation별 아웃바운드 Discord 알림 transport를 설치하는 선택적 호스트 준비 도구 (Core 릴리스와 별개) | 추적 |
 | `States/` | Operation과 시스템의 실행 상태 | 디렉터리만 추적, 내용은 머신 소유 |
 | `Vaults/` | 지식 Vault (`Vaults/Specs`는 ProductForge의 명세 저장소). 별도 private 저장소를 이 아래에 clone | 디렉터리만 추적, 내용은 머신 소유 |
@@ -42,7 +42,7 @@ Core가 정한 공통 구조(안내·지침·`PROJECT_STATE.md`·Core 채택 범
 
 ## 검증
 
-- `make check`: Core 계약 지문·호환성·도구 테스트, 모든 Operation의 구조·채택 범위·`PROJECT_STATE.md`, OperationKit·Host·Sites 테스트와 동결된 Sites 게시물 검사를 호스트의 Python 3.12+로 실행합니다.
+- `make check`: Core 계약 지문·호환성·도구 테스트, 모든 Operation의 구조·채택 범위·`PROJECT_STATE.md`, OperationKit·Host 테스트와 Sites 링크·자산 검사를 호스트의 Python 3.12+로 실행합니다.
 - Operation 전용 테스트는 해당 디렉터리에서 실행합니다. 예: `make -C Operations/KnowledgeOS image-build test` (Docker 필요).
 
 ## 작업 방식

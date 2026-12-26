@@ -23,7 +23,7 @@ host:
 	$(MAKE) -C Host test PYTHON=$(PYTHON)
 
 sites:
-	$(MAKE) -C Sites test check PYTHON=$(PYTHON)
+	$(MAKE) -C Sites check PYTHON=$(PYTHON)
 
 # Scripts shipped with the repository-wide skills.
 skills:
