@@ -16,7 +16,7 @@ Use the live checkout and venv from ProductForge `AGENTS.md`. Let `R` be that
 AgentFabric root, `PY` its venv Python, `PROJECT` the project ID, and `PW` the
 Specs integration checkout containing `$PROJECT/` (`spec-git` steps 0–1).
 Observe project records and branch state without editing them. Get the current
-spec PR and verify any human approval via `spec-git` step 5; observe applicable
+spec PR and verify an owner merge via `spec-git` step 5; observe applicable
 implementation PRs with the target Git procedure. Unavailable PR data,
 malformed records, inconsistent Q/ADR provenance or multiple active project
 PRs stop dependent effects.

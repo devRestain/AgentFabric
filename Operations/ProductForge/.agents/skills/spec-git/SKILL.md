@@ -172,8 +172,8 @@ gh pr edit --repo "$REPO" <number> --body-file <absolute-body-file>
 
 The body file (real newlines) states the problem and resulting behavior, REQ
 scope, `Specs@<sha>`, the latest outline round or cycle outcome, gate state,
-checks run and omitted, and: "Draft until converged. Human account approval is
-required. Merge with Create a merge commit; never squash or rebase."
+checks run and omitted, and: "Draft until converged. The owner's merge is the
+approval. Merge with Create a merge commit; never squash or rebase."
 Reconcile uncertain creation with `gh pr list` before retrying.
 
 Once the draft PR is observed at the pushed head (created or updated), send its
@@ -243,30 +243,30 @@ gh pr ready --repo "$REPO" <number> --undo
 Confirm the observed `isDraft` after either command; an uncertain result is
 re-read before retrying.
 
-## 5. Observe approval and sync after owner merge
+## 5. Observe the owner merge and sync
 
 Use the verified `REPO` from step 0 (remote identity lookup alone suffices for
-read-only observation). Find the current submission and observe reviews:
+read-only observation). Find the current submission and observe its merge:
 
 ```sh
 gh pr list --repo "$REPO" --base main --head "$PROJECT" --state all \
   --json number,url,state,isDraft,headRefOid,reviewDecision,mergeCommit
 gh pr view --repo "$REPO" "$PR_NUMBER" \
-  --json state,isDraft,url,headRefOid,reviewDecision,reviews,mergeCommit
-gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews"
+  --json state,isDraft,url,headRefOid,reviews,mergedBy,mergedAt,mergeCommit
 ```
 
-Verify the owner's human account and the exact approved `commit_id`, honoring
-review dismissals and later changes requests. Report unverifiable approval
-rather than treating a bot, closure, merge alone or a stale review as approval.
+The owner's merge is the approval (`SPEC.md` §7). Verify that `mergedBy` is the
+owner's human account (`is_bot` false, not the machine account) and that
+`headRefOid` is the exact published head. A review is not required, also when the
+owner bypassed the ruleset. A closed PR, a merge by another account or a review
+without a merge is not an approval; report it.
 
-Only after observing the intended PR merged with a merge commit and verified
-approval, fetch and prove no unpublished commits will be moved:
+Only after observing the intended PR merged that way with a merge commit, fetch and prove no unpublished commits will be moved:
 
 ```sh
 git -C "$SPECS" fetch --prune "$REMOTE"
 # Set from the verified PR response, never from an untrusted worker's claim:
-APPROVED_HEAD=<exact-approved-head-sha>
+APPROVED_HEAD=<exact-merged-head-sha>
 MERGE_SHA=<observed-pr-merge-commit-sha>
 test "$(git -C "$SPECS" rev-list --parents -n 1 "$MERGE_SHA" -- \
   | awk '{print NF}')" -eq 3
