@@ -20,8 +20,8 @@
 [배포 대상]
 - 저장소: 현재 AgentFabric 체크아웃
 - 승인된 배포 리비전: origin/main
-- Owner 설정: Runtimes/knowledgeos-runtime/owner.json
-- Runtime: Runtimes/knowledgeos-runtime/
+- Owner 설정: Runtimes/knowledgeos/owner.json
+- Runtime: Runtimes/knowledgeos/
 - LaunchAgent: com.agentfabric.knowledgeos.owner
 - 사용자가 이번 실행 요청에서 명시한 값이 위 기본값보다 우선한다.
 - 기존 서비스가 다른 config/label을 사용한다면 임의로 대체하지 말고
@@ -88,10 +88,10 @@ Temporal/Docker 기동, 스케줄 복구, Vault 쓰기와 알림은 허용한다
 
    python3 Core/tools/seed.py check KnowledgeOS
 
-   UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos-runtime/.venv" \
+   UV_PROJECT_ENVIRONMENT="$R/Runtimes/knowledgeos/.venv" \
      uv sync --project "$R/Operations/KnowledgeOS" --frozen --no-dev
 
-   KOS="$R/Runtimes/knowledgeos-runtime/.venv/bin/knowledgeos"
+   KOS="$R/Runtimes/knowledgeos/.venv/bin/knowledgeos"
    "$KOS" --help
    "$KOS" bindings check --config "$CFG"
 

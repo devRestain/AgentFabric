@@ -44,7 +44,7 @@ Out of scope:
 | `Vaults/KnowledgeHub/` | User (canonical) | Notes, attachments, templates, Bases, KnowledgeOS reports and proposals | Backed up through the user's GitHub private repository |
 | `Operations/KnowledgeOS/` | KnowledgeOS | Source, spec, capability catalog, role definitions, scheduled-job declarations, Thin Client, console, tests | Git |
 | `States/Operations/knowledgeos/` | KnowledgeOS | Request receipts, Work records, input snapshots, autofix change log, notice and Experience outboxes, the derived semantic vector index (`semantic/`) | Losable; never the only copy of user knowledge |
-| `Runtimes/knowledgeos-runtime/` | Host | Python environment, Owner binding config, LaunchAgent logs | Rebuildable |
+| `Runtimes/knowledgeos/` | Host | Python environment, Owner binding config, LaunchAgent logs | Rebuildable |
 | `Runtimes/knowledgeos/harness/pi/` | Host | Dedicated pi agent directory, generated settings and MCP config, private ephemeral invocation folders; `auth.json` links to the owner's pi login | Rebuildable; credentials are never copied |
 | Host Notify bot binding | Host | Private per-Operation Discord credential; independent of model roles | Host-owned; see the owner skill for the route binding |
 
