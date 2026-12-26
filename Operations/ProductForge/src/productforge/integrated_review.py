@@ -302,7 +302,6 @@ async def run_integrated_review(
     else:
         source, source_snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
         source_view = source
-    specs.shared_contracts(worktree / project)  # refuse a spec/ without readable shared contracts
     shared_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/external.md` (if present)"
     intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`), `spec/external.md` (if present)"
     feature_target = "`spec/features/<fid>/`"

@@ -259,11 +259,17 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert harness.mode() == "INTAKE"
     harness.providers.omit_contracts = True
     harness.providers.outline_bad_file = True
-    def fix_fragment(cwd, node, _prompt):
+    def fix_graph(cwd, node, _prompt):
         anchor = "#관계" if node == "outline-fix" else "#없는-제목"
+        page = cwd / "demo/spec/index.md"
+        page_text = page.read_text()
+        if node == "outline" and "## 소유자가 결정하는 것" not in page_text:
+            page.write_text(page_text + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n"
+                            "\n## 이런 상황에서는\n\n| 상황 | 응답 |\n|---|---|\n| 승인 지연 | 기다립니다. |\n")
+        grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
         put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
-            f"[로그인](../../ontology.md{anchor})\n근거: 인증\n")
-    harness.providers.outline_hook = fix_fragment
+            f"[로그인](../../ontology.md{anchor})\n근거: 인증\n{grounds}")
+    harness.providers.outline_hook = fix_graph
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
     async with harness.worker():
         result = await harness.outline(directions=["D-1"])
@@ -296,6 +302,10 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
     assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
+    page_lines = (harness.project / "spec/index.md").read_text().splitlines()
+    for name in ("승인 시간", "승인 지연"):
+        line = next(n for n, text in enumerate(page_lines, 1) if text.startswith(f"| {name} |"))
+        assert f"spec/index.md:{line}: Name this owner item" in calls[1]["prompt"]
     for call in calls:
         prompt = call["prompt"]
         for token in ("`pf-spec-author`", "`pf-spec-graph`",

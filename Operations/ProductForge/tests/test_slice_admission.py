@@ -7,6 +7,8 @@ import shutil
 import pytest
 
 from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_scope, specs, status
+from productforge.spec_feature_graph import OutlineCheckInput
+from productforge.spec_v2_activities import outline_check_activity
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_specs import DOCUMENTS, cycle_record, snapshot
@@ -315,10 +317,14 @@ def test_cycle_amendment_reserves_selected_feature_only(spec_project):
                                                graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
 
 
-def test_map_stub_readers_and_actual_pass(tmp_path):
+@pytest.mark.asyncio
+async def test_map_stub_readers_and_actual_pass(tmp_path):
     _write_opted(tmp_path)
     project = tmp_path / PROJECT
+    page = project / "spec/index.md"
+    page.write_text(page.read_text() + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n")
     assert specs.outline_check(project) == []
+    assert await outline_check_activity(OutlineCheckInput(str(tmp_path), PROJECT)) == {"passed": True, "failures": []}
     assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}
     assert specs.feature_authority(project, "unmapped") is None
     assert specs.feature_requirements(project, "save-note") == []
@@ -327,8 +333,7 @@ def test_map_stub_readers_and_actual_pass(tmp_path):
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
                   open_high_issues=0, outline_approved=True)
     scoped = gate.check_v2(project, required_feature_passes=["search"], **fields)
-    assert scoped == {"ready": True, "failures": [], "digest": digest,
-                      "notes": ["spec/index.md:16: Review this owner item without requirement coverage."]}
+    assert scoped == {"ready": True, "failures": [], "digest": digest}
     assert not gate.check_v2(project, required_feature_passes=["search", "search"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["unknown"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]

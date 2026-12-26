@@ -136,8 +136,7 @@ Use the kind/status and heading rules in `SPEC.md` §4 (including `park` and
 `resume` for `productforge-mode` §4). Number directives uniquely within the
 record. Keep prior verbatim lines intact when appending turns to a draft;
 update the directives, UTC date and status only to reflect the conversation.
-Do not edit confirmed, queued or applied directions. For layer separation
-directions, explain the applicable §5 route before confirmation.
+Do not edit confirmed, queued or applied directions.
 
 For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
 Confirm the canonical target, initiating source pin, and scope with four views: change,

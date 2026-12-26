@@ -241,7 +241,6 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     project_failures: list[str] = []
     review_failures: list[str] = []
     structure_failures: list[str] = []
-    notes: list[str] = []
     digest = ""
     features: list[str] | None = None
     stub_features: set[str] = set()
@@ -264,11 +263,10 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             try:
                 graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
                                                 project_dir.name, contract_references)
-                problems, graph_notes = graph.check()
+                problems, _ = graph.check()
                 if contract_references and "external.md" not in graph.files:
                     structure_failures.append("spec/external.md: missing for the admitted external contracts")
                 structure_failures.extend(map(spec_graph_inputs.location, problems))
-                notes = list(map(spec_graph_inputs.location, graph_notes))
             except (OSError, ValueError) as error:
                 structure_failures.append(str(error))
             stubs = set()
@@ -335,8 +333,6 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         *project_failures, *review_failures, *approval_failures,
     ]))
     result = {"ready": not failures, "failures": failures, "digest": digest}
-    if notes:
-        result["notes"] = notes
     if include_criteria:
         result["criterion_failures"] = {
             "gate-no-blocking-question": questions_failures,
