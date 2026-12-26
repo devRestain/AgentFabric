@@ -110,7 +110,7 @@ and leave a usable resume point. Apply §1 and hand off Outline proposals to
 
 For outline review, summarize what changed, starting with `spec/index.md`,
 design choices and their alternatives/reasons, the feature map, and shared
-contracts. Use the paths appropriate to the §4 layout. Read related ontology,
+contracts. Use the §4 paths. Read related ontology,
 background, feature files and the latest cycle/directives as needed. Report
 unapplied directives and outline findings. Share the observed draft PR link
 or say the result is local-only.

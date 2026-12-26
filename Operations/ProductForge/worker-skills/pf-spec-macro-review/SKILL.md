@@ -5,12 +5,9 @@ description: Review the integrated ProductForge specification at its exact diges
 # Integrated specification review
 
 Review the merged `spec/` at the exact SHA-256 `digest` without editing it:
-`index.md`, `map.md` and `choices.md` (in layered; or `index.md` including
-`## 기능 지도` and `## 설계 선택` in split/legacy), `contracts/index.md` and
-`contracts/<name>.md` (or split `contracts.md` / the legacy index section),
+`index.md`, `map.md`, `choices.md`, `contracts/index.md`, `contracts/<name>.md`,
 `background/<name>.md` (when present), `ontology.md` and all feature files
-(`features/<fid>/index.md`, `requirements.md` and `details/<name>.md` in
-layered; `features/<fid>.md` in legacy/split). Use the pinned `outline_approve`
+(`features/<fid>/index.md`, `requirements.md` and `details/<name>.md`). Use the pinned `outline_approve`
 D ID, outline commit/digest and blob IDs of the brief, directions and accepted
 ADRs. Read those records, not Outline pane summaries or transcripts. If a
 source pin is given, use only its allowed snapshot paths for current behavior.
@@ -26,7 +23,7 @@ source pin is given, use only its allowed snapshot paths for current behavior.
 - **Readiness & implementability:** every `REQ-<n>` sits inside its feature's
   band with checkable `AC-<n>-<m>` and `Verify`; cross-feature dependencies are
   explicit.
-- **Korean readability and layers (advisory):** in layered projects, note
+- **Korean readability and layers (advisory):** note
   L1/L2 readability problems, ACs that pack several behaviors, concrete facts
   outside `details/` and feature overviews that no longer match their
   requirements. Report these only as non-blocking notes, never as failing
@@ -63,11 +60,9 @@ cannot settle a necessary choice, ask the owner instead of deciding it in a dire
 ## Findings and verdict
 
 - Every finding must include `level` (`"detail"` if fixable inside
-  `spec/features/<fid>/` in layered or `spec/features/<fid>.md` in legacy/split,
-  or `"outline"` if it requires changing `index.md`, `map.md`, `choices.md`,
+  `spec/features/<fid>/`, or `"outline"` if it requires changing `index.md`, `map.md`, `choices.md`,
   `background/*.md`, the feature split, REQ bands, `ontology.md` or shared
-  contracts in `contracts/**`, split `contracts.md` or the legacy
-  `## 공유 계약` section), `feature` (the
+  contracts in `contracts/**`), `feature` (the
   affected feature ID, or target per prompt schema), `requirement`, `severity`
   (`high` | `medium` | `low`), and `text`.
 - `pass` only if intent is satisfied, no cross-feature conflicts or `high`

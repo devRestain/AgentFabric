@@ -28,9 +28,9 @@ once per attempt with paths inside the source envelope. Do not read target files
 On resume use only structured findings, cite their exact Git evidence, and return a blocking
 question for contradictions or growth. Do not commit provisional edits yourself.
 
-### Layout and mechanical structure (`layered` for new projects)
+### Files and mechanical structure
 
-New projects (with no `spec/` yet) use the **`layered`** layout:
+`spec/` is one document tree:
 
 - `index.md` (L1): `# <제목>` first line; relative links to `map.md`,
   `choices.md`, `ontology.md`, `contracts/index.md`, every
@@ -56,7 +56,7 @@ New projects (with no `spec/` yet) use the **`layered`** layout:
   facts, no `## REQ-`, flat under `details/`.
 
 Every `.md` file under `spec/` must start with `# <제목>`, be reachable from
-`index.md`, keep links inside `spec/`, and match the flat layered paths above.
+`index.md`, keep links inside `spec/`, and match the paths above.
 
 ### A. Write for two readers, in layers
 
@@ -189,32 +189,20 @@ every feature group links to its feature overviews and that "더 읽을거리" l
 the lower documents. Then check that no fact was lost: everything removed from
 an upper layer exists in a lower one.
 
-### Legacy and split layouts
-
-Existing `legacy` (single `index.md` with `## 공유 계약`, `## 기능 지도` and
-`## 설계 선택`; flat `features/<fid>.md`) and `split` (`contracts.md` with
-`## 공유 계약`; `index.md` with `## 기능 지도` and `## 설계 선택`; flat
-`features/<fid>.md`) keep their layout.
-
-Flat layouts follow the task prompt's existing flat rules plus **only** the
-sentence-style guidance of rule B for new or revised overview prose (do not
-apply rule B's L1 structure, forbidden list or length target). Preserve
-untouched legacy sections, and never shrink or delete existing AC/Verify.
-
 Read target behavior only from the pinned paths if supplied and report used
 repository-relative paths in `sources`, grouped by feature.
 
 ## `detail` (`SpecFeatureWorkflow`)
 
 Edit only your feature's files under `work/` (`index.md`, `requirements.md`, and
-`details/<name>.md` in layered; `work/<fid>.md` in legacy/split). Read
-`ctx/contracts.md` (plus `ctx/contracts/*.md` when present in layered),
+`details/<name>.md`). Read
+`ctx/contracts.md` (plus `ctx/contracts/*.md` when present),
 `ctx/ontology.md`, feature metadata, mapped ADRs/questions/answers and
 applicable directions/findings in `ctx/`. Do not seek the whole index, other
 features, `background/`, or Git history. Return needed shared changes in
 `outline_proposals`.
 
-### Layers inside your feature (layered)
+### Layers inside your feature
 
 Your feature is a directory: `index.md` (L2 overview for the owner),
 `requirements.md` (REQ/AC/Verify contract) and `details/<name>.md` (concrete
@@ -235,14 +223,14 @@ facts). Keep each layer to its job:
   otherwise leave it alone.
 - **`details/`:** precise and complete. Every `details/<name>.md` file must be
   linked from `requirements.md` or another `details/` file of this feature
-  (creating new `details/<name>.md` is allowed in layered).
+  (creating new `details/<name>.md` is allowed).
 
 ### Detail modes
 
 - **First Detail:** write behavior, error and edge flows, AC and Verify for
   every REQ. Cite sources for current implementation facts deferred from
   Outline (paths, versions/pins, models, defaults, values and tests) inside
-  `details/<name>.md` (or in the feature file for legacy/split). If a source is
+  `details/<name>.md`. If a source is
   pinned, use only the supplied `source/` evidence for these facts. Report used
   files in `sources` and missing files in `evidence_requests`; requests do not
   add files to the working folder.

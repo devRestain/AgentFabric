@@ -5,8 +5,8 @@ description: Independently review one feature specification in full or diff mode
 # Reviewing a feature specification
 
 Read only your feature's files under `work/` (`index.md`, `requirements.md`, and
-`details/<name>.md` in layered; `work/<fid>.md` in legacy/split) and supplied
-context (`ctx/contracts.md`, plus `ctx/contracts/*.md` when present in layered,
+`details/<name>.md`) and supplied
+context (`ctx/contracts.md`, plus `ctx/contracts/*.md` when present,
 ontology, REQ band, mapped ADRs/questions and listed findings). This is a
 read-only review; do not run Git. Follow the mode named by the prompt:
 
@@ -41,7 +41,7 @@ check the change and each reached preservation against pinned evidence. A promot
 full post-change norm, still-applicable acceptance and explicit behavior replacements. No pass
 on missing or conflicting evidence; report an evidence request or owner question, not wider work.
 
-In layered features, note when text added or changed in this run packs more
+Note when text added or changed in this run packs more
 than one behavior into an AC or keeps concrete facts outside `details/`, and
 when `index.md` no longer matches the requirements. These layer and L1/L2
 readability notes are advisory: report them only as non-blocking notes, never
