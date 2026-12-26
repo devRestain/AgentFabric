@@ -361,7 +361,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             problems.append(Problem("a", "", path, len(lines), "Close the open code fence."))
         if path == "map.md" and lines:
             try:
-                parsed = parse_feature_map_text("\n".join(lines), "layered")
+                parsed = parse_feature_map_text("\n".join(lines))
                 bands = {item["id"]: item["band"] for item in parsed["features"]}
                 known.update(bands)
             except ValueError:
