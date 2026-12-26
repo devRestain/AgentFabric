@@ -178,7 +178,13 @@ Outline owns shared files and feature skeletons; Cycle writers edit only their a
 
 Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation rows; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and pinned external names; (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner rows are review notes.
 
-`v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Cycle preparation disallows pass reuse for features with graph findings and returns graph problems outside feature scope to the Director.
+`v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Only `v2_outline_check` checks the owner-page form against
+`pf-spec-author`, and only when `index.md` differs from the admitted Outline base
+(including a new page). Report all page failures together with line numbers; an unchanged
+older page is not checked for the new form. Mermaid syntax is checked headlessly with the
+locked `pele` dependency in ProductForge's runtime, through stdin with a five-second limit.
+This does not check layout or meaning. A missing or unusable tool is an operational stop,
+not a request to rewrite the spec. Cycle preparation disallows pass reuse for features with graph findings and returns graph problems outside feature scope to the Director.
 
 A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, shared contract and ontology sections, and accepted ADRs. An external rule that points at a feature's node also counts for that feature.
 
@@ -213,6 +219,9 @@ approved Specs workflow. Effective authority and transfers for continued targets
   `outline_revise`/`outline_approve`/`park`/`resume`; `queued` marks waiting `adjust` directions;
   `applied` marks workflow-consumed `outline_revise` or `adjust` directions. Both headings are
   required; `## Directives` may be empty only for `outline_approve`, `park` and `resume`.
+  A queued `adjust` can add `replaces: D-<n>` naming one earlier queued `adjust` not already
+  in a replacement. Only the new direction is offered for work. When it is applied, both
+  records are marked `applied` in the same cycle record commit.
   A slice `outline_revise` adds one `## Slice plan` section with a single fenced UTF-8 `json`
   `SlicePlan` (32 KiB max). Its keys are:
   - `slice_id`: initiating D ID; `source`: `{repo, component_root, commit, read_roots}` (canonical
@@ -272,7 +281,9 @@ approved Specs workflow. Effective authority and transfers for continued targets
   shows `재검증 대기` when a later recorded change invalidates verification without a newer pass. STATUS is regenerated at the end of every workflow and whenever
   `blacksmith` writes a record. Review evidence pins the `spec/` digest, so record and `STATUS.md`
   commits outside `spec/` never invalidate a review. Generated STATUS is not readiness or
-  approval authority. For slices it separates the map's destination from the observed default-branch
+  approval authority. When recorded, show the final verdict separately from integrated review
+  and show the resolved decisions made on the owner's behalf under the current Outline approval.
+  For slices it separates the map's destination from the observed default-branch
   authority and shows dated pending transfers from exact reviewed Specs-merge facts; reviewed
   abandonment is shown separately. Without observations, render authority as unknown rather than
   inferring it from the map, a candidate or PR state alone.
@@ -445,6 +456,8 @@ feature unless exact `scope.verify` bounds the graph.
 
 1. **Prepare:** derive selection from the pinned project head, current approval and owner records
    before instantiating the graph; the `prepare` node materializes the selected worktrees.
+   Refuse to prepare if the `spec/index.md` blob at the Cycle base differs from its blob at
+   the approval commit. Ask the Director to obtain approval of the current owner page.
    The carry source is the last project cycle with `integrated.verdict != "skipped"`, regardless of
    outline approval. For scoped follow-ups the Director puts only selected findings into the
    scope's `issue` text. Report exclusions without adding a ledger.
@@ -773,6 +786,9 @@ the project, and independent integrated review and exact digest/approval equalit
     round and cycle at the terminal Work boundary; if a Work ran several cycles, publish their
     committed history together in cycle order. Mark the PR ready only on convergence (§6), at the
     pushed head with no newer queued `adjust`; return it to draft before another revision.
+    Generate the ready body from that clean pushed head via `productforge.status pr-body`:
+    the owner page's flowchart, recorded checks, remaining low findings, and (when recorded)
+    the final result, its item evidence and decisions made on the owner's behalf.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human
     account merges specification and implementation PRs, and that merge is the approval: Admission
     requires a merge by the owner's account whose PR head is the exact pinned commit. A separate

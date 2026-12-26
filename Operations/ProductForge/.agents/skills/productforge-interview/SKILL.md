@@ -136,7 +136,11 @@ Use the kind/status and heading rules in `SPEC.md` §4 (including `park` and
 `resume` for `productforge-mode` §4). Number directives uniquely within the
 record. Keep prior verbatim lines intact when appending turns to a draft;
 update the directives, UTC date and status only to reflect the conversation.
-Do not edit confirmed, queued or applied directions.
+Do not edit confirmed, queued or applied directions. If the owner replaces a
+queued adjustment, confirm which one it replaces and record the new `adjust`
+with `replaces: D-<n>` (§4 of `SPEC.md`). Submit only the new adjustment to the
+Cycle. The earlier record stays queued on disk until the replacement is applied;
+do not close it by hand.
 
 For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
 Confirm the canonical target, initiating source pin, and scope with four views: change,

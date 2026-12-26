@@ -96,10 +96,12 @@ Check `config/executors.json` and the generated files on this host separately:
 "$R/Runtimes/productforge/.venv/bin/python" -m productforge.executors install
 ```
 
-`check` is read-only (exit 1 lists drift). After role changes, run `install`
-as part of the authorized rollout. It prepares the role briefs in
-`Runtimes/productforge/harness/briefs/` and the file/link destinations in the
-registry. Existing panes retain their sessions. For a slot hold, inspect the
+`check` is read-only (exit 1 lists drift). Run `install` as part of the authorized
+rollout after role changes or when the Mermaid checker needs installing. It prepares
+role briefs and registered file/link destinations, and uses npm with the committed lock
+to install the checker in `Runtimes/productforge/mermaid/`, never globally. Have
+Node.js 20 or later and npm on the operator's PATH, and Node.js on the Worker's PATH.
+After install, repeat `check` before dispatching Outline. Existing panes retain their sessions. For a slot hold, inspect the
 pane and lease under `States/Operations/productforge/provider-slots/` per
 `SPEC.md` §8. Do not hand-edit leases, kill panes to free slots or add workers.
 

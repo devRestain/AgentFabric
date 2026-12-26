@@ -85,7 +85,7 @@ async def _effect(run, segment, name: str, payload: dict, succeeded=lambda _resu
     effect = await run.start_effect(f"v2_{name}", payload, eid, graph_id=segment.graph_id)
     result, receipt, ref = await run.settle(*effect, succeeded)
     if receipt["outcome"] != "succeeded":
-        raise TechnicalStop(f"Outline effect {eid} did not succeed")
+        raise TechnicalStop((result or {}).get("summary") or f"Outline effect {eid} did not succeed")
     return result, ref
 
 
@@ -130,7 +130,7 @@ class OutlineMethod:
         else:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
-            payload = {**_checkout(run), "commit": run.head}
+            payload = {**_checkout(run), "commit": run.head, "base_commit": run.initial_head}
             if references := _inputs(run).get("contract_references"):
                 payload["contract_references"] = references
             check, ref = await _effect(run, segment, "outline_check", payload,

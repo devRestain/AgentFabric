@@ -15,7 +15,7 @@ from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.specs import (
     FEATURE_MAP_PATH, _utc, current_outline_approval, parse_cycles, parse_decisions, parse_directions,
-    parse_questions,
+    parse_questions, queued_adjustments,
 )
 
 
@@ -74,7 +74,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     from productforge.slice_plan import cycle_amendment
 
     pending = [item for item in newer_revisions if item["status"] != "applied" and not cycle_amendment(item)]
-    queued = [item for item in directions if item["kind"] == "adjust" and item["status"] == "queued"]
+    queued = queued_adjustments(directions)
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
 

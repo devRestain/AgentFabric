@@ -222,8 +222,9 @@ def feature_of_spec_path(name: str) -> str | None:
 # --- Markdown documents ---------------------------------------------------------
 
 
-def _markdown(lines: list[str]) -> tuple[list[tuple[int, str]], bool]:
-    """Return (line number, line) outside fenced code and whether a fence stayed open."""
+def _markdown(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None
+              ) -> tuple[list[tuple[int, str]], bool]:
+    """Return visible lines and whether a fence stayed open; optionally collect closed fences."""
     visible = []
     fence = None
     for number, line in enumerate(lines, 1):
@@ -231,10 +232,12 @@ def _markdown(lines: list[str]) -> tuple[list[tuple[int, str]], bool]:
         if fence is not None:
             if (marker and marker[1][0] == fence[0]
                     and len(marker[1]) >= len(fence) and not marker[2].strip()):
+                if fences is not None:
+                    fences.append((start, number, info))
                 fence = None
             continue
         if marker:
-            fence = marker[1]
+            fence, info, start = marker[1], marker[2].strip(), number
             continue
         visible.append((number, line))
     return visible, fence is not None
@@ -664,14 +667,177 @@ def outline_check(project_dir: Path) -> list[str]:
     return [*_outline_failures(files), *(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a")]
 
 
+# --- Owner page -----------------------------------------------------------------
+
+_OWNER_HEADINGS = ("전체 흐름", "주고받는 곳", "기능", "소유자가 결정하는 것", "이런 상황에서는",
+                   "이번 버전에서 되는 것", "하지 않는 일", "이 문서의 말", "더 읽을거리")
+_OWNER_IDS = re.compile(r"(?<![A-Za-z0-9_-])(?:REQ|AC|ADR|D|Q|C|I|F|X)-[0-9]+(?:-[0-9]+)?(?![A-Za-z0-9_-])")
+_OWNER_CIRCLED = re.compile(r"[\u2460-\u249b\u24ea-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf]")
+_OWNER_EMOJI = re.compile(r"[\U0001f000-\U0001faff\u2600-\u26ff\u2700-\u27bf\ufe0f\u20e3]")
+_OWNER_HTML = re.compile(r"<!--|<![A-Z]|<\?|</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
+_OWNER_IMAGE = re.compile(r"(?<!\\)!\[[^\]]*\]")
+_FLOWCHART = re.compile(r"(?m)^\s*(?:%%[^\n]*\n\s*)*flowchart\b")
+
+
+def _owner_markdown(text: str):
+    from productforge import spec_graph
+
+    lines = text.splitlines()
+    fences: list[tuple[int, int, str]] = []
+    visible, unclosed = spec_graph._visible(lines, fences=fences)
+    headings = [(n, match[2] if match[1] == "##" else "") for n, line in visible
+                if (match := spec_graph._HEADING.fullmatch(line)) and len(match[1]) <= 2]
+    diagrams = [(start, "\n".join(lines[start:end - 1])) for start, end, info in fences
+                if info == "mermaid"]
+    return visible, headings, diagrams, unclosed
+
+
+def _in_owner_section(line: int, headings: list[tuple[int, str]], section: str) -> bool:
+    return next((name for n, name in reversed(headings) if n < line), "") == section
+
+
+def owner_flowchart(page: str) -> str:
+    """Return the source of the first flowchart in the owner's main flow section."""
+    _, headings, diagrams, _ = _owner_markdown(page)
+    return next((diagram for start, diagram in diagrams if _FLOWCHART.match(diagram)
+                 and _in_owner_section(start, headings, "전체 흐름")), "")
+
+
+def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> list[str]:
+    """Check a new or revised owner page; missing Mermaid tooling is an operational error."""
+    from productforge import mermaid, spec_graph
+
+    try:
+        text = page.decode("utf-8")
+    except UnicodeDecodeError as error:
+        line = page[:error.start].count(b"\n") + 1
+        return [f"spec/index.md:{line}: Save the page as UTF-8."]
+    visible, headings, diagrams, unclosed = _owner_markdown(text)
+    tables = list(spec_graph._read_rows(visible))
+    failures: list[tuple[int, str]] = []
+
+    def fail(line: int, message: str) -> None:
+        failures.append((line, message))
+
+    sections: dict[str, int] = {}
+    last = -1
+    for n, name in headings:
+        if not name:
+            continue
+        if name not in _OWNER_HEADINGS:
+            fail(n, f"Move or rename '## {name}'; use the owner-page headings in pf-spec-author.")
+            continue
+        if name in sections:
+            fail(n, f"Combine this duplicate '## {name}' with line {sections[name]}.")
+            continue
+        sections[name] = n
+        position = _OWNER_HEADINGS.index(name)
+        if position < last:
+            fail(n, f"Move '## {name}' into the section order in pf-spec-author.")
+        last = max(last, position)
+    for position, name in enumerate(_OWNER_HEADINGS):
+        if name not in sections and name != "주고받는 곳":
+            before = next((sections[h] for h in _OWNER_HEADINGS[position + 1:] if h in sections), 1)
+            fail(before, f"Add the '## {name}' section in the order in pf-spec-author.")
+
+    first_h2 = next((n for n, name in headings if name), len(text.splitlines()) + 1)
+    if not any(n < first_h2 for n, _, _ in tables):
+        fail(first_h2, "Put a short summary table before the first '##' heading.")
+    if flow := sections.get("전체 흐름"):
+        if not any(_in_owner_section(n, headings, "전체 흐름") for n, _, _ in tables):
+            fail(flow, "Add a step table to '## 전체 흐름'.")
+        if not any(_in_owner_section(n, headings, "전체 흐름") and _FLOWCHART.match(diagram)
+                   for n, diagram in diagrams):
+            fail(flow, "Add a fenced Mermaid flowchart to '## 전체 흐름'.")
+    if unclosed:
+        fail(len(text.splitlines()), "Close the last fenced block.")
+
+    by_line = {item.line: item for item in spec_graph.page_items({}, markdown=(visible, tables))}
+    names: dict[str, int] = {}
+    linked: set[str] = set()
+    mapped = None if mapped_features is None else set(mapped_features)
+    for n, header, rows in tables:
+        if len(header) > 4:
+            fail(n, "Use at most four columns in this table.")
+        feature_table = _in_owner_section(n, headings, "기능")
+        if feature_table and header.count("기능") != 1:
+            fail(n, "Use one column named '기능' for the readable feature names and links.")
+        for line, row in rows:
+            cells = spec_graph._cells(row)
+            if len(cells) > 4 and len(header) <= 4:
+                fail(line, "Use at most four cells in this row; escape a literal pipe as '\\|'.")
+            item = by_line.get(line)
+            if item is None:
+                continue
+            if not item.name:
+                fail(line, "Give this judged row a readable name.")
+            elif item.name in names:
+                fail(line, f"Use a different row name from '{item.name}' on line {names[item.name]}.")
+            else:
+                names[item.name] = line
+            if not feature_table or header.count("기능") != 1:
+                continue
+            column = header.index("기능")
+            if column >= len(cells):
+                continue
+            start, end = cells[column]
+            links = list(spec_graph._links(row[start:end]))
+            if not links and not item.feature:
+                continue  # An unlinked feature name means the existing behavior stays.
+            if (len(links) != 1 or not item.feature
+                    or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature)):
+                fail(line, "Link the name in the '기능' column to that feature's overview (features/<fid>/index.md).")
+            elif mapped is not None and item.feature not in mapped:
+                fail(line, "Link only features listed in map.md; leave unchanged, unmapped features unlinked.")
+            elif item.feature in linked:
+                fail(line, "Link this mapped feature only once in the '기능' table.")
+            else:
+                linked.add(item.feature)
+    if mapped is not None:
+        for missing in sorted(mapped - linked):
+            fail(sections.get("기능", 1), f"Add a row linking the mapped feature '{missing}' to its overview.")
+
+    for n, line in visible:
+        if _DEFINITION.fullmatch(line):
+            continue
+        markup = spec_graph._mask(line, (span for _, span in spec_graph._code(line)))
+        if _OWNER_IMAGE.search(markup):
+            fail(n, "Replace the image with text or a Mermaid diagram.")
+        if re.match(r" {0,3}(?:>[ \t]*)+\[!", markup):
+            fail(n, "Replace the callout with plain text or a table.")
+        # Link destinations are not displayed; do not flag IDs, HTML delimiters or emoji there.
+        for start, end, _, label in reversed(list(spec_graph._links(markup))):
+            markup = markup[:start] + label + markup[end:]
+        if _OWNER_HTML.search(markup):
+            fail(n, "Use Markdown instead of HTML outside Mermaid.")
+        shown = spec_graph._plain(line)
+        if _OWNER_IDS.search(shown):
+            fail(n, "Replace visible record or requirement IDs with readable names.")
+        if _OWNER_CIRCLED.search(shown):
+            fail(n, "Use ordinary numbers instead of circled numbers.")
+        if _OWNER_EMOJI.search(_OWNER_CIRCLED.sub("", shown)):
+            fail(n, "Remove emoji; use words to convey the meaning.")
+
+    if diagrams:
+        for (start, _), error in zip(diagrams, mermaid.check_syntax([diagram for _, diagram in diagrams]), strict=True):
+            if error:
+                fail(start + error["line"], f"Fix the Mermaid syntax: {error['message']}")
+    return [f"spec/index.md:{line}: {message}" for line, message in sorted(failures)]
+
+
 # --- Directions -----------------------------------------------------------------
 
 
 def _parse_direction(name: str, n: int, text: str) -> dict:
     try:
-        fields, body = _front_matter_text(name, text, _DIRECTION_FIELDS)
+        fields, body = _front_matter_text(name, text, _DIRECTION_FIELDS, frozenset({"replaces"}))
         kind = _enum(fields, "kind", set(DIRECTION_STATUSES))
         status = _enum(fields, "status", set(DIRECTION_STATUSES[kind]))
+        replaces = fields.get("replaces")
+        if replaces is not None:
+            target = re.fullmatch(rf"D-({_ID})", replaces)
+            if kind != "adjust" or not target or int(target[1]) >= n:
+                raise ValueError("replaces is only for adjust and must name one earlier D-<n>")
         _enum(fields, "recorded_by", {"blacksmith"})
         date = _utc(fields["date"])
         lines = body.split("\n")
@@ -722,6 +888,7 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
         raise ValueError(f"directions/{name}: {message}") from None
     return {"id": f"D-{n}", "n": n, "kind": kind, "status": status, "recorded_by": "blacksmith",
             "date": date, "user_words": words, "directives": directives,
+            **({"replaces": replaces} if replaces else {}),
             **({"slice_plan": plan} if plan is not None else {}), **({"abandoned": abandon} if abandon else {})}
 
 
@@ -734,8 +901,30 @@ def _decode(location: str, content: bytes) -> str:
 
 def parse_directions(project_dir: Path) -> list[dict]:
     """Read directions/D-<n>.md in numeric order; each directive is 'D<k>: <text>'."""
-    return [_parse_direction(name, n, _decode(f"directions/{name}", content))
-            for n, name, content in _record_files(project_dir, "directions", "D")]
+    return validate_replacements([_parse_direction(name, n, _decode(f"directions/{name}", content))
+                                  for n, name, content in _record_files(project_dir, "directions", "D")])
+
+
+def validate_replacements(directions: list[dict]) -> list[dict]:
+    by_id = {d["id"]: d for d in directions}
+    used = set()
+    for direction in directions:
+        if replaces := direction.get("replaces"):
+            target = by_id.get(replaces, {})
+            if target.get("kind") != "adjust" or target.get("status") != direction["status"]:
+                raise ValueError(f"directions/{direction['id']}.md: {replaces} must be a queued adjust, "
+                                 "and both records must be marked applied together")
+            if replaces in used or "replaces" in target:
+                raise ValueError(f"directions/{direction['id']}.md: {replaces} is already part of a replacement")
+            used.add(replaces)
+    return directions
+
+
+def queued_adjustments(directions: Iterable[dict]) -> list[dict]:
+    """Schedule only the new direction; the replaced record stays queued until application."""
+    queued = [d for d in directions if d["kind"] == "adjust" and d["status"] == "queued"]
+    replaced = {d.get("replaces") for d in queued}
+    return [d for d in queued if d["id"] not in replaced]
 
 
 def current_outline_approval(directions: Iterable[dict]) -> dict | None:
@@ -746,6 +935,24 @@ def current_outline_approval(directions: Iterable[dict]) -> dict | None:
     if latest and not any(row["kind"] == "outline_revise" and row["n"] > latest["n"] for row in records):
         return latest
     return None
+
+
+def update_direction_statuses(project_dir: Path, ids: Iterable[str], status: str) -> list[str]:
+    """Apply replacements and their targets in the same cycle record step (retry-safe)."""
+    directory = project_dir / "directions"
+    updates = {}
+    for did in ids:
+        path = directory / f"{did}.md"
+        match = re.fullmatch(rf"D-({_ID})", did)
+        if not match:
+            raise ValueError("Expected D-<n> direction ID")
+        direction = _parse_direction(path.name, int(match[1]), _ordinary_text(path))
+        if status == "applied" and (replaces := direction.get("replaces")):
+            updates[replaces] = directory / f"{replaces}.md"
+        updates[did] = path
+    for path in updates.values():
+        set_direction_status(path, status)
+    return list(updates)
 
 
 def set_direction_status(path: Path, status: str) -> None:
@@ -1311,8 +1518,13 @@ def check_project(project_dir: Path) -> list[str]:
     if project_dir.is_symlink() or not project_dir.is_dir():
         return [f"{project_dir}: expected an ordinary project directory"]
     errors: list[str] = []
+    directions = []
+
+    def collect_direction(n, name, content):
+        directions.append(_parse_direction(name, n, _decode(f"directions/{name}", content)))
+
     kinds = (
-        ("directions", "D", lambda n, name, content: _parse_direction(name, n, _decode(f"directions/{name}", content))),
+        ("directions", "D", collect_direction),
         ("cycles", "C", _parse_cycle_file),
         ("questions", "Q", lambda n, name, content: _parse_question(name, n, content)),
         ("decisions", "ADR", lambda n, name, content: _parse_decision(project_dir, n, name, content)),
@@ -1326,6 +1538,11 @@ def check_project(project_dir: Path) -> list[str]:
         for record in records:
             try:
                 parse(*record)
+            except ValueError as error:
+                errors.append(str(error))
+        if prefix == "D" and not errors:
+            try:
+                validate_replacements(directions)
             except ValueError as error:
                 errors.append(str(error))
     brief = project_dir / "brief.md"

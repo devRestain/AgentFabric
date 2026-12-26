@@ -19,7 +19,8 @@ from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, spec_graph, spec_scope, specs, work_activities
-from productforge import integrated_review, spec_v2_activities as activities
+from productforge import integrated_review, mermaid, spec_v2_activities as activities
+from spec_tree import owner_page
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -96,9 +97,7 @@ class FakeProviders:
         prefix = "demo/spec/"
         spec = cwd / prefix
         if not (spec / "map.md").is_file():
-            put(spec, "index.md", "# 데모\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) "
-                "[규칙](contracts/index.md)\n\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
-                "| [인증](features/auth/index.md) | 로그인 |\n")
+            put(spec, "index.md", owner_page({"auth": "인증"}))
             put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
                 "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n")
             put(spec, "choices.md", "# 설계 선택\n\n## 설계 선택\n없음\n")
@@ -236,6 +235,7 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     monkeypatch.setattr(admission, "_spec_target", spec_target)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None] * len(diagrams))
     for module in (activities, integrated_review):
         monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
         monkeypatch.setattr(module, "run_interactive_node", providers.run)
@@ -263,9 +263,12 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
         anchor = "#관계" if node == "outline-fix" else "#없는-제목"
         page = cwd / "demo/spec/index.md"
         page_text = page.read_text()
-        if node == "outline" and "## 소유자가 결정하는 것" not in page_text:
-            page.write_text(page_text + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n"
-                            "\n## 이런 상황에서는\n\n| 상황 | 응답 |\n|---|---|\n| 승인 지연 | 기다립니다. |\n")
+        if node == "outline" and "| 승인 시간 |" not in page_text:
+            page.write_text(page_text.replace("\n## 이런 상황에서는", "| 승인 시간 | 아침 |\n\n## 이런 상황에서는")
+                            .replace("\n## 이번 버전에서 되는 것", "| 승인 지연 | 기다립니다. |\n\n## 이번 버전에서 되는 것")
+                            .replace("| 누구 | 사용자 |", "| 누구 | 사용자 😀 |"))
+        elif node == "outline-fix":
+            page.write_text(page_text.replace(" 😀", ""))
         grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
         put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
             f"[로그인](../../ontology.md{anchor})\n근거: 인증\n{grounds}")
@@ -301,6 +304,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
+    assert "spec/index.md:5: Remove emoji" in calls[1]["prompt"]
     assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
     page_lines = (harness.project / "spec/index.md").read_text().splitlines()
     for name in ("승인 시간", "승인 지연"):
@@ -330,7 +334,9 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
     root.mkdir()
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
-    before = (harness.project / "spec/index.md").read_text()
+    before = owner_page({"auth": "auth"})
+    put(harness.repo, "demo/spec/index.md", before)
+    commit(harness.repo, "demo/spec/index.md")
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
     head = git(harness.repo, "rev-parse", "HEAD")
     # The failed outline is valid as an edit to line 1, but its new links are broken.

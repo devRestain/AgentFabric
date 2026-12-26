@@ -1339,6 +1339,19 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         # Feature writers repair missing fact links in their own files; only Outline can repair the others.
         failures.extend(spec_graph_inputs.location(p) for p in problems
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
+        page = files.get("index.md")
+        if (params.base_commit and page is not None and "map.md" in files
+                and page != await _git_blob(worktree, params.base_commit, f"{project}/spec/index.md")):
+            try:
+                mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]
+            except ValueError:
+                mapped = None  # The structure check already reports the map error.
+            try:
+                failures.extend(await asyncio.to_thread(specs.owner_page_failures, page, mapped))
+            except RuntimeError as error:
+                if activity.in_activity():
+                    raise ApplicationError(str(error), type=DEFINITE_FAILURE, non_retryable=True) from error
+                raise
     except (OSError, ValueError) as error:
         failures = [str(error)]
     return {"passed": not failures, "failures": failures,
@@ -1368,18 +1381,9 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
 
 @activity.defn(name="v2_mark_directions_applied")
 async def mark_directions_applied_activity(params: MarkDirectionsInput) -> dict[str, Any]:
-    """Mark consumed directions with `params.status` (default `applied`) via `specs.set_direction_status`."""
-    project = validate_project_id(params.project)
-    if not params.directions:
-        return {"updated": []}
-    project_dir = Path(params.worktree) / project
-    specs = _load_specs_module()
-    updated: list[str] = []
-    for d_id in params.directions:
-        path = project_dir / "directions" / f"{d_id}.md"
-        specs.set_direction_status(path, params.status)
-        updated.append(d_id)
-    return {"updated": updated}
+    """Mark consumed directions and their replaced queued records in one step."""
+    project_dir = Path(params.worktree) / validate_project_id(params.project)
+    return {"updated": _load_specs_module().update_direction_statuses(project_dir, params.directions, params.status)}
 
 
 @activity.defn(name="v2_render_status")
@@ -1580,6 +1584,10 @@ async def feature_reference_tree_activity(params: dict) -> dict:
                                                 [path, path + ".md"], prefix=prefix)}
 
 
+class OutlineApprovalRequired(ValueError):
+    """The Director must obtain a new approval before preparing a Cycle."""
+
+
 async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -> dict[str, Any]:
     """Pin admitted inputs, carry project history, and compute ordered Detail and verify scopes."""
     try:
@@ -1664,7 +1672,17 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if newer_revise:
                 outline_approved = False
 
-        queued = {d["id"] for d in directions if d["kind"] == "adjust" and d["status"] == "queued"}
+        outline_commit = await _introduced_at(wt, base_commit, f"{project}/directions/{params.outline_approval}.md") if approve_rec else ""
+        if approve_rec and not outline_commit:
+            raise ValueError(f"Cannot recover the approval commit of {params.outline_approval}")
+        if outline_commit:
+            page = f"{project}/spec/index.md"
+            approved_page = await _blob_id(wt, outline_commit, page)
+            if not approved_page or approved_page != await _blob_id(wt, base_commit, page):
+                raise OutlineApprovalRequired("승인된 제품 개요와 현재 제품 개요가 다릅니다. "
+                                              "상세 검증을 시작하기 전에 현재 제품 개요를 소유자에게 보여 주고 승인을 받으세요.")
+
+        queued = {d["id"] for d in specs.queued_adjustments(directions)}
         adjustments = list(dict.fromkeys(params.adjustments))
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
@@ -1692,9 +1710,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         answered_map, answered = spec_scope.map_answered_questions(answer_ids, questions, decisions, bands)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
 
-        outline_commit = await _introduced_at(wt, base_commit, f"{project}/directions/{params.outline_approval}.md") if approve_rec else ""
-        if approve_rec and not outline_commit:
-            raise ValueError(f"Cannot recover the approval commit of {params.outline_approval}")
         pins = {
             "outline_approval": params.outline_approval,
             "outline_commit": outline_commit,
@@ -1971,6 +1986,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "decision_blobs": decision_blobs,
             "evidence": evidence,
         }
+    except OutlineApprovalRequired:
+        raise
     except (ValueError, KeyError, FileNotFoundError) as exc:
         _fail_fast(exc)
         raise  # pragma: no cover
@@ -1979,7 +1996,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 @activity.defn(name="v2_prepare_cycle")
 async def prepare_spec_cycle_activity(params: PrepareCycleInput) -> dict[str, Any]:
     """Temporal Activity entrypoint for preparing cycle inputs from `Vaults/Specs`."""
-    return await prepare_spec_cycle(params)
+    try:
+        return await prepare_spec_cycle(params)
+    except OutlineApprovalRequired as error:
+        return {"outline_approval_required": str(error)}
 
 
 @activity.defn(name="v2_ensure_feature_worktree")

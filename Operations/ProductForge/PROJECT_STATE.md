@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=66e3eaf dirty=true updated=2026-12-26T19:03:47Z
+/checkpoint revision=e2115f9 dirty=true updated=2026-12-26T19:34:34Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -271,4 +271,6 @@
 /accept id=SPEC_REDESIGN.OPERATION_PAGES state=pass action="Admit and confine page changes to the pages of the target Operation offline" evidence=E_OPERATION_PAGES
 /accept id=SPEC_REDESIGN.OPERATION_PAGES_LIVE state=not_run action="Build the LemnosIsland review page and backend in one owner-approved Work" evidence=none
 /decision id=D_OWNER_MERGE_IS_APPROVAL state=accepted action="Treat a merge of the exact Specs head by the owner account as the specification approval without requiring a separate GitHub review because the machine account cannot satisfy it and target PRs already work this way" source=user_request
-/handoff state=incomplete action="Integrate the graph code and obtain owner approval of the SpecHub contract before live graph checks then continue the LemnosIsland Outline with the owner and migrate any project without a specification graph before its next Cycle"
+/accept id=SPEC_REDESIGN.OWNER_PAGE state=pass action="Check edited owner pages and approval pins and verify ready descriptions and queued replacement records offline" evidence=E_OWNER_PAGE_OFFLINE
+/evidence id=E_OWNER_PAGE_OFFLINE class=static result=pass source="tests/test_owner_page.py;tests/test_adjust_replacement.py;tests/test_status.py;tests/test_spec_v2_integration.py;tests/test_slice_end_to_end.py" observed="Pass focused owner page record and approval tests with disposable Git and fake providers and parse the approved owner page with the locked Pele checker installed offline in a disposable directory"
+/handoff state=incomplete action="Integrate owner page checks with Cycle routing and final review then obtain owner approval of the SpecHub contract and verify the deployed runtime before continuing the LemnosIsland Outline"

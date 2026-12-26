@@ -62,6 +62,7 @@ class OutlineCheckInput:
     project: str
     commit: str = ""
     contract_references: ContractReferences | None = None
+    base_commit: str = ""  # The admitted head, before either Outline attempt.
 
 
 @dataclass
