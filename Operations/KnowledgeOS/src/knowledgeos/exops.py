@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from operationkit.exops import ExOpsServer, ExposurePolicy, Handler, Req, build_router
-from operationkit.sites import PublishedSite
 
 from .owner import BadRequest, Conflict, Owner
 from .pi_roles import PiRunner
@@ -94,7 +93,7 @@ def _owner_error(error: Exception) -> tuple[int, dict[str, str]] | None:
 
 
 def create_server(owner: Owner, port: int | None = None) -> ExOpsServer:
-    """Keep all routes/effects with this Owner; optionally mount only its published site."""
+    """Keep all routes and effects with this Owner."""
     settings = owner.config.settings.get("exops", {})
     policy = ExposurePolicy(
         bind_host=owner.config.host,
@@ -102,9 +101,7 @@ def create_server(owner: Owner, port: int | None = None) -> ExOpsServer:
         allowed_hosts=tuple(settings.get("allowed_hosts", ())),
         allowed_origins=tuple(settings.get("allowed_origins", ())),
     )
-    sites_root = Path(settings.get("sites_root") or owner.config.root.parents[1] / "Sites")
-    site = PublishedSite(sites_root) if (sites_root / "export-manifest.json").is_file() else None
     return ExOpsServer(
         owner, policy=policy, router=owner_router(owner), static_root=owner.config.root / "frontend",
-        site=site, owner_operation_id=owner.config.operation_id, on_error=_owner_error,
+        owner_operation_id=owner.config.operation_id, on_error=_owner_error,
     )
