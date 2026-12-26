@@ -10,7 +10,7 @@
   |---|---|---|
   | `Operations/@OPERATION_NAME@/` | Source | Reviewed changes through Git |
   | `States/Operations/@OPERATION_ID@/` | Operating records | This running Operation |
-  | `Runtimes/@OPERATION_ID@-runtime/` | Installed environment | Its install procedure |
+  | `Runtimes/@OPERATION_ID@/` | Installed environment | Its install procedure |
 
 - Describe the domain input, output, evaluation, recovery and effects here as they become defined.
 

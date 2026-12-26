@@ -11924,7 +11924,7 @@
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
       "source": "Operations/<OperationName>",
-      "runtime": "Runtimes/<operation_id>-runtime",
+      "runtime": "Runtimes/<operation_id>",
       "pages": "Sites/<operation_id>",
       "state": "States/Operations/<operation_id>",
       "work": "States/Operations/<operation_id>/work",
