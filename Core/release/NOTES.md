@@ -1,5 +1,13 @@
 # Core release notes
 
+## Core 1.13.0 — `kernel` 1.2.0
+
+Retire the unused legacy `sites` profile and its registration, linkage and
+routing rules. Sites is an optional monorepo component outside the seed;
+OperationKit no longer owns wiki rendering. `compat` requires a kernel minor
+for the catalog wording changes. Record shapes, meanings and adoption ranges
+are unchanged. No checked-out Operation declared `sites`.
+
 ## Core 1.12.0 — `interop` 1.4.0
 
 Git mailbox instances on a machine may share an SSH transport identity.

@@ -1,6 +1,6 @@
 ---
 name: operationkit-change
-description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, versions, work, notify, wiki, wiki_svg, wiki_assets, tests).
+description: Change the shared OperationKit library safely (stdlib except optional graphrun for Temporal and LangGraph) — module boundaries, finding every Operation and Sites consumer of a changed interface, running the OperationKit tests, the required consumer checks (Sites, KnowledgeOS container), focused boundary tests, and merge ordering. Use when editing anything under OperationKit/ (canonical, exops, sites, interops, versions, work, notify, tests).
 ---
 
 # OperationKit Change
@@ -31,8 +31,6 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `mailbox` | subprocesses outside `_mailbox_cli`, ambient config, owned credentials, journals, scheduling, admission, or adoption |
 | `experience` | Work discovery, source proof, Operation imports, policies other than caller-pinned disclosure, scheduling, admission, or credential/notice transport ownership |
 | `notify` | subprocess execution, network calls, bot tokens, delivery state or retries |
-| `wiki` | domain specification, wiki sources, ownership of Operation diagrams |
-| `wiki_svg` | system/feature/workflow diagrams of a specific Operation |
 | `core` | importing `Core/` code, reading paths the caller did not pass, caching across adoptions |
 | `versions` | a schema engine, historical schema lookup, fallback, State or retries |
 | `limits` | network calls, tokens, subprocesses, persistence or retries |
@@ -40,8 +38,8 @@ procedure and grants no authority. Work on the `OperationKit` work branch via
 | `graphrun` (optional) | ownership of effects, admissions, journals or checkpointers; imports by other library modules |
 
 - Operation-specific route, admission, effect, credential, tool-policy and
-  profile-persistence logic stays in the owning Operation; Sites authoring,
-  generated HTML and Operation diagrams stay in `Sites/`. If a change needs
+  profile-persistence logic stays in the owning Operation; frontend authoring
+  stays in `Sites/`. If a change needs
   either, stop and move that part to its owner.
 - Preserve canonical JSON bytes, exact Host/Origin and JSON mutation checks, and
   uncertain InterOps outcomes (no direct-lane retry, no transport-success-as-admission). An
@@ -55,16 +53,10 @@ Run from the repo root. Replace `<name>` with each changed or removed public
 symbol, module or function signature.
 
 ```sh
-grep -rnE "operationkit|<name>" Operations/*/src Operations/*/tests \
-  Sites/*.py Sites/*/_adapter.py Sites/*/_diagrams.py
+git grep -nE 'operationkit|<name>' -- Operations Sites
 grep -n "OperationKit" Operations/*/pyproject.toml   # '../../OperationKit' path dependency
 ```
 
-- Also grep `Operations/*/scripts` and `Sites/*/` when the changed module is
-  `wiki`, `wiki_svg` or `wiki_assets`.
-- `OperationKit/src/operationkit/wiki_assets/` is copied into
-  `Sites/assets/` by the Sites build: a change there alters generated Sites
-  output (see 4).
 - List the consumers found (Operations and Sites paths) before editing; they
   decide the checks in step 4. Change the consumer call sites in the same cycle
   (clean cutover, no compatibility shim), each in its own unit's work branch.
@@ -100,7 +92,7 @@ root:
 
 | Consumer | Command | Notes |
 |---|---|---|
-| Sites (`build_sites.py`, `knowledgeos/_adapter.py`, `_diagrams.py`; any `wiki*` change) | `make -C Sites test` then `make -C Sites check` | host-only; verifies frozen publication. Do not regenerate frozen namespaces without explicit owner approval (`operation-wiki`). |
+| Sites (static server or path policy) | `make -C Sites check` and a loopback preview | Follow `sites-publish` for preview. |
 | KnowledgeOS (`operationkit.canonical`, `exops`, `interops`, `models`, `notify`, `sites`, `work`, optional `graphrun`) | `make -C Operations/KnowledgeOS test` | needs Docker and the `KnowledgeOS` dev image |
 | ProductForge (`operationkit.canonical`, `core`, `limits`, `mailbox`, `models`, `notify`, `usage`, `work`, optional `graphrun`) | `make -C Operations/ProductForge test` | use its pinned environment and disposable test services |
 | KnowledgeOS image | `make -C Operations/KnowledgeOS image-build` | the image copies `OperationKit` (`Dockerfile` `COPY OperationKit`) and `uv sync`s it from `pyproject.toml`; rebuild when OperationKit packaging or dependencies change, before `test`; runs `docker build` — only where Docker use is permitted |
@@ -138,4 +130,4 @@ report consumer checks as passed that were not run.
 
 Changed modules and interface, consumers found (step 2), `make -C OperationKit
 test` result, each consumer check run or explicitly not run (with the reason),
-and the follow-up units required (Operations, `Sites/_shared`, `Sites/<id>`).
+and the follow-up units required (Operations with their pages, `Sites/_shared`).

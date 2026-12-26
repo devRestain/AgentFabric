@@ -179,7 +179,7 @@ class SeedTest(unittest.TestCase):
             return original_open(path, mode, *args, **kwargs)
 
         with patch.multiple(seed, CORE=self.core, REPO_ROOT=self.root,
-                            OPERATIONS=self.operation.parent, SITES=self.root / "Sites"), \
+                            OPERATIONS=self.operation.parent), \
              patch.object(seed.release, "CORE", self.core), patch.object(Path, "open", fail_last_write):
             with self.assertRaisesRegex(OSError, "injected write failure"):
                 seed.new("Demo", None)
@@ -218,7 +218,6 @@ class SeedTest(unittest.TestCase):
             (self.kernel_only | {"kernel": f"^{unsupported_major}.0"}, wrong_kernel),
         ] + [(self.kernel_only | {"profiles": profiles}, message) for profiles, message in (
             ({"kernel": {"range": kernel}}, "only optional"),
-            ({"sites": {"range": self.ranges["sites"]}}, "legacy"),
             ({"other": {"range": "^1.0"}}, "unknown profile"),
             ({"exops": exops}, "must have range"),
             ({"exops": {"range": exops, "extra": True}}, "optionally roles"),
@@ -270,7 +269,7 @@ class SeedTest(unittest.TestCase):
                               (["exops", "--role", "bogus"], "unknown role"),
                               (["exops", "--role", "notify", "--role", "notify"], "duplicates"),
                               (["exops", old_exops, "--remove"], "cannot be combined"),
-                              (["sites"], "legacy"), (["other", "--remove"], "unknown profile")):
+                              (["other", "--remove"], "unknown profile")):
             with self.subTest(args=args):
                 self.seed_fails(message, "adopt", "Demo", *args)
                 self.assertEqual(self.adoption.read_bytes(), before)
@@ -413,47 +412,16 @@ class SeedTest(unittest.TestCase):
         self.write_json(self.root / external, record | bad_fields | {"namespace": "demo", "term_id": "demo.term"})
         self.seed("validate", "SemanticTerm", good, external)
 
-    def test_legacy_sites_are_checked_without_seeding_or_rewriting_them(self):
+    def test_sites_are_outside_seeding_and_conformance(self):
         self.seed("init")
         sites = self.root / "Sites"
-        site = sites / "demo"
-        sites.mkdir()
-        registry = sites / "sites.json"
-
-        def register(*ids):
-            self.write_json(registry, {"operations": list(ids)})
-
-        register()
+        page = sites / "demo" / "index.html"
+        page.parent.mkdir(parents=True)
+        page.write_text("<!doctype html>\n<title>Demo</title>\n", encoding="utf-8")
         before = self.tree(sites)
         self.seed("new", "Demo")
-        self.assertEqual(self.tree(sites), before)
-        self.seed("check")  # No registration or namespace.
-        register("demo")
-        self.seed_fails("missing Sites/demo/site.json", "check")
-        (site / "_source").mkdir(parents=True)
-        for page in ("index", "status"):
-            (site / "_source" / f"{page}.md").write_bytes(b"legacy\n")
-        linkage = dict(id="demo", owner="demo", source_root="Operations/Demo", wiki_source={"path": "demo/_source"})
-        descriptor = site / "site.json"
-        self.write_json(descriptor, linkage)
         self.seed("check")
-        (sites / "reserved").mkdir()
-        self.seed_fails("Sites/reserved already exists", "new", "Reserved")
-        register("demo", "ghost")
-        self.seed_fails("Sites ghost: registered without its source", "check")
-        self.seed_fails("already registered", "new", "Ghost")
-        register("demo", "demo")
-        self.seed_fails("id demo is registered 2 times", "check")
-        register()
-        self.seed_fails("id demo is not registered", "check")
-        register("demo")
-        (site / ".gitattributes").touch()
-        self.write_json(descriptor, linkage | {"source_root": "Operations/Wrong"})
-        result = self.seed("check", "Demo", code=1)
-        self.assertIn("source_root must be 'Operations/Demo'", result.stderr)
-        self.assertIn("forbidden component file Sites/demo/.gitattributes", result.stderr)
-        registry.unlink()
-        self.seed("check")  # A Sites tree without the legacy registry is ignored.
+        self.assertEqual(self.tree(sites), before)
 
     def test_check_seeded_files_forbidden_files_and_ledger_provenance(self):
         self.demo()

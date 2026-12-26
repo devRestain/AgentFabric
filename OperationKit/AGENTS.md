@@ -8,8 +8,7 @@
 - `usage` may query provider usage with caller-supplied credentials or read an explicitly supplied pi auth file. The owning Operation obtains credentials, manages refresh and records State. `limits` only parses observations and decides allow, reroute, wait or unknown.
 - `models` checks model-role bindings against Operation-supplied roles and admitted executor keys, and ranks approved candidates using already-thresholded traits. Only `allow` permits use; neither bindings nor the guide grant authority. Its only I/O is reading explicit guide or bindings paths and atomically replacing an explicit bindings file on `rebind`.
 - For role binding at Admission and during Work, follow [Core's execution model](../Core/docs/EXECUTION_MODEL.md#work-and-immutable-segments).
-- Keep Sites/Operation authoring, generated HTML, and Operation-specific diagrams in `Sites/`. Share only generic rendering mechanics, SVG canvas primitives, and packaged static assets here.
-- Serve Sites from its explicit emitted-file manifest, never a repository source directory or an Operation's State or credentials.
+- Serve Sites only from the supplied static root with the file-type allowlist, directory indexes and no directory listing. Never serve private paths, an Operation's State or credentials. Keep frontend authoring in `Sites/`.
 - Use a local HTTP listener behind privately configured Tailscale Serve. Do not activate Serve/Funnel or add login accounts or token infrastructure.
 - Keep exact Host/Origin and JSON mutation checks for private Owner APIs; static educational assets do not require Origin checks.
 - Preserve canonical JSON bytes and uncertain InterOps outcomes. Never retry direct-lane requests or reinterpret transport success as owner admission.
