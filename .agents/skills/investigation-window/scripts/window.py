@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start, wait for and check one investigation window (see ../SKILL.md)."""
+"""Start, wait for, check, resume and close one investigation window (see ../SKILL.md)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 GUIDE = Path(__file__).resolve().parent.parent / "references" / "window.md"
@@ -22,6 +23,8 @@ MAX_ID = 26  # hc names hold 32 characters: inv-<id>-w
 MAX_LIVE = 3
 MAX_NOTE_BYTES = 200_000
 MAX_CONCLUSION_LINES = 10
+MAX_CONTEXT_FILES = 9
+MAX_CONTEXT_BYTES = 48_000
 MAX_WAIT_SECONDS = 2 * 3600
 FILE_TOOLS = ("Read", "Write", "Edit")
 WEB_TOOLS = ("WebSearch", "WebFetch")
@@ -30,12 +33,17 @@ KINDS = {
     "research": {"model": "claude-sonnet-5-6", "effort": "high", "tools": FILE_TOOLS + WEB_TOOLS},
     "reason": {"model": "claude-opus-5-6", "effort": "high", "tools": FILE_TOOLS},
 }
-HEADINGS = ("결론", "결정 후보", "근거", "반론과 불확실성", "출처")
+CONTEXT_ROWS = ("환경", "구현", "결정", "계약", "소유자")
+# Every research query can leave the machine, so its context describes these instead of naming them.
+PRIVATE_RE = re.compile(r"/home/|/Users/|[\w-]+\.ts\.net|[\w.+-]+@[\w-]+\.\w|\b(?:10|100|192\.168|172)(?:\.\d{1,3}){2,3}\b")
+HEADINGS = ("결론", "결정 후보", "전제와 빠진 정보", "근거", "반론과 불확실성", "출처")
 OWNER_HEADING = "소유자 발언"
 SKETCH_RE = re.compile(r"sketch-[a-z0-9-]+\.(?:md|html)")
-FIRST_TASK = "brief.md를 읽고 조사한 뒤 note.md를 작성하세요."
+FOLLOW_UP = "메인 세션의 후속 질문입니다. 소유자의 말이 아닙니다.\n\n"
+FIRST_TASK = "brief.md와 context/INDEX.md를 읽고 조사한 뒤 note.md를 작성하세요."
 # A sketch opens in the owner's browser; this policy blocks scripts and every request there.
 SKETCH_HEAD = ("<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
+               "<meta name=\"viewport\" content=\"width=device-width\">"
                "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
                "style-src 'unsafe-inline'; img-src data:; form-action 'none'\">")
 
@@ -62,57 +70,138 @@ def settings(kind: str) -> dict:
     """Deny by default; file rules cover only the window's working directory."""
     # Claude Code checks Write calls against Edit rules and ignores Write(path) rules.
     allow = ["Read(./**)", "Edit(./**)", *(tool for tool in KINDS[kind]["tools"] if tool not in FILE_TOOLS)]
-    deny = ["Edit(./brief.md)"]
+    deny = ["Edit(./brief.md)", "Edit(./context/**)"]
     if "WebFetch" in KINDS[kind]["tools"]:
         deny += [f"WebFetch(domain:{host})" for host in LOCAL_HOSTS]
     return {"permissions": {"defaultMode": "dontAsk", "allow": allow, "deny": deny}, "includeGitInstructions": False}
 
 
-def command(kind: str) -> list[str]:
+def command(kind: str, session: str) -> list[str]:
+    """The launch without its prompt; a resumed window reuses it with --resume."""
     choice = KINDS[kind]
     return ["claude", "--restricted", "--safe-mode", "--strict-mcp-config", "--permission-mode", "dontAsk",
             "--tools", ",".join(choice["tools"]), "--settings", json.dumps(settings(kind)),
             "--append-system-prompt-file", str(GUIDE), "--model", choice["model"], "--effort", choice["effort"],
-            "--", FIRST_TASK]
+            "--session-id", session]
+
+
+def _context(source: Path) -> dict[str, bytes]:
+    """Read the context folder; INDEX.md must account for every checklist row and file."""
+    files = {}
+    for path in sorted(source.iterdir()):
+        if not stat.S_ISREG(path.lstat().st_mode) or path.suffix != ".md":
+            raise ValueError(f"context holds only .md files: {path.name}")
+        files[path.name] = path.read_bytes()
+    if "INDEX.md" not in files:
+        raise ValueError("context/INDEX.md is missing")
+    if len(files) > MAX_CONTEXT_FILES or sum(map(len, files.values())) > MAX_CONTEXT_BYTES:
+        raise ValueError(f"context is limited to {MAX_CONTEXT_FILES} files and {MAX_CONTEXT_BYTES} bytes")
+    index = files["INDEX.md"].decode("utf-8")
+    rows = {cells[0]: cells[1:] for line in index.splitlines()
+            if line.startswith("|") and len(cells := [cell.strip() for cell in line.strip().strip("|").split("|")]) == 4}
+    if missing := [name for name in CONTEXT_ROWS if not all(rows.get(name, [""]))]:
+        raise ValueError("context/INDEX.md needs a filled row for: " + ", ".join(missing))
+    if unlisted := [name for name in files if name != "INDEX.md" and name not in index]:
+        raise ValueError("context/INDEX.md does not list: " + ", ".join(unlisted))
+    if "## 확인하지 못한 것" not in index:
+        raise ValueError("context/INDEX.md needs the section ## 확인하지 못한 것")
+    return files
+
+
+def _digest(files: dict[str, bytes]) -> str:
+    return hashlib.sha256(b"".join(name.encode() + b"\0" + hashlib.sha256(data).digest()
+                                   for name, data in sorted(files.items()))).hexdigest()
+
+
+def _live() -> list[str]:
+    return [row["name"] for row in _hc("ls").get("terminals", [])
+            if row.get("state") == "live" and re.fullmatch(r"inv-.*(?<!-w)", row.get("name") or "")]
+
+
+def _launch(window_id: str, folder: Path, argv: list[str]) -> str:
+    name = f"inv-{window_id}"
+    started = _hc("run", "--bg", "--no-notify", "--json", "--name", name, "--cwd", str(folder), "--", *argv)
+    if not started.get("address"):
+        raise ValueError(f"the launch result is unknown; look for {name} in hc ls before trying again")
+    return started["address"]
 
 
 def _save(record_path: Path, record: dict) -> None:
     record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def start(root: Path, window_id: str, kind: str, brief: Path) -> dict:
+def start(root: Path, window_id: str, kind: str, brief: Path, context: Path) -> dict:
     folder, record_path = _paths(root, window_id)
     text = brief.read_bytes()
     if not text.decode("utf-8").strip():
         raise ValueError("the brief is empty")
+    files = _context(context)
+    if kind == "research" and (found := PRIVATE_RE.search("\n".join(data.decode("utf-8") for data in [text, *files.values()]))):
+        raise ValueError(f"describe this instead of naming it, because research can leave the machine: {found[0]}")
     folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(folder.parent / ".lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        live = [row["name"] for row in _hc("ls").get("terminals", [])
-                if row.get("state") == "live" and re.fullmatch(r"inv-.*(?<!-w)", row.get("name") or "")]
+        live = _live()
         if len(live) >= MAX_LIVE:
             raise ValueError(f"{MAX_LIVE} windows are already open: {', '.join(live)}")
         if folder.exists() or record_path.exists():
             raise ValueError(f"window {window_id} already exists; choose a new id")
         folder.mkdir(mode=0o700)
         (folder / "brief.md").write_bytes(text)
-        argv = command(kind)
+        (folder / "context").mkdir(mode=0o700)
+        for name, data in files.items():
+            (folder / "context" / name).write_bytes(data)
+        argv = command(kind, str(uuid.uuid4()))
         # Kept beside the folder, where the window cannot write.
-        record = {"id": window_id, "kind": kind, "argv": argv, "turn": 0, "address": None, "note_sha256": None,
-                  "brief_sha256": hashlib.sha256(text).hexdigest()}
+        record = {"id": window_id, "kind": kind, "argv": argv, "turn": 0, "address": None, "keep": False, "note_sha256": None,
+                  "brief_sha256": hashlib.sha256(text).hexdigest(), "context_sha256": _digest(files)}
         _save(record_path, record)
-        name = f"inv-{window_id}"
         try:
-            started = _hc("run", "--bg", "--json", "--name", name, "--cwd", str(folder), "--", *argv)
-        except ValueError:
-            if all(row.get("name") != name for row in _hc("ls").get("terminals", [])):
+            address = _launch(window_id, folder, [*argv, "--", FIRST_TASK])
+        except ValueError as error:
+            if "unknown" not in str(error) and f"inv-{window_id}" not in _live():
                 shutil.rmtree(folder)  # nothing started, so the id stays free
                 record_path.unlink()
             raise
-        if not started.get("address"):
-            raise ValueError(f"the launch result is unknown; look for {name} in hc ls before using a new id")
-        _save(record_path, record | {"address": started["address"]})
-    return {"window": f"inv-{window_id}", "address": started["address"], "folder": str(folder)}
+        _save(record_path, record | {"address": address})
+    return {"window": f"inv-{window_id}", "address": address, "folder": str(folder), "also_open": live}
+
+
+def _resume(root: Path, window_id: str, *prompt: str, keep: bool) -> dict:
+    """Relaunch a closed window with its own session and the same limits."""
+    folder, record_path = _paths(root, window_id)
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if len(live := _live()) >= MAX_LIVE:
+        raise ValueError(f"{MAX_LIVE} windows are already open: {', '.join(live)}")
+    if any(row.get("name") == f"inv-{window_id}" for row in _hc("ls", "--all").get("terminals", [])):
+        _hc("rm", f"inv-{window_id}", "--json")  # it ended by itself and still holds the name
+    argv = ["--resume" if part == "--session-id" else part for part in record["argv"]]
+    address = _launch(window_id, folder, [*argv, *prompt])
+    _save(record_path, record | {"turn": 0, "address": address, "keep": keep})
+    return {"window": f"inv-{window_id}", "address": address}
+
+
+def reopen(root: Path, window_id: str) -> dict:
+    """Bring a window back for the owner; wait leaves it open until close."""
+    _, record_path = _paths(root, window_id)
+    if f"inv-{window_id}" not in _live():
+        return _resume(root, window_id, keep=True)
+    _save(record_path, json.loads(record_path.read_text(encoding="utf-8")) | {"keep": True})
+    return {"window": f"inv-{window_id}"}
+
+
+def close(root: Path, window_id: str) -> dict:
+    """End the window; its folder, checked notes and session stay."""
+    _paths(root, window_id)
+    name = f"inv-{window_id}"
+    if name in _live():
+        _hc("kill", name, "--json")
+        for _ in range(20):
+            if name not in _live():
+                break
+            time.sleep(0.5)
+        _hc("rm", name, "--json")
+    return {"closed": name}
 
 
 def ask(root: Path, window_id: str, question: Path) -> dict:
@@ -122,16 +211,19 @@ def ask(root: Path, window_id: str, question: Path) -> dict:
     text = question.read_text(encoding="utf-8").strip()
     if not text:
         raise ValueError("the question is empty")
+    text = FOLLOW_UP + text
+    if f"inv-{window_id}" not in _live():
+        return _resume(root, window_id, "--", text, keep=record["keep"])
     now = _hc("get", f"inv-{window_id}")
     if (now.get("status") or {}).get("state") == "working":
         raise ValueError(f"inv-{window_id} is still working; wait for it first")
     _save(record_path, record | {"turn": now["turn"]})
     _hc("send", f"inv-{window_id}", text)
-    return {"window": f"inv-{window_id}", "after_turn": now["turn"]}
+    return {"window": f"inv-{window_id}"}
 
 
 def wait(root: Path, window_id: str) -> dict:
-    """Return once the window finished the asked turn; fail when it needs a person or ended."""
+    """Check the note once the asked turn is finished, then close the window unless the owner is using it."""
     _, record_path = _paths(root, window_id)
     asked = json.loads(record_path.read_text(encoding="utf-8"))["turn"]
     name = f"inv-{window_id}"
@@ -145,7 +237,10 @@ def wait(root: Path, window_id: str) -> dict:
         if state in ("blocked", "error"):
             raise ValueError(f"{name} is {state}: see hc read {name}")
         if state in ("done", "idle") and now.get("turn", 0) > asked:
-            return check(root, window_id)
+            result = check(root, window_id)
+            if not json.loads(record_path.read_text(encoding="utf-8"))["keep"]:
+                close(root, window_id)
+            return result
         time.sleep(2)  # still starting: hc reports idle before the first turn
     raise ValueError(f"{name} did not finish within {MAX_WAIT_SECONDS // 3600} hours: see hc read {name}")
 
@@ -188,6 +283,8 @@ def check(root: Path, window_id: str) -> dict:
     folder, record_path = _paths(root, window_id)
     record = json.loads(record_path.read_text(encoding="utf-8"))
     for path in folder.iterdir():
+        if path.name == "context" and not path.is_symlink():
+            continue
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"unexpected entry in the window folder: {path.name}")
         if path.stat().st_size > MAX_NOTE_BYTES:
@@ -198,6 +295,8 @@ def check(root: Path, window_id: str) -> dict:
             raise ValueError(f"unexpected file in the window folder: {path.name}")
     if hashlib.sha256((folder / "brief.md").read_bytes()).hexdigest() != record["brief_sha256"]:
         raise ValueError("the window changed its brief")
+    if _digest(_context(folder / "context")) != record["context_sha256"]:
+        raise ValueError("the window changed its context")
     if not (folder / "note.md").is_file():
         raise ValueError("note.md is missing")
     content = (folder / "note.md").read_bytes()
@@ -216,6 +315,9 @@ def check(root: Path, window_id: str) -> dict:
             raise ValueError("a research note must cite its sources")
         if bad := sorted(key for key in cited if not re.search(r"https?://\S+", sources[key])):
             raise ValueError("sources without a URL: " + ", ".join(bad))
+    premises = re.findall(r"(?m)^- (.*)$", sections["전제와 빠진 정보"])
+    if not premises or any(not re.match(r"\[(?:확인|가정|모름|모순)\]", point) for point in premises):
+        raise ValueError("start every premise with [확인], [가정], [모름] or [모순]")
     points = re.findall(r"(?m)^- (.*)$", sections["근거"])
     if not points or any(not re.match(r"\[(?:사실|추론|모름)\]", point) for point in points):
         raise ValueError("start every evidence point with [사실], [추론] or [모름]")
@@ -235,30 +337,32 @@ def check(root: Path, window_id: str) -> dict:
     return {"note": str(kept), "sha256": digest, "changed": changed, "kind": record["kind"],
             "sources": len(cited), "sketches": sketches,
             "owner_words": OWNER_HEADING in sections,
-            "conclusion": sections["결론"], "candidates": sections["결정 후보"]}
+            "conclusion": sections["결론"], "candidates": sections["결정 후보"],
+            "premises": [point for point in premises if not point.startswith("[확인]")]}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="window.py", description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("start", "ask", "wait", "check"):
+    for name in ("start", "ask", "wait", "check", "reopen", "close"):
         sub = commands.add_parser(name)
         sub.add_argument("--root", type=Path, required=True)
         sub.add_argument("--id", required=True)
         if name == "start":
             sub.add_argument("--kind", choices=sorted(KINDS), required=True)
             sub.add_argument("--brief", type=Path, required=True)
+            sub.add_argument("--context", type=Path, required=True)
         if name == "ask":
             sub.add_argument("--question", type=Path, required=True)
     args = parser.parse_args(argv)
     os.umask(0o077)
     try:
         if args.action == "start":
-            result = start(args.root, args.id, args.kind, args.brief)
+            result = start(args.root, args.id, args.kind, args.brief, args.context)
         elif args.action == "ask":
             result = ask(args.root, args.id, args.question)
         else:
-            result = {"wait": wait, "check": check}[args.action](args.root, args.id)
+            result = {"wait": wait, "check": check, "reopen": reopen, "close": close}[args.action](args.root, args.id)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"investigation-window: {error}", file=sys.stderr)
         return 1
