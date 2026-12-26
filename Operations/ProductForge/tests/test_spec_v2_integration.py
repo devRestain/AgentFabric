@@ -33,7 +33,6 @@ from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 DRAFT_PR = {"state": "open", "draft": True, "approved": False}
-AUTHOR_SKILL = Path(__file__).parents[1] / "worker-skills/pf-spec-author/SKILL.md"
 
 
 class FakeProviders:
@@ -289,34 +288,13 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
-    # The L1 examples stay word for word those of the author skill.
-    skill = AUTHOR_SKILL.read_text(encoding="utf-8")
-    examples = skill[skill.index("- **Korean examples for L1"):skill.index("### C. L2 overviews")].strip()
-    assert "*Bad (" in examples and "*Good (" in examples
-    for call in calls:
-        assert examples in call["prompt"]
-        assert ("A longer, clearer L1 is better than a shorter, denser one: "
-                "never meet the length target by packing sentences.") in call["prompt"]
     for call in calls:
         prompt = call["prompt"]
-        flowed = " ".join(prompt.split())
-        for token in ["[features/<fid>/index.md](features/<fid>/index.md)", "`contracts/<name>.md`",
-                      "features/<fid>/details/<name>.md", "easy-to-read Korean",
-                      "### A. Write for two readers, in layers", "### B. L1 `spec/index.md`", "FORBIDDEN in L1",
-                      "### C. L2 overviews", "### D. L3 machine contract",
-                      "### E. L4 details (written by Detail only; Outline never creates them)",
-                      "### F. Leave implementation facts to Detail", "### G. Final self-check",
-                      "2,000–4,000 Korean characters"]:
+        for token in ("`pf-spec-author`", "`pf-spec-graph`",
+                      "기능 | 파일 | REQ 대역 | 설명", "[features/<fid>/index.md](features/<fid>/index.md)",
+                      "`external.md`", "features/<fid>/facts.md", "## 설계 선택", "## 공유 계약"):
             assert token in prompt, token
-        for phrase in [
-            "Never move text out of `requirements.md`",
-            "Never create `details/` or any file in it.",
-            "Moving existing text is allowed only among `index.md` documents, `contracts/` and `background/`",
-        ]:
-            assert phrase in flowed, phrase
-        for token in ["6–8k", "Outline creates them only when moving existing text",
-                      "link the `details/` document that holds it"]:
-            assert token not in prompt, token
+        assert "## 전체 흐름" not in prompt  # page form is supplied by the role brief
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
@@ -417,8 +395,7 @@ async def test_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_re
     async with harness.worker():
         assert (await harness.outline())["status"] == "outlined"
     prompt = harness.providers.calls[0]["prompt"]
-    for token in ["Never shrink, summarize or delete existing AC/Verify", "src/handler.py", "easy-to-read Korean"]:
-        assert token in prompt, token
+    assert "`pf-spec-author`" in prompt and "src/handler.py" in prompt
     assert "Target source (pinned)" not in prompt
     assert feature.read_bytes() == before
     assert specs.outline_check(harness.project) == []

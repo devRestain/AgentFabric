@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=2394536a468463ede73757e7ed95353318a8915b dirty=true updated=2026-12-26T17:18:02Z
+/checkpoint revision=2bef457 dirty=true updated=2026-12-26T17:31:31Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -126,7 +126,7 @@
 /decision id=D_ROLES_REV2 state=rejected action="Supersede by D_ROLES_REV3 the earlier decision to assign roles per config/executors.json with Neon xhigh outline and detail writers GPT-6.2 Sol high issue finder Neon medium fixer Sonnet 5.5 feature review and Opus 5.5 integrated review while BUILD roles and Approver stay unchanged the dialogue role is retired and Claude models run only in Claude Code" source="user_request;SPEC.md"
 /decision id=D_ROLES_REV3 state=accepted action="Assign roles per config/role-bindings.json with Sonnet 5.6 for feature and build review and Opus 5.6 for the integrated review and build evaluation while other roles stay unchanged and the 5.5 aliases remain only to load earlier admitted Work" source="user_request;config/role-bindings.json"
 /decision id=D_OUTLINE_CYCLE state=accepted action="Mature specs through an optional intake then an Outline stage with unlimited human review and after explicit outline approval autonomous Cycle stages" source="user_request;SPEC.md"
-/decision id=D_FEATURE_FILES state=accepted action="Split each project spec into an index overview one ontology file and one file per feature with a REQ number band per feature and shared parts owned only by the Outline" source="user_request;SPEC.md"
+/decision id=D_FEATURE_FILES state=rejected action="Supersede the single file per feature with the map-based feature directories and specification graph" source="user_request;SPEC.md"
 /decision id=D_FEATURE_LOOP state=accepted action="Verify each affected feature in a parallel loop that runs the GPT issue finder once and a Neon medium revision and then alternates Sonnet review and Neon medium fixes up to 5 reviews" source="user_request;SPEC.md"
 /decision id=D_INTEGRATED_REVIEW state=accepted action="Merge only passed features and then run one Opus integrated review of intent satisfaction and cross-feature conflicts before the readiness gate" source="user_request;SPEC.md"
 /decision id=D_CYCLE_FINDINGS state=accepted action="Store findings in cycle records for reuse by the next Detail and report them while the owner decides through the auto-continue rules" source="user_request;SPEC.md"
@@ -184,12 +184,19 @@
 /evidence id=E_BLACKSMITH_PI_SOURCE class=runtime result=pass source="director/blacksmith/blacksmith;director/blacksmith/guard.ts;tests/test_blacksmith.py" observed="Pass make test and disposable pi probes loading five skills three appended prompts resuming by cwd and blocking force push stage-all merge and spec writes in the real Specs worktree layouts"
 /accept id=SPEC_REDESIGN.PI_SWITCH state=pass action="Stop the Hermes blacksmith preserve its records apply the pi source from the live checkout and pass an owner test session covering launcher start steer during a tool call child-exit wake owner confirmation wait HC variables in tools and guard refusal with the Manager check" evidence=E_BLACKSMITH_PI_LIVE
 /evidence id=E_BLACKSMITH_PI_LIVE class=runtime result=pass source=unretained observed="Preserve the Hermes records untracked then apply and start blacksmith on pi with five skills three prompts and only the guard extension and observe HC variables child-exit wake steer between tool calls 87.8 percent cache refusal of pane messages as instructions and the owner session in the project while the model itself refused stage-all spec writes and rm so tool-level blocks rest on the disposable pi probes"
-/decision id=D_LAYERED_SPECS state=accepted action="Keep the human overview short friendly and free of machine identifiers and place machine contracts and concrete facts in linked lower layers with size limits as editorial targets only" source="user_request;SPEC.md"
+/decision id=D_LAYERED_SPECS state=rejected action="Supersede the reading layers and their length targets by D_SPEC_GRAPH" source="https://github.com/devRestain/AgentFabric/issues/96;user_request"
 /decision id=D_ONE_SPEC_TREE state=accepted action="Keep one map-based spec tree and delete the legacy and split layouts the layout migration and the advisory impact report with its annotation syntax" source=user_request
 /accept id=SPEC_REDESIGN.ONE_SPEC_TREE state=pass action="Accept only the map-based spec tree and read a pinned commit without a feature map as no reusable baseline" evidence=E_ONE_SPEC_TREE
 /evidence id=E_ONE_SPEC_TREE class=static result=pass source="SPEC.md;src/productforge/specs.py;src/productforge/spec_v2_activities.py;tests/test_specs.py;tests/test_scoped_cycle.py;tests/spec_tree.py;make test;make check" observed="Pass the ProductForge suite and root checks and match pass reuse hashes and cycle preparation of the previous code on one map-based fixture project"
-/decision id=D_LAYER_SPLIT_BY_ADJUST state=accepted action="Move existing requirement text into details only through an owner-confirmed adjust run as an authorized unscoped cycle and keep layer and readability review notes advisory" source="user_request;SPEC.md"
-/blocker id=B_SPECS_CONTRACT state=open action="Publish the Specs repository policy for the layered layout from its local contract task branch through the contract PR after owner authorization" source="user_request;.agents/skills/spec-git/SKILL.md"
+/decision id=D_LAYER_SPLIT_BY_ADJUST state=rejected action="Supersede the layer-separation rule with the graph authoring procedure in D_SPEC_GRAPH" source="https://github.com/devRestain/AgentFabric/issues/96;user_request"
+/blocker id=B_SPECS_CONTRACT state=resolved action="Close the superseded layered layout publication task in favor of the graph contract" source="https://github.com/devRestain/AgentFabric/issues/96;user_request"
+/decision id=D_SPEC_GRAPH state=accepted action="Adopt the single-definition specification graph and owner page approved in issue 96 decision J-D9" source="https://github.com/devRestain/AgentFabric/issues/96;user_request;SPEC.md"
+/accept id=SPEC_REDESIGN.SPEC_GRAPH_DOCS state=pass action="Verify graph skill bindings the full Outline prompt and the matching SpecHub policy offline" evidence=E_SPEC_GRAPH_DOCS
+/evidence id=E_SPEC_GRAPH_DOCS class=static result=pass source="tests/test_spec_graph.py;tests/test_executors.py;tests/test_spec_v2_activities.py;tests/test_spec_v2_integration.py;make check;git apply --check" observed="Pass 147 focused tests and root checks and apply the contract patch in a disposable copy of the SpecHub contract branch at be5314f"
+/accept id=SPEC_REDESIGN.SPEC_GRAPH_CONTRACT state=not_run action="Observe the owner-approved graph contract merged in SpecHub" evidence=E_SPEC_GRAPH_CONTRACT
+/evidence id=E_SPEC_GRAPH_CONTRACT class=external_service result=not_run source=none observed="Leave the SpecHub contract publication and merge unrun"
+/accept id=SPEC_REDESIGN.SPEC_GRAPH_LIVE state=not_run action="Exercise graph specification writing review and readiness on the deployed ProductForge" evidence=E_SPEC_GRAPH_LIVE
+/evidence id=E_SPEC_GRAPH_LIVE class=runtime result=not_run source=none observed="Leave live graph specification Work and provider checks unrun"
 /accept id=CORE_100_ADOPTION.RANGES state=pass action="Declare only kernel and exops notify ranges that ProductForge implements now" evidence=E_CORE_100_SEED_CHECK
 /accept id=CORE_100_ADOPTION.SUITE state=pass action="Pass the ProductForge suite after the adoption and guidance change" evidence=E_CORE_100_TESTS
 /evidence id=E_CORE_100_SEED_CHECK class=static result=pass source=config/core-adoption.json observed="Pass python3 Core/tools/seed.py check ProductForge against Core 1.0.0 profiles"
@@ -263,4 +270,4 @@
 /evidence id=E_OPERATION_PAGES class=runtime result=pass source="tests/test_admission.py;tests/test_build_method.py;tests/test_work_activities.py" observed="Pass the full ProductForge suite with 2082 tests and one gitleaks skip including the admitted page folder the refusal of shared and neighboring pages and the mandatory Sites check"
 /accept id=SPEC_REDESIGN.OPERATION_PAGES state=pass action="Admit and confine page changes to the pages of the target Operation offline" evidence=E_OPERATION_PAGES
 /accept id=SPEC_REDESIGN.OPERATION_PAGES_LIVE state=not_run action="Build the LemnosIsland review page and backend in one owner-approved Work" evidence=none
-/handoff state=incomplete action="After the owner merges and updates blacksmith explore the LemnosIsland owner decision surface as the first live exploration then continue its Outline"
+/handoff state=incomplete action="Integrate the graph code and obtain owner approval of the SpecHub contract before live graph checks then continue the LemnosIsland Outline with the owner"
