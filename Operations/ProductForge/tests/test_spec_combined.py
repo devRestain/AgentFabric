@@ -570,7 +570,7 @@ async def test_real_children_commit_the_feature_directory_and_refuse_other_files
         assert {name: (spec / name).read_bytes() for name in before} == before
         prompt = rig.behavior.prompts[("auth", "detail", 1)]
         assert "work/requirements.md" in prompt
-        assert "## Layered feature" in rig.behavior.prompts[("auth", "feature_review", 1)]
+        assert "## Feature files" in rig.behavior.prompts[("auth", "feature_review", 1)]
 
         rig.reset()
         rig.behavior.edit_fn.clear()
@@ -599,7 +599,7 @@ async def test_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(ma
 
         refused = await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
         assert refused["outcome"] == "failed" and refused["segments"] == 0
-        assert "layered spec path" in str(rig.harness.prepare_errors[-1])
+        assert "edit.path must be" in str(rig.harness.prepare_errors[-1])
 
         # The writer also touches requirements.md, which the plan does not name.
         rig.reset()

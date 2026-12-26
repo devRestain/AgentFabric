@@ -11,8 +11,7 @@ from productforge import admission, build_method, config, evaluation, registry, 
 from productforge.hc_client import make_pane_name
 from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
 from test_build_method import graph_output
-from test_specs import write
-from test_specs_layered import make_layered
+from test_specs import make_project, write
 from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
 
 
@@ -21,7 +20,7 @@ def compose_fixture(example):
     copy_core(example.root)
     project = example.specs / PROJECT
     (project / "spec/index.md").unlink()
-    make_layered(example.specs, PROJECT)
+    make_project(example.specs, PROJECT)
     write(project, "spec/features/search/requirements.md",
           "# 검색\n\n## REQ-100: 검색\n\n- AC-100-1: [한도](details/limits.md)를 지킨다.\n  - Verify: 한도를 확인한다.\n")
     write(project, "spec/features/search/details/limits.md", "# 한도\n\n25개로 제한한다. [정렬](order.md)\n")
@@ -30,8 +29,8 @@ def compose_fixture(example):
           "# 저장\n\n## REQ-200: 저장\n\n- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
-    pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved layered project")
-    merge = git(example.specs, "commit-tree", tree, "-p", example.main, "-p", pin, "-m", "Merge layered project")
+    pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved demo project")
+    merge = git(example.specs, "commit-tree", tree, "-p", example.main, "-p", pin, "-m", "Merge demo project")
     git(example.specs, "update-ref", "refs/heads/main", merge)
     write(project, "spec/features/search/details/order.md", "mutable Specs text")
     example.gh = FakeGh(pin, merge)

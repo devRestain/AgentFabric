@@ -21,7 +21,7 @@ from test_slice_admission import (
 )
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_spec_v2_workflows import temporal_env
-from test_specs_layered import LAYERED
+from test_specs import DOCUMENTS
 from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -61,7 +61,7 @@ def record_merge(repo, base, head, label):
 
 def files_for_outline(intent, round_num, previous=None):
     # Only the touched feature is mapped; Save is a read-only target invariant.
-    files = {name: text for name, text in LAYERED.items()
+    files = {name: text for name, text in DOCUMENTS.items()
              if not name.startswith("features/") or name == "features/search/index.md"}
     files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
     files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")

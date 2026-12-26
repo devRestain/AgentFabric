@@ -61,7 +61,7 @@ def _make_merged_feature_pass(
     base = _git(repo, "rev-parse", "HEAD")
     branch = f"wt/{project}/{fid}-pass"
     _git(repo, "checkout", "-b", branch, base)
-    rel = f"{project}/spec/{specs.feature_requirements_path('layered', fid)}"
+    rel = f"{project}/spec/{specs.feature_requirements_path(fid)}"
     (repo / rel).write_text(content, encoding="utf-8")
     _git(repo, "add", rel)
     _git(repo, "commit", "-m", message)
@@ -141,10 +141,8 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
         for path in sorted((project_dir / "spec" / "contracts").glob("*.md")) if path.name != "index.md"
     ]
     return spec_scope.basis_digest(
-        feature_text=spec_scope.feature_basis_text("layered", specs.feature_files(project_dir, fid)),
-        contracts_text=spec_scope.contracts_basis_text(
-            "layered", specs.shared_contracts(project_dir)["text"], details
-        ),
+        feature_text=spec_scope.feature_basis_text(specs.feature_files(project_dir, fid)),
+        contracts_text=spec_scope.contracts_basis_text(specs.shared_contracts(project_dir), details),
         ontology_text=(project_dir / "spec" / "ontology.md").read_text(encoding="utf-8"),
         decisions={},
         source_commit=source_commit,
@@ -735,7 +733,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         )
 
     # 2. Scoped edit on shared file (spec/index.md) in cycle is rejected.
-    with pytest.raises(ValueError, match="spec/features/\\*\\.md"):
+    with pytest.raises(ValueError, match="spec/features/<fid>/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2"),
@@ -954,7 +952,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     assert "severity findings" not in prompt
 
     # Shared documents are still no cycle target.
-    with pytest.raises(ValueError, match="spec/features/\\*\\.md"):
+    with pytest.raises(ValueError, match="spec/features/<fid>/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(str(repo), "demo", 3, "D-2"),
@@ -997,3 +995,40 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
                   "`spec/features/<fid>/requirements.md`", "Scoped Edit Plan"):
         assert token in prompt, token
     assert "### A. Write for two readers" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_pass_from_a_commit_without_a_feature_map_is_no_reusable_baseline(tmp_path: Path) -> None:
+    """History may hold commits from before map.md existed; they are read, never reused, never an error."""
+    repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search"])
+    current = {path.relative_to(repo / "demo/spec"): path.read_bytes()
+               for path in (repo / "demo/spec").rglob("*") if path.is_file()}
+    _git(repo, "rm", "-rq", "demo/spec")
+    for name in ("index.md", "ontology.md", "contracts.md", "features/auth.md", "features/search.md"):
+        path = repo / "demo/spec" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# 옛 문서\n\n## 공유 계약\n\n옛 규칙\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "old tree")
+    old = await head_commit(repo)
+    passed = {"result": "pass", "reviews": 1, "findings": [], "workflow_id": "pf-demo-c1-f", "commit": old,
+              "verified_commit": old, "basis": "sha256:" + "0" * 64}
+    _write_cycle_record(repo, cycle=1, approval="D-2", base_commit=old, final_commit=old,
+                        features={fid: {**passed, "branch": f"wt/demo/{fid}-c1"} for fid in ("auth", "search")},
+                        merged=["auth", "search"])
+    _git(repo, "rm", "-rq", "demo/spec")
+    for name, data in current.items():
+        path = repo / "demo/spec" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "map-based tree")
+    base = await head_commit(repo)
+
+    params = PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2")
+    prep = await prepare_spec_cycle(params, root=tmp_path / "root")
+    assert prep["valid_passed_features"] == [] and prep["review_baselines"] == {}
+    assert prep["verify_scope"] == ["auth", "search"]
+    scope = {"mode": "focused", "base_commit": base, "edits": [], "verify": {"auth": "다시 확인"}}
+    with pytest.raises(ValueError, match="verified SHA baseline"):
+        await prepare_spec_cycle(_with_scope(params, scope), root=tmp_path / "root")

@@ -8,8 +8,7 @@ import pytest
 from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_scope, specs, status
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
-from test_specs import cycle_record
-from test_specs_layered import LAYERED, snapshot
+from test_specs import DOCUMENTS, cycle_record, snapshot
 
 REPO = "devRestain/AgentFabric"
 COMPONENT = "Operations/Example"
@@ -42,7 +41,7 @@ def _plan(commit, *, first=False):
 
 
 def _write_opted(checkout, *, intent="target"):
-    for name, body in LAYERED.items():
+    for name, body in DOCUMENTS.items():
         if name == "map.md":
             body = body.replace("| 설명 |", "| 설명 | 목표 권위 |").replace("|---|---|---|---|", "|---|---|---|---|---|")
             body = body.replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |")
@@ -107,7 +106,7 @@ def test_slice_opt_in_ignores_open_directions_in_admission_and_status(spec_proje
         {"mode": "scoped", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
     )
     assert inputs["scope_ref"] == "D-4" and features == ["search"]
-    with pytest.raises(ValueError, match="opted-in layered map and scope_ref"):
+    with pytest.raises(ValueError, match="opted-in map and scope_ref"):
         spec_admission.validate_project_inputs({"mode": "full", "cycle": 2}, "spec_cycle", e.specs, PROJECT, e.head, **limits)
     rendered = status.render(e.spec_checkout / PROJECT, source_commit=e.head, observed_at="2026-12-22T00:00:00Z")
     assert "I-1-1" not in rendered and "통합 방향과 배분" not in rendered

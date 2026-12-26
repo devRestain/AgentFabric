@@ -1,16 +1,15 @@
-"""Pinned layered Specs links in the WorkRun requirement context."""
+"""Pinned Specs links in the WorkRun requirement context."""
 
 from productforge import specs
 from productforge.acceptance import load_spec_files, parse_acceptance
 from productforge.work_activities import _spec_context
 from test_build_git_ops import _git
-from test_specs import write
-from test_specs_layered import make_layered
+from test_specs import make_project, write
 
 
 def test_work_context_handles_inline_code_reference_labels_and_inline_link_collisions(tmp_path):
     specs_repo = tmp_path / "specs-repo"
-    project = make_layered(specs_repo, "demo")
+    project = make_project(specs_repo, "demo")
     write(
         project,
         "spec/features/search/requirements.md",

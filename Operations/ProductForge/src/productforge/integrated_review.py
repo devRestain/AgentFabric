@@ -109,9 +109,7 @@ async def _review_answers(worktree: Path, params: IntegratedReviewActivityInput,
 
 
 def _review_features(files: Mapping[str, bytes]) -> set[str]:
-    names = {path.removeprefix("spec/") for path in files if path.startswith("spec/")}
-    layout = specs.spec_layout_from_names(names)
-    features = specs.parse_feature_map_text(files[f"spec/{specs.feature_map_path(layout)}"].decode("utf-8"), layout)
+    features = specs.parse_feature_map_text(files[f"spec/{specs.FEATURE_MAP_PATH}"].decode("utf-8"))
     return {feature["id"] for feature in features["features"]}
 
 
@@ -215,7 +213,6 @@ def _selected_requirements_for_scope(
 ) -> dict[str, dict[str, Any]]:
     """Extract selected requirement IDs and verify reasons for scoped integrated review."""
     req_re = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b")
-    layout = specs.spec_layout(project_dir)
     edits_by_fid: dict[str, list[dict[str, Any]]] = {}
     # An overview or details edit cannot be placed in one REQ, so all of them stay selected.
     unplaced: set[str] = set()
@@ -224,14 +221,14 @@ def _selected_requirements_for_scope(
         fid = specs.feature_of_spec_path(rel)
         if fid is None:
             continue
-        if rel == specs.feature_requirements_path(layout, fid):
+        if rel == specs.feature_requirements_path(fid):
             edits_by_fid.setdefault(fid, []).append(dict(edit))
         else:
             unplaced.add(fid)
 
     selected: dict[str, dict[str, Any]] = {}
     for fid, reason in scope["verify"].items():
-        feat_path = project_dir / "spec" / specs.feature_requirements_path(layout, fid)
+        feat_path = project_dir / "spec" / specs.feature_requirements_path(fid)
         all_reqs: list[str] = []
         sections: list[tuple[str, int, int]] = []
         if feat_path.is_file():
@@ -321,7 +318,7 @@ async def run_integrated_review(
     intent_docs = "`spec/index.md`, `spec/map.md`, `spec/choices.md` (including `## 설계 선택`)"
     feature_target = "`spec/features/<fid>/`"
     ontology_target = "`spec/ontology.md`, `spec/index.md`, `spec/map.md`, `spec/choices.md`, or `spec/background/`"
-    layout_line = (
+    feature_line = (
         "- Each feature is `spec/features/<fid>/` (`index.md` overview, "
         "`requirements.md` contract, `details/<name>.md` facts); shared documents also include "
         "`spec/contracts/` and `spec/background/`.\n"
@@ -384,7 +381,7 @@ You are acting as `spec_macro_review` performing a targeted integrated review fo
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
 - Inspect ONLY: {shared_docs}, {_CONTRACTS_LABEL}, `spec/ontology.md`, the scoped feature file(s) ({scoped_feature_paths}), and the pinned `brief.md`, confirmed directions, and accepted ADRs identified below.
-{layout_line}- Scoped mode (`{scope['mode']}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
+{feature_line}- Scoped mode (`{scope['mode']}`): do NOT conduct new unrelated exploration or raise unscheduled findings on unchanged out-of-scope features.
 - Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Features merged this cycle: {merged_text}
@@ -440,7 +437,7 @@ You are acting as `spec_macro_review` reviewing the integrated specification for
 ## Scope and Constraints
 - Integration worktree (READ-ONLY): `{worktree}`
 - Project directory to inspect: `{worktree}/{project}/` (`spec/` and only the brief, confirmed directions, accepted ADRs and answered questions identified below)
-{layout_line}- Commit SHA: `{params.commit}`
+{feature_line}- Commit SHA: `{params.commit}`
 - Exact spec digest: `{params.digest}`
 - Features merged this cycle: {merged_text}
 - Do NOT edit any files in `{worktree}`.

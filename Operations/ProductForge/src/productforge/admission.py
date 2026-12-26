@@ -593,7 +593,7 @@ def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh
     main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main")
     if "spec/map.md" not in tree.files:
         return None
-    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"), "layered")
+    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"))
     basis = dict(plan, edited_features=[row["id"] for row in index["features"]], verify_only_features=[], transfers={})
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, basis, gh)
     approvals = {}
@@ -778,7 +778,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
             raise ValueError(f"{fid}: declared transfer does not change effective authority")
         if snapshot["features"][fid]["locator"] is None:
             raise ValueError(f"{fid}: effective target authority needs a pinned local locator")
-        path = spec_format.feature_requirements_path("layered", fid)
+        path = spec_format.feature_requirements_path(fid)
         criteria = parse_acceptance([(path, tree.blob(f"spec/{path}"))])
         reqs = {req for item in obligations if item["feature"] == fid for req in item.get("requirements", [])}
         if reqs - {ac["req"] for ac in criteria.values()}:
@@ -807,7 +807,7 @@ def _opted_map(specs: Path, project: str, pin: str) -> dict | None:
     raw = tree.blob("spec/map.md")
     if "목표 권위".encode() not in raw:
         return None
-    index = spec_format.parse_feature_map_text(raw.decode("utf-8"), "layered")
+    index = spec_format.parse_feature_map_text(raw.decode("utf-8"))
     return index if index.get("slice") else None
 
 

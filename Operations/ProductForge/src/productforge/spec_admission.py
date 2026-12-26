@@ -213,18 +213,17 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if len(reach) + 3 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
             raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
     scope = inputs["scope"]
-    layout = specs.spec_layout_from_names(path.removeprefix("spec/") for path in tree.files if path.startswith("spec/"))
     known = []
-    map_path = f"spec/{specs.feature_map_path(layout)}"
-    if not plan and not cycle and layout == "layered" and map_path in tree.files:
+    map_path = f"spec/{specs.FEATURE_MAP_PATH}"
+    if not plan and not cycle and map_path in tree.files:
         raw = tree.blob(map_path)
-        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw), layout).get("slice"):
+        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw)).get("slice"):
             raise ValueError("opted-in slice Outline requires scope_ref")
     if cycle or (scope and scope["verify"] and not plan) or (plan and map_path in tree.files):
-        index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)), layout)
+        index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)))
         known = [row["id"] for row in index["features"]]
         if cycle and bool(plan) != bool(index.get("slice")):
-            raise ValueError("scoped slice Cycle requires an opted-in layered map and scope_ref")
+            raise ValueError("scoped slice Cycle requires an opted-in map and scope_ref")
     if scope:
         grouped = defaultdict(list)
         for edit in scope["edits"]:
@@ -271,7 +270,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:
         files = project_spec_files(tree)
-        stub_features = {fid for fid in known if specs.feature_requirements_path(layout, fid)
+        stub_features = {fid for fid in known if specs.feature_requirements_path(fid)
                          in specs.pointer_only_requirements(files)}
         changed = set(plan["edited_features"]) | plan["transfers"].keys()
         if changed - set(cycle_candidates) or changed & stub_features:

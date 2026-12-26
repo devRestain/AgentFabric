@@ -136,7 +136,7 @@ class StubFeatures:
             if fid in self.crash:
                 raise ApplicationError("fixture child failed", non_retryable=True)
             worktree = Path(params.worktree)
-            text_path = f"{params.project}/spec/{specs.feature_requirements_path('layered', fid)}"
+            text_path = f"{params.project}/spec/{specs.feature_requirements_path(fid)}"
             findings = []
             questions = []
             proposals = []
@@ -863,7 +863,7 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_layered_cycle_records_directory_basis_and_reverifies_changed_documents(
+async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
     requirements = "demo/spec/features/auth/requirements.md"
@@ -877,7 +877,7 @@ async def test_layered_cycle_records_directory_basis_and_reverifies_changed_docu
     commit(repo, "demo/spec")
     direction(repo, "D-3", "outline_approve", "confirmed")
     assert specs.outline_check(repo / "demo") == []
-    harness = CycleHarness(temporal_env, repo, "cycle-layered")
+    harness = CycleHarness(temporal_env, repo, "cycle-basis")
     harness.child.skip_edits.add("search")
     async with harness.worker():
         first = await harness.cycle(1, outline_approval="D-3")

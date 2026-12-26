@@ -60,8 +60,7 @@ _KOREAN_SUMMARY_RULE = (
     "for the owner reading a phone notice. Use plain words, no hashes, paths, or IDs."
 )
 
-# Layout-neutral: Outline, integrated review and the feature nodes of every layout share it, and
-# each of those prompts names its own layout's paths.
+# Outline, integrated review and the feature nodes share it; each of those prompts names its own paths.
 _KOREAN_SPEC_RULE = (
     "Write all specification prose (every Markdown document of `spec/`, or your working copy of it) "
     "in plain, friendly, easy-to-read Korean (한국어), keeping technical terms and proper nouns "
@@ -249,24 +248,17 @@ def _format_decisions_context(project_dir: Path) -> str:
 
 
 def _extract_feature_from_path(project: str, rel_path: str) -> str | None:
-    """Feature that owns a repo-relative path in any layout, else None."""
+    """Feature that owns a repo-relative path, else None."""
     prefix = f"{project}/spec/"
     if not rel_path.startswith(prefix):
         return None
     return _load_specs_module().feature_of_spec_path(rel_path[len(prefix):])
 
 
-def _is_detail_edit_path(project: str, rel_path: str, layout: str) -> bool:
+def _is_detail_edit_path(project: str, rel_path: str) -> bool:
     """Whether a Detail writer may create, edit or delete this repo-relative path."""
-    fid = _extract_feature_from_path(project, rel_path)
-    if fid is None:
-        return False
-    specs = _load_specs_module()
-    name = rel_path[len(f"{project}/spec/"):]
-    if name in (specs.feature_doc_path(layout, fid), specs.feature_requirements_path(layout, fid)):
-        return True
-    detail = rf"features/{fid}/details/[a-z][a-z0-9]*(-[a-z0-9]+)*\.md"
-    return layout == "layered" and re.fullmatch(detail, name) is not None
+    return (_extract_feature_from_path(project, rel_path) is not None
+            and _load_specs_module().SPEC_PATH_RE.fullmatch(rel_path[len(f"{project}/spec/"):]) is not None)
 
 
 async def _diff_changed_features(
@@ -338,8 +330,7 @@ def _group_scope_edits(
         fid = _extract_feature_from_path(project, rel_path)
         if features_only and fid is None:
             raise ValueError(
-                "Scoped cycle edits must target feature files under spec/features/*.md "
-                f"(layered: spec/features/<fid>/), got {edit['path']!r}"
+                f"Scoped cycle edits must target feature files under spec/features/<fid>/, got {edit['path']!r}"
             )
         by_rel.setdefault(rel_path, []).append(dict(edit))
         if fid is not None:
@@ -577,8 +568,7 @@ async def commit_v2_spec_changes(
 ) -> dict[str, Any]:
     """Verify v2 writer scope and commit.
 
-    `outline`: spec/**. `detail`: spec/features/<fid>.md, or the files of spec/features/<fid>/
-    in the layered layout.
+    `outline`: spec/**. `detail`: the files of spec/features/<fid>/.
     """
     validate_project_id(project)
     if mode not in ("outline", "detail"):
@@ -643,14 +633,8 @@ async def commit_v2_spec_changes(
             allowed_desc = f"{project}/spec/"
             out_of_scope = [p for p in changed_paths if not p.startswith(f"{project}/spec/")]
         else:
-            layout = _load_specs_module().spec_layout(wt / project)
-            allowed_desc = (
-                f"{project}/spec/features/<fid>/ (index.md, requirements.md, details/<name>.md)"
-                if layout == "layered" else f"{project}/spec/features/*.md"
-            )
-            out_of_scope = [
-                p for p in changed_paths if not _is_detail_edit_path(project, p, layout)
-            ]
+            allowed_desc = f"{project}/spec/features/<fid>/ (index.md, requirements.md, details/<name>.md)"
+            out_of_scope = [p for p in changed_paths if not _is_detail_edit_path(project, p)]
         if out_of_scope:
             raise RuntimeError(
                 f"Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}"
@@ -1175,7 +1159,7 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
     context = (f"\n## Owner-confirmed slice envelope\n{json.dumps(params.slice_plan, ensure_ascii=False)}\n"
                f"Effective default-branch authority: {json.dumps(params.authority_snapshot, ensure_ascii=False)}\n"
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
-               "Use the opted-in layered map with 목표 권위 and distinguish target change contracts from Specs norms. "
+               "Use the opted-in map with 목표 권위 and distinguish target change contracts from Specs norms. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
                "request one bounded investigation instead of a final result (feature, question, exact file paths). "
                "Provisional edits stay uncommitted; use a blocking owner question if scope or evidence must widen.\n")
@@ -1390,7 +1374,7 @@ async def run_outline(
             raise ValueError("Slice Outline declared sources not cited by the investigation")
     for fid, paths in (sources.items() if not slice_plan else ()):
         _validate_feature_id(fid)
-        if (project_dir / "spec" / specs.feature_requirements_path("layered", fid)).is_file():
+        if (project_dir / "spec" / specs.feature_requirements_path(fid)).is_file():
             await asyncio.to_thread(
                 source_pin.update_source_map, project, fid, source, paths,
                 updated_by=f"{params.workflow_id}:{node_name}", root=resolved_root,
@@ -1601,25 +1585,6 @@ async def _spec_digest_at(worktree: Path, project: str, commit: str) -> str:
     return _load_gate_module()._digest(sorted(files))
 
 
-async def _layout_at(worktree: Path, project: str, commit: str) -> str:
-    names = await _spec_names_at(worktree, project, commit)
-    return _load_specs_module().spec_layout_from_names(names)
-
-
-def _feature_basis(layout: str, files: list[tuple[str, bytes]]) -> str:
-    """Verification text of one feature; legacy/split keep the single file's text unchanged."""
-    if layout != "layered":
-        return files[0][1].decode("utf-8")
-    return spec_scope.feature_basis_text(layout, files)
-
-
-def _contracts_basis(layout: str, shared_text: str, files: list[tuple[str, bytes]]) -> str:
-    """Verification text of the shared contracts; legacy/split keep the section text unchanged."""
-    if layout != "layered":
-        return shared_text
-    return spec_scope.contracts_basis_text(layout, shared_text, files)
-
-
 def _citation_text(files: list[tuple[str, bytes]]) -> str:
     """Text searched for source citations; requirements first so they win the evidence cap."""
     ordered = sorted(files, key=lambda item: (not item[0].endswith("/requirements.md"), item[0]))
@@ -1631,17 +1596,13 @@ def _is_contract_detail(name: str) -> bool:
 
 
 async def _feature_files_at(
-    worktree: Path, project: str, commit: str, layout: str, fid: str
+    worktree: Path, project: str, commit: str, fid: str
 ) -> list[tuple[str, bytes]] | None:
     """`specs.feature_files` for a commit; None when the requirements document is missing."""
     specs = _load_specs_module()
-    requirements = specs.feature_requirements_path(layout, fid)
-    names = [requirements]
-    if layout == "layered":
-        prefix = specs.feature_paths_prefix(layout, fid)
-        names = sorted(
-            name for name in await _spec_names_at(worktree, project, commit) if name.startswith(prefix)
-        )
+    requirements = specs.feature_requirements_path(fid)
+    prefix = specs.feature_paths_prefix(fid)
+    names = sorted(name for name in await _spec_names_at(worktree, project, commit) if name.startswith(prefix))
     files: list[tuple[str, bytes]] = []
     for name in names:
         data = await _git_blob(worktree, commit, f"{project}/spec/{name}")
@@ -1651,40 +1612,32 @@ async def _feature_files_at(
 
 
 async def _shared_at(worktree: Path, project: str, commit: str) -> tuple[str, str] | None:
+    """Shared contracts and ontology of a commit; None when it has no readable ones."""
     specs = _load_specs_module()
-    names = await _spec_names_at(worktree, project, commit)
-    layout = specs.spec_layout_from_names(names)
-    # Legacy has no contracts document of its own: its section lives in index.md.
-    contracts_name = "contracts/index.md" if layout == "layered" else "contracts.md"
     index = await _git_blob(worktree, commit, f"{project}/spec/index.md")
-    contracts = await _git_blob(worktree, commit, f"{project}/spec/{contracts_name}")
+    contracts = await _git_blob(worktree, commit, f"{project}/spec/{specs.CONTRACTS_PATH}")
     ontology = await _git_blob(worktree, commit, f"{project}/spec/ontology.md")
-    if index is None or ontology is None:
+    if index is None or contracts is None or ontology is None:
         return None
     details: list[tuple[str, bytes]] = []
-    if layout == "layered":
-        for name in sorted(filter(_is_contract_detail, names)):
-            data = await _git_blob(worktree, commit, f"{project}/spec/{name}")
-            if data is not None:
-                details.append((name, data))
+    for name in sorted(filter(_is_contract_detail, await _spec_names_at(worktree, project, commit))):
+        data = await _git_blob(worktree, commit, f"{project}/spec/{name}")
+        if data is not None:
+            details.append((name, data))
     try:
-        shared = specs.shared_contracts_from_texts(
-            index.decode("utf-8"), contracts.decode("utf-8") if contracts is not None else None,
-            layout="layered" if layout == "layered" else None,
-        )
-        return _contracts_basis(layout, shared["text"], details), ontology.decode("utf-8")
+        shared = specs.shared_contracts_from_texts(index.decode("utf-8"), contracts.decode("utf-8"))
+        return spec_scope.contracts_basis_text(shared, details), ontology.decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         return None
 
 
 async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tuple[int, int]] | None:
     specs = _load_specs_module()
-    layout = await _layout_at(worktree, project, commit)
-    index = await _git_blob(worktree, commit, f"{project}/spec/{specs.feature_map_path(layout)}")
+    index = await _git_blob(worktree, commit, f"{project}/spec/{specs.FEATURE_MAP_PATH}")
     if index is None:
         return None
     try:
-        parsed = specs.parse_feature_map_text(index.decode("utf-8"), layout)
+        parsed = specs.parse_feature_map_text(index.decode("utf-8"))
         return {str(f["id"]): (int(f["band"][0]), int(f["band"][1])) for f in parsed["features"]}
     except (ValueError, KeyError, UnicodeDecodeError):
         return None
@@ -1820,16 +1773,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             )))
         base_commit = await head_commit(wt)
         specs = _load_specs_module()
-        layout = specs.spec_layout(project_dir)
         index = specs.parse_index(project_dir)
         all_features = [str(f["id"]) for f in index["features"]]
         if not all_features:
-            raise ValueError(f"Project {project!r} spec/{specs.feature_map_path(layout)} lists no features")
+            raise ValueError(f"Project {project!r} spec/{specs.FEATURE_MAP_PATH} lists no features")
         reach = _slice_reach(slice_plan) if slice_plan else set()
         required = None
         if slice_plan:
-            if layout != "layered":
-                raise ValueError("Slice Cycle requires layered specs")
             expected = set(slice_plan["edited_features"]) | set(slice_plan["transfers"]) | set(scope["verify"])
             if not expected or expected - set(all_features) or expected - reach:
                 raise ValueError("Slice required feature passes must identify mapped, reached features")
@@ -1941,14 +1891,14 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if decision_id not in feature_decisions[fid]:
                 feature_decisions[fid].append(decision_id)
 
-        shared_text = specs.shared_contracts(project_dir)["text"]
+        shared_text = specs.shared_contracts(project_dir)
         contract_details = [
             (f"contracts/{path.name}", path.read_bytes())
             for path in sorted((project_dir / "spec/contracts").glob("*.md"))
             if path.name != "index.md"
-        ] if layout == "layered" else []
+        ]
         current_shared = (
-            _contracts_basis(layout, shared_text, contract_details),
+            spec_scope.contracts_basis_text(shared_text, contract_details),
             (project_dir / "spec/ontology.md").read_bytes().decode("utf-8"),
         )
         evidence: dict[str, list[str]] = {}
@@ -1980,7 +1930,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             try:
                 # A commit without this file is no reusable baseline.
                 _, blob = await _check_regular_file_at_commit(
-                    wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(layout, fid)}"
+                    wt, verified_sha, f"{project}/spec/{specs.feature_requirements_path(fid)}"
                 )
                 blob.decode("utf-8")
             except (ValueError, UnicodeDecodeError):
@@ -2038,7 +1988,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 paths = preservation.get(fid, [])
                 if fid in all_features:
                     files = specs.feature_files(project_dir, fid)
-                    feature_texts[fid] = _feature_basis(layout, files)
+                    feature_texts[fid] = spec_scope.feature_basis_text(files)
                     citations = await asyncio.to_thread(source_pin.cited_source_paths, _citation_text(files), source)
                     paths = [*citations, *paths]
                 manifests[fid] = await asyncio.to_thread(source_pin.evidence_manifest, source, paths)
@@ -2049,7 +1999,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         else:
             for fid in all_features:
                 files = specs.feature_files(project_dir, fid)
-                feature_texts[fid] = _feature_basis(layout, files)
+                feature_texts[fid] = spec_scope.feature_basis_text(files)
                 evidence[fid] = await asyncio.to_thread(
                     source_pin.allowed_evidence, project, fid, source, feature_text=_citation_text(files),
                     carried_findings=evidence_carried, root=resolved_root,
@@ -2254,7 +2204,6 @@ async def merge_passed_features_activity(
     conflicts: dict[str, list[str]] = {}
     bases: dict[str, str] = {}
     shared = None
-    layout = ""
     for idx, cand in enumerate(params.candidates, start=1):
         fid = _validate_feature_id(cand["feature"])
         branch = cand["branch"]
@@ -2292,13 +2241,12 @@ async def merge_passed_features_activity(
                 shared = await _shared_at(wt, project, params.base_commit)
                 if shared is None:
                     raise ValueError("Unable to recover shared inputs at cycle base")
-                layout = await _layout_at(wt, project, params.base_commit)
-            files = await _feature_files_at(wt, project, verified, layout, fid)
+            files = await _feature_files_at(wt, project, verified, fid)
             if files is None:
                 conflicts[fid] = ["Verified commit does not contain the feature file"]
                 continue
             basis = spec_scope.basis_digest(
-                feature_text=_feature_basis(layout, files), contracts_text=shared[0], ontology_text=shared[1],
+                feature_text=spec_scope.feature_basis_text(files), contracts_text=shared[0], ontology_text=shared[1],
                 decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
                 evidence=params.evidence.get(fid, []),
             )
