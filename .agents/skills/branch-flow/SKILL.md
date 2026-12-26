@@ -26,14 +26,14 @@ main                                   ← owner merges each stream's PR (merge 
 │  ├─ Operations/KnowledgeOS           work branch: persistent, local
 │  │  └─ wt/Operations/KnowledgeOS/feature-1
 │  └─ Sites/knowledgeos                opened after Operations/KnowledgeOS is in the stream
-├─ dev/productforge                    Operations/ProductForge · Sites/productforge (frozen)
+├─ dev/productforge                    Operations/ProductForge · Sites/productforge
 └─ dev/lemnosisland                    Operations/LemnosIsland (after seeding)
 ```
 
 | Stream | Unit | Work branch | May change |
 |---|---|---|---|
 | `dev/structure` | Core, OperationKit, Host | `Core`, `OperationKit`, `Host` | that directory |
-| `dev/structure` | Shared Sites | `Sites/_shared` | `Sites/` outside Operation dirs, plus full-build output |
+| `dev/structure` | Shared Sites | `Sites/_shared` | `Sites/` outside Operation dirs |
 | `dev/structure` | Root files | `_root` | root files, `.github/`, `.agents/`, `.pi/` |
 | `dev/<operation_id>` | Operation | `Operations/<OperationName>` | `Operations/<OperationName>/` |
 | `dev/<operation_id>` | Operation site | `Sites/<operation_id>` (lowercase id, as on disk) | `Sites/<operation_id>/` |
@@ -68,8 +68,8 @@ main                                   ← owner merges each stream's PR (merge 
 - Within a stream, units merge in dependency order: `Core` → `OperationKit` →
   `Host` → `Sites/_shared` (`_root` anywhere) in `dev/structure`;
   `Operations/<OperationName>` → `Sites/<operation_id>` in an Operation stream.
-- Sites namespaces are frozen legacy: a `Sites/<operation_id>` unit runs only
-  for an owner-approved regeneration (`operation-wiki`).
+- An Operation and its own `Sites/<operation_id>` can ship together on the
+  same stream and PR, with separate unit commits.
 
 Run every command from the repository root checkout (`R`, the first entry of
 `git worktree list`) and address the stream checkout `SC` with `-C`. Branch
@@ -184,14 +184,13 @@ git -C "$WT" merge --no-ff --no-edit "$T"
 
 On conflict, resolve in `$WT`: list `git -C "$WT" diff --name-only
 --diff-filter=U`; merge authored files so both intents survive; never
-hand-merge generated files (Sites output, manifests): take either side and
-regenerate. Then `git -C "$WT" add -- <resolved paths>` and
+hand-merge generated files: take either side and regenerate. Then `git -C "$WT" add -- <resolved paths>` and
 `git -C "$WT" commit --no-edit`. A wrong task result goes back to its task or
 gets a follow-up commit in `$WT`; never merge it broken.
 
 After all tasks: apply orchestrator-owned edits, run the unit checks once in
-`$WT` (`make -C Operations/<Name> test`; for `Sites/<id>` the
-`operation-wiki` skill), and commit using the commit convention (also used by
+`$WT` (`make -C Operations/<Name> test`; for Sites, follow `sites-publish`),
+and commit using the commit convention (also used by
 workers in step 3, with `$WT` set to the absolute path of the worktree holding
 the change):
 
@@ -202,8 +201,7 @@ git -C "$WT" diff --cached --stat              # staged set = intended set
 git -C "$WT" commit -m "<type>(<scope>): <subject>" -m "- what changed and why"
 ```
 
-- Scripts (generators, `release.py`, `seed.py`, `build_sites.py`) write files,
-  so stage their output explicitly by path, the same as authored files.
+- Stage generated output explicitly by path, the same as authored files.
 - Never `git add -A`, `git add .`, `git add -u`, `git commit -a`, or any
   pathspec that covers the whole tree or the whole unit indiscriminately.
 

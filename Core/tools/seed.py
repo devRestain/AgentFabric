@@ -31,13 +31,8 @@ from schema import version_parts  # noqa: E402  (sibling tool)
 CORE = Path(__file__).resolve().parents[1]
 REPO_ROOT = CORE.parent
 OPERATIONS = REPO_ROOT / "Operations"
-SITES = REPO_ROOT / "Sites"
 PLACEHOLDER_RE = re.compile(r"@[A-Z][A-Z0-9_]*@")
 SKIPPED_DIRECTORIES = {"node_modules", "__pycache__"}
-
-
-def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def verified_catalog() -> dict:
@@ -128,22 +123,6 @@ def project_id(operation: Path) -> str | None:
     return None
 
 
-def registered_ids(structure: dict) -> list[str] | None:
-    registration = structure["registration"]
-    path = REPO_ROOT / registration["path"]
-    if not os.path.lexists(path):
-        return None
-    try:
-        data = read_json(path)
-    except (OSError, ValueError) as error:
-        sys.exit(f"seed: {registration['path']}: {error}")
-    registered = data.get(registration["list"]) if isinstance(data, dict) else None
-    if not isinstance(registered, list) or not all(isinstance(each, str) for each in registered):
-        sys.exit(f"seed: {registration['path']} must be an object "
-                 f"whose {registration['list']!r} is a list of ids")
-    return registered
-
-
 def replace_file(path: Path, content: bytes) -> None:
     """Replace a file atomically through a unique sibling, keeping its mode."""
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
@@ -174,11 +153,8 @@ def new(name: str, operation_id: str | None) -> int:
             sys.exit(f"seed: Operations/{existing} already exists")
         if project_id(OPERATIONS / existing) == operation_id:
             sys.exit(f"seed: id {operation_id} already belongs to Operations/{existing}")
-    for path in (operation, SITES / operation_id):
-        if os.path.lexists(path):
-            sys.exit(f"seed: {path.relative_to(REPO_ROOT)} already exists")
-    if operation_id in (registered_ids(structure) or ()):
-        sys.exit(f"seed: id {operation_id} is already registered")
+    if os.path.lexists(operation):
+        sys.exit(f"seed: {operation.relative_to(REPO_ROOT)} already exists")
 
     values = dict(operation_id=operation_id, operation_name=name,
                   kernel_range=default_range(catalog["profiles"]["kernel"]),
@@ -293,35 +269,7 @@ def adoption_diagnostics(data: dict, profiles: dict, skip=()) -> tuple[list[str]
     return failures, notices
 
 
-def check_site(name: str, operation_id: str, structure: dict, registered: list[str]) -> list[str]:
-    failures = []
-    registry = structure["registration"]["path"]
-    count = registered.count(operation_id)
-    if count == 0:
-        failures.append(f"id {operation_id} is not registered in {registry}")
-    elif count > 1:
-        failures.append(f"id {operation_id} is registered {count} times in {registry}")
-    site = SITES / operation_id
-    for item in structure["site_files"]:
-        if not (site / item["path"]).is_file():
-            failures.append(f"missing Sites/{operation_id}/{item['path']}")
-    linkage = structure["site_linkage"]
-    descriptor = linkage["descriptor"]
-    expected = substitute(linkage["required_values"],
-                          {"operation_id": operation_id, "operation_name": name})
-    try:
-        entry = read_json(site / descriptor)
-        failures.extend(f"Sites/{operation_id}/{descriptor}: {key} must be {value!r}"
-                        for key, value in expected.items() if entry.get(key) != value)
-    except FileNotFoundError:
-        pass  # already reported as missing
-    except (OSError, ValueError, AttributeError) as error:
-        failures.append(f"Sites/{operation_id}/{descriptor}: {error}")
-    return failures
-
-
-def check_operation(name: str, catalog: dict, registered: list[str] | None,
-                    ids: dict[str, str | None]) -> list[str]:
+def check_operation(name: str, catalog: dict, ids: dict[str, str | None]) -> list[str]:
     operation = OPERATIONS / name
     structure = catalog["seed_profile"]["operation_structure"]
     policy = catalog["profile_policy"]["adoption"]
@@ -354,20 +302,14 @@ def check_operation(name: str, catalog: dict, registered: list[str] | None,
             failures.append(f"{policy['path']}: {error}")
 
     operation_id = ids[name]
-    bases = [operation]
     if operation_id is None or not re.fullmatch(structure["id_pattern"], operation_id):
         failures.append(f"PROJECT_STATE.md /project id must match {structure['id_pattern']}")
     else:
         others = [other for other, value in ids.items() if value == operation_id and other != name]
         if others:
             failures.append(f"id {operation_id} is also declared by {', '.join(others)}")
-        site = SITES / operation_id
-        if registered is not None and (operation_id in registered or site.is_dir()):
-            failures.extend(check_site(name, operation_id, structure, registered))
-            bases.append(site)
-    for base in bases:
-        failures.extend(f"forbidden component file {path.relative_to(REPO_ROOT)}"
-                        for path in forbidden_files(base, structure["forbidden_component_files"]))
+    failures.extend(f"forbidden component file {path.relative_to(REPO_ROOT)}"
+                    for path in forbidden_files(operation, structure["forbidden_component_files"]))
     return failures
 
 
@@ -376,17 +318,10 @@ def check(name: str | None, records: Path | None) -> int:
     names = operation_names()
     if name is not None and name not in names:
         sys.exit(f"seed: Operations/{name} does not exist")
-    registered = registered_ids(catalog["seed_profile"]["operation_structure"])
     ids = {each: project_id(OPERATIONS / each) for each in names}
     selected = names if name is None else [name]
     failures = [f"{each}: {failure}" for each in selected
-                for failure in check_operation(each, catalog, registered, ids)]
-    if name is None and registered is not None:
-        # Operation checks cover owned ids; every other registration has no source.
-        failures.extend(f"Sites {operation_id}: registered without its source; "
-                        "no Operation declares this id"
-                        for operation_id in dict.fromkeys(registered)
-                        if operation_id not in ids.values())
+                for failure in check_operation(each, catalog, ids)]
     if failures:
         print("\n".join(failures), file=sys.stderr)
     bad_records = records is not None and check_record_directory(records, catalog)

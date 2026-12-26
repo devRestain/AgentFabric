@@ -1,9 +1,9 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.12.0",
+  "core_release_version": "1.13.0",
   "profiles": {
     "kernel": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "previous_majors": [],
       "status": "required",
       "summary": "Identity, ownership, references, errors, limits, State and evidence rules every Operation adopts.",
@@ -172,21 +172,6 @@
         "HumanActionResponse": "stable",
         "StatusSnapshot": "draft"
       }
-    },
-    "sites": {
-      "version": "1.0.0",
-      "previous_majors": [],
-      "status": "legacy",
-      "summary": "Static Sites publication structure; frozen legacy, never newly adopted.",
-      "roles": [],
-      "owns": [
-        "/architecture_contract/documentation/sites",
-        "/seed_profile/operation_structure/site_files",
-        "/seed_profile/operation_structure/site_linkage",
-        "/seed_profile/operation_structure/registration",
-        "/host_layout/operation_paths/site"
-      ],
-      "types": {}
     }
   },
   "profile_policy": {
@@ -11882,33 +11867,6 @@
           "template": "operation.core-adoption.json.in"
         }
       ],
-      "site_files": [
-        {
-          "path": "site.json"
-        },
-        {
-          "path": "_source/index.md"
-        },
-        {
-          "path": "_source/status.md"
-        }
-      ],
-      "registration": {
-        "path": "Sites/sites.json",
-        "list": "operations"
-      },
-      "site_linkage": {
-        "descriptor": "site.json",
-        "required_values": {
-          "id": "@OPERATION_ID@",
-          "owner": "@OPERATION_ID@",
-          "source_root": "Operations/@OPERATION_NAME@",
-          "wiki_source": {
-            "path": "@OPERATION_ID@/_source"
-          }
-        },
-        "registration_rule": "each_Operation_id_is_registered_exactly_once_and_each_registered_id_belongs_to_the_Operation_declaring_it"
-      },
       "forbidden_component_files": [
         ".gitignore",
         ".gitattributes"
@@ -11921,7 +11879,7 @@
         "ontology.README.md.in",
         "ontology.AGENTS.md.in"
       ],
-      "sites": "optional_legacy_only_when_Sites/sites.json_exists_and_the_Operation_is_registered",
+      "sites": "optional_monorepo_component_outside_the_seed",
       "environment_files": [
         {
           "path": "AGENTS.md",
@@ -11966,7 +11924,6 @@
     "machine_owned_contents": "never_tracked",
     "operation_paths": {
       "source": "Operations/<OperationName>",
-      "site": "Sites/<operation_id>",
       "runtime": "Runtimes/<operation_id>-runtime",
       "state": "States/Operations/<operation_id>",
       "work": "States/Operations/<operation_id>/work",
@@ -12463,42 +12420,9 @@
           "evidence_classes": "distinct_observation_scopes_never_promote_static_to_runtime_deployment_external_service_or_device"
         }
       },
-      "sites": {
-        "status": "legacy_frozen_existing_namespaces_only_never_newly_seeded_or_required",
-        "location": "single_HTML_Sites_directory_of_the_AgentFabric_monorepo",
-        "global_landing": "/",
-        "global_landing_purpose": "AgentFabric_hub_links_registered_Operations",
-        "operation_landing": "/<operation_id>/",
-        "wiki": "/<operation_id>/wiki/",
-        "wiki_audience": "beginners_and_technical_readers",
-        "wiki_content": [
-          "purpose",
-          "source_map",
-          "inputs_processing_outputs",
-          "source_and_specification_references",
-          "actual_implementation_versus_planned",
-          "accessible_visual_explanations"
-        ],
-        "optional_pages": [
-          "usage",
-          "status",
-          "console"
-        ],
-        "advertisement": "only_actually_implemented_pages",
-        "content_and_presentation_owner": "respective_Operation",
-        "canonical_presentation_source": "Sites/<operation_id>/_source",
-        "domain_source_and_specifications": "remain_with_respective_Operation",
-        "source_imports": "explicit_bounded_references_or_owner_exports",
-        "operation_build": "changes_only_selected_Operation_output",
-        "hub_build": "explicit_separate_action_not_rewritten_on_every_Operation_edit",
-        "collaboration": "AgentFabric_monorepo_root_AGENTS_Git_workflow",
-        "remote_automation": "none_no_automatic_remote_setup_push_or_merge",
-        "exports_and_actions": "owner_ExOps_admission_only",
-        "authority": "no_canonical_State_or_domain_effect_ownership"
-      },
       "operationkit": {
         "location": "optional_OperationKit_directory_of_the_AgentFabric_monorepo",
-        "owns": "reusable_ExOps_and_wiki_implementation",
+        "owns": "reusable_ExOps_implementation",
         "operation_owns": "policy_domain_adapters_content_and_adoption",
         "required_to_read_Core": false,
         "grants_authority": false
