@@ -171,9 +171,8 @@ def test_spec_draft_contract_refusals(spec_project, case, match):
     ("spec_cycle", {"cycle": 2}, "next record number"),
     ("spec_cycle", {"outline_approval": "D-2"}, "current outline"),
     ("spec_cycle", {"adjustments": ["D-1"]}, "queued adjust"),
-    ("spec_cycle", {"features": ["f1", "f1"]}, "distinct"),
-    ("spec_cycle", {"features": ["absent"]}, "unknown feature"),
-    ("spec_cycle", {"mode": "micro", "features": ["f1"]}, "micro scope"),
+    ("spec_cycle", {"features": ["f1"]}, "fields not allowed"),
+    ("spec_cycle", {"mode": "micro"}, "micro scope"),
 ])
 def test_invalid_spec_method_inputs(spec_project, method, data, match):
     with pytest.raises(ValueError, match=match):
@@ -235,12 +234,12 @@ def test_cycle_criteria_and_graph_bounds_use_same_reserved_features(spec_project
     e = spec_project
     _feature_map(e.spec_checkout, 12)
     e.head = _commit(e.spec_checkout)
-    draft = _draft(e, "spec_cycle", features=["f1"])
+    draft = _draft(e, "spec_cycle")
     preview = admission.spec_criteria(draft, PROJECT, root=e.root)
     expected = [*_CYCLE_GATES, *(f"feature-{fid}-pass" for fid in sorted(f"f{i}" for i in range(1, 13)))]
     assert [row["criterion_id"] for row in preview["acceptance_criteria"]] == expected
     with pytest.raises(ValueError, match="exactly"):
-        _admit(e, draft)  # legacy selection can widen beyond explicit features
+        _admit(e, draft)
     _admit(e, {**draft, **preview})
     _feature_map(e.spec_checkout, 60)
     e.head = _commit(e.spec_checkout)
@@ -248,10 +247,23 @@ def test_cycle_criteria_and_graph_bounds_use_same_reserved_features(spec_project
         admission.spec_criteria(_draft(e, "spec_cycle"), PROJECT, root=e.root)
     _feature_map(e.spec_checkout, 61)
     e.head = _commit(e.spec_checkout)
-    # The criteria cap is one feature tighter than the graph-node cap.
+    # Every full feature and all four gates must fit in the criteria cap.
     with pytest.raises(ValueError, match="64-criteria limit"):
         _admit(e, _draft(e, "spec_cycle"))
     _admit(e, _draft(e, "spec_cycle", mode="micro", scope=_scope(e)))
+
+
+def test_full_cycle_admission_reserves_exactly_one_extra_node(spec_project):
+    from productforge.spec_admission import validate_project_inputs
+
+    e = spec_project
+    _feature_map(e.spec_checkout, 2)
+    head = _commit(e.spec_checkout)
+    args = ({"mode": "full", "cycle": 1}, "spec_cycle", e.spec_checkout, PROJECT, head)
+    with pytest.raises(ValueError, match="5-node limit"):
+        validate_project_inputs(*args, graph_node_limit=5, criteria_limit=64, parallel_limit=4)
+    _, features, _ = validate_project_inputs(*args, graph_node_limit=6, criteria_limit=64, parallel_limit=4)
+    assert features == ["f1", "f2"]
 
 
 def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_adjust(spec_project):
@@ -334,9 +346,8 @@ def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_proje
         "needs_owner": False, "question": "",
     }], previous=[])
     _cycle_commit(e, record)
-    for data in ({"features": []}, {"features": ["f1"]}, {"mode": "scoped", "features": ["f1"]},
-                 {"mode": "scoped", "scope": _scope(e, mode="focused")}, {"mode": "micro", "scope": _scope(e)}):
-        with pytest.raises(ValueError, match="Open integration directions require mode: full without features"):
+    for data in ({"mode": "scoped", "scope": _scope(e, mode="focused")}, {"mode": "micro", "scope": _scope(e)}):
+        with pytest.raises(ValueError, match="Open integration directions require mode: full"):
             _admit(e, _draft(e, "spec_cycle", cycle=2, **data))
     _, accepted = _admit(e, _draft(e, "spec_cycle", cycle=2))
     assert accepted["workspec"]["continuation_policy"]["max_segments"] == 2
@@ -353,7 +364,7 @@ def test_contract_references_are_pinned_for_outline_and_all_cycle_modes(spec_pro
 
     monkeypatch.setattr(spec_references, "pin_contract_references", references)
     for draft in (_draft(e), _draft(e, "spec_cycle", mode="micro", scope=_scope(e)),
-                  _draft(e, "spec_cycle", features=["f1"]), _draft(e, "spec_cycle")):
+                  _draft(e, "spec_cycle", mode="scoped", scope=_scope(e, mode="focused")), _draft(e, "spec_cycle")):
         _, admitted = _admit(e, draft)
         assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
     assert calls == [(e.root, PROJECT)] * 4
@@ -523,7 +534,7 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("blocker", ["dirty", "merge", "outline_pane", "child_pane"])
+@pytest.mark.parametrize("blocker", ["dirty", "merge", "outline_pane", "child_pane", "shared_pane", "shared_dirty"])
 async def test_stale_spec_project_lock_keeps_old_holder_until_checkout_and_panes_are_safe(
     spec_project, monkeypatch, fake_hc_cls, blocker,
 ):
@@ -557,17 +568,28 @@ async def test_stale_spec_project_lock_keeps_old_holder_until_checkout_and_panes
         expected = "merge in progress"
     else:
         wf, node = workflow_id, "outline"
-        if blocker == "child_pane":
-            wf, node = "pf.old.child", "feature_review"
+        if blocker in ("child_pane", "shared_pane", "shared_dirty"):
+            wf = "pf.old.child"
+            node = "feature_review" if blocker == "child_pane" else "shared_repair"
             intent = config.work_dir(work_id) / "records/ExecutionIntent/child.json"
             intent.parent.mkdir(parents=True)
             intent.write_bytes(canonical({"effect_id": wf, "fencing_token": old["fence"]}))
         prompts = config.prompts_dir(wf)
         prompts.mkdir(parents=True)
         (prompts / f"{node}_r1.md").write_text("Prompt already saved; launch log not yet written")
-        pane = make_pane_name(wf, node, 1)
-        hc.panes[pane] = {"state": "live", "status": {"state": "idle"}}
-        expected = pane
+        if blocker == "shared_dirty":
+            from productforge.spec_shared import shared_worktree_path
+
+            branch, path = shared_worktree_path(target["repo"], PROJECT, 1)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            git(e.spec_checkout, "worktree", "add", "-b", branch, str(path), e.head)
+            marker = path / "draft.md"
+            marker.write_text("Shared draft")
+            expected = "uncommitted changes"
+        else:
+            pane = make_pane_name(wf, node, 1)
+            hc.panes[pane] = {"state": "live", "status": {"state": "idle"}}
+            expected = pane
 
     request = {"target": target, "owner": new}
     assert not await actions.work_branch_lock(request)

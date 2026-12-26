@@ -8,6 +8,13 @@ from hashlib import sha256
 import json
 import re
 
+from productforge.integration_plan import review_packet
+
+
+def charges_cycle_allowance(*, bootstrap: bool) -> bool:
+    """One charge decision for the current segment; final-review exemption belongs here."""
+    return not bootstrap
+
 
 def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
                          adjustments: Sequence[str]) -> tuple[int, list[str]]:
@@ -15,11 +22,11 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
     consumed = 0
     attempted = set()
     for rec in sorted(cycles, key=lambda rec: rec["cycle"], reverse=True):
-        if rec["outline_approval"] != outline_approval or rec["inputs"].get("bootstrap"):
+        if rec["outline_approval"] != outline_approval:
             continue
         if rec["decision"] == "converged":
             break
-        if not attempted:
+        if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False)):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]
@@ -47,7 +54,7 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
                                "verified_commit": state.get("verified_commit", "")}
             else:
                 passes.pop(fid, None)
-        for finding in rec["integrated"]["findings"]:
+        for finding in review_packet(rec)["findings"]:
             if finding["level"] == "detail":
                 passes.pop(finding["feature"], None)
 
@@ -71,7 +78,7 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
             if state is not None and state["result"] != "pass":
                 for finding in state["findings"]:
                     carry_finding(fid, finding)
-        for finding in carry["integrated"]["findings"]:
+        for finding in review_packet(carry)["findings"]:
             carry_finding(finding["feature"], finding)
 
     return {
@@ -140,17 +147,14 @@ def map_answered_questions(question_ids: Iterable[str], questions: Iterable[dict
     return mapped, answers
 
 
-def compute_detail_scope(*, all_features: Iterable[str], requested: Iterable[str], detail_done_before: bool,
+def compute_detail_scope(*, all_features: Iterable[str], detail_done_before: bool,
                          carried_findings: Iterable[dict], answered_map: Mapping[str, Sequence[str]],
                          ac_gap_features: Iterable[str], has_adjustments: bool) -> tuple[list[str], dict[str, list[str]]]:
     """Select Detail work in index order, recording primary and secondary reasons."""
-    requested_set = set(requested)
     carried = {item.get("feature") for item in carried_findings}
     gaps = set(ac_gap_features)
     reasons = {}
     for fid in all_features:
-        if requested_set and fid not in requested_set:
-            continue
         if not detail_done_before:
             reasons[fid] = ["첫 상세 작성"]
             continue
@@ -211,7 +215,7 @@ def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]
                 merged_baselines[fid] = entry
             else:
                 valid_candidates.pop(fid, None)
-        for finding in rec["integrated"]["findings"]:
+        for finding in review_packet(rec)["findings"]:
             if finding["level"] == "detail":
                 valid_candidates.pop(finding["feature"], None)
     return {
@@ -258,14 +262,11 @@ def compute_scoped_cycle_plan(*, all_features: Sequence[str], verify_map: Mappin
     }
 
 
-def compute_verify_scope(*, all_features: Sequence[str], requested: Iterable[str], detail_scope: Iterable[str],
+def compute_verify_scope(*, all_features: Sequence[str], detail_scope: Iterable[str],
                          changed_features: Iterable[str], carried_findings: Iterable[dict],
                          valid_passed: Iterable[str]) -> list[str]:
-    """Verify all required changes; a request narrows only the not-yet-passed set."""
+    """Verify changes and every feature without a reusable pass."""
     not_passed = set(all_features) - set(valid_passed)
-    requested_set = set(requested)
-    if requested_set:
-        not_passed &= requested_set
     carried = {item.get("feature") for item in carried_findings}
     verify = not_passed | set(detail_scope) | set(changed_features) | carried
     return [fid for fid in all_features if fid in verify]

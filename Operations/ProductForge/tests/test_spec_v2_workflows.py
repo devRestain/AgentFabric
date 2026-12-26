@@ -372,7 +372,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             if attributes.activity_type.name == "v2_prepare_cycle":
                 [payload] = await DataConverter.default.decode(attributes.input.payloads)
                 assert payload == {"worktree": str(repo), "project": "demo", "cycle": 1, "outline_approval": "D-2",
-                                   "adjustments": [], "features": [], "source": {}, "scope": {}}
+                                   "adjustments": [], "source": {}, "scope": {}}
     await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
@@ -401,7 +401,7 @@ def test_managed_directive_status_retains_prior_completion_and_uses_only_merged_
 
 def test_managed_review_closes_deferred_resolved_directions_and_keeps_invalid_results_open():
     old = {"id": "I-1-1", "status": "partial", "note": "기존 기록"}
-    plan = {"rework": {"directions": {old["id"]: old}}, "obsolete_directions": [],
+    plan = {"open_directions": {old["id"]: old}, "obsolete_directions": [],
             "allocation": {"deferred": [{"item": old["id"], "reason": "다음 사이클"}]}}
     integrated = {"verdict": "pass"}
     review = {"directions": [], "previous": [{**old, "status": "resolved"}]}
@@ -515,8 +515,8 @@ async def test_later_empty_detail_still_verifies_changed_and_unpassed_and_reject
     harness.child.result["billing"] = "budget_exhausted"
     harness.child.skip_edits.add("billing")
     async with harness.worker():
-        first = await harness.cycle(1, features=["auth", "billing"])
-        assert first["merged"] == ["auth"]
+        first = await harness.cycle(1)
+        assert first["merged"] == ["auth", "search"]
         assert first["features"]["billing"]["findings"]
         # Model an old non-pass record with no open findings, so the next cycle has no Detail scope.
         old = specs.parse_cycles(repo / "demo")[-1]
@@ -612,13 +612,19 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
         direction(repo, "D-3", "adjust", "queued")
         finding = {"severity": "medium", "level": "detail", "feature": "search", "requirement": "REQ-200", "text": "검색 기준 보완"}
         harness.integrated_findings_by_cycle = {1: [finding], 3: [finding]}
+        harness.review_extensions[1] = {"directions": [], "previous": []}
         harness.child.result_by_cycle = {2: {"search": "budget_exhausted"}}
+        harness.allocations = dict.fromkeys((2, 3), {"plan": {
+            "assignments": [{"feature": "search", "goal": "검색 기준 보완", "directions": [], "adjustments": []}],
+            "deferred": [], "summary": "검색 기준을 보완합니다.",
+        }})
     else:
         harness.child.result_by_cycle = {1: {"search": "budget_exhausted"}}
         if case == "repeat":
             harness.child.result_by_cycle[2] = harness.child.result_by_cycle[1]
     async with harness.worker():
-        result = await harness.cycle(1, segments=3, adjustments=["D-3"] if case == "budget" else [])
+        result = await harness.cycle(1, **({"mode": "full", "segments": 4, "adjustments": ["D-3"]}
+                                           if case == "budget" else {"segments": 3}))
     assert (result["outcome"], result["stop_reason"], result["segments"]) == (outcome, stop_reason, cycles)
     records = harness.records[result["work_id"]]
     assert [row["trigger_kind"] for row in records["GraphSegment"]] == ["initial"] + ["remaining_work"] * (cycles - 1)
@@ -835,14 +841,17 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
         worktree = Path(task["worktree"])
         rel = f"demo/spec/features/{fid}/requirements.md"
         put(worktree, rel, f"# 다른 제목\n\n## REQ-{req}: 검토한 변경\n")
-        verified = commit(worktree, rel)
+        # Force a collision between candidates at the Git merge boundary, not by moving the parent.
+        paths = [rel]
+        if fid == "auth":
+            collision = "demo/spec/features/search/requirements.md"
+            put(worktree, collision, "# 먼저 병합되는 변경\n")
+            paths.append(collision)
+        verified = commit(worktree, *paths)
         candidates.append({"feature": fid, "branch": task["branch"], "verified_commit": verified})
         if fid == "billing":
             put(worktree, rel, "# 검증되지 않은 후속 변경\n")
             commit(worktree, rel)
-        if fid == "search":
-            put(repo, rel, "# 통합 브랜치에서 동시에 편집했습니다.\n")
-            commit(repo, rel)
     params = MergePassedFeaturesInput(str(repo), "demo", 1, candidates, base_commit=base)
     first = await merge_passed_features_activity(params)
     second = await merge_passed_features_activity(params)

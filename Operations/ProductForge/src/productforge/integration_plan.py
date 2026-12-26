@@ -31,7 +31,7 @@ class Authority(Citation):
 
 
 class Change(TypedDict):
-    feature: str  # empty for shared Outline changes; never assignable by the Manager
+    feature: str  # empty for shared edits; only the feature half goes to allocation
     requirement: str
     path: str
     action: str
@@ -48,6 +48,7 @@ class ReviewDirection(TypedDict):
     check: str
     needs_owner: bool
     question: str  # empty when needs_owner is false
+    decided: NotRequired[str]  # choice, reason and alternative, or empty when settled by authority
 
 
 class Direction(ReviewDirection):
@@ -55,6 +56,19 @@ class Direction(ReviewDirection):
 
     id: str
     question_id: NotRequired[str]  # written by the Cycle after review, never by the reviewer
+
+
+class InboxItem(TypedDict):
+    id: str
+    feature: str
+    kind: Literal["question", "outline_proposal"]
+    text: str
+
+
+class InboxRuling(TypedDict):
+    id: str
+    direction: str
+    reason: str
 
 
 class Previous(TypedDict):
@@ -162,11 +176,52 @@ def affected_features(direction: Direction | AssignedDirection, findings: Sequen
     return sorted({fid for n in direction["resolves"] if findings and (fid := findings[n - 1].get("feature"))})
 
 
+def shared_path(path: str) -> bool:
+    from productforge.specs import SPEC_PATH_RE
+
+    return (path.startswith("spec/") and bool(SPEC_PATH_RE.fullmatch(path[5:]))
+            and path != "spec/index.md" and _feature_path(path) is None)
+
+
+def outline_direction(direction: ReviewDirection) -> bool:
+    return any(change["path"] == "spec/index.md" for change in direction["changes"])
+
+
+def split_directions(opened: Mapping[str, OpenDirection], *, answered_questions: Iterable[str] = ()) -> tuple[
+    dict[str, OpenDirection], dict[str, OpenDirection],
+]:
+    """Project the two edit sets without mutating the review's open directions."""
+    shared, features = {}, {}
+    answered = set(answered_questions)
+    for did, row in opened.items():
+        if row["outline"] or (row["needs_owner"] and row.get("question_id") not in answered):
+            continue
+        if edits := [change for change in row["changes"] if shared_path(change["path"])]:
+            shared[did] = {**row, "changes": edits}
+        if edits := [change for change in row["changes"] if _feature_path(change["path"]) == change["feature"]]:
+            features[did] = {**row, "changes": edits, "affected_features": sorted({edit["feature"] for edit in edits})}
+        elif not row["changes"] and affected_features(row):
+            features[did] = row
+    return shared, features
+
+
+def review_packet(cycle: dict) -> dict:
+    """Combine review findings and directions for replay, never rewriting the integrated result."""
+    integrated = cycle["integrated"]
+    if not (final := cycle.get("final")):
+        return integrated
+    offset = len(integrated["findings"])
+    return {**integrated, "verdict": "fail" if final["verdict"] == "fail" else integrated["verdict"],
+            "findings": [*integrated["findings"], *final["findings"]],
+            "directions": [*integrated.get("directions", []), *(
+                {**row, "resolves": [n + offset for n in row["resolves"]]} for row in final["directions"])]}
+
+
 def open_directions(cycles: Iterable[dict]) -> dict[str, OpenDirection]:
     """Replay C records across approvals for prepare, mode/status, and the next integrated review."""
     opened: dict[str, OpenDirection] = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):
-        review = record["integrated"]
+        review = review_packet(record)
         if review["verdict"] == "skipped":
             continue
         for previous in review.get("previous", []):
@@ -176,8 +231,7 @@ def open_directions(cycles: Iterable[dict]) -> dict[str, OpenDirection]:
             elif did in opened:
                 opened[did] = {**opened[did], "status": status, "note": previous["note"]}
         for direction in review.get("directions", []):
-            # Outline-level findings stop their review. Allocation still depends on the remaining edits.
-            outline = any(_feature_path(change["path"]) != change["feature"] for change in direction["changes"])
+            outline = outline_direction(direction)
             opened[direction["id"]] = {**direction, "status": "unresolved", "note": "", "outline": outline,
                                        "affected_features": affected_features(direction, review["findings"])}
     return opened
@@ -210,18 +264,24 @@ def is_bootstrap(cycles: Sequence[dict]) -> bool:
                             or row.get("stop_reason") == "invalid_directions" for row in cycles))
 
 
+def _covered_findings(direction: Direction, findings: Sequence[dict]) -> Iterable[int]:
+    if any(shared_path(change["path"]) for change in direction["changes"]):
+        return direction["resolves"]
+    affected = affected_features(direction, findings)
+    return (n for n in direction["resolves"] if findings[n - 1]["feature"] in ("", *affected))
+
+
 def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[str] = ()) -> list[dict]:
     latest = latest_integrated_record(cycles)
     if latest is None:
         return []
-    review = latest["integrated"]
+    review = review_packet(latest)
     obsolete = set(obsolete_ids)
     findings = review["findings"]
     covered = set()
     for direction in review.get("directions", []):
         if direction["id"] not in obsolete:
-            affected = affected_features(direction, findings)
-            covered.update(n for n in direction["resolves"] if findings[n - 1]["feature"] in ("", *affected))
+            covered.update(_covered_findings(direction, findings))
     return [item for n, item in enumerate(findings, 1) if n not in covered]
 
 
@@ -291,12 +351,11 @@ def carry_deferred_own_items(cycles: Sequence[dict], findings: Iterable[dict], *
     covered = []
     deferred: dict[str, list[dict]] = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):
-        review = record["integrated"]
+        review = review_packet(record)
         for direction in review.get("directions", []):
             if direction["id"] not in opened:
                 continue
-            affected = affected_features(opened[direction["id"]], review["findings"])
-            covered.extend(item for n in direction["resolves"] if (item := review["findings"][n - 1])["feature"] in affected)
+            covered.extend(review["findings"][n - 1] for n in _covered_findings(direction, review["findings"]))
         if plan := record["inputs"].get("plan"):
             for row in plan["assignments"]:
                 deferred.pop(row["feature"], None)
@@ -332,7 +391,7 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
     """Assemble the allocation inputs for prepare/compose from records and prepared candidate items."""
     records = list(cycles)
     opened = open_directions(records) if opened is None else opened
-    linked = {direction["question_id"] for rec in records for direction in rec["integrated"].get("directions", [])
+    linked = {direction["question_id"] for rec in records for direction in review_packet(rec).get("directions", [])
               if "question_id" in direction}
     return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
             "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened),

@@ -8,7 +8,7 @@ from productforge.spec_feature_graph import (MergePassedFeaturesInput, OutlineCh
                                             ReadinessGateV2Input)
 from productforge.spec_v2_activities import (merge_passed_features_activity, outline_check_activity,
                                              prepare_spec_cycle, readiness_gate_v2_activity)
-from test_spec_v2_workflows import commit, git, legacy_cycle, project, put
+from test_spec_v2_workflows import commit, direction, git, legacy_cycle, project, put
 
 
 def pin_repository(tmp_path):
@@ -146,3 +146,27 @@ async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, mo
     put(repo, external, (repo / external).read_text().replace("다시 보냅니다.", "재시도합니다."))
     commit(repo, external)
     assert (await reuse(pin))["valid_passed_features"] == ["search"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page_problem", [False, True])
+async def test_prepare_routes_shared_graph_problems_but_does_not_repair_the_owner_page(tmp_path, page_problem):
+    root, pin = pin_repository(tmp_path)
+    repo = project(tmp_path, ["auth"], approval="")
+    if page_problem:
+        names = ["index.md"]
+    else:
+        add_external(repo)
+        names = ["map.md", "ontology.md", "contracts/index.md", "external.md"]
+    for name in names:
+        path = f"demo/spec/{name}"
+        put(repo, path, (repo / path).read_text() + "\n[깨진 연결](missing.md)\n")
+    commit(repo, "demo/spec")
+    direction(repo, "D-2", "outline_approve", "confirmed")
+    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-2", mode="full", contract_references=pin),
+                                    root=root)
+    if page_problem:
+        assert plan["owner_graph_failures"][0].startswith("spec/index.md:") and "graph_repairs" not in plan
+    else:
+        assert set(plan["graph_repairs"]) == {f"spec/{name}" for name in names}
+        assert not plan["shared_directions"]

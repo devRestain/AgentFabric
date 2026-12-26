@@ -31,9 +31,10 @@ question. Recheck every supplied open direction, including deferrals; the narrow
 follow-up applies only when earlier directions exist. Read the pinned Outline approval
 and named owner answers; an answer takes precedence where it settles a direction's rule.
 List known edit locations even when asking the owner; leave `changes` empty only when
-locations are unknown. After a newer Outline approval or owner answer, mark shared-file
-directions and directions with no `affected_features` obsolete. Issue a new direction
-for every edit still needed, shared files included.
+locations are unknown. For shared files set the change's `feature` to empty. For a REQ band change,
+include both the map edit and a feature change identifying each feature whose band changes.
+After a newer Outline approval or owner answer, close earlier directions if the approved inputs
+supersede them; issue a new direction for every edit still needed.
 Recheck every supplied earlier finding and report it again if it still holds, without
 adding a `previous` status for it. No open direction can pass.
 
@@ -41,12 +42,11 @@ Keep directions within approved intent and quote exact names and values, includi
 
 ## Findings and verdict
 
-- Every finding must include `level` (`"detail"` if fixable inside
-  `spec/features/<fid>/`, or `"outline"` if it requires changing `index.md`, `map.md`, `choices.md`,
-  `background/*.md`, the feature split, REQ bands, `ontology.md`, shared facts
-  in `contracts/**` or rules in `external.md`), `feature` (the
-  affected feature ID, or target per prompt schema), `requirement`, `severity`
-  (`high` | `medium` | `low`), and `text`.
+- Every finding includes `level` (`outline` only for owner-page or mapped feature-list changes;
+  `detail` for shared rules, terms, REQ bands and feature edits), `feature` (the affected feature ID
+  or empty for a shared finding), `requirement`, `severity` (`high|medium|low`) and `text`.
+  Name the actual edit paths. For a feature-list change, cite the corresponding change to the owner
+  page instead of requesting a map-only repair.
 - `pass` only if intent is satisfied, no cross-feature conflicts or `high`
   findings remain, and the spec is ready for a human approval PR as-is. Echo
   the exact `digest` you reviewed.

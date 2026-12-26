@@ -105,7 +105,7 @@ def _ids(data: dict, key: str, pattern: re.Pattern) -> list[str]:
 def _inputs(method_id: str, data: dict, pin: str) -> dict:
     outline = method_id == "spec_outline"
     expected = {"round", "directions"} if outline else {
-        "cycle", "outline_approval", "adjustments", "features", "review_budget", "issue_cap", "max_parallel",
+        "cycle", "outline_approval", "adjustments", "review_budget", "issue_cap", "max_parallel",
     }
     if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope", "scope_ref"}):
         raise ValueError(f"constraints contain fields not allowed by {method_id}")
@@ -114,9 +114,9 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
         raise ValueError(f"constraints.mode is not valid for {method_id}")
     _positive(data, "round" if outline else "cycle")
     has_ref = "scope_ref" in data
-    if has_ref and (mode == "full" or "scope" in data or "features" in data
+    if has_ref and (mode == "full" or "scope" in data
                     or not isinstance(data["scope_ref"], str) or not _D_ID.fullmatch(data["scope_ref"])):
-        raise ValueError("scope_ref requires a scoped mode and a D ID, without inline scope or features")
+        raise ValueError("scope_ref requires a scoped mode and a D ID, without inline scope")
     scope = {} if data.get("scope", {}) == {} else spec_boundary.validate_scope(data["scope"])
     if scope and (mode == "full" or scope["base_commit"] != pin):
         raise ValueError("scope requires a scoped mode and scope.base_commit equal to the Specs pin")
@@ -127,12 +127,9 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
             raise ValueError("scoped Outline requires scope")
         _ids(data, "directions", _D_ID)
     else:
-        features = _ids(data, "features", specs.FEATURE_ID_RE)
         _ids(data, "adjustments", _D_ID)
-        if scope and features:
-            raise ValueError("Cycle accepts scope or features, not both")
-        if mode != "full" and not (scope or features or has_ref):
-            raise ValueError("scoped Cycle requires scope or features")
+        if mode != "full" and not (scope or has_ref):
+            raise ValueError("scoped Cycle requires scope")
         for key in ("review_budget", "issue_cap"):
             if key in data:
                 _positive(data, key)
@@ -140,8 +137,7 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
 
 
 def unfiltered_full_cycle(inputs: dict) -> bool:
-    return (inputs.get("mode") == "full" and "features" not in inputs
-            and not inputs.get("scope") and "scope_ref" not in inputs)
+    return inputs.get("mode") == "full"
 
 
 class _ProjectTree:
@@ -233,7 +229,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         for path, edits in grouped.items():
             text = specs._decode(path, tree.blob(path))
             spec_boundary.check_text_scope(text, text, edits)
-    requested = inputs.get("features", []) or (list(scope["verify"]) if scope else [])
+    requested = list(scope["verify"]) if scope else []
     unknown = set(requested) - set(known)
     if unknown and (cycle or not plan or unknown - (set(plan["edited_features"]) | plan["transfers"].keys())):
         raise ValueError(f"unknown feature(s) at the Specs pin: {sorted(unknown)}")
@@ -262,11 +258,10 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         raise ValueError("Cycle requires a feature map with at least one feature")
     full_cycle = unfiltered_full_cycle(inputs)
     if not full_cycle and not plan and integration_plan.open_directions(cycles):
-        raise ValueError("Open integration directions require mode: full without features")
+        raise ValueError("Open integration directions require mode: full")
     if full_cycle and integration_plan.is_bootstrap(cycles):
         # Used for the segment cap here, not persisted in admitted method inputs.
         inputs["bootstrap"] = True
-    # Without an exact Scope, legacy preparation may also select changed or carried features.
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:
         files = project_spec_files(tree)
@@ -285,7 +280,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         inputs["reached_features"] = sorted(reach)
     if len(cycle_candidates) + len(_CRITERIA[method_id]) > criteria_limit:
         raise ValueError(f"Cycle acceptance_criteria exceed the {criteria_limit}-criteria limit")
-    if len(cycle_candidates) + 3 > graph_node_limit:
+    if len(cycle_candidates) + 3 + full_cycle > graph_node_limit:
         raise ValueError(f"Cycle graph exceeds the {graph_node_limit}-node limit")
     for fid in cycle_candidates:
         node = f"feature.{fid}"
