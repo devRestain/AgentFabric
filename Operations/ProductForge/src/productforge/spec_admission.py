@@ -114,9 +114,9 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
         raise ValueError(f"constraints.mode is not valid for {method_id}")
     _positive(data, "round" if outline else "cycle")
     has_ref = "scope_ref" in data
-    if has_ref and (mode == "full" or "scope" in data
+    if has_ref and (mode != ("scoped" if outline else "full") or "scope" in data
                     or not isinstance(data["scope_ref"], str) or not _D_ID.fullmatch(data["scope_ref"])):
-        raise ValueError("scope_ref requires a scoped mode and a D ID, without inline scope")
+        raise ValueError("scope_ref requires a D ID without inline scope: scoped Outline or full Cycle")
     scope = {} if data.get("scope", {}) == {} else spec_boundary.validate_scope(data["scope"])
     if scope and (mode == "full" or scope["base_commit"] != pin):
         raise ValueError("scope requires a scoped mode and scope.base_commit equal to the Specs pin")
@@ -197,18 +197,15 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         row = slice_plan.select_plan(directions, inputs["scope_ref"], stage="cycle" if cycle else "outline")
         plan = row["slice_plan"]
         slice_plan.check_cap(plan, slice_cap)
-        scope = slice_plan.normalize_scope(plan, pin)
-        if (inputs["mode"] == "micro") != (scope["mode"] == "micro"):
-            raise ValueError("micro method mode and slice spec_scope mode must agree")
-        inputs.update(scope=scope, slice={"scope_ref": row["id"], "plan": plan, "cap": slice_cap})
-        if cycle and plan["spec_adds"]:
-            raise ValueError("exact structural additions belong to slice Outline, not Cycle")
-        for path in plan["spec_adds"]:
+        inputs["slice"] = {"scope_ref": row["id"], "plan": plan, "cap": slice_cap}
+        if not cycle:
+            inputs["scope"] = slice_plan.normalize_scope(plan, pin)
+        for path in ([] if cycle else plan["spec_adds"]):
             if (path in tree.files or any(slice_plan.under(path, existing) or slice_plan.under(existing, path)
                                           for existing in tree.files)):
                 raise ValueError(f"spec_adds path is already occupied at the Specs pin: {path}")
-        reach = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
-        if len(reach) + 3 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
+        reach = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
+        if len(reach) + 4 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
             raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
     scope = inputs["scope"]
     known = []
@@ -221,7 +218,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)))
         known = [row["id"] for row in index["features"]]
         if cycle and bool(plan) != bool(index.get("slice")):
-            raise ValueError("scoped slice Cycle requires an opted-in map and scope_ref")
+            raise ValueError("slice Cycle requires an opted-in map and scope_ref")
     if scope:
         grouped = defaultdict(list)
         for edit in scope["edits"]:
@@ -231,7 +228,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         for path, edits in grouped.items():
             text = specs._decode(path, tree.blob(path))
             spec_boundary.check_text_scope(text, text, edits)
-    requested = list(scope["verify"]) if scope else []
+    requested = list(plan["spec_scope"]["verify"]) if cycle and plan else list(scope["verify"]) if scope else []
     unknown = set(requested) - set(known)
     if unknown and (cycle or not plan or unknown - (set(plan["edited_features"]) | plan["transfers"].keys())):
         raise ValueError(f"unknown feature(s) at the Specs pin: {sorted(unknown)}")
@@ -269,9 +266,10 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         files = project_spec_files(tree)
         stub_features = {fid for fid in known if specs.feature_requirements_path(fid)
                          in specs.pointer_only_requirements(files)}
-        changed = set(plan["edited_features"]) | plan["transfers"].keys()
-        if changed - set(cycle_candidates) or changed & stub_features:
-            raise ValueError("slice Cycle needs actual planned passes for all edited/transferring features")
+        changed = slice_plan.writable_features(plan)
+        if changed - set(known) or changed & stub_features:
+            raise ValueError("slice Cycle needs actual passes for all edited/transferring features")
+        cycle_candidates = [fid for fid in known if fid in changed or fid in requested]
         if stub_features & set(cycle_candidates):
             raise ValueError("pointer-only preservation belongs in preserve, not the feature pass map")
         for fid, transfer in plan["transfers"].items():
@@ -292,7 +290,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if "max_parallel" in inputs:
         _positive(inputs, "max_parallel", parallel_limit)
     slice_id = plan["slice_id"] if plan else ""
-    if full_cycle and approval["id"] not in spec_scope.first_failed_finals(cycles):
+    if full_cycle and (slice_id or approval["id"]) not in spec_scope.first_failed_finals(cycles):
         inputs["final_retry"] = True  # Admission-only reservation.
     consumed, _ = spec_scope.cycle_budget_history(
         cycles, outline_approval=approval["id"], adjustments=inputs.get("adjustments", []), slice_id=slice_id,

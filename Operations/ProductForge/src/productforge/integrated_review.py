@@ -272,11 +272,22 @@ def _page_targets(base, head, changed, files):
                 relevant.update(user for user in graph.users(id) if graph.nodes[user].kind == "external")
                 pending.extend(dependencies - visited)
         if ids := relevant & changed:
-            targets[node_id] = ({"id": node_id, "table": item.table, "name": item.name}, ids)
+            targets[node_id] = ({"id": node_id, "table": item.table, "name": item.name, "feature": item.feature}, ids)
     return targets
 
 
-def _validate_items(result, targets, graph, files):
+def _passage_exists(raw: bytes, heading: str) -> bool:
+    matches = False
+    lines, _ = specs._markdown(raw.decode("utf-8").splitlines())
+    for _, line in lines:
+        if title := _ATX_HEADING.fullmatch(line):
+            matches = re.sub(r"[ \t]+#+$", "", title[1]) == heading
+        elif matches and line.strip():
+            return True
+    return False
+
+
+def _validate_items(result, targets, graph, files, *, target_documents=None):
     items = result["items"]
     if len(items) != len(targets) or {row["id"] for row in items} != targets.keys():
         raise ValueError("items: judge each assigned page ID exactly once")
@@ -287,6 +298,11 @@ def _validate_items(result, targets, graph, files):
             raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the page ID")
         if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않는 일":
             raise ValueError(f"{id}: a met item requires evidence")
+        if (target_documents is not None and row["status"] == "met" and targets[id]["table"] == "기능"
+                and not targets[id]["feature"]):
+            if not any(sep and path in target_documents and _passage_exists(files[path], heading)
+                       for path, sep, heading in (cite.partition("#") for cite in row["evidence"])):
+                raise ValueError(f"{id}: an unlinked feature marked met must cite a passage from a pinned target document")
         for cite in row["evidence"]:
             if cite in graph.nodes and graph.nodes[cite].kind == "req":
                 continue
@@ -338,7 +354,7 @@ async def run_integrated_review(
 ) -> IntegratedReviewOutput:
     """Review one immutable snapshot in read-only graph packets, then join their evidence."""
     from productforge.spec_v2_activities import (
-        _pinned_source, _preservation_path, _require_clean, _slice_reach, _validate_raw_scope,
+        _pinned_source, _preservation_path, _require_clean, _validate_raw_scope,
     )
 
     project, worktree = validate_project_id(params.project), Path(params.worktree)
@@ -347,9 +363,9 @@ async def run_integrated_review(
     res_dir = state_results_dir(params.workflow_id, root=root)
     final = params.final_review
     scope = {} if final else _validate_raw_scope(params.scope)
-    sliced = {} if final else params.slice_context
-    loop = not (final or scope or sliced)
-    node = "final_review" if final else "slice_integrated_review" if sliced else "integrated_review"
+    sliced = params.slice_context
+    loop = not (final or scope)
+    node = "final_review" if final else "integrated_review"
     title = ("Final Specification Review" if final else "Scoped Integrated Specification Review" if scope
              else "Integrated Specification Review")
     await _assert_review_snapshot(worktree, project, params)
@@ -387,6 +403,10 @@ async def run_integrated_review(
                 for id, section in graph.nodes.items():
                     if section.path == "external.md" and section.kind == "section":
                         changed.setdefault(id, "changed")
+            if sliced and final:
+                for item in spec_graph.page_items(spec):
+                    if item.table == "기능" and not item.feature:
+                        changed.setdefault(f"page:{item.key}", "changed")
             previous_contracts = {id: before[id] for id in edited & before.keys()}
     if scope:
         changed = {id: status for id, status in changed.items()
@@ -401,7 +421,7 @@ async def run_integrated_review(
     if sliced:
         slice_plan, manifest, pins = sliced["plan"], sliced["manifest"], sliced["pins"]
         source = await asyncio.to_thread(source_pin.slice_source, slice_plan, params.source)
-        if (not scope or pins["specs_commit"] != scope["base_commit"]
+        if (scope or not await is_ancestor(worktree, pins["specs_commit"], params.commit)
                 or pins["plan_blob"] != params.pins["directions"].get(pins["direction_id"])):
             raise ValueError("Slice integration review is not bound to the approved plan")
     elif not final:
@@ -444,8 +464,15 @@ async def run_integrated_review(
         earlier = {id: row for id, row in params.directions.items()
                    if loop and i == feature_packet(affected_features(row))}
         inbox = [row for row in params.inbox if loop and i == feature_packet([row["feature"]])]
+        target_documents = None
         if final:
             data.update(items=list(assigned.values()), decided=params.decided)
+            if sliced:
+                prefix = slice_plan["source"]["component_root"] + "/"
+                target_documents = {str(contracts[row["id"]].relative_to(cwd))
+                                    for row in (params.contract_references or {}).get("items", [])
+                                    if row["path"].startswith(prefix) and contracts[row["id"]].suffix == ".md"}
+                data["target_documents"] = sorted(target_documents)
         else:
             data.update(cycle=params.cycle, scoped_target=scope_data, merged=params.merged,
                         assessment_context=params.assessment_context,
@@ -456,13 +483,14 @@ async def run_integrated_review(
                             owner_answers=answers, goals=params.goals, inbox=inbox,
                             earlier_findings=[row for row in params.earlier_findings
                                               if i == feature_packet([row["feature"]])])
-            if sliced:
-                evidence_dir = cwd / "evidence"
-                await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, evidence_dir)
-                data.update(slice=sliced, preservation_obligations=list(enumerate(slice_plan["preserve"], 1)) if i == 0 else [],
-                            evidence_directory="evidence")
-            elif source:
+            if not sliced and source:
                 data["source"] = {"snapshot": str(source_snapshot), "commit": source["commit"], "paths": source["paths"]}
+        if sliced:
+            evidence_dir = cwd / "evidence"
+            await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, evidence_dir)
+            data.update(slice=sliced, preservation_obligations=list(enumerate(slice_plan["preserve"], 1)) if i == 0 else [],
+                        evidence_directory="evidence")
+
         def check_staged():
             expected = set(inputs) | {str(path.relative_to(cwd)) for path in contracts.values()}
             if sliced:
@@ -471,7 +499,7 @@ async def run_integrated_review(
                 raise ValueError("Unexpected files in review workspace")
 
         check_staged()
-        legacy = bool(scope and not sliced)
+        legacy = bool(scope)
         prompt = _review_prompt(title, data, legacy_integrated_review_schema_json() if legacy else schema_json(node), result_path)
 
         def review_core(raw):
@@ -499,25 +527,26 @@ async def run_integrated_review(
                         _validate_review_directions({**raw, **core}, files, features, set(contracts), set(earlier),
                                                     inbox=inbox, final=final, enforce_rulings=True)
                     if final:
-                        _validate_items(raw, assigned, head, item_evidence)
-                        acceptable = not raw["directions"] and all(row["status"] == "met" for row in raw["items"]) and all(
-                            row["severity"] == "low" for row in raw["findings"])
+                        _validate_items(raw, assigned, head, item_evidence, target_documents=target_documents)
+                        acceptable = (not raw["directions"] and all(row["status"] == "met" for row in raw["items"])
+                                      and all(row["severity"] == "low" for row in raw["findings"])
+                                      and all(row["status"] == "supported" for row in raw.get("preservation", [])))
                         if (raw["verdict"] == "pass") != acceptable:
                             raise ValueError("Final verdict must match item statuses, blocking findings and directions")
                     if sliced:
                         expected = slice_plan["preserve"] if i == 0 else []
-                        rows = {row["obligation"]: row for row in raw["preservation"]}
-                        if len(rows) != len(raw["preservation"]) or rows.keys() != set(range(1, len(expected) + 1)):
+                        reported = raw.get("preservation")
+                        if reported is None or [row["obligation"] for row in reported] != list(range(1, len(expected) + 1)):
                             raise ValueError("Integrated review must judge exactly the admitted preservation obligations")
-                        for n, row in rows.items():
-                            path = _preservation_path(expected[n - 1]["evidence"], source, manifest)
+                        for item, row in zip(expected, reported):
+                            path = _preservation_path(item["evidence"], source, manifest)
                             if row["path"] != path or not 1 <= row["line"] <= manifest[path]["lines"]:
                                 raise ValueError("Integrated review preservation citation is outside the approved evidence")
-                        if any(row["status"] != "supported" for row in rows.values()) and (
+                        if any(row["status"] != "supported" for row in reported) and (
                                 raw["verdict"] != "fail" or not raw["findings"]):
                             raise ValueError("Missing or failed preservation evidence cannot pass integration review")
-                        if any(row["feature"] and row["feature"] not in _slice_reach(slice_plan) for row in raw["findings"]):
-                            raise ValueError("Integrated review widened the slice findings")
+                    elif "preservation" in raw:
+                        raise ValueError("Preservation is only reported for an admitted slice")
                 except ValueError:
                     if (loop or final) and not core_path.exists():
                         publish_json(core_path, canonical(core))
@@ -570,7 +599,8 @@ async def run_integrated_review(
     joined = _join_packets(packets)
     if final:
         joined.pop("stop_reason", None)
-        return {**joined, "base_commit": base_commit, "changed_nodes": sorted(changed)}
+        return {**joined, "base_commit": base_commit, "changed_nodes": sorted(changed),
+                **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []
     return {**joined, "pins": params.pins, **({"slice": sliced["pins"]} if sliced else {}),
             **({"removed_directions": removed} if removed else {})}

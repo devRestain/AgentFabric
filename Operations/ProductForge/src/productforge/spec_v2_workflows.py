@@ -113,10 +113,8 @@ class SpecFeatureWorkflow:
         }
         if scope:
             initial_state["scope"] = dict(scope)
-            if params.first_scoped_review:
-                initial_state["first_scoped_review"] = True
 
-        for field in ("review_only", "goal", "directions", "directives", "references", "contract_references",
+        for field in ("review_only", "goal", "verify_reason", "directions", "directives", "references", "contract_references",
                       "graph_contract_references", "blocked_by"):
             if value := getattr(params, field):
                 initial_state[field] = value

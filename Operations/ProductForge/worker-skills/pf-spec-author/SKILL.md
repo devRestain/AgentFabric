@@ -33,6 +33,11 @@ Let the owner judge the product and its decisions without opening another file. 
 
 Use plain Markdown: no callouts, images, emoji, circled numbers or HTML outside Mermaid. Tables have at most four columns. Give each judged row a distinct readable name: in the `기능` column for features and in the first cell for owner decisions, situations, version scope and exclusions. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
 
+On the first slice, use the supplied target documents to cover the whole product on the
+page. Keep untouched features unlinked with their existing behavior; do not make map rows
+or stubs for them. For a link-only revision, keep all other page text verbatim and wrap the
+confirmed row name in its feature overview link.
+
 Before reporting, check the page as the owner:
 
 1. Can I see what I can actually do with this version?

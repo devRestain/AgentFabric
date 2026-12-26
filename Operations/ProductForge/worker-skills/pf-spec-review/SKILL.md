@@ -30,9 +30,8 @@ null). Report unassigned behavior changes
 in `ctx/run.diff` at least `medium`. A review-only task ends after one review;
 report failures without expecting a follow-up fix.
 
-For a first scoped slice review, a full read of the selected feature is allowed, but keep
-write, dependency and findings scope fixed. A target change contract is not a cumulative norm;
-check the change and each reached preservation against pinned evidence. A promotion requires the
+For a slice, a target change contract is not a cumulative norm. Check the change
+and each reached preservation against pinned evidence; do not widen the slice. A promotion requires the
 full post-change norm, still-applicable acceptance and explicit behavior replacements. No pass
 on missing or conflicting evidence; report an evidence request or owner question, not wider work.
 

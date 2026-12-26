@@ -259,6 +259,37 @@ def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = No
     return [(n, lines[n - 1]) for n, _ in visible], unclosed
 
 
+def page_unchanged(base: str, head: str, page_rows: Mapping[str, str]) -> bool:
+    """Accept only exact link wrappers around the confirmed, previously unlinked feature names."""
+    if not base or not head:
+        return False
+    before, after = base.splitlines(keepends=True), head.splitlines(keepends=True)
+    if len(before) != len(after):
+        return False
+    edits = {n for n, (old, new) in enumerate(zip(before, after), 1) if old != new}
+    if not edits:
+        return True
+    visible, _ = _visible(base.splitlines())
+    rows = [(item, row, span) for item, row, span, valid in _page_rows(visible)
+            if valid and item.table == "기능"]
+    for fid, name in page_rows.items():
+        matching = [(item, row, span) for item, row, span in rows if item.name == name]
+        if len(matching) != 1:
+            continue
+        item, row, (start, end) = matching[0]
+        if item.line not in edits or item.feature or any(_links(row[start:end])):
+            continue
+        cell = row[start:end]
+        label = cell.strip()
+        start += len(cell) - len(cell.lstrip())
+        end = start + len(label)
+        old = before[item.line - 1]
+        new = old[:start] + f"[{label}](features/{fid}/index.md)" + old[end:]
+        if new == after[item.line - 1]:
+            edits.remove(item.line)
+    return not edits
+
+
 def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
     """List the judged owner rows in page order, reusing Markdown tables if supplied."""
     if markdown is None:

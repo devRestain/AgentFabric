@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_references, work_records
+from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_references, spec_scope, work_records
 from productforge import specs as spec_format
 from productforge.acceptance import load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
@@ -393,7 +393,7 @@ def _criteria(draft: dict, specs: Path, project: str, sha: str, *, approved: dic
         raise ValueError("slice BUILD acceptance_criteria must be the exact approved AC set")
 
 
-SLICE_CONTRACT_MARKER = "<!-- productforge-slice-contract:v1 -->"
+SLICE_CONTRACT_MARKER = "<!-- productforge-slice-contract:v2 -->"
 
 
 def require_slice_contract(repo: Path, gh: Gh) -> str:
@@ -697,6 +697,7 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
     direction_path = f"directions/{row['id']}.md"
     review = latest.get("integrated", {}).get("pins", {}) if latest else {}
     final = latest.get("final_commit") if latest else None
+    final_review = latest.get("final", {}) if latest else {}
     if (not latest or latest["decision"] != "converged" or latest["gate"]["ready"] is not True
             or latest["integrated"]["verdict"] != "pass" or not current or latest["outline_approval"] != current["id"]
             or latest["digest"] != gate._digest(files) or latest["integrated"]["digest"] != latest["digest"]
@@ -705,12 +706,35 @@ def _converged_slice(tree: spec_admission._ProjectTree, pin: str, row: dict,
             or review.get("outline_approval") != current["id"]
             or any(review.get("directions", {}).get(did) != tree.files[f"directions/{did}.md"][1]
                    for did in (row["id"], current["id"]))
-            or any(latest["features"].get(fid, {}).get("result") != "pass" for fid in plan["spec_scope"]["verify"])
-            or basis.get("specs_commit") != latest["base_commit"] or not final
+            or final_review.get("verdict") != "pass" or final_review.get("digest") != latest["digest"]
+            or not final
             or not _ancestor(tree.repo, latest["base_commit"], final) or not _ancestor(tree.repo, final, pin)):
         raise ValueError("slice BUILD requires exact scoped convergence at the approved Specs head")
-    reached = set(plan["edited_features"]) | set(plan["verify_only_features"]) | plan["transfers"].keys()
+    slice_plan.check_cycle_diff(tree, pin, latest, cycles, plan)
+    required = slice_plan.writable_features(plan) | plan["spec_scope"]["verify"].keys()
+    prior = spec_scope.summarize_prior_cycles(sorted(required), cycles, outline_approval=current["id"],
+                                              current_cycle=latest["cycle"])["prior_pass_records"]
+    by_cycle = {rec["cycle"]: rec["inputs"].get("slice", {}) for rec in cycles}
     evidence = basis["evidence"]
+
+    def has_pass(fid: str) -> bool:
+        if fid in latest["features"]:
+            return latest["features"][fid]["result"] == "pass" and fid in latest["merged"]
+        if fid not in prior or fid in latest["detail"]["changed_features"]:
+            return False
+        previous = by_cycle[prior[fid]["cycle"]]
+        return (all(previous.get(key) == basis[key] for key in ("plan_blob", "source"))
+                and previous["evidence"].get(fid) == evidence.get(fid))
+
+    if not all(map(has_pass, required)):
+        raise ValueError("slice BUILD requires current verified passes for every selected feature")
+    for packet in (latest["integrated"], final_review):
+        rows = packet.get("preservation", [])
+        if len(rows) != len(plan["preserve"]) or any(verdict["status"] != "supported" or verdict["path"] != item["evidence"]["path"]
+                or not 1 <= verdict["line"] <= evidence.get(item["feature"], {}).get(verdict["path"], {}).get("lines", 0)
+                for item, verdict in zip(plan["preserve"], rows)):
+            raise ValueError("slice BUILD requires supported preservation at the reviewed source pin")
+    reached = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
     if (evidence.keys() != reached or any(item["evidence"]["path"] not in evidence[item["feature"]] for item in plan["preserve"])
             or any(source_pin.evidence_manifest(source, paths) != paths for paths in evidence.values())
             or gate._digest(spec_admission.project_spec_files(spec_admission._ProjectTree(tree.repo, tree.project, final)))
@@ -782,7 +806,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
             if not reqs or reqs - {ac["req"] for ac in chosen.values()}:
                 raise ValueError("BUILD preservation of a verify-only feature needs approved criteria in a touched feature")
     binding = {"scope_ref": row["id"], "plan": plan, "cap": cap, "criteria": chosen,
-               "source": source, "specs_commit": pin, "scope": slice_plan.normalize_scope(plan, pin)}
+               "source": source, "specs_commit": pin}
     return binding, snapshot, chosen
 
 

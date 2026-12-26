@@ -9,7 +9,7 @@ import pytest
 from temporalio import activity
 
 from productforge import acceptance, admission, build_activities, config, evaluation, spec_feature_nodes, specs, status, work_activities, worker
-from productforge import integrated_review, mermaid, spec_v2_activities as activities
+from productforge import integrated_review, mermaid, spec_manager, spec_references, spec_shared, spec_v2_activities as activities
 from spec_tree import owner_page
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
@@ -82,6 +82,16 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     e = example
     copy_core(e.root)
     tip = _target(e)
+    target_wt = Path(e.target["integration_worktree"])
+    selectors = [{"id": "behavior", "path": LOCATOR["path"]},
+                 {"id": "capabilities", "path": f"{COMPONENT}/CAPABILITIES.md"}]
+    (e.root / selectors[1]["path"]).write_text("# Capabilities\n\n## Save\n\nWrite a note.\n")
+    ref_config = e.root / spec_references.CONFIG_PATH
+    ref_config.write_text(json.dumps({PROJECT: selectors}))
+    git(e.root, "add", "--", spec_references.CONFIG_PATH, selectors[1]["path"])
+    git(e.root, "commit", "-qm", "Pin existing target documentation")
+    tip = git(e.root, "rev-parse", "HEAD")
+    git(target_wt, "reset", "--keep", tip)
     contract = _slice_contract(e)
     gh = ProviderFacts(tip, contract)
     checkout = e.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
@@ -91,7 +101,6 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     _put(checkout, "brief.md", "# 이어서 개발\n\n기존 동작을 보존합니다. https://example.invalid/issue/54\n")
     _commit(checkout)
     assert not (checkout / PROJECT / "spec").exists()
-    target_wt = Path(e.target["integration_worktree"])
     queue = "slice-e2e"
 
     @activity.defn(name="notify")
@@ -104,11 +113,34 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
 
     async def feature_pane(*, node, cwd, **kwargs):
+        assert not (cwd / "ctx/scope.json").exists()
+        req = cwd / "work/requirements.md"
+        assert req.exists()
+        common = {"summary": "확인했습니다.", "needs_human": False, "questions": []}
+        if node == "detail":
+            if (cwd / "ctx/task.json").is_file():
+                req.write_text(req.read_text() + "\n검색 뒤에도 저장한 메모는 남습니다.\n")
+            return {**common, "outline_proposals": [], "adjustments": []}
+        if node == "find_fix":
+            return {**common, "issues": []}
         assert node == "feature_review"
-        scope = json.loads((cwd / "ctx/scope.json").read_text())
-        assert scope["review_only"] and scope["review_baseline"] == ""
-        assert (cwd / "work/requirements.md").exists()
-        return {"summary": "확인했습니다.", "verdict": "pass", "findings": [], "needs_human": False, "questions": []}
+        if not history and not (cwd / "ctx/task.json").is_file():
+            return {**common, "verdict": "fail", "findings": [], "needs_human": True,
+                    "questions": [{"requirement": "REQ-100", "text": "검색 뒤에 메모를 보존해야 하나요?", "blocking": True}]}
+        return {**common, "verdict": "pass", "findings": []}
+
+    async def manager(*args, prompt, **kwargs):
+        data = json.loads(prompt.split("Input data JSON:\n")[1])
+        [did] = data["rework"]["directions"]
+        assert [row["feature"] for row in data["features"]] == ["search"]
+        assert all(row["feature"] == "search" for row in data["rework"]["directions"][did]["changes"])
+        return {"summary": "검색의 보존 규칙을 반영합니다.", "assignments": [{"feature": "search", "goal": "메모를 보존합니다.",
+                "directions": [did], "adjustments": []}], "deferred": []}
+
+    async def shared(*args, cwd, **kwargs):
+        path = cwd / PROJECT / "spec/choices.md"
+        path.write_text(path.read_text() + "\n검색 뒤에도 메모를 보존합니다.\n")
+        return {"summary": "공유 선택을 정리했습니다."}
 
     monkeypatch.setattr(worker, "notify_activity", notify)
     monkeypatch.setattr(worker, "observe_usage", usage)
@@ -118,15 +150,16 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     monkeypatch.setattr(integrated_review, "repo_root", lambda: e.root)
     monkeypatch.setattr(spec_feature_nodes, "HcClient", fake_hc_cls)
     monkeypatch.setattr(spec_feature_nodes, "run_interactive_node", feature_pane)
+    monkeypatch.setattr(spec_manager, "run_interactive_node", manager)
+    monkeypatch.setattr(spec_shared, "run_interactive_node", shared)
     history = []
     next_direction = 1
     outline_number = 0
 
     async def execute(method, **constraints):
         e.head = git(checkout, "rev-parse", "HEAD")
-        draft = _draft(e, method, mode="scoped", **constraints)
+        draft = _draft(e, method, mode="scoped" if method == "spec_outline" else "full", **constraints)
         fields = admission.spec_criteria(draft, PROJECT, root=e.root)
-        draft.pop("continuation_policy", None)
         admitted = admission.admit({**draft, **fields}, PROJECT, root=e.root, gh=gh)
         result = await temporal_env.client.execute_workflow(
             WorkRunWorkflow.run, WorkRunInput(admitted["work_id"], admitted["revision"]),
@@ -173,6 +206,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         plan["slice_id"] = f"D-{direction}"
         plan["target_paths"].append(TRACE)
         plan["transfers"] = {"search": intent} if intent else {}
+        plan["page_rows"] = {"search": "검색"}
         plan["change"][0]["requirements"] = ["REQ-100"]
         for name, text in files.items():
             path = checkout / PROJECT / "spec" / name
@@ -203,33 +237,66 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         files, req = files_for_outline(intent, number, previous)
         plan = plan_for(number, files, transfer)
         _direction_plan(checkout, number, plan)
-        _commit(checkout)
+        outline_base = _commit(checkout)
         await outline(plan, number, files, investigate=investigate)
-        plan["spec_adds"] = []
-        plan["spec_scope"] = {"mode": "focused", "edits": [], "verify": {"search": "Verify the change and preserve Save"}}
-        _direction_plan(checkout, number + 1, plan)
+        outline_head = git(checkout, "rev-parse", "HEAD")
+        assert specs.main(["page-unchanged", outline_base, outline_head, "--scope-ref", f"D-{number}",
+                           "--project-dir", str(checkout / PROJECT)]) == (0 if history else 1)
         _direction(checkout, number + 2, "outline_approve", "confirmed")
-        _commit(checkout)
+        admission_pin = _commit(checkout)
+        first_cycle = len(specs.parse_cycles(checkout / PROJECT)) + 1
+        did = "I-1-1"
 
-        async def review(*args, node, prompt, **kwargs):
+        async def review(*args, node, prompt, cwd, **kwargs):
+            from stub_spec_review import review_data
+
+            data = review_data(prompt)
+            assert set(data["external_contracts"]) == {"behavior", "capabilities"}
+            path = cwd / data["external_contracts"]["capabilities"]
+            assert "Write a note." in path.read_text() and not path.stat().st_mode & 0o222
+            preservation = [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]
+            assert (cwd / data["evidence_directory"] / LOCATOR["path"]).is_file()
+            packet = {"summary": "검토했습니다.", "digest": kwargs["expected_digest"], "verdict": "pass", "findings": [],
+                      "directions": [], "preservation": preservation}
             if node == "final_review":
-                from stub_spec_review import final_pass, review_data
-
-                return final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=kwargs["cwd"])
-            assert node == "slice_integrated_review" and LOCATOR["path"] in prompt
-            return {"summary": "검토했습니다.", "digest": kwargs["expected_digest"], "verdict": "pass", "findings": [],
-                    "preservation": [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]}
+                assert "open_directions" not in data and "inbox" not in data
+                return {**packet, "items": [{"id": item["id"], "status": "met", "note": "근거를 확인했습니다.",
+                    "evidence": ["REQ-100" if item["feature"] or item["table"] != "기능" else "contracts/capabilities.md#Save"]}
+                    for item in data["items"]]}
+            assert node == "integrated_review"
+            if data["cycle"] == 1:
+                [inbox] = data["inbox"]
+                assert inbox["kind"] == "question"
+                direction = {"resolves": [1], "rule": "메모를 보존합니다.",
+                             "authority": {"kind": "external", "path": "capabilities", "heading": "Save"},
+                             "references": [], "changes": [{"path": REQS, "feature": "search", "requirement": "REQ-100", "action": "보존"},
+                                 {"path": "spec/choices.md", "feature": "", "requirement": "none", "action": "선택 정리"}],
+                             "check": "저장 유지", "needs_owner": False, "question": "", "decided": ""}
+                return {**packet, "verdict": "fail", "findings": [{"feature": "search", "severity": "medium", "requirement": "REQ-100",
+                        "level": "detail", "text": "검색 뒤에도 저장한 메모가 남아야 합니다."}], "previous": [],
+                        "directions": [direction], "inbox_rulings": [{"id": inbox["id"], "direction": 1, "reason": ""}]}
+            return {**packet, "previous": [{"id": id, "status": "resolved", "note": "반영했습니다."} for id in data["open_directions"]]}
 
         monkeypatch.setattr(integrated_review, "run_interactive_node", review)
-        result = await execute("spec_cycle", cycle=len(history) + 1, scope_ref=f"D-{number + 1}")
+        result = await execute("spec_cycle", cycle=first_cycle, scope_ref=f"D-{number}")
         assert result["decision"] == "converged"
-        record = specs.parse_cycles(checkout / PROJECT)[-1]
+        records = specs.parse_cycles(checkout / PROJECT)
+        record = records[-1]
         assert record["gate"]["ready"] and set(record["features"]) == {"search"}
+        assert record["inputs"]["slice"]["specs_commit"] == admission_pin
+        head = git(checkout, "rev-parse", "HEAD")
+        assert specs.main(["check-slice-cycle", str(checkout / PROJECT), head, "--admission-pin", admission_pin]) == 0
+        if first_cycle == 1:
+            assert result["segments"] == 2 and record["base_commit"] != admission_pin
+            assert records[0]["inbox_rulings"][0]["direction"] == did and not records[0]["questions"]
+            assert record["shared_commit"] and record["inputs"]["plan"]["assignments"][0]["directions"] == [did]
+            assert "검색 뒤에도 저장한 메모는 남습니다." in (checkout / PROJECT / REQS).read_text()
+            assert any(row["evidence"] == ["contracts/capabilities.md#Save"] for row in record["final"]["items"])
         assert record["inputs"]["slice"]["source"] == plan["source"]
         assert record["inputs"]["slice"]["evidence"]["save-note"].keys() == {LOCATOR["path"]}
         pin, facts = approve_specs()
         history.append(pin)
-        return plan, pin, facts, req, f"D-{number + 1}"
+        return plan, pin, facts, req, f"D-{number}"
 
     async def build(round_result, *, authority, activate=True, stale=False):
         plan, pin, facts, restored_req, ref = round_result

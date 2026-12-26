@@ -359,7 +359,7 @@ def test_split_d_finishes_and_reference_evidence_round_trips():
     assert adjustment_completed(d, directive_progress([second, first]))
 
 
-def test_review_schema_owns_ids_and_does_not_change_slice_schema():
+def test_review_schema_owns_ids_with_optional_slice_preservation():
     digest = "sha256:" + "a" * 64
     base = {"summary": "검토를 완료했습니다.", "digest": digest, "verdict": "fail", "findings": [
         {"level": "detail", "feature": "alpha", "severity": "medium", "requirement": "REQ-1", "text": "수정"}]}
@@ -367,9 +367,7 @@ def test_review_schema_owns_ids_and_does_not_change_slice_schema():
     review = {key: value for key, value in stored.items() if key not in {"id", "status", "note", "outline"}}
     current = {**base, "directions": [review], "previous": [{"id": "I-6-1", "status": "obsolete", "note": "삭제"}]}
     assert schemas.validate_node_result("integrated_review", current) == current
-    assert schemas.validate_node_result("slice_integrated_review", {**base, "preservation": []})
-    with pytest.raises(ValueError, match="Additional properties"):
-        schemas.validate_node_result("slice_integrated_review", {**current, "preservation": []})
+    assert schemas.validate_node_result("integrated_review", {**current, "preservation": []})
     for field, bad in [("authority", "external"), ("id", "I-7-1"), ("resolves", [2]), ("needs_owner", True)]:
         with pytest.raises(ValueError):
             schemas.validate_node_result("integrated_review", {**current, "directions": [{**review, field: bad}]})

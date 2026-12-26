@@ -11,6 +11,21 @@ from test_spec_references import config, repository  # noqa: F401 -- pytest fixt
 from test_spec_v2_workflows import commit, git, project, put
 
 
+def test_met_unlinked_slice_feature_requires_a_pinned_target_passage():
+    target = {"page:저장": {"table": "기능", "feature": ""}}
+    documents = {"contracts/capabilities.md"}
+    files = {"contracts/capabilities.md": "# 제품\n\n## 빈 제목\n\n## 저장\n\n메모를 저장합니다.\n".encode(),
+             "spec/choices.md": "# 다른 문서\n\n## 저장\n\n저장 위치를 정합니다.\n".encode()}
+    graph = integrated_review.spec_graph.build({})
+    row = {"id": "page:저장", "status": "met", "evidence": []}
+    for cite in ("spec/choices.md#저장", "contracts/capabilities.md#빈 제목", "contracts/capabilities.md#없는 제목"):
+        with pytest.raises(ValueError, match="pinned target document"):
+            integrated_review._validate_items({"items": [{**row, "evidence": [cite]}], "findings": []},
+                                              target, graph, files, target_documents=documents)
+    row["evidence"] = ["contracts/capabilities.md#저장"]
+    integrated_review._validate_items({"items": [row], "findings": []}, target, graph, files, target_documents=documents)
+
+
 @pytest.mark.asyncio
 async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(repository, monkeypatch):
     root = repository

@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_scope, specs, status
+from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, specs, status
 from productforge.spec_feature_graph import OutlineCheckInput
 from productforge.spec_v2_activities import outline_check_activity
 from test_admission import PROJECT, FakeGh, admit, example, git, init
@@ -88,7 +88,7 @@ def _slice_contract(e):
     return git(e.specs, "rev-parse", "HEAD")
 
 
-def test_slice_opt_in_ignores_open_directions_in_admission_and_status(spec_project):
+def test_slice_cycle_admits_and_displays_open_directions(spec_project):
     e = spec_project
     tip = _target(e)
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
@@ -107,13 +107,13 @@ def test_slice_opt_in_ignores_open_directions_in_admission_and_status(spec_proje
     e.head = _commit(e.spec_checkout)
     limits = dict(graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
     inputs, features, _ = spec_admission.validate_project_inputs(
-        {"mode": "scoped", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
+        {"mode": "full", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
     )
     assert inputs["scope_ref"] == "D-4" and features == ["search"]
     with pytest.raises(ValueError, match="opted-in map and scope_ref"):
         spec_admission.validate_project_inputs({"mode": "full", "cycle": 2}, "spec_cycle", e.specs, PROJECT, e.head, **limits)
     rendered = status.render(e.spec_checkout / PROJECT, source_commit=e.head, observed_at="2026-12-22T00:00:00Z")
-    assert "I-1-1" not in rendered and "통합 방향과 배분" not in rendered
+    assert "I-1-1" in rendered and "통합 방향과 배분" in rendered
     assert specs.parse_cycles(e.spec_checkout / PROJECT)[0]["integrated"]["directions"][0]["id"] == "I-1-1"
 
 
@@ -147,7 +147,7 @@ class SliceGh:
         return self.approve(*args)
 
 
-def _merged_build(example, *, intent="target"):
+def _merged_build(example, *, intent="target", early_write=None, findings=()):
     e = example
     tip = _target(e)
     e.merge = _slice_contract(e)
@@ -171,10 +171,22 @@ def _merged_build(example, *, intent="target"):
     record["integrated"]["pins"] = {"outline_approval": "D-4", "outline_commit": cycle_base, "outline_digest": digest,
                                      "brief": "", "directions": blobs, "decisions": {}}
     evidence = source_pin.evidence_manifest({"repo": str(e.root), "commit": tip, "paths": [COMPONENT]}, [LOCATOR["path"]])
+    preservation = [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]
+    record["integrated"].update(preservation=preservation, findings=list(findings))
+    record["final"] = {"base_commit": "", "changed_nodes": [], "verdict": "pass", "digest": digest,
+                       "summary": "확인했습니다.", "items": [], "findings": [], "directions": [], "preservation": preservation}
     record["inputs"]["slice"] = {"slice_id": "D-3", "direction_id": "D-3", "specs_commit": cycle_base,
                                  "plan_blob": blobs["D-3"],
                                  "source": plan["source"], "evidence": {"search": {}, "save-note": evidence}}
-    _put(branch, "cycles/C-1.md", specs.render_cycle_record(record, date="2026-12-10T12:00:00Z"))
+    if early_write:
+        _put(branch, early_write, "# Untouched feature\n")
+        early = deepcopy(record)
+        early.pop("final")
+        early.update(final_commit=_commit(branch), decision="continue", gate={"ready": False, "failures": ["Pending"]})
+        _put(branch, "cycles/C-1.md", specs.render_cycle_record(early, date="2026-12-10T12:00:00Z"))
+        record.update(cycle=2, base_commit=_commit(branch))
+        record["final_commit"] = record["base_commit"]
+    _put(branch, f"cycles/C-{record['cycle']}.md", specs.render_cycle_record(record, date="2026-12-10T12:00:00Z"))
     e.pin = _commit(branch)
     e.merge = git(e.specs, "commit-tree", f"{e.pin}^{{tree}}", "-p", e.merge, "-p", e.pin, "-m", "Merge slice")
     git(e.specs, "update-ref", "refs/heads/main", e.merge)
@@ -191,7 +203,8 @@ def _merged_build(example, *, intent="target"):
 
 
 def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
-    e, plan = _merged_build(example, intent="specs")
+    advisory = {"severity": "low", "feature": "search", "level": "detail", "requirement": "REQ-100", "text": "읽기 쉬운 표현"}
+    e, plan = _merged_build(example, intent="specs", findings=[advisory])
     admitted = admit(e)
     shown = admission.show(admitted["work_id"], root=e.root)
     res = shown["receipt"]["resolution"]
@@ -199,12 +212,25 @@ def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
     binding = res["method_inputs"]["slice"]
     assert binding["plan"] == plan
     assert binding["cap"] == 3
-    assert binding["scope"]["base_commit"] == e.pin
+    assert binding["specs_commit"] == e.pin
     assert res["authority_snapshot"]["commit"] == e.tip
     assert res["authority_snapshot"]["features"]["search"] == {"authority": "target", "locator": LOCATOR}
     assert res["specs_approval"]["merge_commit"] == e.merge
     assert len(e.gh.approve.calls) == 2
     assert shown["workspec"]["input_references"][2]["source_revision"] == e.tip
+
+
+def test_publication_and_build_check_changes_from_before_the_last_cycle(example, capsys):
+    e, _ = _merged_build(example, early_write="brief.md")
+    checkout = e.root / "Tmp/spec-fixture"
+    first, last = specs.parse_cycles(checkout / PROJECT)
+    assert first["base_commit"] != last["base_commit"]
+    assert git(checkout, "diff", "--name-only", last["base_commit"], e.pin) == f"{PROJECT}/cycles/C-2.md"
+    code = specs.main(["check-slice-cycle", str(checkout / PROJECT), e.pin,
+                       "--admission-pin", first["base_commit"]])
+    assert code == 1 and f"{PROJECT}/brief.md" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="admitted write scope.*brief.md"):
+        admit(e)
 
 
 def _forbid_source_resolution(monkeypatch):
@@ -303,11 +329,11 @@ def test_cycle_amendment_reserves_selected_feature_only(spec_project):
     _direction_plan(e.spec_checkout, 4, _plan(tip))
     _direction(e.spec_checkout, 5, "outline_approve", "confirmed")
     e.head = _commit(e.spec_checkout)
-    data = {"mode": "scoped", "cycle": 1, "scope_ref": "D-4"}
+    data = {"mode": "full", "cycle": 1, "scope_ref": "D-4"}
     reopened, features, consumed = spec_admission.validate_project_inputs(
         data, "spec_cycle", e.specs, PROJECT, e.head, graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
     assert features == reopened["required_feature_passes"] == ["search"] and consumed == 0
-    assert reopened["scope"]["base_commit"] == e.head
+    assert reopened["scope"] == {}  # The old Outline span does not constrain a Cycle.
     assert reopened["outline_approval"] == "D-5"
     assert slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="D-4") == _plan(tip)
     with pytest.raises(ValueError, match="stale"):
@@ -344,7 +370,7 @@ async def test_map_stub_readers_and_actual_pass(tmp_path):
     assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
 
 
-def test_cap_counts_union_not_verify_only_and_limits_gaps():
+def test_cap_counts_union_not_verify_only():
     plan = _plan("a" * 40)
     plan["transfers"] = {"search": "target", "share": "specs", "score": "specs"}
     plan["verify_only_features"].append("preview")
@@ -354,12 +380,6 @@ def test_cap_counts_union_not_verify_only_and_limits_gaps():
     plan["transfers"]["publish"] = "specs"
     with pytest.raises(ValueError, match="Split into separately mergeable slices"):
         slice_plan.check_cap(plan, 3)
-    scope = spec_scope.compute_scoped_cycle_plan(
-        all_features=["search", "unrelated"], verify_map={"search": "changed"}, edit_features={"search"},
-        edit_issues_by_feature={"search": ["change"]}, ac_gap_features=[], carried_findings=[], changed_features=[],
-        answered_map={}, valid_passed=[], reached_features=["search"])
-    assert scope["detail_scope"] == scope["verify_scope"] == ["search"]
-    assert not any(scope["scope_gaps"].values())
 
 
 @pytest.mark.parametrize("case", ["unknown", "bad_source", "duplicate", "write_neighbor", "traversal", "specs_hash"])

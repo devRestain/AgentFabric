@@ -1346,7 +1346,7 @@ async def run_feature_detail(
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
-        verify_reason = ""
+        verify_reason = state.get("verify_reason", "")
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
                 state["scope"], feature=ctx.fid, project=ctx.project
@@ -1574,7 +1574,7 @@ async def run_feature_review(
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
-        verify_reason = ""
+        verify_reason = state.get("verify_reason", "")
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
                 state["scope"], feature=ctx.fid, project=ctx.project
@@ -1590,16 +1590,14 @@ async def run_feature_review(
     mode = "full"
     diff_text = ""
     diff_stat = ""
-    review_only = False
+    review_only = state.get("review_only", False)
     if scoped_mode:
-        first_full = review_num == 1 and state.get("first_scoped_review", False)
-        diff_base = "" if first_full else str(state.get("review_baseline") or scope_base)
-        if not first_full:
-            computed = await _build_review_diff(ctx, diff_base)
-            if computed is None:
-                _fail_fast(ValueError(f"Scoped review baseline {diff_base!r} is unavailable"))
-            mode = "diff"
-            diff_text, diff_stat = computed
+        diff_base = str(state.get("review_baseline") or scope_base)
+        computed = await _build_review_diff(ctx, diff_base)
+        if computed is None:
+            _fail_fast(ValueError(f"Scoped review baseline {diff_base!r} is unavailable"))
+        mode = "diff"
+        diff_text, diff_stat = computed
         review_only = not scoped_edits
         items = scoped_edits if review_num == 1 else _reviewer_items(state.get("findings", []))
         items_label = (

@@ -36,7 +36,8 @@ BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
 Re-read the approved hunks at that pin. If the approved spec changed, re-plan
 and re-confirm. Check any prior passes required by the scope contract before dispatch.
 For a slice, verify the S-D20 hold and the prior disposition (`spec-git`), then use
-`scope_ref` in place of inline `scope` (see `SPEC.md` §5). Use the confirmed initiating
+`scope_ref` in place of inline `scope`: `mode: "scoped"` for Outline, `mode: "full"` for
+Cycle (see `SPEC.md` §5). Use the confirmed initiating
 D record for Outline (or abandonment revision); Cycle uses the applied initiating record
 or latest confirmed amendment. Verify the resolved source, cap, authority and plan in
 `admission show`. If evidence is missing, allow a bounded Outline investigation or return
@@ -140,9 +141,11 @@ including its scope and any item gaps. A pending inbox is not a question for the
 `final_review` stop leave the PR draft and use the halt route in `productforge-mode`.
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
-For each slice compare the
-recorded D blob, source and evidence manifest to the admitted plan and exact digest; require
-real selected passes and supported preservation. Do not publish a stale approval basis. Check that returned
+For a slice Outline, use `productforge-interview` to settle page approval from the committed
+result. For a slice Cycle, compare the recorded D blob, source and evidence manifest to the
+admitted plan and exact digest; require real selected passes and supported preservation for
+convergence. Run `spec-git` step 3's cumulative check with the original admission pin.
+Do not publish a stale approval basis. Check that returned
 questions have corresponding committed Q records; do not duplicate them or repair
 contradictory evidence by hand. After the owner answers an integration question, commit the
 Q and accepted ADR before pinning any new Work. Follow §1 for the unfiltered full continuation.

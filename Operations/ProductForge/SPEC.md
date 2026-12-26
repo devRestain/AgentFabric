@@ -79,7 +79,7 @@ boundary rules are default; owner may change):
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
 | 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
 | 7 | `READY` | Latest cycle ended `converged` with a passing final review at the current `spec/` digest, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
-| 8 | `HALTED` | Current outline is approved and latest cycle ended `stop` for a non-question, non-outline reason (no progress, cycle budget exhausted, invalid integration directions, or execution error), with no newer queued `adjust`. | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
+| 8 | `HALTED` | Current outline is approved and latest cycle ended `stop` for a non-question, non-outline reason (no progress, cycle budget exhausted, invalid integration directions, slice scope or execution error), with no newer queued `adjust`. | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
 | 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed, the `spec/` digest changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation for a new proposal or following an unfinished returned or failed Work, regardless of the derived mode. |
 | 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
 
@@ -137,7 +137,7 @@ GitHub. In a slice, apply this rule to behavior governed by an effective approve
 historical target change contracts. If every touched feature is already SpecHub-authoritative,
 proceed as an ordinary SpecHub-authoritative change in the slice envelope, with no promotion
 step. A pure fix cites the active pin and leaves references and trace unchanged. Otherwise apply
-authority per feature; lack of a full baseline does not force a whole-product Outline.
+authority per feature. The first slice needs a product-wide owner page, not a whole-product spec baseline.
 
 ## 4. Specifications repository
 
@@ -194,7 +194,10 @@ Keep one project per canonical `(repo, component_root)` from its first confirmed
 projects and map readers remain unchanged unless explicitly opted in. The sliced map
 appends a fifth column `목표 권위` (`specs` or `target`) to the existing four: it records destination,
 not activation. Map touched features as needed; unmapped continued behavior stays target-owned.
-Neither map coverage nor any project-level marker certifies whole-product coverage.
+Neither map coverage nor any project-level marker certifies whole-product coverage. The first
+slice's owner page covers the whole product using the configured pinned target documents. Do not
+map or create stubs for untouched features. Target documents can support the page directly without
+an `external.md` file; rules used by graph nodes still need their ordinary graph links.
 
 For a `target` row, put one `## Target locator` fenced `json` block in its feature index:
 `{"path":"Operations/Example/SPEC.md","section":"Search"}` (use `symbol` instead of `section`
@@ -232,7 +235,10 @@ approved Specs workflow. Effective authority and transfers for continued targets
   - `edited_features[]`, `verify_only_features[]`, `transfers` (feature → `specs|target`),
     `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
     project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
-    a rename). IDs, paths and entries must be distinct where applicable; verify-only gets no writes.
+    a rename) and optional `page_rows` (edited or transferred feature ID → distinct readable name
+    in the page's feature table). `spec_scope.edits` and `spec_adds` apply only to Outline. The
+    `verify` map can select mapped neighbors with real criteria for read-only review. IDs, paths
+    and entries must be distinct where applicable; verify-only gets no writes.
   The initial confirmed plan is the Outline envelope. Cycle and BUILD use the applied initiator or
   the latest confirmed amendment with the same slice ID and target. Amend the record by adding a D
   record, never rewriting the confirmed plan. Abandonment uses a confirmed `outline_revise` with
@@ -249,7 +255,9 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `question`, `requirement`, `feature`, `adr`) and legacy `source` (`repo`, `commit`, `paths`).
     Slice Cycles instead retain `inputs.slice = {slice_id, direction_id, plan_blob, specs_commit,
     source, evidence}`: exact approved D blob, Specs base, plan source identity/pin and per-feature
-    evidence manifests (repo-relative path → `{blob, lines}`).
+    evidence manifests (repo-relative path → `{blob, lines}`). `specs_commit` stays the original
+    Work admission pin; `base_commit` is the current segment's base. For slices, `integrated` and
+    `final` include `preservation` (`obligation`, `status`, `path`, `line`, `note`) when judged.
     `inputs.carried_from` may cross approvals; `inputs.adjustments` records first attempts for the
     budget. In the full-mode loop, `inputs.bootstrap: true` identifies the free review; `inputs.plan`
     records assignments, deferrals (including a deferred feature's own findings), summary, derived
@@ -404,16 +412,16 @@ An exact `scope` sets the edit and verification boundaries:
   Outline/first Detail of a new/undetailed project, structural additions (new files/features or
   REQ bands) or full structure changes.
   The owner may also confirm an unfiltered full-mode Cycle to continue an approved, nonconverged
-  project. On an unsliced map with open integration directions, only `mode: full` is accepted. Otherwise after approval of a revised or scoped outline, propose a
-  narrow scope unless the owner authorized full verification. Opt-in sliced maps do not use this
-  loop in v1; earlier directions remain in the records, not in sliced admission or STATUS.
+  project. With open integration directions, only `mode: full` is accepted. Otherwise after
+  approval of a revised or scoped outline, propose a narrow scope unless the owner authorized full
+  verification. For an opted-in map, full mode uses the slice envelope below, not the whole project.
 
 ### Slice execution (`scope_ref`)
 
-- A scoped draft names a D ID instead of inline scope (e.g.
-  `{"mode":"scoped","cycle":1,"scope_ref":"D-12"}`); the two are mutually exclusive. Admission
-  reads the plan from the ordinary Git blob at the exact Specs pin, injects `scope.base_commit`, and
-  pins cap, plan, normalized scope, verified authority and the local resolution of the source.
+- A slice draft names a D ID as `scope_ref` instead of inline scope. Use `mode: "scoped"` for
+  Outline and `mode: "full"` for Cycle. Admission reads the plan from the ordinary Git blob at the
+  exact Specs pin and pins cap, plan, verified authority and the local resolution of the source.
+  Only Outline uses line spans rooted at the admitted commit.
   The independently configured cap defaults to 3 distinct edited or transferred features;
   preservation-only checks do not count but stay bounded by agreed reach and existing graph and
   criteria limits. No other ArtifactReference or Core format is required.
@@ -426,13 +434,22 @@ An exact `scope` sets the edit and verification boundaries:
   No target commands, writes, credentials, State/Vault reads or widening. Provisional edits stay
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
-- Cycle binds the approved Outline and selected `verify` passes. It may start with a full review
-  of a selected feature without a reusable baseline, without increasing write scope. Exact structural
-  adds belong to Outline. Do not run `find_fix` or invent passes for neighbors. Staged preservation
-  evidence and its verdicts are independent of a stub's nonexistent criteria. Pin integrated review
-  to the actual merged digest, owner direction, source and evidence manifest. Reuse a pass only on
-  a matching feature/band, dependencies, decisions, plan/source and evidence; a relevant gap or
-  unclassified blocker stops and requires reconfirmation, never implicit widening.
+- After a successful Outline, compare its pinned base and resulting owner page with `page_rows`.
+  The only permitted difference for page-neutral approval is wrapping an existing named feature
+  cell in the link to that exact feature overview; all other bytes must match. A missing earlier
+  page is not neutral. If the owner confirmed this consequence with the plan, record an ordinary
+  `outline_approve` using those words; otherwise ask the owner to review and approve the page.
+- A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as
+  other full Cycles. It can edit the whole directory of each edited/transferred feature and the
+  permitted shared files; the owner page, mapped IDs/links/destinations and verify-only directories
+  stay unchanged. Do not change a read-only feature's REQ band. Reviews cover selected mapped
+  obligations; preservation-only checks never synthesize passes. Pin both reviews to the merged
+  digest, plan, source and evidence manifest. Reuse passes only with matching basis, plan, source
+  and evidence. Missing evidence or needed edits outside the envelope stop for owner reconfirmation.
+- Admission pins the target documents named for the project in `config/spec-references.json`.
+  Both review panes receive the documents read-only under the shared reference limits. In final
+  review an unlinked feature row is `met` only with a cited passage in a staged target document
+  that supports its text; this is neither a feature pass nor an authority transfer.
 
 ### Outline method (`spec_outline` v1)
 
@@ -528,7 +545,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    merged prefix, not an unrelated advance. If the branch tip differs, record `conflict` and refuse.
    Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
    merged; cycle records name their branches (worktree paths derive from them). Serialize returned
-   questions before gating for focused, micro and v1 sliced Cycles. Unfiltered full Cycles instead
+   questions before gating for inline focused and micro Cycles. Full Cycles instead
    send questions and Outline proposals to integrated review as an inbox. Features that submit them
    do not pass. Mark `adjust` applied only if every recipient Detail reports
    `applied` or `not_needed` with reasons and every recipient passes and merges. Managed plans
@@ -837,6 +854,9 @@ the project, and independent integrated review and exact digest/approval equalit
     Generate the ready body from that clean pushed head via `productforge.status pr-body`:
     the owner page's flowchart, recorded checks, remaining low findings, and (when recorded)
     the final result, its item evidence and decisions made on the owner's behalf.
+  - For a slice Cycle, publication and BUILD Admission check the whole committed diff from the
+    original Work admission pin including earlier segments, not only the last segment's diff.
+    Allow only the admitted feature directories, permitted shared changes and that Work's records.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human
     account merges specification and implementation PRs, and that merge is the approval: Admission
     requires a merge by the owner's account whose PR head is the exact pinned commit. A separate
@@ -992,7 +1012,7 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   session switch and record procedure.
 - **S-D20 rollout hold:** readers can land first; slice authoring, admission and publication wait
   for both the ProductForge release and the separate owner-reviewed SpecHub `_contract` merge.
-  Admission requires `<!-- productforge-slice-contract:v1 -->` in the committed root `AGENTS.md`
+  Admission requires `<!-- productforge-slice-contract:v2 -->` in the committed root `AGENTS.md`
   at local Specs main matching observed SpecHub main. A draft `_contract` branch, local edits or an
   unverified tip cannot enable writes. Follow the quiescent swap (§8), including source/skill sync,
   an empty running/waiting workflow listing, and reconciliation of unstarted receipts and effects

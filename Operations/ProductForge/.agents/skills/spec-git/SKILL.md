@@ -150,8 +150,19 @@ git -C "$SPECS" fetch --prune "$REMOTE"
 git -C "$SPECS" merge-base --is-ancestor "$REMOTE/$PROJECT" "$PROJECT"
 HEAD_SHA=$(git -C "$SPECS" rev-parse "$PROJECT^{commit}")
 git -C "$SPECS" log --oneline "$REMOTE/main..$PROJECT" --
-# Empty range: nothing to publish; do not push or open a PR.
-git -C "$SPECS" push "$REMOTE" "$PROJECT:refs/heads/$PROJECT"
+```
+
+For a slice Cycle, run the cumulative scope check at this exact head. Stop if it fails;
+use the original Work pin, never the last Cycle's `base_commit`:
+
+```sh
+"$PY" -m productforge.specs check-slice-cycle "$PW/$PROJECT" "$HEAD_SHA" --admission-pin "$BASE_COMMIT"
+```
+
+An empty range means there is nothing to publish. Otherwise push the checked head:
+
+```sh
+git -C "$SPECS" push "$REMOTE" "$HEAD_SHA:refs/heads/$PROJECT"
 gh pr list --repo "$REPO" --base main --head "$PROJECT" --state open \
   --json number,url,isDraft,headRefOid
 ```
@@ -209,6 +220,8 @@ For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
 latest cycle's decision, gate result, integrated verdict and passing final review against the digest
 below. Do not reinterpret a failed or absent gate as convergence. Require
 `$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
+For a slice Cycle, repeat step 3's cumulative scope check on this exact head, using
+`inputs.slice.specs_commit` as the original Work pin.
 Generate and publish the ready PR body with `productforge.status pr-body` before
 marking ready. It must use the same clean, pushed commit; do not replace missing
 review evidence with prose.

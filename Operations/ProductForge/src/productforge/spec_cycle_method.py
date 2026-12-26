@@ -9,7 +9,7 @@ import re
 
 from temporalio import workflow
 
-from productforge import registry, spec_admission, spec_scope, work_records as records
+from productforge import registry, slice_plan, spec_admission, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
     DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
@@ -186,7 +186,7 @@ def _assigned_direction(direction, supplied):
 
 
 def _review_extensions(plan, contract_references=None):
-    if plan["scope"] or plan.get("slice"):
+    if plan["scope"]:
         return {"contract_references": contract_references}
     return {"directions": plan["open_directions"], "earlier_findings": plan.get("earlier_findings", []),
             "owner_can_supersede": plan["owner_can_supersede"], "goals": {fid: row["goal"] for fid, row in plan.get("managed_assignments", {}).items()},
@@ -223,7 +223,14 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     elif plan.get("managed_rework"):
         own = plan["rework"]["own_items"].get(fid, [])
         task = {"review_only": True}
-    payload = cycle_payload(SpecFeatureInput(
+    if plan.get("slice"):
+        envelope = inputs["slice"]["plan"]
+        task["verify_reason"] = "\n".join(filter(None, [envelope["spec_scope"]["verify"].get(fid),
+            *(row["description"] for row in envelope["change"] if row["feature"] == fid),
+            *(row["invariant"] for row in envelope["preserve"] if row["feature"] == fid)]))
+        if fid not in plan["slice_writes"]:
+            task["review_only"] = True
+    return cycle_payload(SpecFeatureInput(
         project=segment.run.admitted["project"], feature=fid, cycle=segment.data["cycle"],
         worktree=wt["worktree"], branch=wt["branch"], base_commit=_candidate(segment),
         carried_findings=own,
@@ -234,12 +241,8 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         adjustments=adjustments, decisions=plan["feature_decisions"][fid],
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid], scope=_project_child_scope(scope, fid),
-        role_bindings=_cycle_role_bindings(segment.run), graph_contract_references=inputs.get("contract_references"),
-        first_scoped_review=bool(plan.get("slice")) and fid not in plan["review_baselines"], **task,
+        role_bindings=_cycle_role_bindings(segment.run), graph_contract_references=inputs.get("contract_references"), **task,
     ))
-    if not plan.get("slice"):
-        payload.pop("first_scoped_review")
-    return payload
 
 
 def _require_success(node: str, success: bool) -> None:
@@ -287,19 +290,16 @@ def _merge_inputs(segment, *_):
     order = list(features)
     if allocation := plan.get("allocation"):
         order = [*allocation["order"], *(fid for fid in features if fid not in plan["managed_assignments"])]
-    payload = cycle_payload(MergePassedFeaturesInput(
+    return cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
         shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"],
         source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
-        slice_scope=plan["scope"] if plan.get("slice") else {},
+        slice_writes=plan.get("slice_writes", []),
         contract_references=segment.run.admitted["context"]["method_inputs"].get("contract_references"),
         candidates=[{"feature": fid, "branch": row["branch"], "verified_commit": row["verified_commit"],
                      **({"references": row["references"]} if row.get("references") else {})}
                     for fid in order if (row := features[fid])["result"] == "pass"],
     ))
-    if not plan.get("slice"):
-        payload.pop("slice_scope")
-    return payload
 
 
 async def _merge_settled(segment, _nid, _eid, result, success):
@@ -502,7 +502,15 @@ def _finding_levels(review):
                           for n, finding in enumerate(review["findings"], 1)]
 
 
-def _cycle_summary(disposition, domain, *, scoped, sliced=False):
+def _slice_review_gaps(writes, review, directions):
+    return [*(f"{row['id']}: 승인한 범위 밖의 수정이 필요합니다."
+              for row in directions if not outline_direction(row) and not row["needs_owner"]
+              and not slice_plan.allows_direction(row, writes)),
+            *(f"보존 조건 {row['obligation']}: 승인한 근거로 확인하지 못했습니다."
+              for row in review.get("preservation", []) if row["status"] != "supported")]
+
+
+def _cycle_summary(disposition, domain, *, scoped):
     merged = len(domain["merged"])
     if disposition.outcome == "complete":
         return domain["integrated_summary"] or "모든 기능 검증과 통합 검토를 통과했습니다."
@@ -512,8 +520,10 @@ def _cycle_summary(disposition, domain, *, scoped, sliced=False):
         return "개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다."
     if domain["stop_reason"] == "question":
         return "사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다."
+    if domain["stop_reason"] == "slice_scope":
+        return "승인한 범위 밖의 수정이나 추가 근거가 필요합니다. 남은 지적을 확인하고 작업 범위를 다시 정해 주세요."
     if domain["stop_reason"] == "final_review":
-        action = ("남은 지적을 확인하고 고치려면 전체 사이클을 승인해 주세요." if scoped and not sliced else
+        action = ("남은 지적을 확인하고 고치려면 전체 사이클을 승인해 주세요." if scoped else
                   "남은 지적을 확인하고 다음 수정 방향을 정해 주세요.")
         return f"최종 검토를 통과하지 못했습니다. {domain['final']['summary']} {action}"
     if domain["stop_reason"] == "invalid_directions":
@@ -559,7 +569,7 @@ class CycleMethod:
             scope=inputs["scope"], mode="full" if managed else "",
             contract_references=inputs.get("contract_references"),
             **({"scope_ref": inputs["scope_ref"], "slice_plan": inputs["slice"]["plan"],
-                "source": inputs["source"]} if inputs.get("scope_ref") else {}),
+                "source": inputs["source"], "slice_admission_commit": run.initial_head} if inputs.get("scope_ref") else {}),
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
         if message := plan.get("outline_approval_required"):
             raise DirectorStop(message)
@@ -585,12 +595,12 @@ class CycleMethod:
             if not targets or set(selected) - targets or set(plan["detail_scope"]) - writes:
                 raise TechnicalStop("Cycle preparation widened the admitted scope")
         if inputs.get("scope_ref"):
-            expected = set(scope["verify"])
-            required = plan.get("required_feature_passes")
-            if (not isinstance(required, list) or len(set(required)) != len(required)
-                    or set(selected) != expected or set(required) != expected
-                    or set(required) - set(plan["all_features"])
-                    or plan.get("slice", {}).get("direction_id") != inputs["scope_ref"]):
+            expected = set(inputs["required_feature_passes"])
+            writes = slice_plan.writable_features(inputs["slice"]["plan"])
+            if (set(plan["required_feature_passes"]) != expected or set(selected) - expected
+                    or set(plan["detail_scope"]) - writes or set(plan["slice_writes"]) != writes
+                    or plan["slice"]["direction_id"] != inputs["scope_ref"]
+                    or plan["slice"]["specs_commit"] != run.initial_head):
                 raise TechnicalStop("Cycle preparation changed the admitted feature-pass or slice binding")
         if len(selected) + 3 + shared > run.admitted["limits"]["max_graph_nodes"]:
             raise TechnicalStop("Cycle graph exceeds the admitted node bound")
@@ -650,7 +660,7 @@ class CycleMethod:
             evidence.append(ref)
             return result
 
-        inbox_mode = not plan["scope"] and not plan.get("slice")
+        inbox_mode = not plan["scope"]
         inbox = cycle_inbox(cycle, plan.get("pending_inbox", []), outputs) if inbox_mode else []
         questions = ([] if inbox_mode else [
             {"text": q["text"], "requirement": q["requirement"], "blocking": q["blocking"],
@@ -719,31 +729,34 @@ class CycleMethod:
 
         required = plan.get("required_feature_passes")
         needed = effective if required is None else required
-        reached_gaps = {reason: targets for reason, targets in plan["scope_gaps"].items() if targets} if plan.get("slice") else {}
-        if plan.get("slice") and (missing := [fid for fid, out in outputs.items() if out["evidence_requests"]]):
-            reached_gaps["requested_evidence"] = missing
+        scope_gaps = []
+        slice_review = {}
+        if plan.get("slice"):
+            slice_review = {"source": plan["source"], "slice_context": {
+                "pins": plan["slice"], "manifest": plan["slice_manifest"], "plan": inputs["slice"]["plan"],
+            }}
+            scope_gaps.extend(f"{fid}: 추가 근거가 필요합니다." for fid, out in outputs.items() if out["evidence_requests"])
         skipped = bool(plan["scope"]) and (not all(effective[fid] == "pass" for fid in needed)
-                                            or outline or blocking or high or pending or reached_gaps)
+                                            or outline or blocking or high or pending)
         if skipped:
             executor = run.definition["fallback_evaluator_executor_id"]
             integrated = {"verdict": "skipped", "digest": snapshot["digest"], "findings": [], "pins": plan["pins"]}
             summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
         else:
             review = await call_reviewer(dict(
-                feature_summary=features, merged=merged, source=plan["source"], scope=plan["scope"], inbox=inbox,
+                feature_summary=features, merged=merged, scope=plan["scope"], inbox=inbox,
                 assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
                                     "acceptance_criteria": run.spec["acceptance_criteria"],
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
-                slice_context=({"pins": plan["slice"], "manifest": plan["slice_manifest"],
-                                "plan": inputs["slice"]["plan"]} if plan.get("slice") else {}),
+                **(slice_review or {"source": plan["source"]}),
                 **plan.get("integrated_base", {}), **_review_extensions(plan, inputs.get("contract_references")),
             ), "")
             if plan.get("slice") and (review.get("slice") != plan["slice"] or review.get("digest") != snapshot["digest"]):
                 raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned slice inputs")
-            integrated = {key: review[key] for key in ("verdict", "digest", "findings", "pins")}
+            integrated = {key: review[key] for key in ("verdict", "digest", "findings", "pins", "preservation") if key in review}
             summary = review["summary"]
             # The Activity's directions field identifies the protocol even when it is empty.
-            direction_review = not plan["scope"] and not plan.get("slice") and "directions" in review
+            direction_review = inbox_mode and "directions" in review
             if direction_review:
                 open_ids, no_progress, invalid = _review_progress(
                     plan, review, integrated, merged, cycle, shared_changed=_candidate(segment) != plan["base_commit"],
@@ -788,8 +801,11 @@ class CycleMethod:
             failures["gate-no-blocking-question"].append("A feature requires a blocking owner answer.")
         if pending:
             failures["gate-structure"].append(f"Queued adjustments not fully applied: {', '.join(pending)}")
-        if reached_gaps:
-            failures["gate-structure"].extend(f"Slice scope gap ({key}): {', '.join(fids)}" for key, fids in reached_gaps.items())
+        if slice_review:
+            writes = set(plan["slice_writes"])
+            directions = [*(plan["open_directions"][did] for did in sorted(open_ids)), *integrated.get("directions", [])]
+            scope_gaps.extend(_slice_review_gaps(writes, integrated, directions))
+        failures["gate-structure"].extend(scope_gaps)
         open_count = 0
         if direction_review:
             closed = {row["id"] for row in integrated.get("previous", []) if row["status"] in ("resolved", "obsolete")}
@@ -808,8 +824,8 @@ class CycleMethod:
                            if id in closed and row.get("decided") and id not in replaced)
             final = await call_reviewer(dict(final_review=True, full_read=inputs.get("final_scope") == "full",
                                             decided=decided, contract_references=inputs.get("contract_references"),
-                                            **plan.get("final_base", {})), ".final")
-            if final["digest"] != snapshot["digest"]:
+                                            **slice_review, **plan.get("final_base", {})), ".final")
+            if final["digest"] != snapshot["digest"] or (slice_review and final.pop("slice", None) != plan["slice"]):
                 raise TechnicalStop("Final review did not check the merged spec snapshot")
             final["directions"] = [{**row, "id": direction_id(cycle, n)} for n, row in enumerate(
                 final["directions"], len(integrated.get("directions", [])) + 1)]
@@ -821,6 +837,8 @@ class CycleMethod:
                     blocking = True
                     failures["gate-no-blocking-question"].append("최종 검토에서 소유자 답변이 필요한 질문이 생겼습니다.")
                 outline = any(outline_direction(row) for row in final["directions"])
+                if slice_review:
+                    scope_gaps.extend(_slice_review_gaps(writes, final, final["directions"]))
                 final_stop = bool(plan["scope"] or plan.get("failed_final_before") or not final["directions"])
                 open_count += len(final["directions"])
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
@@ -838,8 +856,10 @@ class CycleMethod:
         used = plan["consumed_budget"] + spec_scope.charges_cycle_allowance(
             bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"))
         budget_exhausted = plan.get("managed") and used >= allowance and not assessment["ready"]
-        reason = ("invalid_directions" if invalid else "final_review" if final_stop else "outline" if outline else "question" if blocking
-                  else "no_progress" if reached_gaps or (no_progress and not failed_final) else "cycle_budget" if budget_exhausted else "")
+        reason = ("invalid_directions" if invalid else "final_review" if final_stop and not scope_gaps
+                  else "outline" if outline else "question" if blocking else "slice_scope" if scope_gaps
+                  else "no_progress" if no_progress and not failed_final
+                  else "cycle_budget" if budget_exhausted else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
             final["summary"] if failed_final else "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
             else "사이클 승인 조건이 남았습니다."
@@ -858,7 +878,7 @@ class CycleMethod:
             **({"final": final} if final is not None else {}),
             "outstanding_findings": len(feature_findings) + len(integrated["findings"]) + len(final["findings"] if final else []),
             "effective_feature_results": effective, "stop_reason": reason, "remaining_cycles": max(0, allowance - used),
-        }, director_stop=bool(reason or reached_gaps), assessment_evidence=[proof])
+        }, director_stop=bool(reason), assessment_evidence=[proof])
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
         return {cid: "; ".join(evaluation.domain["failures"][cid]) for cid, outcome in evaluation.outcomes.items()
@@ -872,7 +892,7 @@ class CycleMethod:
         decision = {"complete": "converged", "continue": "continue", "return_to_director": "stop"}[disposition.outcome]
         stop_reason = domain["stop_reason"] or {"no_policy": "no_progress", "repeated_gap": "no_progress",
                                                 "max_segments": "cycle_budget"}.get(disposition.reason, "")
-        summary = _cycle_summary(disposition, domain, scoped=bool(plan["scope"]), sliced=bool(plan.get("slice")))
+        summary = _cycle_summary(disposition, domain, scoped=bool(plan["scope"]))
         contracts = run.admitted["context"]["method_inputs"].get("contract_references")
         record = {
             "cycle": cycle, "workflow_id": workflow.info().workflow_id,

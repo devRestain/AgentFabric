@@ -5,7 +5,23 @@ from textwrap import dedent
 import pytest
 
 from productforge.spec_graph import (Node, build, bundle, changed, check, feature_basis,
-                                     neighbours, node_document, outline, page_items)
+                                     neighbours, node_document, outline, page_items, page_unchanged)
+
+
+def test_page_neutral_only_wraps_the_confirmed_feature_cell():
+    base = ("# 제품\n\n## 기능\n\n| 묶음 | 기능 | 설명 |\n|---|---|---|\n"
+            "| | 검색 | 기존 방식 유지 |\n| | [저장](features/save/index.md) | 저장합니다. |\n")
+    linked = base.replace("| 검색 |", "| [검색](features/search/index.md) |")
+    planned = {"search": "검색"}
+    assert page_unchanged(base, linked, planned) and page_unchanged(base, base, {})
+    for before, after, rows in [
+        ("", linked, planned), (base, linked, {}), (base, linked, {"search": "저장"}),
+        (base, linked.replace("features/search/", "features/save/"), planned),
+        (base, linked.replace("features/save/", "features/archive/"), planned),
+        (base, linked.replace("기존 방식 유지", "새 방식 사용"), planned),
+        (base, linked.replace("[검색]", "[찾기]"), planned), (base, linked.rstrip(), planned),
+    ]:
+        assert not page_unchanged(before, after, rows)
 
 
 def md(text):

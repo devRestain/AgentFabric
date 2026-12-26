@@ -228,21 +228,14 @@ def _short(value: str, limit: int = 100) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, directions: list[dict]) -> list[str]:
+def _integration_lines(cycles: list[dict], mode: dict, directions: list[dict]) -> list[str]:
     if not cycles:
         return []
     latest = cycles[-1]
-    if "slice" in latest["inputs"]:
-        return []
     opened = integration_plan.open_directions(cycles)
     review = latest["integrated"]
     if not (opened or "directions" in review or latest["inputs"].get("plan") or latest["inputs"].get("bootstrap")):
         return []
-    try:
-        if specs.parse_index(project_dir).get("slice"):
-            return []
-    except ValueError:
-        pass  # The feature table reports a malformed map; retain history until opt-in can be verified.
     statuses = {"unresolved": "미해결", "partial": "일부 반영"}
     lines = [f"- 열린 통합 방향: {len(opened)}건"]
     for did, direction in opened.items():
@@ -253,7 +246,9 @@ def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, direct
     if approval := mode["outline_approval"]:
         _, teams = registry._load_teams(operation_root(), None)
         limit = teams["spec"]["continuation"]["max_segments"]
-        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[])
+        slice_id = next((row["slice_plan"]["slice_id"] for row in reversed(directions)
+                         if row["status"] in ("confirmed", "applied") and "slice_plan" in row), "")
+        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[], slice_id=slice_id)
         lines.append(f"- 남은 사이클 예산: {max(0, limit - consumed)}회")
     for record in reversed(cycles):
         if plan := record["inputs"].get("plan"):
@@ -358,7 +353,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         resume.extend(f"> {line}".rstrip() for line in note.splitlines())
 
     cycle_lines = _cycle_lines(cycles)
-    if integration := _integration_lines(project_dir, cycles, mode, directions):
+    if integration := _integration_lines(cycles, mode, directions):
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
     decided = _decided_lines(cycles, mode["outline_approval"], directions)

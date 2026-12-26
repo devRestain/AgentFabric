@@ -536,17 +536,21 @@ _BUILD_TASK = {
 }
 _BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
                   "description": "Explain the split and its rationale in two or three plain Korean sentences."}
-NODE_SCHEMAS["slice_integrated_review"] = {
-    **_LEGACY_INTEGRATED_REVIEW,
-    "required": [*_LEGACY_INTEGRATED_REVIEW["required"], "preservation"],
-    "properties": {**_LEGACY_INTEGRATED_REVIEW["properties"], "preservation": {
-        "type": "array", "maxItems": 64, "items": _closed_object({
-            "obligation": {"type": "integer", "minimum": 1},
-            "status": {"enum": ["supported", "failed", "missing"]},
-            "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1}, "note": _SLICE_TEXT,
-        }),
-    }},
+_PRESERVATION = {
+    "type": "array", "maxItems": 64, "items": _closed_object({
+        "obligation": {"type": "integer", "minimum": 1},
+        "status": {"enum": ["supported", "failed", "missing"]},
+        "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1}, "note": _SLICE_TEXT,
+    }),
 }
+for _review in ("integrated_review", "final_review"):
+    NODE_SCHEMAS[_review]["properties"]["preservation"] = _PRESERVATION
+
+
+def validate_recorded_preservation(rows: object) -> None:
+    _validate_shape(_PRESERVATION, rows)
+    if [row["obligation"] for row in rows] != list(range(1, len(rows) + 1)):
+        raise ValueError("preservation: obligation numbers must be ordered and complete")
 
 NODE_SCHEMAS["build_graph_v1"] = {
     "type": "object", "additionalProperties": False, "required": ["summary"],
@@ -596,7 +600,7 @@ def resolve_schema_name(node: str) -> str:
     """Map concrete node names (including per-task nodes like `worker-T1`) to a schema key."""
     if node in NODE_SCHEMAS:
         return node
-    if match := re.fullmatch(r"(integrated_review|slice_integrated_review|final_review)-part-[0-9]+", node):
+    if match := re.fullmatch(r"(integrated_review|final_review)-part-[0-9]+", node):
         return match[1]
     if node.startswith("slice_outline-"):
         return "slice_outline"
@@ -709,7 +713,7 @@ def validate_node_result(
         if validator := build_graph_validator.get():
             validator(data)
 
-    if schema_name in ("integrated_review", "slice_integrated_review", "final_review") and expected_digest is not None:
+    if schema_name in ("integrated_review", "final_review") and expected_digest is not None:
         if data["digest"] != expected_digest:
             raise ValueError(
                 f"{node} digest mismatch: expected {expected_digest!r}, got {data['digest']!r}"

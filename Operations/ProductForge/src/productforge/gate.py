@@ -264,7 +264,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
                 graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
                                                 project_dir.name, contract_references)
                 problems, _ = graph.check()
-                if contract_references and "external.md" not in graph.files:
+                if contract_references and not specs._sliced_map(graph.files) and "external.md" not in graph.files:
                     structure_failures.append("spec/external.md: missing for the admitted external contracts")
                 structure_failures.extend(map(spec_graph_inputs.location, problems))
             except (OSError, ValueError) as error:

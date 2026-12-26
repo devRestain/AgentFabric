@@ -1,4 +1,14 @@
 {
+  "knowledgeos": [
+    {
+      "id": "user-feature-spec",
+      "path": "Operations/KnowledgeOS/USER_FEATURE_SPEC.md"
+    },
+    {
+      "id": "capabilities",
+      "path": "Operations/KnowledgeOS/docs/CAPABILITIES.md"
+    }
+  ],
   "lemnosisland": [
     {
       "id": "core-git-mailbox",

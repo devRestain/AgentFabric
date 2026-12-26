@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=d445f25 dirty=true updated=2026-12-26T20:19:43Z
+/checkpoint revision=6af6ff5 dirty=true updated=2026-12-26T20:44:06Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -278,4 +278,7 @@
 /accept id=SPEC_REDESIGN.FINAL_REVIEW state=pass action="Verify question inbox rulings independent final review and readiness accounting offline" evidence=E_FINAL_REVIEW_STATIC
 /evidence id=E_FINAL_REVIEW_STATIC class=static result=pass source="tests/test_final_review.py;tests/test_spec_convergence.py;tests/test_spec_v2_workflows.py;tests/test_modes.py;make check" observed="Pass the ProductForge suite and root checks and verify staged final review inputs packet joining and scoped and repeated final failures with disposable Git and scripted panes"
 /accept id=SPEC_REDESIGN.FINAL_REVIEW_LIVE state=not_run action="Observe the deployed final review and owner accepted SpecHub contract" evidence=none
-/handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract then verify deployment before continuing the LemnosIsland Outline"
+/accept id=SPEC_REDESIGN.SLICE_GRAPH state=pass action="Verify slices on the shared Cycle graph with exact page approval checks cumulative scope and pinned target evidence" evidence=E_SLICE_GRAPH
+/evidence id=E_SLICE_GRAPH class=static result=pass source="tests/test_slice_end_to_end.py;tests/test_slice_admission.py;tests/test_spec_graph.py;tests/test_final_review.py" observed="Run the ProductForge suite and exercise the shared slice workflow with fake providers and disposable Git fixtures"
+/accept id=SPEC_REDESIGN.SLICE_GRAPH_LIVE state=not_run action="Observe owner approval of the graph slice contract and run the deployed slice workflow" evidence=none
+/handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract before deploying graph slices or starting the first KnowledgeOS slice"
