@@ -101,10 +101,10 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
 
 
 @pytest.mark.parametrize("role,soul,skills", [
-    ("spec_draft_full", None, ("pf-spec-author",)),
-    ("spec_feature_fixer", None, ("pf-spec-issues",)),
-    ("spec_issue_review", None, ("pf-spec-review",)),
-    ("spec_macro_review", None, ("pf-spec-macro-review",)),
+    ("spec_draft_full", None, ("pf-spec-author", "pf-spec-graph")),
+    ("spec_feature_fixer", None, ("pf-spec-issues", "pf-spec-graph")),
+    ("spec_issue_review", None, ("pf-spec-review", "pf-spec-graph")),
+    ("spec_macro_review", None, ("pf-spec-macro-review", "pf-spec-graph")),
     ("spec_manager", "spec-manager", ()),
     ("build_implement", "build-implementer", ("pf-build-implement",)),
     ("build_manager", "build-manager", ()),
@@ -337,8 +337,8 @@ def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
     assert "build_implement: antigravity:hydrogen:high, antigravity:neon:medium, pi:gpt-6.2-sol:high" in out
-    assert "spec_draft_full: antigravity:neon:xhigh | use pf-spec-author" in out
-    assert "spec_macro_review: claude:opus-5.6:high | use pf-spec-macro-review" in out
+    assert "spec_draft_full: antigravity:neon:xhigh | use pf-spec-author, pf-spec-graph" in out
+    assert "spec_macro_review: claude:opus-5.6:high | use pf-spec-macro-review, pf-spec-graph" in out
     assert "pf-worker" not in out
     assert "dialogue" not in out
     assert "system1: typesafe jev-1.14.0" in out
@@ -350,7 +350,7 @@ def test_provider_slots_are_registered() -> None:
     assert {name: h.max_panes for name, h in reg.harnesses.items()} == {"antigravity": 4, "pi": 8, "claude": 8}
     assert "--no-context-files" in reg.harnesses["pi"].argv
     assert reg.roles["build_implement"].executors[0].ref == "antigravity:hydrogen:high"
-    assert reg.roles["spec_feature_fixer"].use == ("pf-spec-issues",)
+    assert reg.roles["spec_feature_fixer"].use == ("pf-spec-issues", "pf-spec-graph")
     assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:neon:xhigh"
 
 

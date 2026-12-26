@@ -4,26 +4,18 @@ description: Find and fix issues in one feature specification, then fix only ope
 ---
 # Fixing a feature specification
 
-Edit only your feature's files under `work/` (`index.md`, `requirements.md`, and
-`details/<name>.md`). Read `ctx/`
-for the shared-contract section (`ctx/contracts.md`, plus `ctx/contracts/*.md`
-when present), ontology, REQ band, mapped ADRs and question answers,
-and listed findings. Do not inspect the full index, other features,
-`background/`, or repository history. Keep exact REQ/AC/Verify markers, the
-assigned band and plain Korean. Use `needs_human` for blocking questions.
+Follow `pf-spec-graph`. Edit only your feature under `work/`. Use the staged context in `ctx/`, including linked facts, external rules, pinned references and findings. Do not inspect unstaged files or Git history. Write plain Korean. Use `needs_human` for blocking questions.
 
 When `ctx/task.json` is present, change only its assigned work and use the
 read-only `ctx/references/` files. Follow the direction's owner answer where it
 settles an open choice, then the rule, verified predecessor text, base text, and
-goal. Match references exactly (empty, omitted and null
-are distinct). Link to the owning spec instead of restating its rule.
+goal. Match references exactly (empty, omitted and null are distinct).
 
 ## `find_fix` (one call; unscoped runs only)
 
 - Does not run in scoped (`focused` / `micro`) or review-only runs. In a managed
   task it runs only without a prior passing baseline and addresses only assigned work.
-- Check contradictions, behavior or error-flow gaps, ambiguity, shared-contract
-  drift, and unverifiable or malformed AC/Verify. Check carried findings
+- Check behavior or error-flow gaps, ambiguity, and unverifiable or malformed AC/Verify. Check carried findings
   against current text first; do not reopen resolved items or settled ADRs.
 - Report all highs, then mediums by impact to fill the `issue_cap` (10;
   default; owner may change). Never drop a high even above the cap. Do not
