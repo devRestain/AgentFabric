@@ -168,8 +168,9 @@ cycle evidence. Use only recorded questions: from spec workflows, from
 review packets into Q records. Leave unresolved questions open
 with `answer: null`. A `탐색 보류:` question belongs to §2.
 
-For an explicitly accepted answer, keep the question body and provenance
-unchanged; update only `status: answered` and `answer`. Use a one-line scalar;
+For an explicitly accepted answer to a page question, record any needed `outline_revise`
+(§4) before closing the question. If the owner keeps the page, say so in the answer.
+Keep the question body and provenance unchanged; update only `status: answered` and `answer`. Use a one-line scalar;
 JSON-double-quote text containing colons, `#`, quotes or other special
 characters. Do not use YAML block scalars. Allocate an ADR ID and write
 `$PW/$PROJECT/decisions/ADR-$M.md`, for example:

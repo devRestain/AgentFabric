@@ -6,6 +6,7 @@ import pytest
 
 from productforge import modes, specs
 from productforge.gate import spec_digest
+from test_spec_v2_workflows import git, project as git_project
 from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
 
 
@@ -110,15 +111,31 @@ def test_outline_stop_until_new_approval(project):
     assert_mode(project, "CYCLE", "cycle", DRAFT)
 
 
-def test_outline_stop_resumes_when_the_owner_keeps_the_page(project, monkeypatch):
-    approved(project)
-    write_cycle(project, 1, decision="stop", stop_reason="outline", digest=spec_digest(project))
+def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatch):
+    repo = git_project(tmp_path, ["search"], approval="D-1")
+    project = repo / "demo"
+    digest = spec_digest(project)
+    record = cycle_record(1, decision="stop", stop_reason="outline", digest=digest)
+    record["integrated"]["pins"] = {"outline_approval": "D-1", "outline_commit": git(repo, "rev-parse", "HEAD"),
+                                   "outline_digest": digest, "brief": "", "directions": {}, "decisions": {}}
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     question(project, 1)
     monkeypatch.setattr(modes, "open_directions", lambda _cycles: {"I-1-1": {"outline": True, "question_id": "Q-1"}})
     assert_mode(project, "INTERVIEW", "interview")
     question(project, 1, status="answered", answer="그대로 둡니다.")
-    assert "그대로입니다" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
-    direction(project, 2, "outline_revise")
+    write(project, "spec/features/search/details/order.md", "## 동작\n\n먼저 찾습니다.\n")
+    assert "다음 통합 검토" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
+
+    monkeypatch.setattr(modes.registry, "spec_cycle_allowance", lambda: 1)
+    assert "남은 사이클이 없습니다" in assert_mode(project, "HALTED", "report_halt")["reasons"][0]
+    direction(project, 2, "adjust")
+    assert_mode(project, "CYCLE", "cycle")  # A genuinely new adjust resets ordinary allowance.
+    page = project / "spec/index.md"
+    approved_page = page.read_bytes()
+    page.write_bytes(approved_page + b"\nPage changed.\n")
+    assert_mode(project, "OUTLINE_REVIEW", "outline_review")
+    page.write_bytes(approved_page)
+    direction(project, 3, "outline_revise")
     assert_mode(project, "OUTLINE_REVIEW", "outline_round")
 
 
@@ -158,7 +175,8 @@ def test_converged_current_digest_is_ready(project, pr):
     assert "명세가 바뀌었습니다" in result["reasons"][0]
 
 
-def test_adr_accepted_after_convergence_needs_another_final_review(project):
+@pytest.mark.parametrize("status", ["status: accepted", "status: |\n  accepted"], ids=["scalar", "block"])
+def test_adr_accepted_after_convergence_needs_another_final_review(project, status):
     approved(project)
     from stub_spec_review import final_pass
 
@@ -170,7 +188,8 @@ def test_adr_accepted_after_convergence_needs_another_final_review(project):
     accepted = adr.read_text()
     adr.write_text(accepted.replace("status: accepted", "status: proposed"))
     assert_mode(project, "READY", "mark_ready")
-    adr.write_text(accepted)
+    adr.write_text(accepted.replace("status: accepted", status))
+    assert specs.parse_decisions(project)[0]["status"] == "accepted"
     assert "결정 기록이 바뀌었습니다" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
 

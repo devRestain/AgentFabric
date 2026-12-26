@@ -15,7 +15,7 @@ from productforge.config import final_run_id, operation_root, repo_root, validat
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.git_ops import head_commit, is_ancestor, resolve_commit
-from productforge.hc_client import HcClient, PaneOutputError, run_interactive_node
+from productforge.hc_client import HcClient, PaneFinishedWithoutResult, PaneOutputError, run_interactive_node
 from productforge.integration_plan import FEATURE_ID, affected_features, obsolete_directions, shared_path
 from productforge.schemas import schema_json, validate_node_result
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, IntegratedReviewOutput
@@ -536,16 +536,17 @@ async def run_integrated_review(
         hook = schemas.result_validator.set(validate)
         try:
             result = await review(name, result_path)
-        except PaneOutputError:
+        except (PaneOutputError, PaneFinishedWithoutResult) as error:
             if final:
                 # An unusable packet says nothing about the spec: ask one more fresh pane.
                 retry = f"{name}-retry"
                 try:
                     result = await review(retry, res_dir / f"{retry}_r{params.cycle}.json")
-                except PaneOutputError as error:
-                    return {"summary": f"최종 검토 결과를 두 번 모두 확인할 수 없었습니다: {error.validation_error.splitlines()[0]}",
+                except (PaneOutputError, PaneFinishedWithoutResult) as retry_error:
+                    detail = retry_error.validation_error if isinstance(retry_error, PaneOutputError) else str(retry_error)
+                    return {"summary": f"최종 검토 결과를 두 번 모두 확인할 수 없었습니다: {detail.splitlines()[0]}",
                             "verdict": "fail", "digest": params.digest, "findings": [], "stop_reason": "error"}
-            elif not core_path.is_file():
+            elif isinstance(error, PaneFinishedWithoutResult) or not core_path.is_file():
                 raise
             else:
                 try:

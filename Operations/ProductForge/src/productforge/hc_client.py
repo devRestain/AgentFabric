@@ -30,6 +30,10 @@ class ProviderLimitError(RuntimeError):
     """The provider explicitly reported that this turn hit a usage limit."""
 
 
+class PaneFinishedWithoutResult(RuntimeError):
+    """The pane is known to have finished and did not publish a result file."""
+
+
 class PaneOutputError(RuntimeError):
     def __init__(self, node: str, pane: str, validation_error: str):
         self.validation_error = validation_error
@@ -747,6 +751,8 @@ async def run_interactive_node(
         await _finish_pane()
         if kind == "usage":
             raise ProviderLimitError(detail)
+        if kind == "finished_without_result":
+            raise PaneFinishedWithoutResult(detail)
         raise PaneOutputError(node, pane, detail)
 
     if rejection is not None and rejection.exists():
@@ -868,6 +874,8 @@ async def run_interactive_node(
     if launched_now:
         await reject_limit(info)
         if info.get("state") == "finished":
+            if not result_p.exists():
+                await reject("finished_without_result", f"Pane {pane} exited during boot without a result")
             raise RuntimeError(f"Pane {pane} exited immediately during boot: {info}")
         info = await _send_prompt_and_wait(
             hc_client,
@@ -950,10 +958,12 @@ async def run_interactive_node(
 
     if data is None:
         await reject_limit(info, check_result=True)
-        if executor_ref is not None and not result_p.exists() and (info.get("state") == "finished" or
-                normalize_status(info).state == "error"):
-            await _finish_pane()
-            raise RuntimeError(f"Pane {pane} stopped with no observable result")
+        if executor_ref is not None and not result_p.exists():
+            if info.get("state") == "finished":
+                await reject("finished_without_result", f"Pane {pane} stopped with no observable result")
+            if normalize_status(info).state == "error":
+                await _finish_pane()
+                raise RuntimeError(f"Pane {pane} stopped with no observable result")
         await reject("output", err)
 
     await _finish_pane()

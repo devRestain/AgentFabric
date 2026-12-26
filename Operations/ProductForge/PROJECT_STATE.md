@@ -1,7 +1,7 @@
 /state version=1
 /project id=productforge
 /status value=active
-/checkpoint revision=6af6ff5 dirty=true updated=2026-12-26T20:54:21Z
+/checkpoint revision=16b0602 dirty=true updated=2026-12-26T21:17:55Z
 /goal phase=history id=FOUNDATION state=complete action="Prepare the specifications repository Manager profile Temporal binding and notice transport for the first spec loop"
 /goal phase=history id=SPEC_LOOP state=complete action="Implement the spec round graph the readiness gate and Korean progress notices on Host Temporal"
 /goal phase=history id=BUILD_LOOP state=complete action="Implement the build segment graph from dispatch plans with pi-worker panes integration review and evaluation for every change lane"
@@ -280,4 +280,6 @@
 /accept id=SPEC_REDESIGN.FINAL_REVIEW_LIVE state=not_run action="Observe the deployed final review and owner accepted SpecHub contract" evidence=none
 /accept id=SPEC_REDESIGN.LOOP_FIXES state=pass action="Verify that abandoned shared drafts refused pages changed decision records unusable final reviews and every reviewer pane are handled offline" evidence=E_LOOP_FIXES
 /evidence id=E_LOOP_FIXES class=static result=pass source="tests/test_spec_shared.py;tests/test_spec_convergence.py;tests/test_owner_page.py;tests/test_modes.py;tests/test_status.py;tests/test_spec_admission.py;make check" observed="Pass 2053 tests and root checks in one full run then pass its three outdated expectations after updating them and move three features to shared facts under one adjust with scripted panes on a test server"
+/accept id=SPEC_REDESIGN.REVIEW_RECOVERY state=pass action="Verify accepted ADR identity and recover from finished final panes and answered page questions offline" evidence=E_REVIEW_RECOVERY
+/evidence id=E_REVIEW_RECOVERY class=static result=pass source="tests/test_modes.py;tests/test_status.py;tests/test_spec_graph.py;tests/test_spec_convergence.py" observed="Verify block scalar ADR readiness invalidation and graph links and run answered page question and final review retry checks with disposable Git and scripted panes"
 /handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract then verify deployment before continuing the LemnosIsland Outline"
