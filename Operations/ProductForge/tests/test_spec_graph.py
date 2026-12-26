@@ -453,7 +453,7 @@ def test_m4_neighbour_context_is_only_relevant_blocks_and_bundles_split(spec):
     assert "Verify:" not in packet.files["neighbours.md"]
     assert "관련 없는" in packet.files["nodes/REQ-1.md"]
     assert packet.chars == sum(len(text) for path, text in packet.files.items()
-                               if not path.startswith("nodes/") and path != "nodes.tsv")
+                               if not path.startswith("nodes/") and path != "all-nodes.tsv")
     parts = bundle(None, head, ["REQ-11", "REQ-1"], max_chars=1)
     assert [part.features for part in parts] == [("loan",), ("notice",)]
     assert all(part.files["outline.md"] == packet.files["outline.md"] for part in parts)

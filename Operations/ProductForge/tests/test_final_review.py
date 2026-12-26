@@ -64,7 +64,9 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
         assert data["decided"] == {"I-1-1": "기록된 선택"}
         assert "directions/D-2.md" in staged and "decisions/ADR-1.md" in staged and "brief.md" in staged
         assert "outline.md" in staged and "nodes.tsv" in staged
-        assert "page:alpha\t" in staged["nodes.tsv"] and "page-" in staged["nodes.tsv"]
+        listed = {line.split("\t")[0] for line in staged["nodes.tsv"].splitlines()}
+        assert data["nodes"].keys() <= listed < {line.split("\t")[0] for line in staged["all-nodes.tsv"].splitlines()}
+        assert kwargs["run_dir"].name == "final-isolated.final" and cwd.is_relative_to(kwargs["run_dir"])
         assert "contracts/core-rules.json" in staged
         assert not {"feature_results", "earlier_findings", "open_directions", "assessment_context"} & data.keys()
         for sentinel in ("EARLIER-VERDICT-SENTINEL", "hidden earlier finding", "hidden direction"):
@@ -146,3 +148,24 @@ def test_first_failed_final_waives_only_charge_not_adjust_attempt_and_slice_key(
     assert spec_scope.first_failed_finals([first, second]) == {"D-1": 1}
     assert spec_scope.cycle_budget_history([first], outline_approval="D-2", adjustments=["D-10"], slice_id="D-1") == (0, [])
     assert spec_scope.cycle_budget_history([first, second], outline_approval="D-4", adjustments=[], slice_id="D-1") == (1, [])
+
+
+def test_final_judges_page_items_whose_details_use_a_changed_fact():
+    from productforge import spec_graph
+
+    page = b"# P\n\n## \xea\xb8\xb0\xeb\x8a\xa5\n\n| \xea\xb8\xb0\xeb\x8a\xa5 | d |\n|---|---|\n| [a](features/alpha/index.md) | d |\n"
+    base = {"index.md": page, "contracts/index.md": "# c\n\n### F-1\n**한도.** 열 번까지다.\n".encode(),
+            "features/alpha/index.md": b"# a\n",
+            "features/alpha/requirements.md": "# r\n\n## REQ-1: 하나\n\n근거: a\n\n- AC-1-1: [규칙](details/x.md#규칙)대로 한다.\n".encode(),
+            "features/alpha/details/x.md": "# d\n\n## 규칙\n\n[한도](../../../contracts/index.md#f-1)까지 받는다.\n".encode()}
+    head = {**base, "contracts/index.md": base["contracts/index.md"].replace("열 번".encode(), "백 번".encode())}
+    old, new = spec_graph.build(base), spec_graph.build(head)
+    changed = spec_graph.changed(old, new)
+    assert changed.keys() == {"shared/F-1"}
+    assert integrated_review._page_targets(old, new, changed.keys(), head).keys() == {"page:alpha"}
+
+
+def test_technical_stop_charges_neither_the_allowance_nor_the_free_failure():
+    stopped = {"cycle": 1, "outline_approval": "D-2", "decision": "stop", "stop_reason": "error", "inputs": {"adjustments": []}}
+    assert spec_scope.first_failed_finals([stopped]) == {}
+    assert spec_scope.cycle_budget_history([stopped], outline_approval="D-2", adjustments=[]) == (0, [])

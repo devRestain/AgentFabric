@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -12,15 +11,13 @@ from typing import Any
 
 from operationkit.canonical import canonical
 from productforge import gate, schemas, source_pin, spec_graph, spec_graph_inputs, spec_references, specs
-from productforge.config import operation_root, repo_root, validate_project_id
+from productforge.config import final_run_id, operation_root, repo_root, validate_project_id
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.git_ops import head_commit, is_ancestor, resolve_commit
 from productforge.hc_client import HcClient, PaneOutputError, run_interactive_node
 from productforge.integration_plan import FEATURE_ID, affected_features, obsolete_directions, shared_path
-from productforge.schemas import (
-    legacy_integrated_review, legacy_integrated_review_schema_json, schema_json, validate_node_result,
-)
+from productforge.schemas import schema_json, validate_node_result
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, IntegratedReviewOutput
 from productforge.spec_references import _publish_reference, stage_contract_references
 from productforge.work_records import publish_json
@@ -259,12 +256,14 @@ def _page_targets(base, head, changed, files):
                 linked.update(id for id, node in graph.nodes.items()
                               if node.feature == item.feature and node.kind == "req")
             relevant.update(linked)
-            # Follow decision dependencies, not the navigation links in overview sections.
+            # Follow decision dependencies, including a REQ's details, not navigation links in overviews.
             visited = set()
             pending = list(linked)
             while pending:
                 id = pending.pop()
-                if id in visited or graph.nodes[id].kind not in ("req", "fact"):
+                node = graph.nodes[id]
+                if id in visited or not (node.kind in ("req", "fact")
+                                         or node.feature and node.path.startswith(f"features/{node.feature}/details/")):
                     continue
                 visited.add(id)
                 dependencies = graph.nodes[id].links
@@ -359,13 +358,15 @@ async def run_integrated_review(
 
     project, worktree = validate_project_id(params.project), Path(params.worktree)
     root = repo_root() if root is None else root
-    r_dir = state_run_dir(params.workflow_id, root=root)
-    res_dir = state_results_dir(params.workflow_id, root=root)
     final = params.final_review
+    # The final reviewer's paths do not lead to earlier review results.
+    run_id = final_run_id(params.workflow_id) if final else params.workflow_id
+    r_dir = state_run_dir(run_id, root=root)
+    res_dir = state_results_dir(run_id, root=root)
     scope = {} if final else _validate_raw_scope(params.scope)
     sliced = params.slice_context
     loop = not (final or scope)
-    node = "final_review" if final else "integrated_review"
+    node = "final_review" if final else "scoped_integrated_review" if scope else "integrated_review"
     title = ("Final Specification Review" if final else "Scoped Integrated Specification Review" if scope
              else "Integrated Specification Review")
     await _assert_review_snapshot(worktree, project, params)
@@ -456,6 +457,7 @@ async def run_integrated_review(
                 "base_commit": base_commit, "scope": "changed" if base is not None else "full",
                 "packet": f"{i + 1}/{len(bundles)}", "features": packet.features,
                 "nodes": {id: changed[id] for id in packet.ids}, "outline": "outline.md", "index": "nodes.tsv",
+                "full_index": "all-nodes.tsv",
                 "intent_pins": params.pins,
                 "external_contracts": {id: str(path.relative_to(cwd)) for id, path in contracts.items()},
                 "earlier_contract_text": {id: f"before-contracts/{name}" for id, (name, _) in previous_contracts.items()}}
@@ -499,20 +501,16 @@ async def run_integrated_review(
                 raise ValueError("Unexpected files in review workspace")
 
         check_staged()
-        legacy = bool(scope)
-        prompt = _review_prompt(title, data, legacy_integrated_review_schema_json() if legacy else schema_json(node), result_path)
 
         def review_core(raw):
             if not isinstance(raw, dict):
                 raise ValueError("Expected a JSON object for the review")
             core = {key: raw[key] for key in _DIRECTION_REVIEW_CORE if key in raw}
-            token = legacy_integrated_review.set(True)
             validator = schemas.result_validator.set(None)
             try:
-                validate_node_result("integrated_review", core, expected_digest=params.digest)
+                validate_node_result("scoped_integrated_review", core, expected_digest=params.digest)
             finally:
                 schemas.result_validator.reset(validator)
-                legacy_integrated_review.reset(token)
             core["findings"] = [{**row, "feature": row["feature"] if row["feature"] in features else ""}
                                 for row in core["findings"]]
             return core
@@ -548,37 +546,44 @@ async def run_integrated_review(
                     elif "preservation" in raw:
                         raise ValueError("Preservation is only reported for an admitted slice")
                 except ValueError:
-                    if (loop or final) and not core_path.exists():
+                    if loop and not core_path.exists():
                         publish_json(core_path, canonical(core))
                     raise
             finally:
                 schemas.result_validator.reset(token)
 
-        token = legacy_integrated_review.set(legacy)
-        hook = schemas.result_validator.set(validate)
-        try:
+        async def review(name, result_path):
             result = await run_interactive_node(
-                role="spec_macro_review", node=name, prompt=prompt, result_path=result_path,
-                workflow_id=params.workflow_id, round_num=params.cycle, cwd=cwd, run_dir=r_dir, project=project,
-                expected_digest=params.digest, hc=hc, slot=True, slot_root=root,
+                role="spec_macro_review", node=name, prompt=_review_prompt(title, data, schema_json(node), result_path),
+                result_path=result_path, workflow_id=params.workflow_id, round_num=params.cycle, cwd=cwd, run_dir=r_dir,
+                project=project, expected_digest=params.digest, hc=hc, slot=True, slot_root=root,
                 executor_ref=params.executor_ref, role_bindings=params.role_bindings,
             )
             validate(result)
+            return result
+
+        hook = schemas.result_validator.set(validate)
+        try:
+            result = await review(name, result_path)
         except PaneOutputError:
-            if not core_path.is_file():
-                raise
-            try:
-                core = review_core(json.loads(result_path.read_bytes()))
-            except (OSError, ValueError, TypeError, RecursionError):
-                core = review_core(json.loads(core_path.read_bytes()))
-            result = {**core, "directions": [], "verdict": "fail"}
-            result["stop_reason"] = "invalid_directions"
             if final:
-                result["items"] = []
-                result["summary"] += " 최종 검토 결과를 확인할 수 없어 검토를 통과시키지 않았습니다."
+                # An unusable packet says nothing about the spec: ask one more fresh pane.
+                retry = f"{name}-retry"
+                try:
+                    result = await review(retry, res_dir / f"{retry}_r{params.cycle}.json")
+                except PaneOutputError as error:
+                    return {"summary": f"최종 검토 결과를 두 번 모두 확인할 수 없었습니다: {error.validation_error.splitlines()[0]}",
+                            "verdict": "fail", "digest": params.digest, "findings": [], "stop_reason": "error"}
+            elif not core_path.is_file():
+                raise
+            else:
+                try:
+                    core = review_core(json.loads(result_path.read_bytes()))
+                except (OSError, ValueError, TypeError, RecursionError):
+                    core = review_core(json.loads(core_path.read_bytes()))
+                result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions"}
         finally:
             schemas.result_validator.reset(hook)
-            legacy_integrated_review.reset(token)
         if loop and (result["directions"] or any(row["status"] in ("partial", "unresolved") for row in result.get("previous", ()))
                      or any(not row["direction"] for row in result.get("inbox_rulings", ()))):
             result["verdict"] = "fail"
@@ -598,7 +603,6 @@ async def run_integrated_review(
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))
     joined = _join_packets(packets)
     if final:
-        joined.pop("stop_reason", None)
         return {**joined, "base_commit": base_commit, "changed_nodes": sorted(changed),
                 **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []

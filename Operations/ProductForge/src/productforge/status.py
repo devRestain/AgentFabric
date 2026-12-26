@@ -14,9 +14,9 @@ from pathlib import Path
 import re
 import sys
 
-from productforge import integration_plan, registry, spec_graph, spec_scope, specs
+from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_scope, specs
 from productforge.config import operation_root, repo_root, validate_project_id
-from productforge.gate import spec_digest
+from productforge.gate import _digest, spec_digest
 from productforge.modes import derive_mode
 
 _HEADER = ("> 이 문서는 `productforge.status`가 명세 저장소의 기록으로 자동 생성한 요약입니다. "
@@ -189,15 +189,15 @@ def _cycle_lines(cycles: list[dict]) -> list[str]:
     return lines
 
 
-def decided_directions(cycles: list[dict], approval: str | None, directions=()) -> dict[str, str]:
-    """Choices recorded and judged resolved under the current Outline approval."""
+def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset()) -> dict[str, str]:
+    """Choices still in effect: judged resolved, not replaced by an adjust, outside the merged cycles."""
     candidates: dict[str, str] = {}
     resolved: dict[str, str] = {}
     for cycle in cycles:
         review = cycle["integrated"]
         for row in review.get("previous", []):
             did = row["id"]
-            if row["status"] == "resolved" and did in candidates and cycle["outline_approval"] == approval:
+            if row["status"] == "resolved" and did in candidates and cycle["cycle"] not in merged:
                 resolved[did] = candidates[did]
             elif row["status"] == "obsolete":
                 resolved.pop(did, None)
@@ -209,8 +209,9 @@ def decided_directions(cycles: list[dict], approval: str | None, directions=()) 
     return {did: choice for did, choice in resolved.items() if did not in replaced}
 
 
-def _decided_lines(cycles: list[dict], approval: str | None, directions) -> list[str]:
-    return [f"- {did}: {specs._inline(choice)}" for did, choice in decided_directions(cycles, approval, directions).items()]
+def _decided_lines(cycles: list[dict], directions, *, merged=frozenset()) -> list[str]:
+    return [f"- {did}: {specs._inline(choice)}"
+            for did, choice in decided_directions(cycles, directions, merged=merged).items()]
 
 
 def _final_lines(cycle: dict) -> list[str]:
@@ -356,7 +357,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     if integration := _integration_lines(cycles, mode, directions):
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
-    decided = _decided_lines(cycles, mode["outline_approval"], directions)
+    decided = _decided_lines(cycles, directions)
     sections = [
         ("현재 단계", stage),
         ("아웃라인 승인", _approval_lines(mode, directions)),
@@ -381,7 +382,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
 
 def render_pr_body(repo: Path, project: str, head: str) -> str:
     """Render review evidence from one immutable Specs tree."""
-    from productforge.spec_admission import _ProjectTree, project_directions
+    from productforge.spec_admission import _ProjectTree, project_directions, project_spec_files
 
     tree = _ProjectTree(repo, project, head)
     page = tree.blob("spec/index.md")
@@ -408,26 +409,32 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
                 name = f"{item.table}: {item.name}" if item else row["id"]
                 evidence = ", ".join(row["evidence"])
                 sections.append(f"| {_cell(name)} | {labels[row['status']]} | {_cell(evidence)} | {_cell(row['note'])} |")
-    if decided := _decided_lines(cycles, approval["id"], directions):
+    # Choices of an earlier merged spec were already shown for its approval.
+    main = _ProjectTree(repo, project, "refs/heads/main", missing_ok=True)
+    merged = {n for n, _, _ in main.records("cycles", "C")}
+    if decided := _decided_lines(cycles, directions, merged=merged):
         sections.extend(["", "## 대신 정한 것", "", *decided])
     findings = [*latest["integrated"]["findings"], *(final["findings"] if final else [])]
     findings.extend(finding for feature in latest["features"].values() for finding in feature["findings"])
     lows = list(dict.fromkeys(specs._inline(finding["text"]) for finding in findings if finding["severity"] == "low"))
     if lows:
         sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
-    ready = latest["gate"]["ready"] and final and final["verdict"] == "pass"
+    gap = specs.final_review_gap(latest, _digest(project_spec_files(tree)),
+                                 spec_graph_inputs.committed_adrs(repo, project, head))
     sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
                      f"- 상세 검증 기록: C-{latest['cycle']}",
                      f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",
-                     f"- 승인 요청 조건: {'충족' if ready else '미충족'}"])
+                     f"- 승인 요청 조건: {'미충족' if gap else '충족'}"])
     sections.extend(f"  - {specs._inline(failure)}" for failure in latest["gate"]["failures"])
     if final:
         sections.extend(f"- 최종 검토 {line.removeprefix('- ')}" for line in _final_lines(latest))
-    if ready:
+    else:
+        sections.append("- 최종 검토: 기록 없음")
+    if not gap:
         sections.extend(["", "내용이 맞으면 병합해 주세요. 소유자가 병합하면 명세가 승인됩니다. "
                          "GitHub에서 Create a merge commit을 선택하고, squash나 rebase로 병합하지 마세요."])
     else:
-        sections.extend(["", "아직 승인 조건이 남아 있습니다. 초안으로 두고 남은 검토를 마치세요."])
+        sections.extend(["", gap, "아직 승인 조건이 남아 있습니다. 초안으로 두고 남은 검토를 마치세요."])
     return "\n".join(sections) + "\n"
 
 

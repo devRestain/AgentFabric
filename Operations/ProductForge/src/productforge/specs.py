@@ -12,18 +12,19 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta
+from hashlib import sha1
 import json
 import os
 from pathlib import Path
 import posixpath
 import re
 import sys
-from typing import Iterable, Iterator, Literal
+from typing import Iterable, Iterator, Literal, Mapping
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_question, _check_specs, _files, _text_scalar, spec_digest
-from productforge.integration_plan import DIRECTIVE_STATUSES, PREREQUISITE_FAILED
+from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, PREREQUISITE_FAILED
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -675,11 +676,12 @@ def outline_check(project_dir: Path) -> list[str]:
 _OWNER_HEADINGS = ("전체 흐름", "주고받는 곳", "기능", "소유자가 결정하는 것", "이런 상황에서는",
                    "이번 버전에서 되는 것", "하지 않는 일", "이 문서의 말", "더 읽을거리")
 _OWNER_IDS = re.compile(r"(?<![A-Za-z0-9_-])(?:REQ|AC|ADR|D|Q|C|I|F|X)-[0-9]+(?:-[0-9]+)?(?![A-Za-z0-9_-])")
+_DEFINED_ID = re.compile(r"(?m)^(?:#{2,3} |- |\| *)((?:REQ|AC|F|X)-[0-9]+(?:-[0-9]+)?)(?=[ :|]|$)")
 _OWNER_CIRCLED = re.compile(r"[\u2460-\u249b\u24ea-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf]")
 _OWNER_EMOJI = re.compile(r"[\U0001f000-\U0001faff\u2600-\u26ff\u2700-\u27bf\ufe0f\u20e3]")
-_OWNER_HTML = re.compile(r"<!--|<![A-Z]|<\?|</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
+_OWNER_HTML = re.compile(r"<!--|<![A-Z]|<\?|<(?!br\s*/?>)/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])", re.IGNORECASE)
 _OWNER_IMAGE = re.compile(r"(?<!\\)!\[[^\]]*\]")
-_FLOWCHART = re.compile(r"(?m)^\s*(?:%%[^\n]*\n\s*)*flowchart\b")
+_FLOWCHART = re.compile(r"(?m)^\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)\b")
 
 
 def _owner_markdown(text: str):
@@ -691,7 +693,7 @@ def _owner_markdown(text: str):
     headings = [(n, match[2] if match[1] == "##" else "") for n, line in visible
                 if (match := spec_graph._HEADING.fullmatch(line)) and len(match[1]) <= 2]
     diagrams = [(start, "\n".join(lines[start:end - 1])) for start, end, info in fences
-                if info == "mermaid"]
+                if info.lower() == "mermaid"]
     return visible, headings, diagrams, unclosed
 
 
@@ -706,7 +708,17 @@ def owner_flowchart(page: str) -> str:
                  and _in_owner_section(start, headings, "전체 흐름")), "")
 
 
-def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> list[str]:
+def record_ids(names: Iterable[str], spec: Iterable[bytes], cycles: Iterable[bytes]) -> set[str]:
+    """IDs that exist in this project; a lookalike product name such as F-16 is ordinary text."""
+    ids = {Path(name).stem for name in names}
+    for raw in spec:
+        ids.update(_DEFINED_ID.findall(raw.decode("utf-8", errors="replace")))
+    for raw in cycles:
+        ids.update(re.findall(rf'"id": "({DIRECTION_ID})"', raw.decode("utf-8", errors="replace")))
+    return ids
+
+
+def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, existing_ids: Iterable[str]) -> list[str]:
     """Check a new or revised owner page; missing Mermaid tooling is an operational error."""
     from productforge import mermaid, spec_graph
 
@@ -728,7 +740,8 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
         if not name:
             continue
         if name not in _OWNER_HEADINGS:
-            fail(n, f"Move or rename '## {name}'; use the owner-page headings in pf-spec-author.")
+            fail(n, f"Move the content of '## {name}' into the fitting section and remove this heading; "
+                    "the owner page has only the sections in pf-spec-author.")
             continue
         if name in sections:
             fail(n, f"Combine this duplicate '## {name}' with line {sections[name]}.")
@@ -751,7 +764,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
             fail(flow, "Add a step table to '## 전체 흐름'.")
         if not any(_in_owner_section(n, headings, "전체 흐름") and _FLOWCHART.match(diagram)
                    for n, diagram in diagrams):
-            fail(flow, "Add a fenced Mermaid flowchart to '## 전체 흐름'.")
+            fail(flow, "Add a ```mermaid block that starts with 'flowchart' or 'graph' to '## 전체 흐름'.")
     if unclosed:
         fail(len(text.splitlines()), "Close the last fenced block.")
 
@@ -759,6 +772,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
     names: dict[str, int] = {}
     linked: set[str] = set()
     mapped = None if mapped_features is None else set(mapped_features)
+    existing = set(existing_ids)
     for n, header, rows in tables:
         if len(header) > 4:
             fail(n, "Use at most four columns in this table.")
@@ -773,9 +787,10 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
             if item is None:
                 continue
             if not item.name:
-                fail(line, "Give this judged row a readable name.")
+                fail(line, "Write the name in this row too; repeat it with what differs instead of grouping rows.")
             elif item.name in names:
-                fail(line, f"Use a different row name from '{item.name}' on line {names[item.name]}.")
+                fail(line, f"Use a different row name from '{item.name}' on line {names[item.name]}; "
+                           "add the situation or result that tells them apart.")
             else:
                 names[item.name] = line
             if not feature_table or header.count("기능") != 1:
@@ -796,9 +811,9 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
                 fail(line, "Link this mapped feature only once in the '기능' table.")
             else:
                 linked.add(item.feature)
-    if mapped is not None:
+    if mapped is not None and "기능" in sections:  # Otherwise the missing section is the one error.
         for missing in sorted(mapped - linked):
-            fail(sections.get("기능", 1), f"Add a row linking the mapped feature '{missing}' to its overview.")
+            fail(sections["기능"], f"Add a row linking the mapped feature '{missing}' to its overview.")
 
     for n, line in visible:
         if _DEFINITION.fullmatch(line):
@@ -812,14 +827,15 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None) -> l
         for start, end, _, label in reversed(list(spec_graph._links(markup))):
             markup = markup[:start] + label + markup[end:]
         if _OWNER_HTML.search(markup):
-            fail(n, "Use Markdown instead of HTML outside Mermaid.")
+            fail(n, "Use Markdown instead of HTML; only <br> is allowed. Write a placeholder as plain words "
+                    "and delete comments.")
         shown = spec_graph._plain(line)
-        if _OWNER_IDS.search(shown):
-            fail(n, "Replace visible record or requirement IDs with readable names.")
+        if found := sorted({match[0] for match in _OWNER_IDS.finditer(shown)} & existing):
+            fail(n, f"Replace the record ID {', '.join(found)} with its readable name.")
         if _OWNER_CIRCLED.search(shown):
             fail(n, "Use ordinary numbers instead of circled numbers.")
         if _OWNER_EMOJI.search(_OWNER_CIRCLED.sub("", shown)):
-            fail(n, "Remove emoji; use words to convey the meaning.")
+            fail(n, "Write the meaning in words instead of emoji or symbols, such as '가능' or '주의'.")
 
     if diagrams:
         for (start, _), error in zip(diagrams, mermaid.check_syntax([diagram for _, diagram in diagrams]), strict=True):
@@ -1107,6 +1123,26 @@ def parse_decisions(project_dir: Path) -> list[dict]:
     """Read decisions/ADR-<n>.md in numeric order."""
     return [_parse_decision(project_dir, n, name, content)
             for n, name, content in _record_files(project_dir, "decisions", "ADR")]
+
+
+def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes]) -> str:
+    """Say in Korean why this converged cycle's final review no longer covers the spec, or return ''.
+
+    `adrs` holds the ADR files; the cycle pins the Git blob IDs of the accepted ones.
+    """
+    from productforge import spec_graph
+
+    label = f"C-{cycle['cycle']}"
+    if cycle["digest"] != digest:
+        return f"{label} 뒤에 명세가 바뀌었습니다."
+    if not cycle["gate"]["ready"] or cycle.get("final", {}).get("verdict") != "pass":
+        return f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다."
+    accepted = spec_graph.build({}, adrs=adrs).nodes
+    blobs = {Path(name).stem: sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+             for name, raw in adrs.items() if Path(name).stem in accepted}
+    if cycle["integrated"].get("pins", {}).get("decisions", {}) != blobs:
+        return f"{label} 뒤에 승인된 결정 기록이 바뀌었습니다."
+    return ""
 
 
 def _check_brief(text: str) -> None:

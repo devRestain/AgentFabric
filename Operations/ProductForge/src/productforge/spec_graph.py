@@ -177,6 +177,7 @@ def _links(line: str) -> Iterator[tuple[int, int, str, str]]:
 def _plain(text: str) -> str:
     for start, end, _, label in reversed(list(_links(text))):
         text = text[:start] + label + text[end:]
+    text = re.sub(r"\s*<br\s*/?>\s*", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"(\*{1,3}|(?<!\w)_{1,3}|~~|`+)(\S(?:.*?\S)?)\1(?!\w)", r"\2", text.strip())
     return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", text).strip()
 
@@ -898,13 +899,15 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                 add_file("before", old.nodes[id])
             if id in head.nodes:
                 add_file("changed", head.nodes[id])
-        chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
         for id in sorted((head.nodes.keys() | old.nodes.keys()) - ids):
             add_file("nodes" if id in head.nodes else "before", head.nodes.get(id) or old.nodes[id])
-        files["nodes.tsv"] = "".join(
-            "\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
-            for id in sorted(index)
-        )
+        def rows(ids: Iterable[str]) -> str:
+            return "".join("\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
+                           for id in sorted(ids))
+
+        files["nodes.tsv"] = rows(ids | set(neighbours(old, head, ids)))
+        chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
+        files["all-nodes.tsv"] = rows(index)  # Searched for one node, not read, so it does not count.
         return Bundle(features, files, chars, tuple(sorted(ids)))
 
     whole = stage(selected)

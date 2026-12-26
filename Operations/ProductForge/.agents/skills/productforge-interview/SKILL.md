@@ -141,8 +141,9 @@ queued adjustment, confirm which one it replaces and record the new `adjust`
 with `replaces: D-<n>` (§4 of `SPEC.md`). Submit only the new adjustment to the
 Cycle. The earlier record stays queued on disk until the replacement is applied;
 do not close it by hand. To replace a choice shown under `대신 정한 것` in STATUS, confirm
-its I-ID and the owner's replacement. In the new `adjust` directive text, cite the I-ID and
-name the behavior and locations the replacement affects.
+its I-ID and the owner's replacement. In the new `adjust`, write the directive as
+`I-<cycle>-<n> 대신 <replacement>` and name the behavior and locations it affects. An I-ID
+without `대신` is only a mention and leaves the choice in effect.
 Do not use the D-only `replaces` field or rewrite the Cycle record. If the requested choice
 changes the page, take the Outline revision path instead.
 

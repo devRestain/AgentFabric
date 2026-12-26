@@ -118,7 +118,8 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     git(repo, "remote", "add", "origin", "not-contacted")
     git(repo, "update-ref", "refs/remotes/origin/demo", head)
     git(repo, "branch", "--set-upstream-to=origin/demo", "demo")
-    git(repo, "switch", "-c", "main")
+    git(repo, "branch", "main", f"{head}^")
+    git(repo, "switch", "main")
     checkout = tmp_path / "Tmp/worktrees/Vaults/Specs/demo"
     checkout.parent.mkdir(parents=True)
     git(repo, "worktree", "add", str(checkout), "demo")
@@ -129,7 +130,8 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     body = capsys.readouterr().out
     assert f"Specs@{head}" in body and "```mermaid\nflowchart LR\n" in body
     assert "예시를 보완할 수 있습니다." in body and "승인 요청 조건: 미충족" in body
-    assert all(label not in body for label in ("최종 검토", "대신 정한 것", "제품 개요와 근거"))
+    assert "- 최종 검토: 기록 없음" in body
+    assert all(label not in body for label in ("대신 정한 것", "제품 개요와 근거"))
 
     # Exercise rendering at the parsed-record boundary.
     parse = specs._parse_cycle_file
@@ -157,11 +159,14 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     assert "| 기능: 찾기 | 충족 | REQ-100 | 검색 |" in body
     assert "최종 검토 C-2: 통과" in body and "대신 정한 것\n\n- I-1-1: 정확한 말부터" in body
     assert "아직 해결되지 않은 결정" not in body and "승인 요청 조건: 충족" in body
-    assert not status.decided_directions([reviewed(n, f"C-{n}.md", (project / f"cycles/C-{n}.md").read_bytes())
-                                         for n in (1, 2)], "D-2", [
+    assert not status.decided_directions([reviewed(n, f"C-{n}.md", (checkout / f"demo/cycles/C-{n}.md").read_bytes())
+                                         for n in (1, 2)], [
         {"kind": "adjust", "status": "applied", "directives": ["D1: I-1-1 대신 가나다 순으로 찾습니다."]}
     ])
-    generated = render(project)
+    git(repo, "update-ref", "refs/heads/main", head)  # An earlier merged spec already showed its choices.
+    assert "대신 정한 것" not in status.render_pr_body(repo, "demo", head)
+    git(repo, "update-ref", "refs/heads/main", f"{head}^")
+    generated = render(checkout / "demo")
     assert "C-2: 통과 (전체 읽기, 대상 노드 1개). 찾기 동작을 확인했습니다." in section(generated, "최종 검토")
     assert "- I-1-1: 정확한 말부터" in section(generated, "대신 정한 것")
 

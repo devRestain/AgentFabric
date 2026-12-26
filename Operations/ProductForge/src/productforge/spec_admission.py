@@ -143,7 +143,7 @@ def unfiltered_full_cycle(inputs: dict) -> bool:
 
 
 class _ProjectTree:
-    def __init__(self, repo: Path, project: str, pin: str):
+    def __init__(self, repo: Path, project: str, pin: str, *, missing_ok: bool = False):
         self.repo = repo
         self.project = project
         prefix = f"{project}/"
@@ -155,7 +155,7 @@ class _ProjectTree:
                 name = path.decode("utf-8", errors="surrogateescape")
                 if name.startswith(prefix):
                     self.files[name[len(prefix):]] = (mode, oid)
-        if not self.files:
+        if not self.files and not missing_ok:
             raise ValueError(f"Project {project!r} does not exist as a directory at the Specs pin")
 
     def blob(self, path: str) -> bytes:
