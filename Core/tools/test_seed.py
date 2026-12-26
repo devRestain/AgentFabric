@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,16 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(json.loads(self.adoption.read_bytes()), self.kernel_only | {
             "profiles": {"exops": {"range": self.ranges["exops"], "roles": ["notify"]}}})
         self.seed("check")
+
+    def test_portable_make_check_verifies_seeded_operations(self):
+        self.demo()
+        check = ("make", "check", f"PYTHON={shlex.quote(sys.executable)}")
+        self.assertIn("conformance of Demo", self.command(*check).stdout)
+
+        (self.operation / "README.md").unlink()
+        result = subprocess.run(check, cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Demo: missing README.md", result.stderr)
 
     def test_init_keeps_existing_paths_and_is_idempotent(self):
         target = self.root
