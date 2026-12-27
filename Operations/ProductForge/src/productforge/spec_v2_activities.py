@@ -14,7 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import integration_plan, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_references, spec_scope
+from productforge import integration_plan, slice_plan as slices, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_references, spec_scope
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -465,6 +465,7 @@ async def _verify_own_attempt_ancestry(
 
 async def _check_raw_diff_scope(
     worktree: Path,
+    project: str,
     base_commit: str,
     target_rev: str | None,
     allowed_paths: set[str],
@@ -473,6 +474,7 @@ async def _check_raw_diff_scope(
     args = ["diff", "--raw", "--no-renames", "-z", base_commit]
     if target_rev is not None:
         args.append(target_rev)
+    args.extend(("--", f"{project}/spec"))
     code, raw, err = await _run_git(worktree, *args)
     if code != 0:
         raise RuntimeError(f"git diff --raw failed in {worktree}: {_decode(err)}")
@@ -514,7 +516,10 @@ async def _validate_cumulative_scope(
     working_tree_paths: list[str] | None = None,
     spec_adds: list[str] = (),
 ) -> None:
-    """Verify paths, symlinks, modes, and cumulative before/after text against scope.base_commit."""
+    """Verify paths, symlinks, modes, and cumulative before/after text against scope.base_commit.
+
+    The committed range is checked under spec/: owner records can follow the commit that confirmed a slice plan.
+    """
     base_commit = str(scope["base_commit"])
     verified = await _verify_scope_base_and_ranges(worktree, project, scope)
     adds = set()
@@ -537,8 +542,8 @@ async def _validate_cumulative_scope(
             raise ValueError(f"Scope violation: changed paths outside scope: {outside}")
 
     if head != base_commit:
-        await _check_raw_diff_scope(worktree, base_commit, head, allowed_paths, adds)
-    await _check_raw_diff_scope(worktree, base_commit, None, allowed_paths, adds)
+        await _check_raw_diff_scope(worktree, project, base_commit, head, allowed_paths, adds)
+    await _check_raw_diff_scope(worktree, project, base_commit, None, allowed_paths, adds)
 
     for rel_path, (mode_base, before_text, edits_for_path) in verified.items():
         after_bytes = _check_regular_file_on_disk(worktree, rel_path, expected_mode=mode_base)
@@ -563,6 +568,7 @@ async def commit_v2_spec_changes(
     previous_cycle_commit: str = "",
     scope: Mapping[str, Any] | None = None,
     spec_adds: list[str] = (),
+    admitted_commit: str = "",
     discard: bool = False,
 ) -> dict[str, Any]:
     """Verify v2 writer scope and commit.
@@ -615,7 +621,7 @@ async def commit_v2_spec_changes(
 
         current_head = await _verify_own_attempt_ancestry(
             wt,
-            base_commit=scope_base,
+            base_commit=admitted_commit or scope_base,
             allowed_subjects=allowed_subjects,
             allow_prior_attempts=allow_prior,
         )
@@ -1058,7 +1064,9 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
     context = (f"\n## Owner-confirmed slice envelope\n{json.dumps(params.slice_plan, ensure_ascii=False)}\n"
                f"Effective default-branch authority: {json.dumps(params.authority_snapshot, ensure_ascii=False)}\n"
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
+               "If planned text is already there, it is the unfinished draft of this same plan: continue from it. "
                "Use the opted-in map with 목표 권위 and distinguish target change contracts from Specs norms. "
+               f"Owner page is new in this Outline: {'spec/index.md' in spec_adds}. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
                "request one bounded investigation instead of a final result (feature, question, exact file paths). "
                "Provisional edits stay uncommitted; use a blocking owner question if scope or evidence must widen.\n")
@@ -1162,7 +1170,7 @@ async def run_outline(
             await _require_clean(worktree)
         expected_head = await _verify_own_attempt_ancestry(
             worktree,
-            base_commit=scope["base_commit"],
+            base_commit=params.admitted_commit or scope["base_commit"],
             allowed_subjects={
                 f"spec({project}): outline r{params.round}",
                 f"spec({project}): outline-fix r{params.round}",
@@ -1238,7 +1246,8 @@ async def run_outline(
                                          params.contract_references, r_dir / "outline-contracts")
         prompt += "\n## Admitted external contracts (read-only)\n" + "\n".join(
             f"- `{id}`: `{path}`" for id, path in sorted(staged.items()))
-        prompt += "\nRecord the rules this spec uses in `external.md` and link it from `index.md`.\n"
+        if not slice_plan:
+            prompt += "\nRecord the rules this spec uses in `external.md` and link it from `index.md`.\n"
 
     investigations = []
     if slice_plan:
@@ -1319,15 +1328,6 @@ async def integrated_review_activity(params: IntegratedReviewActivityInput) -> I
 # --- Mechanical Activities (Git, W1 specs/status/gate bridges) ---
 
 
-async def _approved_page(worktree: Path, commit: str, tree) -> bytes | None:
-    """Return the owner page that the owner last approved, or None before any approval."""
-    approvals = [row["id"] for row in spec_admission.project_directions(tree) if row["kind"] == "outline_approve"]
-    if not approvals:
-        return None
-    approved_at = await _introduced_at(worktree, commit, f"{tree.project}/directions/{approvals[-1]}.md")
-    return await _git_blob(worktree, approved_at, f"{tree.project}/spec/index.md")
-
-
 @activity.defn(name="v2_outline_check")
 async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     """Check the exact committed Outline, or the checkout for direct domain callers."""
@@ -1343,14 +1343,25 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         failures = specs._outline_failures(list(files.items()))
         graph = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project, params.contract_references)
         problems, _ = graph.check()
-        if params.contract_references and "external.md" not in files:
+        if params.contract_references and not _load_specs_module()._sliced_map(files) and "external.md" not in files:
             failures.append("spec/external.md:1: Add a document for the admitted external contracts.")
         # Feature writers repair missing fact links in their own files; only Outline can repair the others.
         failures.extend(spec_graph_inputs.location(p) for p in problems
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
         page = files.get("index.md")
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
-        if tree and page is not None and "map.md" in files and page != await _approved_page(worktree, params.commit, tree):
+        if tree and params.scope_ref and not failures:
+            from productforge import slice_plan
+
+            directions = await asyncio.to_thread(spec_admission.project_directions, tree)
+            row = slice_plan.select_plan(directions, params.scope_ref, stage="outline")
+            try:
+                await asyncio.to_thread(slice_plan.check_retained_changes, tree, row)
+                if "abandoned" not in row:
+                    await asyncio.to_thread(spec_admission.require_promotion_locators, tree, row["slice_plan"])
+            except ValueError as error:
+                failures.append(str(error))
+        if tree and page is not None and "map.md" in files and page != await asyncio.to_thread(spec_admission.approved_page, tree):
             try:
                 mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]
             except ValueError:
@@ -1383,6 +1394,7 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
             previous_cycle_commit=params.previous_cycle_commit,
             scope=getattr(params, "scope", None),
             spec_adds=params.spec_adds,
+            admitted_commit=params.admitted_commit,
             discard=params.discard,
         )
     except ValueError as exc:
@@ -1533,10 +1545,6 @@ async def _bands_at(worktree: Path, project: str, commit: str) -> dict[str, tupl
         return None
 
 
-def _slice_reach(plan: Mapping[str, Any]) -> set[str]:
-    return set(plan["edited_features"]) | set(plan["transfers"]) | set(plan["verify_only_features"])
-
-
 def _preservation_path(locator, source: Mapping[str, Any], manifest=None) -> str:
     if isinstance(locator, str):
         # A compact pinned repo-relative path or path:line (the source envelope supplies the pin).
@@ -1611,8 +1619,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         scope = _validate_raw_scope(getattr(params, "scope", None))
         slice_plan = params.slice_plan
         if params.scope_ref or slice_plan:
-            if not (params.scope_ref and slice_plan and scope):
-                raise ValueError("Cycle slice requires an admitted plan, direction and pinned scope")
+            if not (params.scope_ref and slice_plan and params.slice_admission_commit) or scope:
+                raise ValueError("Cycle slice requires the admitted plan and initial Specs pin, without inline scope")
             source = await asyncio.to_thread(source_pin.slice_source, slice_plan, params.source)
         else:
             source, _ = await _pinned_source(params.source, project=project, root=resolved_root)
@@ -1630,15 +1638,15 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         all_features = [str(f["id"]) for f in index["features"]]
         if not all_features:
             raise ValueError(f"Project {project!r} spec/{specs.FEATURE_MAP_PATH} lists no features")
-        reach = _slice_reach(slice_plan) if slice_plan else set()
         required = None
+        writable = slices.writable_features(slice_plan) if slice_plan else set(all_features)
+        reach = writable | set(slice_plan["verify_only_features"]) if slice_plan else set()
         if slice_plan:
-            expected = set(slice_plan["edited_features"]) | set(slice_plan["transfers"]) | set(scope["verify"])
-            if not expected or expected - set(all_features) or expected - reach:
-                raise ValueError("Slice required feature passes must identify mapped, reached features")
-            if (set(slice_plan["edited_features"]) | set(slice_plan["transfers"])) - set(scope["verify"]):
-                raise ValueError("Slice verify map is missing an edited or transferred feature")
+            expected = writable | slice_plan["spec_scope"]["verify"].keys()
+            if expected - set(all_features) or not await is_ancestor(wt, params.slice_admission_commit, base_commit):
+                raise ValueError("Slice Cycle does not match its admitted features or initial Specs pin")
             required = [fid for fid in all_features if fid in expected]
+        candidates = all_features if required is None else required
 
         edit_issues_by_feature: dict[str, list[str]] = {}
         if scope:
@@ -1650,8 +1658,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if unknown_verify:
                 raise ValueError(f"Scoped verify names unknown feature(s): {unknown_verify}")
             _, edit_issues_by_feature = _group_scope_edits(project, scope, features_only=True)
-            if slice_plan and set(edit_issues_by_feature) - (set(slice_plan["edited_features"]) | set(slice_plan["transfers"])):
-                raise ValueError("Slice Cycle edits a read-only or out-of-scope feature")
             await _verify_scope_base_and_ranges(wt, project, scope)
 
         directions = list(specs.parse_directions(project_dir))
@@ -1691,7 +1697,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
         cycles = [rec for rec in specs.parse_cycles(project_dir) if rec["cycle"] < params.cycle]
-        managed = params.mode == "full" and not (scope or index.get("slice"))
+        managed = params.mode == "full" and not scope
         bootstrap = managed and integration_plan.is_bootstrap(cycles)
         slice_id = slice_plan["slice_id"] if slice_plan else ""
         consumed, new_adjustments = spec_scope.cycle_budget_history(
@@ -1762,7 +1768,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         graph = graph_inputs.build()
         problems, _ = graph_inputs.check()
         graph_findings, graph_repairs, owner_failures = [], {}, []
-        if params.contract_references and "external.md" not in files:
+        if params.contract_references and not slice_plan and "external.md" not in files:
             graph_repairs["spec/external.md"] = ["Add a document for the admitted external contracts."]
             graph_repairs["spec/map.md"] = ["Link the new external document if it is not yet reachable."]
         for problem in problems:
@@ -1852,7 +1858,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 evidence[fid] = list(manifests[fid])
             manifest = await asyncio.to_thread(source_pin.evidence_manifest, source, (p for paths in evidence.values() for p in paths))
             slice_context = {"slice_id": slice_plan["slice_id"], "direction_id": params.scope_ref, "plan_blob": plan_blob,
-                             "specs_commit": base_commit, "source": slice_plan["source"], "evidence": manifests}
+                             "specs_commit": params.slice_admission_commit, "source": slice_plan["source"], "evidence": manifests}
         else:
             for fid in all_features:
                 files = specs.feature_files(project_dir, fid)
@@ -1866,17 +1872,15 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             valid_candidates = historical["valid_candidates"]
             merged_baselines = historical["merged_baselines"]
 
-            for fid in (required if slice_plan else all_features):
+            for fid in all_features:
                 baseline_rec = merged_baselines.get(fid)
                 if baseline_rec:
                     v_sha = str(baseline_rec.get("verified_commit", ""))
-                    if (await is_trustworthy_merged_sha(fid, v_sha)
-                            and (not slice_plan or (fid not in slice_plan["transfers"] and baseline_rec["basis"]
-                                                   and await prior_matches(fid, baseline_rec)))):
+                    if await is_trustworthy_merged_sha(fid, v_sha):
                         review_baselines[fid] = v_sha
 
                 if fid in scope["verify"]:
-                    if not slice_plan and fid not in review_baselines:
+                    if fid not in review_baselines:
                         raise ValueError(
                             f"Scoped target {fid!r} requires a historical passing merged verified SHA baseline"
                         )
@@ -1896,7 +1900,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 changed_features=changed,
                 answered_map=answered_map,
                 valid_passed=valid_passed,
-                **({"reached_features": reach} if slice_plan else {}),
             )
             detail_scope = scoped_plan["detail_scope"]
             detail_reasons = scoped_plan["detail_reasons"]
@@ -1906,18 +1909,18 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             excluded_findings = history["excluded_findings"] + len(history["carried_findings"])
         else:
             detail_scope, detail_reasons = spec_scope.compute_detail_scope(
-                all_features=all_features,
+                all_features=[fid for fid in candidates if fid in writable],
                 detail_done_before=history["detail_done_before"], carried_findings=current_findings,
                 answered_map=answered_map, ac_gap_features=ac_gap_features,
                 has_adjustments=bool(adjustments),
             )
-            for fid in all_features:
+            for fid in candidates:
                 prior = history["prior_pass_records"].get(fid)
                 if prior and await prior_matches(fid, prior):
                     valid_passed.append(fid)
                     review_baselines[fid] = prior["verified_commit"]
             verify_scope = spec_scope.compute_verify_scope(
-                all_features=all_features, detail_scope=detail_scope,
+                all_features=candidates, detail_scope=detail_scope,
                 changed_features=changed, carried_findings=current_findings, valid_passed=valid_passed,
             )
             scope_gaps = {}
@@ -1925,7 +1928,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             excluded_findings = history["excluded_findings"]
 
         management = {}
-        if not scope and not slice_plan:
+        if not scope:
             answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
                 adr["source_question"] for adr in decisions
             }
@@ -1942,11 +1945,14 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             integration_plan.attach_direction_answers(opened, questions, decisions)
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
             rework = (integration_plan.open_rework_items(
-                cycles, admitted_adjusts, all_features, carried_findings, ac_gaps=ac_gap_features, answers=answered,
+                cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
+                ac_gaps=ac_gap_features, answers=answered,
                 opened=opened,
             ) if managed else {"directions": opened})
             if managed:
-                shared, feature = integration_plan.split_directions(opened, answered_questions=answered_questions)
+                dispatchable = ({did: row for did, row in opened.items() if slices.allows_direction(row, writable)}
+                                if slice_plan else opened)
+                shared, feature = integration_plan.split_directions(dispatchable, answered_questions=answered_questions)
                 rework["directions"] = feature
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
                     cycles, carried_findings, opened=opened,
@@ -1961,7 +1967,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if managed:
                 management.update(
                     managed=True, reference_inventory=inventory,
-                    feature_summaries=[{"feature": f["id"], "summary": f["summary"]} for f in index["features"]],
+                    feature_summaries=[{"feature": f["id"], "summary": f["summary"]}
+                                       for f in index["features"] if f["id"] in writable],
                     directive_progress=integration_plan.directive_progress(cycles), owner_adjustments=admitted_adjusts,
                     passing_baselines=[fid for fid in all_features if any(
                         row.get("result") == "pass" and fid in rec["merged"] for rec in cycles if (row := rec["features"].get(fid))
@@ -2001,7 +2008,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                                      for row in directions if row["id"] in adjustments},
             "pending_inbox": integration_plan.pending_inbox(cycles),
             **({"required_feature_passes": required, "reached_features": sorted(reach), "slice": slice_context,
-                "slice_manifest": manifest} if slice_plan else {}),
+                "slice_manifest": manifest, "slice_writes": sorted(writable)} if slice_plan else {}),
             "source": source,
             "scope": scope,
             "scope_gaps": scope_gaps,
@@ -2148,21 +2155,14 @@ async def merge_passed_features_activity(
                 await abort_merge(wt)
             conflicts[fid] = [f"Branch tip moved after verification: expected {verified}, found {tip or 'missing'}"]
             continue
-        if params.slice_scope:
-            try:
-                if (params.slice_scope["base_commit"] != params.base_commit or
-                        not await is_ancestor(wt, params.base_commit, verified)):
-                    raise ValueError("Reviewed commit does not descend from the admitted slice base")
-                child = {**params.slice_scope, "edits": [edit for edit in params.slice_scope["edits"]
-                         if _extract_feature_from_path(project, f"{project}/{edit['path']}") == fid]}
-                grouped, _ = _group_scope_edits(project, child)
-                await _check_raw_diff_scope(wt, params.base_commit, verified, set(grouped), set())
-                for path, edits in grouped.items():
-                    _, before = await _check_regular_file_at_commit(wt, params.base_commit, path)
-                    _, after = await _check_regular_file_at_commit(wt, verified, path)
-                    spec_boundary.check_text_scope(before.decode("utf-8"), after.decode("utf-8"), edits)
-            except ValueError as exc:
-                conflicts[fid] = [str(exc)]
+        if params.slice_writes:
+            code, raw, err = await _run_git(wt, "diff", "--name-only", "--no-renames", "-z", candidate, verified)
+            if code:
+                _fail_fast(ValueError(f"Could not check slice feature diff: {_decode(err)}"))
+            prefix = f"{project}/spec/features/{fid}/"
+            if raw and (fid not in params.slice_writes or any(not path.startswith(prefix.encode())
+                        for path in raw.split(b"\0") if path)):
+                conflicts[fid] = ["Reviewed commit widens the admitted slice feature writes"]
                 continue
         basis = ""
         if params.base_commit:

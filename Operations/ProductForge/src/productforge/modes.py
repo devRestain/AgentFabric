@@ -17,7 +17,7 @@ from productforge.gate import spec_digest
 from productforge.integration_plan import open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
-    FEATURE_MAP_PATH, _utc, current_outline_approval, final_review_gap, parse_cycles, parse_decisions,
+    FEATURE_MAP_PATH, _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, parse_cycles, parse_decisions,
     parse_directions, parse_questions, queued_adjustments,
 )
 
@@ -71,12 +71,10 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     last_approval = approvals[-1] if approvals else None
     approved_n = last_approval["n"] if last_approval else 0
     # A revision recorded after the approval means the current outline is not approved.
-    newer_revisions = [item for item in directions
-                       if item["kind"] == "outline_revise" and item["n"] > approved_n]
     approval = current_outline_approval(directions)
-    from productforge.slice_plan import cycle_amendment
+    from productforge.slice_plan import pending_outlines
 
-    pending = [item for item in newer_revisions if item["status"] != "applied" and not cycle_amendment(item)]
+    pending = [item for item in pending_outlines(directions) if item["n"] > approved_n]
     queued = queued_adjustments(directions)
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
@@ -139,7 +137,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
 
     if page_kept:
         adjustments = [item["id"] for item in queued]
-        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval["id"], adjustments=adjustments)
+        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval["id"], adjustments=adjustments,
+                                                      slice_id=under["inputs"].get("slice", {}).get("slice_id", ""))
         label = f"C-{under['cycle']}"
         if consumed >= registry.spec_cycle_allowance():
             return result("HALTED", "report_halt",
@@ -152,7 +151,9 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir)):
+        brief = project_dir / "brief.md"
+        brief_blob = git_blob_id(_ordinary_text(brief).encode()) if brief.exists() or brief.is_symlink() else ""
+        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir), brief=brief_blob):
             return result("CYCLE", "cycle", gap)
         return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":

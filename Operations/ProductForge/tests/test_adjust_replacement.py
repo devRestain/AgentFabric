@@ -56,6 +56,8 @@ async def test_replacement_applies_both_in_one_step_after_cycle_success(tmp_path
     digest = spec_digest(path)
     record = cycle_record(approval="D-2", decision="converged", digest=digest, results={"search": "pass"})
     record["final"] = final_pass(digest)
+    record["integrated"]["pins"] = {"outline_approval": "D-2", "outline_commit": head, "outline_digest": digest,
+                                   "brief": specs.git_blob_id((path / "brief.md").read_bytes()), "directions": {}, "decisions": {}}
     write(path, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     mode = modes.derive_mode(repo, "demo")
     assert mode["mode"] == "READY" and mode["queued_adjustments"] == []
