@@ -23,20 +23,20 @@ from productforge.executors import api_role
 YES_THRESHOLD = 0.7
 NO_THRESHOLD = 0.3
 QUESTIONS = {
-    "large_redesign": {
+    "outline_changes": {
         "type": "noul",
-        "instructions": "Does `request` change the program's overall purpose or most of `requirements`?",
+        "instructions": "Does `request` change the product decisions shown on the owner page or the mapped feature list?",
         "criteria": {
-            "true": "The request replaces the program's main purpose or rewrites most requirements.",
-            "false": "The request keeps the program's main purpose and most requirements intact.",
+            "true": "The request changes a product promise or owner decision, or adds, removes or replaces a mapped feature.",
+            "false": "The existing product promises, owner decisions and feature list stay intact, even if internal shared rules, terms or REQ bands change.",
         },
     },
-    "new_requirement": {
+    "spec_content_changes": {
         "type": "noul",
-        "instructions": "Does `request` need a capability none of `requirements` cover?",
+        "instructions": "Does `request` call for changing the specification itself?",
         "criteria": {
-            "true": "The requested capability needs a new requirement beyond the listed requirements.",
-            "false": "The requested work fits capabilities covered by the listed requirements.",
+            "true": "The request adds an uncovered capability or explicitly changes scoped specification content such as a shared rule, term or REQ band.",
+            "false": "The request fits the specified capabilities and does not ask to change specification content, as with an implementation bug fix or refactor.",
         },
     },
     "behavior_changes": {
@@ -80,13 +80,13 @@ def route_answers(probabilities: dict[str, float]) -> dict:
     ]
     levels = {
         "none": "관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.",
-        "detail": "기능 동작이나 수용 기준을 추가하거나 바꿔야 합니다.",
-        "outline": "프로그램의 전체 목적이나 요구사항 대부분을 바꾸는 요청입니다.",
+        "detail": "소유자 페이지와 기능 목록은 그대로 두고 상세 명세를 바꿉니다.",
+        "outline": "소유자 페이지의 결정이나 기능 목록을 바꾸는 요청입니다.",
     }
-    for large, new, behavior, specified in product(*possibilities):
-        if large:
+    for outline, spec_content, behavior, specified in product(*possibilities):
+        if outline:
             candidates.add("outline")
-        elif new or (behavior and not specified):
+        elif spec_content or (behavior and not specified):
             candidates.add("detail")
         else:
             candidates.add("none")

@@ -9,6 +9,8 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from productforge.specs import decision_status
+
 Files = Mapping[str, bytes]
 
 
@@ -57,6 +59,7 @@ class Bundle:
     features: tuple[str, ...]
     files: dict[str, str]
     chars: int
+    ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,7 @@ class _Ref:
 
 
 _Lines = list[tuple[int, str]]
+_Tables = list[tuple[int, list[str], _Lines]]
 
 
 @dataclass
@@ -175,6 +179,7 @@ def _links(line: str) -> Iterator[tuple[int, int, str, str]]:
 def _plain(text: str) -> str:
     for start, end, _, label in reversed(list(_links(text))):
         text = text[:start] + label + text[end:]
+    text = re.sub(r"\s*<br\s*/?>\s*", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"(\*{1,3}|(?<!\w)_{1,3}|~~|`+)(\S(?:.*?\S)?)\1(?!\w)", r"\2", text.strip())
     return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", text).strip()
 
@@ -215,11 +220,11 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
         yield number, header, visible[start:cursor]
 
 
-def _page_rows(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
+def _page_rows(visible: _Lines, tables: _Tables | None = None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
     sections = [(n, m[2] if m[1] == "##" else "") for n, line in visible
                 if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
     section = 0
-    for number, header, rows in _read_rows(visible):
+    for number, header, rows in _read_rows(visible) if tables is None else tables:
         while section < len(sections) and sections[section][0] < number:
             section += 1
         table = sections[section - 1][1] if section else ""
@@ -244,7 +249,7 @@ def _page_rows(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int]
                    len(features) <= 1 and len(cells) == len(header))
 
 
-def _visible(lines: list[str]) -> tuple[_Lines, bool]:
+def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None) -> tuple[_Lines, bool]:
     from productforge.specs import _markdown
 
     # Keep locations and delegate matching fence lengths and closers to specs.
@@ -253,17 +258,21 @@ def _visible(lines: list[str]) -> tuple[_Lines, bool]:
     for line in lines:
         fence = _FENCE.fullmatch(line)
         markers.append(fence[1] + fence[2] if fence and (fence[1][0] == "~" or "`" not in fence[2]) else "")
-    visible, unclosed = _markdown(markers)
+    visible, unclosed = _markdown(markers, fences=fences)
     return [(n, lines[n - 1]) for n, _ in visible], unclosed
 
 
-def page_items(files: Files) -> list[PageItem]:
-    """List the judged owner rows in page order; check reports malformed input."""
-    try:
-        visible, _ = _visible(_decode(files.get("index.md", b"")).split("\n"))
-    except UnicodeDecodeError:
-        return []
-    return [item for item, _, _, _ in _page_rows(visible)]
+def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
+    """List the judged owner rows in page order, reusing Markdown tables if supplied."""
+    if markdown is None:
+        try:
+            visible, _ = _visible(_decode(files.get("index.md", b"")).split("\n"))
+        except UnicodeDecodeError:
+            return []
+        tables = None
+    else:
+        visible, tables = markdown
+    return [item for item, _, _, _ in _page_rows(visible, tables)]
 
 
 def _blocks(visible: _Lines, table_rows: set[int]) -> Iterator[_Lines]:
@@ -493,18 +502,10 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             continue
         known_adrs.add(id)
         path = f"decisions/{id}.md"
-        try:
-            lines = _decode(data).split("\n")
-        except UnicodeDecodeError:
-            continue  # Record validation owns malformed ADRs.
-        body = 0
-        if lines[0] == "---":
-            if "---" not in lines[1:]:
-                continue  # Record validation owns malformed ADRs.
-            body = lines.index("---", 1) + 1
-            if not any(re.fullmatch(r"status:\s*(?:accepted|'accepted'|\"accepted\")\s*", line)
-                       for line in lines[1:body - 1]):
-                continue
+        if decision_status(f"{id}.md", data) != "accepted":
+            continue
+        lines = _decode(data).splitlines()
+        body = lines.index("---", 1) + 1
         title = next((line for line in lines[body:] if line.strip()), "")
         if add(id, "adr", path, 1, _title([title]) or id):
             assign(lines, {1: id}, set())
@@ -835,9 +836,13 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
         features = tuple(sorted({(head.nodes.get(id) or old.nodes[id]).feature for id in ids} - {""}))
         files = {"outline.md": summary}
 
+        index: dict[str, list[str]] = defaultdict(list)
+
         def add_file(folder: str, node: Node) -> None:
             name, text = node_document(node)
-            files[f"{folder}/{name}"] = text
+            path = f"{folder}/{name}"
+            files[path] = text
+            index[node.id].append(path)
 
         context = []
         for id in neighbours(old, head, ids):
@@ -850,8 +855,6 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                         if targets & ids and text not in excerpts:
                             excerpts.add(text)
                             context.append(f"{side}:\n\n{text}")
-            if id not in head.nodes:
-                add_file("nodes", node)
         if context:
             files["neighbours.md"] = "\n".join(context)
         for id in sorted(ids):
@@ -859,10 +862,16 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                 add_file("before", old.nodes[id])
             if id in head.nodes:
                 add_file("changed", head.nodes[id])
+        for id in sorted((head.nodes.keys() | old.nodes.keys()) - ids):
+            add_file("nodes" if id in head.nodes else "before", head.nodes.get(id) or old.nodes[id])
+        def rows(ids: Iterable[str]) -> str:
+            return "".join("\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
+                           for id in sorted(ids))
+
+        files["nodes.tsv"] = rows(ids | set(neighbours(old, head, ids)))
         chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
-        for id in sorted(head.nodes.keys() - ids):
-            add_file("nodes", head.nodes[id])
-        return Bundle(features, files, chars)
+        files["all-nodes.tsv"] = rows(index)  # Searched for one node, not read, so it does not count.
+        return Bundle(features, files, chars, tuple(sorted(ids)))
 
     whole = stage(selected)
     if whole.chars <= max_chars:

@@ -111,18 +111,17 @@ def test_answered_questions_and_accepted_adrs_are_mapped_or_recorded_only(tmp_pa
 
 def detail_scope(**changes):
     return spec_scope.compute_detail_scope(**{
-        "all_features": FEATURES, "requested": [], "detail_done_before": True,
+        "all_features": FEATURES, "detail_done_before": True,
         "carried_findings": [], "answered_map": {}, "ac_gap_features": [], "has_adjustments": False, **changes,
     })
 
 
 def test_detail_scope():
     assert detail_scope(detail_done_before=False)[0] == FEATURES
-    assert detail_scope(detail_done_before=False, requested=["export", "search"])[0] == ["search", "export"]
     assert detail_scope() == ([], {})
     assert detail_scope(carried_findings=[integrated_finding("search")]) == (["search"], {"search": ["이전 지적 반영"]})
     assert detail_scope(ac_gap_features=["save-note"]) == (["save-note"], {"save-note": ["AC/Verify 보완"]})
-    assert detail_scope(has_adjustments=True, requested=["export", "save-note"])[0] == ["save-note", "export"]
+    assert detail_scope(has_adjustments=True)[0] == FEATURES
     assert detail_scope(carried_findings=[integrated_finding("search")], answered_map={"search": ["ADR-3 반영"]},
                         ac_gap_features=["search"]) == (["search"], {"search": ["이전 지적 반영", "ADR-3 반영", "AC/Verify 보완"]})
 
@@ -154,14 +153,14 @@ def test_evidence_set_digest_ignores_order_and_duplicates():
     assert spec_scope.basis_digest(**BASIS_INPUT) == spec_scope.basis_digest(**reordered)
 
 
-def test_verify_scope_is_not_limited_by_detail_or_the_requested_subset():
+def test_verify_scope_includes_changes_findings_and_every_missing_pass():
     all_features = [*FEATURES, "sync", "import"]
-    args = dict(all_features=all_features, requested=["sync"], detail_scope=["export"],
+    args = dict(all_features=all_features, detail_scope=["export"],
                 changed_features=["save-note", "removed"], carried_findings=[integrated_finding("search")],
                 valid_passed=["search", "save-note", "export"])
-    assert spec_scope.compute_verify_scope(**args) == [*FEATURES, "sync"]
+    assert spec_scope.compute_verify_scope(**args) == all_features
     assert spec_scope.compute_verify_scope(**{
-        **args, "requested": [], "detail_scope": [], "changed_features": [], "carried_findings": [],
+        **args, "detail_scope": [], "changed_features": [], "carried_findings": [],
     }) == ["sync", "import"]
 
 

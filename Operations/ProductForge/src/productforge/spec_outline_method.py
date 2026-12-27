@@ -85,7 +85,7 @@ async def _effect(run, segment, name: str, payload: dict, succeeded=lambda _resu
     effect = await run.start_effect(f"v2_{name}", payload, eid, graph_id=segment.graph_id)
     result, receipt, ref = await run.settle(*effect, succeeded)
     if receipt["outcome"] != "succeeded":
-        raise TechnicalStop(f"Outline effect {eid} did not succeed")
+        raise TechnicalStop((result or {}).get("summary") or f"Outline effect {eid} did not succeed")
     return result, ref
 
 

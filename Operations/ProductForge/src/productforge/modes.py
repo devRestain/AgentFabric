@@ -11,11 +11,14 @@ import json
 from pathlib import Path
 import sys
 
+from productforge import registry, spec_graph_inputs, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
+from productforge.integration_plan import open_directions
+from productforge.source_pin import _git
 from productforge.specs import (
-    FEATURE_MAP_PATH, _utc, current_outline_approval, parse_cycles, parse_decisions, parse_directions,
-    parse_questions,
+    FEATURE_MAP_PATH, _utc, current_outline_approval, final_review_gap, parse_cycles, parse_decisions,
+    parse_directions, parse_questions, queued_adjustments,
 )
 
 
@@ -74,7 +77,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     from productforge.slice_plan import cycle_amendment
 
     pending = [item for item in newer_revisions if item["status"] != "applied" and not cycle_amendment(item)]
-    queued = [item for item in directions if item["kind"] == "adjust" and item["status"] == "queued"]
+    queued = queued_adjustments(directions)
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
 
@@ -116,7 +119,15 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("INTAKE", "intake_or_outline", *reasons)
 
     outline_stop = (under is not None and under["decision"] == "stop" and under["stop_reason"] == "outline")
-    if approval is None or outline_stop:
+    page_kept = False
+    if outline_stop and not under["detail"]["outline_proposals"]:
+        # The owner answered without a page revision, so the approved page stays and the Cycle can go on.
+        asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
+        approved_at = under["integrated"].get("pins", {}).get("outline_commit")
+        if approved_at and asked and asked <= {item["id"] for item in questions if item["status"] == "answered"}:
+            blob = _git(specs_root, "cat-file", "blob", f"{approved_at}:{project}/spec/index.md")
+            page_kept = blob.returncode == 0 and blob.stdout == index.read_bytes()
+    if approval is None or (outline_stop and not page_kept):
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"
         elif pending:
@@ -126,15 +137,24 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         confirmed = bool(pending) and pending[-1]["status"] == "confirmed"
         return result("OUTLINE_REVIEW", "outline_round" if confirmed else "outline_review", reason)
 
+    if page_kept:
+        adjustments = [item["id"] for item in queued]
+        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval["id"], adjustments=adjustments)
+        label = f"C-{under['cycle']}"
+        if consumed >= registry.spec_cycle_allowance():
+            return result("HALTED", "report_halt",
+                          f"{label}의 질문에는 답했지만 남은 사이클이 없습니다. 새 수정 방향을 정하기 전에는 다시 실행하지 않습니다.")
+        return result("CYCLE", "cycle", f"{label}의 질문에 답했고 제품 개요는 그대로입니다. "
+                      "다음 통합 검토에서 기존 수정 방향을 다시 판단하고, 아직 필요한 수정은 새 방향으로 내야 반영됩니다.")
     if queued:
         return result("CYCLE", "cycle", "Queued adjustments: " + ", ".join(item["id"] for item in queued))
     if under is None:
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        if under["digest"] == spec_digest(project_dir):
-            return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
-        return result("CYCLE", "cycle", f"spec/ changed after {label} converged")
+        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir)):
+            return result("CYCLE", "cycle", gap)
+        return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
         return result("CYCLE", "cycle", f"{label} ended with continue")
     if under["stop_reason"] == "question":
@@ -142,6 +162,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
     reason = under["stop_reason"]
     if reason == "invalid_directions":
         reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"
+    elif reason in ("final_review", "error"):
+        return result("HALTED", "report_halt", f"{label}: {under['summary']}")
     return result("HALTED", "report_halt", f"{label} stopped: {reason}")
 
 

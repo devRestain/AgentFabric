@@ -205,11 +205,12 @@ is not sufficient. Ordinary workflows retain their prior rules.
 
 ## 4. Draft and ready state
 
-For READY derived by `productforge-mode`, apply `SPEC.md` §§6–7: inspect the
-latest cycle's decision, gate result and integrated verdict against the digest
-below. Do not reinterpret a failed or absent gate as convergence. Require
+Require READY from `productforge-mode` and verify the recorded evidence for the
+exact candidate under `SPEC.md` §§6–7. Do not reinterpret a failed or absent gate as convergence. Require
 `$PW` clean and match the PR head to the local and remote head before `gh pr ready`.
-Update the PR body with the evidence first (step 3).
+Generate and publish the ready PR body with `productforge.status pr-body` before
+marking ready. It must use the same clean, pushed commit; do not replace missing
+review evidence with prose.
 
 For a withdrawal-only restoration, require a successful scoped abandonment Outline and
 verify the exact pushed restoration diff and the withdrawal evidence in `SPEC.md` §7. Ask
@@ -219,10 +220,27 @@ Do not call it Cycle convergence or use the reviewed restoration as a BUILD inpu
 ```sh
 "$PY" -m productforge.specs digest "$PW/$PROJECT"
 git -C "$SPECS" fetch --prune "$REMOTE"
-test "$(git -C "$SPECS" rev-parse "$REMOTE/$PROJECT")" = "$(git -C "$SPECS" rev-parse "$PROJECT")"
-gh pr view --repo "$REPO" <number> --json url,isDraft,headRefOid
-gh pr ready --repo "$REPO" <number>
-gh pr view --repo "$REPO" <number> --json url,isDraft,headRefOid
+HEAD_SHA=$(git -C "$SPECS" rev-parse "$PROJECT")
+test "$(git -C "$SPECS" rev-parse "$REMOTE/$PROJECT")" = "$HEAD_SHA"
+test "$(gh pr view --repo "$REPO" "$PR_NUMBER" --json headRefOid --jq .headRefOid)" = "$HEAD_SHA"
+```
+
+For convergence, update the body with:
+
+```sh
+BODY=$(mktemp)
+"$PY" -m productforge.status pr-body "$PROJECT" > "$BODY"
+grep -Fx "명세 커밋: \`Specs@$HEAD_SHA\`" "$BODY"
+gh pr edit --repo "$REPO" "$PR_NUMBER" --body-file "$BODY"
+```
+
+For withdrawal use the scoped restoration body from step 3 instead. After
+updating the body, check the live head again before marking ready:
+
+```sh
+test "$(gh pr view --repo "$REPO" "$PR_NUMBER" --json headRefOid --jq .headRefOid)" = "$HEAD_SHA"
+gh pr ready --repo "$REPO" "$PR_NUMBER"
+gh pr view --repo "$REPO" "$PR_NUMBER" --json url,isDraft,headRefOid
 ```
 
 Once the PR is observed ready (`isDraft` false), send the link notice (step 3

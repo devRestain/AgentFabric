@@ -421,7 +421,7 @@ def _integrator_panes(holder: dict) -> list[str]:
     return sorted(names)
 
 
-def _spec_panes(holder: dict, workflow_id: str) -> list[str]:
+def _spec_launches(holder: dict, workflow_id: str) -> list[tuple[str, str, int]]:
     directory = config.work_dir(holder["work_id"]) / "records/ExecutionIntent"
     workflow_ids = {workflow_id}
     for path in directory.glob("*.json"):
@@ -429,30 +429,41 @@ def _spec_panes(holder: dict, workflow_id: str) -> list[str]:
         if intent["fencing_token"] == holder["fence"]:
             # Composite children use the effect ID as their Workflow ID.
             workflow_ids.add(intent["effect_id"])
-    names = set()
-    for wf in workflow_ids:
-        # Prompts precede pane launch, even if no launch log or result survived.
-        for path in config.prompts_dir(wf).glob("*.md"):
-            match = re.fullmatch(r"(outline|outline-fix|integrated_review|detail|find_fix|feature_review|fix)_r([1-9][0-9]*)\.md", path.name)
-            if match:
-                node, round_num = match.groups()
-                names.add(make_pane_name(wf, node, int(round_num)))
-    return sorted(names)
+    launches = []
+    for wf in sorted(workflow_ids):
+        # Prompts precede pane launch, even if no launch log or result survived. An unknown
+        # name raises, which keeps the lock.
+        for path in sorted([*config.prompts_dir(wf).glob("*.md"), *config.prompts_dir(config.final_run_id(wf)).glob("*.md"),
+                            *config.run_dir(wf).glob("compose/*/prompts/*.md")]):
+            node, _, round_num = path.stem.rpartition("_r")
+            schemas.resolve_schema_name(node)
+            launches.append((wf, node, int(round_num)))
+    return launches
 
 
-async def _reclaim_blocker(holder: dict, *, spec_workflow_id: str | None = None) -> str | None:
+async def _reclaim_blocker(holder: dict, *, spec_workflow_id: str | None = None,
+                           spec_target: dict | None = None) -> str | None:
     hc = HcClient()
     label = "SPEC provider" if spec_workflow_id is not None else "Integrator"
     try:
-        panes = (await asyncio.to_thread(_spec_panes, holder, spec_workflow_id) if spec_workflow_id is not None
+        launches = await asyncio.to_thread(_spec_launches, holder, spec_workflow_id) if spec_workflow_id is not None else []
+        panes = ([make_pane_name(*launch) for launch in launches] if spec_workflow_id is not None
                  else await asyncio.to_thread(_integrator_panes, holder))
         async with asyncio.timeout(10):
             for pane in panes:
                 info = await hc.get(pane)
                 if info is not None and info.get("state") != "finished":
                     return f"{label} pane {pane} is live or its state is unknown"
-    except (RuntimeError, ValueError, OSError, KeyError, TimeoutError) as error:
-        return f"Could not verify {label.lower()} panes: {error}"
+        if spec_target:
+            from productforge.spec_shared import shared_worktree_path
+
+            for wf, node, cycle in launches:
+                if node == "shared_repair":
+                    _, path = shared_worktree_path(spec_target["repo"], spec_target["integration_branch"], cycle, wf)
+                    if path.exists():
+                        await asyncio.to_thread(branch_locks._require_clean, path)
+    except (RuntimeError, ValueError, OSError, KeyError, TimeoutError, subprocess.SubprocessError) as error:
+        return f"Could not verify {label.lower()} state: {error}"
     return None
 
 
@@ -481,7 +492,8 @@ async def work_branch_lock(params: dict) -> bool:
     stale = {"contender": contender, "workflow_id": workflow_id, "temporal_run_id": run_id, "status": observed_status}
     blocked = None
     if contender["kind"] == "lock":
-        blocked = await _reclaim_blocker(held, spec_workflow_id=workflow_id if target["kind"] == "specs" else None)
+        blocked = (await _reclaim_blocker(held, spec_workflow_id=workflow_id, spec_target=target)
+                   if target["kind"] == "specs" else await _reclaim_blocker(held))
     return await asyncio.to_thread(branch_locks.change, target, owner, stale=stale, blocked=blocked) is None
 
 

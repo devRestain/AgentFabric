@@ -4,6 +4,8 @@ import pytest
 
 from productforge import specs, status
 from productforge.gate import spec_digest
+from spec_tree import owner_page
+from test_spec_v2_workflows import commit, git, project as init_git_project
 from test_specs import (
     STAMP, cycle_record, decision, direction, extended_cycle_record, make_project, question, write, write_cycle,
 )
@@ -96,6 +98,90 @@ def test_status_replays_open_directions_and_shows_latest_goals_deferrals_and_bud
     assert "`save-note` 목표: 저장 결과가 일치합니다." in text and goal not in text and "…" in text
     assert "`I-1-1` 보류: 관련 변경을 다음 사이클에 함께 반영합니다." in text
     assert "남은 사이클 예산: 1회" in text
+
+
+def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_path, capsys, monkeypatch):
+    vaults = tmp_path / "Vaults"
+    vaults.mkdir()
+    repo = init_git_project(vaults, ["search"], approval="")
+    project = repo / "demo"
+    write(project, "spec/index.md", owner_page({"search": "찾기"}))
+    direction(project, 2, "outline_approve")
+    digest = spec_digest(project)
+    write_cycle(project, 1, digest=digest, approval="D-2")
+    record = cycle_record(2, decision="converged", digest=digest, approval="D-2", results={"search": "pass"})
+    record["integrated"]["findings"] = [
+        {"level": "detail", "severity": "low", "feature": "search", "requirement": "REQ-100", "text": "예시를 보완할 수 있습니다."}
+    ]
+    write(project, "cycles/C-2.md", specs.render_cycle_record(record, date=STAMP))
+    head = commit(repo, "demo")
+    git(repo, "remote", "add", "origin", "not-contacted")
+    git(repo, "update-ref", "refs/remotes/origin/demo", head)
+    git(repo, "branch", "--set-upstream-to=origin/demo", "demo")
+    git(repo, "branch", "main", f"{head}^")
+    git(repo, "switch", "main")
+    checkout = tmp_path / "Tmp/worktrees/Vaults/Specs/demo"
+    checkout.parent.mkdir(parents=True)
+    git(repo, "worktree", "add", str(checkout), "demo")
+    monkeypatch.setattr(status, "repo_root", lambda: tmp_path)
+    args = ["pr-body", "demo"]
+
+    assert status.main(args) == 0
+    body = capsys.readouterr().out
+    assert f"Specs@{head}" in body and "```mermaid\nflowchart LR\n" in body
+    assert "예시를 보완할 수 있습니다." in body and "승인 요청 조건: 미충족" in body
+    assert "- 최종 검토: 기록 없음" in body
+    assert all(label not in body for label in ("대신 정한 것", "제품 개요와 근거"))
+
+    # Exercise rendering at the parsed-record boundary.
+    parse = specs._parse_cycle_file
+    change = {"feature": "search", "path": "spec/features/search/requirements.md", "requirement": "REQ-100"}
+
+    def reviewed(n, name, blob):
+        cycle = parse(n, name, blob)
+        if n == 1:
+            cycle["outline_approval"] = "D-1"  # The latest approval is where the direction was judged resolved.
+            cycle["integrated"]["directions"] = [
+                {"id": did, "decided": choice, "rule": "검색 순서를 정합니다.", "changes": [change]}
+                for did, choice in (("I-1-1", "정확한 말부터 찾습니다. 빠르기 때문입니다."),
+                                    ("I-1-2", "아직 해결되지 않은 결정"))
+            ]
+        else:
+            cycle["integrated"]["previous"] = [{"id": "I-1-1", "status": "resolved", "note": "확인했습니다."}]
+            cycle["final"] = {"verdict": "pass", "summary": "찾기 동작을 확인했습니다.", "findings": [], "directions": [],
+                              "base_commit": "", "changed_nodes": ["page:search"], "digest": digest,
+                              "items": [{"id": "page:search", "status": "met", "evidence": ["REQ-100"], "note": "검색"}]}
+        return cycle
+
+    monkeypatch.setattr(specs, "_parse_cycle_file", reviewed)
+    assert status.main(args) == 0
+    body = capsys.readouterr().out
+    assert "| 기능: 찾기 | 충족 | REQ-100 | 검색 |" in body
+    assert "최종 검토 C-2: 통과" in body and "대신 정한 것\n\n- I-1-1: 정확한 말부터" in body
+    assert "아직 해결되지 않은 결정" not in body and "승인 요청 조건: 충족" in body
+    assert not status.decided_directions([reviewed(n, f"C-{n}.md", (checkout / f"demo/cycles/C-{n}.md").read_bytes())
+                                         for n in (1, 2)], [
+        {"kind": "adjust", "status": "applied", "directives": ["D1: I-1-1 대신 가나다 순으로 찾습니다."]}
+    ])
+    git(repo, "update-ref", "refs/heads/main", head)  # An earlier merged spec already showed its choices.
+    assert "대신 정한 것" not in status.render_pr_body(repo, "demo", head)
+    git(repo, "update-ref", "refs/heads/main", f"{head}^")
+    generated = render(checkout / "demo")
+    assert "C-2: 통과 (전체 읽기, 대상 노드 1개). 찾기 동작을 확인했습니다." in section(generated, "최종 검토")
+    assert "- I-1-1: 정확한 말부터" in section(generated, "대신 정한 것")
+
+    changed = write(checkout / "demo", "draft.txt", "dirty")
+    assert status.main(args) == 1 and not capsys.readouterr().out
+    changed.unlink()
+    git(repo, "update-ref", "refs/remotes/origin/demo", f"{head}^")
+    assert status.main(args) == 1 and not capsys.readouterr().out
+
+    question(checkout / "demo", status="answered", answer="로컬")
+    adr = decision(checkout / "demo")
+    adr.write_text(adr.read_text().replace("status: accepted", "status: |\n  accepted"))
+    changed_head = commit(checkout, "demo")
+    body = status.render_pr_body(repo, "demo", changed_head)
+    assert "승인 요청 조건: 미충족" in body and "승인된 결정 기록이 바뀌었습니다" in body
 
 
 def test_same_inputs_give_same_bytes(tmp_path):

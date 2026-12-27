@@ -12,18 +12,19 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta
+from hashlib import sha1
 import json
 import os
 from pathlib import Path
 import posixpath
 import re
 import sys
-from typing import Iterable, Iterator, Literal
+from typing import Iterable, Iterator, Literal, Mapping
 from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_question, _check_specs, _files, _text_scalar, spec_digest
-from productforge.integration_plan import DIRECTIVE_STATUSES, PREREQUISITE_FAILED
+from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, PREREQUISITE_FAILED
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -57,7 +58,7 @@ FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope
                    "outline_proposal", PREREQUISITE_FAILED)
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
-STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions")
+STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review")
 
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
@@ -70,12 +71,13 @@ STOP_LABELS = {
     "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
     "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류",
     "invalid_directions": "통합 지시 검증 실패",
+    "final_review": "최종 검토 미통과",
 }
 
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
                "features", "merged", "integrated", "gate", "questions", "decision",
                "stop_reason", "summary")
-_CYCLE_OPTIONAL = ("final_commit", "adjustments_status")
+_CYCLE_OPTIONAL = ("final_commit", "adjustments_status", "shared_commit", "inbox", "inbox_rulings", "final")
 _CYCLE_FRONT = ("cycle", "workflow_id", "date", "base_commit", "outline_approval", "decision",
                 "stop_reason", "digest")
 _CYCLE_MARKER = "\n## 기록\n```json\n"
@@ -222,8 +224,9 @@ def feature_of_spec_path(name: str) -> str | None:
 # --- Markdown documents ---------------------------------------------------------
 
 
-def _markdown(lines: list[str]) -> tuple[list[tuple[int, str]], bool]:
-    """Return (line number, line) outside fenced code and whether a fence stayed open."""
+def _markdown(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None
+              ) -> tuple[list[tuple[int, str]], bool]:
+    """Return visible lines and whether a fence stayed open; optionally collect closed fences."""
     visible = []
     fence = None
     for number, line in enumerate(lines, 1):
@@ -231,10 +234,12 @@ def _markdown(lines: list[str]) -> tuple[list[tuple[int, str]], bool]:
         if fence is not None:
             if (marker and marker[1][0] == fence[0]
                     and len(marker[1]) >= len(fence) and not marker[2].strip()):
+                if fences is not None:
+                    fences.append((start, number, info))
                 fence = None
             continue
         if marker:
-            fence = marker[1]
+            fence, info, start = marker[1], marker[2].strip(), number
             continue
         visible.append((number, line))
     return visible, fence is not None
@@ -278,8 +283,8 @@ def _cells(line: str, source: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[1:-1])]
 
 
-def parse_feature_map_text(text: str) -> dict:
-    """Read the title and feature map of spec/map.md."""
+def parse_feature_map_text(text: str, *, link_cells: bool = False) -> dict:
+    """Read spec/map.md; shared repair can retain the full protected link cells."""
     source = f"spec/{FEATURE_MAP_PATH}"
     lines = text.splitlines()
     title = _title(lines)
@@ -332,6 +337,8 @@ def parse_feature_map_text(text: str) -> dict:
         if not row[3]:
             raise ValueError(f"{source}: feature {fid} needs a one-line description")
         feature = {"id": fid, "file": link[1], "band": [low, high], "summary": row[3]}
+        if link_cells:
+            feature["link"] = row[1]
         if opted_in:
             if row[4] not in {"target", "specs"}:
                 raise ValueError(f"{source}: feature {fid} 목표 권위 must be specs or target")
@@ -664,14 +671,192 @@ def outline_check(project_dir: Path) -> list[str]:
     return [*_outline_failures(files), *(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a")]
 
 
+# --- Owner page -----------------------------------------------------------------
+
+_OWNER_HEADINGS = ("전체 흐름", "주고받는 곳", "기능", "소유자가 결정하는 것", "이런 상황에서는",
+                   "이번 버전에서 되는 것", "하지 않는 일", "이 문서의 말", "더 읽을거리")
+_OWNER_IDS = re.compile(r"(?<![A-Za-z0-9_-])(?:REQ|AC|ADR|D|Q|C|I|F|X)-[0-9]+(?:-[0-9]+)?(?![A-Za-z0-9_-])")
+_DEFINED_ID = re.compile(r"(?m)^(?:#{2,3} |- |\| *)((?:REQ|AC|F|X)-[0-9]+(?:-[0-9]+)?)(?=[ :|]|$)")
+_OWNER_CIRCLED = re.compile(r"[\u2460-\u249b\u24ea-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf]")
+_OWNER_EMOJI = re.compile(r"[\U0001f000-\U0001faff\u2600-\u26ff\u2700-\u27bf\ufe0f\u20e3]")
+_OWNER_HTML = re.compile(r"<!--|<![A-Z]|<\?|<(?!br\s*/?>)/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])", re.IGNORECASE)
+_OWNER_IMAGE = re.compile(r"(?<!\\)!\[[^\]]*\]")
+_FLOWCHART = re.compile(r"(?m)^\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)\b")
+
+
+def _owner_markdown(text: str):
+    from productforge import spec_graph
+
+    lines = text.splitlines()
+    fences: list[tuple[int, int, str]] = []
+    visible, unclosed = spec_graph._visible(lines, fences=fences)
+    headings = [(n, match[2] if match[1] == "##" else "") for n, line in visible
+                if (match := spec_graph._HEADING.fullmatch(line)) and len(match[1]) <= 2]
+    diagrams = [(start, "\n".join(lines[start:end - 1])) for start, end, info in fences
+                if info.lower() == "mermaid"]
+    return visible, headings, diagrams, unclosed
+
+
+def _in_owner_section(line: int, headings: list[tuple[int, str]], section: str) -> bool:
+    return next((name for n, name in reversed(headings) if n < line), "") == section
+
+
+def owner_flowchart(page: str) -> str:
+    """Return the source of the first flowchart in the owner's main flow section."""
+    _, headings, diagrams, _ = _owner_markdown(page)
+    return next((diagram for start, diagram in diagrams if _FLOWCHART.match(diagram)
+                 and _in_owner_section(start, headings, "전체 흐름")), "")
+
+
+def record_ids(names: Iterable[str], spec: Iterable[bytes], cycles: Iterable[bytes]) -> set[str]:
+    """IDs that exist in this project; a lookalike product name such as F-16 is ordinary text."""
+    ids = {Path(name).stem for name in names}
+    for raw in spec:
+        ids.update(_DEFINED_ID.findall(raw.decode("utf-8", errors="replace")))
+    for raw in cycles:
+        ids.update(re.findall(rf'"id": "({DIRECTION_ID})"', raw.decode("utf-8", errors="replace")))
+    return ids
+
+
+def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, existing_ids: Iterable[str]) -> list[str]:
+    """Check a new or revised owner page; missing Mermaid tooling is an operational error."""
+    from productforge import mermaid, spec_graph
+
+    try:
+        text = page.decode("utf-8")
+    except UnicodeDecodeError as error:
+        line = page[:error.start].count(b"\n") + 1
+        return [f"spec/index.md:{line}: Save the page as UTF-8."]
+    visible, headings, diagrams, unclosed = _owner_markdown(text)
+    tables = list(spec_graph._read_rows(visible))
+    failures: list[tuple[int, str]] = []
+
+    def fail(line: int, message: str) -> None:
+        failures.append((line, message))
+
+    sections: dict[str, int] = {}
+    last = -1
+    for n, name in headings:
+        if not name:
+            continue
+        if name not in _OWNER_HEADINGS:
+            fail(n, f"Move the content of '## {name}' into the fitting section and remove this heading; "
+                    "the owner page has only the sections in pf-spec-author.")
+            continue
+        if name in sections:
+            fail(n, f"Combine this duplicate '## {name}' with line {sections[name]}.")
+            continue
+        sections[name] = n
+        position = _OWNER_HEADINGS.index(name)
+        if position < last:
+            fail(n, f"Move '## {name}' into the section order in pf-spec-author.")
+        last = max(last, position)
+    for position, name in enumerate(_OWNER_HEADINGS):
+        if name not in sections and name != "주고받는 곳":
+            before = next((sections[h] for h in _OWNER_HEADINGS[position + 1:] if h in sections), 1)
+            fail(before, f"Add the '## {name}' section in the order in pf-spec-author.")
+
+    first_h2 = next((n for n, name in headings if name), len(text.splitlines()) + 1)
+    if not any(n < first_h2 for n, _, _ in tables):
+        fail(first_h2, "Put a short summary table before the first '##' heading.")
+    if flow := sections.get("전체 흐름"):
+        if not any(_in_owner_section(n, headings, "전체 흐름") for n, _, _ in tables):
+            fail(flow, "Add a step table to '## 전체 흐름'.")
+        if not any(_in_owner_section(n, headings, "전체 흐름") and _FLOWCHART.match(diagram)
+                   for n, diagram in diagrams):
+            fail(flow, "Add a ```mermaid block that starts with 'flowchart' or 'graph' to '## 전체 흐름'.")
+    if unclosed:
+        fail(len(text.splitlines()), "Close the last fenced block.")
+
+    by_line = {item.line: item for item in spec_graph.page_items({}, markdown=(visible, tables))}
+    names: dict[str, int] = {}
+    linked: set[str] = set()
+    mapped = None if mapped_features is None else set(mapped_features)
+    existing = set(existing_ids)
+    for n, header, rows in tables:
+        if len(header) > 4:
+            fail(n, "Use at most four columns in this table.")
+        feature_table = _in_owner_section(n, headings, "기능")
+        if feature_table and header.count("기능") != 1:
+            fail(n, "Use one column named '기능' for the readable feature names and links.")
+        for line, row in rows:
+            cells = spec_graph._cells(row)
+            if len(cells) > 4 and len(header) <= 4:
+                fail(line, "Use at most four cells in this row; escape a literal pipe as '\\|'.")
+            item = by_line.get(line)
+            if item is None:
+                continue
+            if not item.name:
+                fail(line, "Write the name in this row too; repeat it with what differs instead of grouping rows.")
+            elif item.name in names:
+                fail(line, f"Use a different row name from '{item.name}' on line {names[item.name]}; "
+                           "add the situation or result that tells them apart.")
+            else:
+                names[item.name] = line
+            if not feature_table or header.count("기능") != 1:
+                continue
+            column = header.index("기능")
+            if column >= len(cells):
+                continue
+            start, end = cells[column]
+            links = list(spec_graph._links(row[start:end]))
+            if not links and not item.feature:
+                continue  # An unlinked feature name means the existing behavior stays.
+            if (len(links) != 1 or not item.feature
+                    or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature)):
+                fail(line, "Link the name in the '기능' column to that feature's overview (features/<fid>/index.md).")
+            elif mapped is not None and item.feature not in mapped:
+                fail(line, "Link only features listed in map.md; leave unchanged, unmapped features unlinked.")
+            elif item.feature in linked:
+                fail(line, "Link this mapped feature only once in the '기능' table.")
+            else:
+                linked.add(item.feature)
+    if mapped is not None and "기능" in sections:  # Otherwise the missing section is the one error.
+        for missing in sorted(mapped - linked):
+            fail(sections["기능"], f"Add a row linking the mapped feature '{missing}' to its overview.")
+
+    for n, line in visible:
+        if _DEFINITION.fullmatch(line):
+            continue
+        markup = spec_graph._mask(line, (span for _, span in spec_graph._code(line)))
+        if _OWNER_IMAGE.search(markup):
+            fail(n, "Replace the image with text or a Mermaid diagram.")
+        if re.match(r" {0,3}(?:>[ \t]*)+\[!", markup):
+            fail(n, "Replace the callout with plain text or a table.")
+        # Link destinations are not displayed; do not flag IDs, HTML delimiters or emoji there.
+        for start, end, _, label in reversed(list(spec_graph._links(markup))):
+            markup = markup[:start] + label + markup[end:]
+        if _OWNER_HTML.search(markup):
+            fail(n, "Use Markdown instead of HTML; only <br> is allowed. Write a placeholder as plain words "
+                    "and delete comments.")
+        shown = spec_graph._plain(line)
+        if found := sorted({match[0] for match in _OWNER_IDS.finditer(shown)} & existing):
+            fail(n, f"Replace the record ID {', '.join(found)} with its readable name.")
+        if _OWNER_CIRCLED.search(shown):
+            fail(n, "Use ordinary numbers instead of circled numbers.")
+        if _OWNER_EMOJI.search(_OWNER_CIRCLED.sub("", shown)):
+            fail(n, "Write the meaning in words instead of emoji or symbols, such as '가능' or '주의'.")
+
+    if diagrams:
+        for (start, _), error in zip(diagrams, mermaid.check_syntax([diagram for _, diagram in diagrams]), strict=True):
+            if error:
+                fail(start + error["line"], f"Fix the Mermaid syntax: {error['message']}")
+    return [f"spec/index.md:{line}: {message}" for line, message in sorted(failures)]
+
+
 # --- Directions -----------------------------------------------------------------
 
 
 def _parse_direction(name: str, n: int, text: str) -> dict:
     try:
-        fields, body = _front_matter_text(name, text, _DIRECTION_FIELDS)
+        fields, body = _front_matter_text(name, text, _DIRECTION_FIELDS, frozenset({"replaces"}))
         kind = _enum(fields, "kind", set(DIRECTION_STATUSES))
         status = _enum(fields, "status", set(DIRECTION_STATUSES[kind]))
+        replaces = fields.get("replaces")
+        if replaces is not None:
+            target = re.fullmatch(rf"D-({_ID})", replaces)
+            if kind != "adjust" or not target or int(target[1]) >= n:
+                raise ValueError("replaces is only for adjust and must name one earlier D-<n>")
         _enum(fields, "recorded_by", {"blacksmith"})
         date = _utc(fields["date"])
         lines = body.split("\n")
@@ -722,6 +907,7 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
         raise ValueError(f"directions/{name}: {message}") from None
     return {"id": f"D-{n}", "n": n, "kind": kind, "status": status, "recorded_by": "blacksmith",
             "date": date, "user_words": words, "directives": directives,
+            **({"replaces": replaces} if replaces else {}),
             **({"slice_plan": plan} if plan is not None else {}), **({"abandoned": abandon} if abandon else {})}
 
 
@@ -734,8 +920,30 @@ def _decode(location: str, content: bytes) -> str:
 
 def parse_directions(project_dir: Path) -> list[dict]:
     """Read directions/D-<n>.md in numeric order; each directive is 'D<k>: <text>'."""
-    return [_parse_direction(name, n, _decode(f"directions/{name}", content))
-            for n, name, content in _record_files(project_dir, "directions", "D")]
+    return validate_replacements([_parse_direction(name, n, _decode(f"directions/{name}", content))
+                                  for n, name, content in _record_files(project_dir, "directions", "D")])
+
+
+def validate_replacements(directions: list[dict]) -> list[dict]:
+    by_id = {d["id"]: d for d in directions}
+    used = set()
+    for direction in directions:
+        if replaces := direction.get("replaces"):
+            target = by_id.get(replaces, {})
+            if target.get("kind") != "adjust" or target.get("status") != direction["status"]:
+                raise ValueError(f"directions/{direction['id']}.md: {replaces} must be a queued adjust, "
+                                 "and both records must be marked applied together")
+            if replaces in used or "replaces" in target:
+                raise ValueError(f"directions/{direction['id']}.md: {replaces} is already part of a replacement")
+            used.add(replaces)
+    return directions
+
+
+def queued_adjustments(directions: Iterable[dict]) -> list[dict]:
+    """Schedule only the new direction; the replaced record stays queued until application."""
+    queued = [d for d in directions if d["kind"] == "adjust" and d["status"] == "queued"]
+    replaced = {d.get("replaces") for d in queued}
+    return [d for d in queued if d["id"] not in replaced]
 
 
 def current_outline_approval(directions: Iterable[dict]) -> dict | None:
@@ -746,6 +954,24 @@ def current_outline_approval(directions: Iterable[dict]) -> dict | None:
     if latest and not any(row["kind"] == "outline_revise" and row["n"] > latest["n"] for row in records):
         return latest
     return None
+
+
+def update_direction_statuses(project_dir: Path, ids: Iterable[str], status: str) -> list[str]:
+    """Apply replacements and their targets in the same cycle record step (retry-safe)."""
+    directory = project_dir / "directions"
+    updates = {}
+    for did in ids:
+        path = directory / f"{did}.md"
+        match = re.fullmatch(rf"D-({_ID})", did)
+        if not match:
+            raise ValueError("Expected D-<n> direction ID")
+        direction = _parse_direction(path.name, int(match[1]), _ordinary_text(path))
+        if status == "applied" and (replaces := direction.get("replaces")):
+            updates[replaces] = directory / f"{replaces}.md"
+        updates[did] = path
+    for path in updates.values():
+        set_direction_status(path, status)
+    return list(updates)
 
 
 def set_direction_status(path: Path, status: str) -> None:
@@ -846,8 +1072,8 @@ def _plain(value: str) -> str:
         return value
 
 
-def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dict:
-    """Read an ADR's front matter, which may use indented block scalars."""
+def _decision_frontmatter(name: str, content: bytes) -> tuple[list[str], int, dict[str, str], str]:
+    """Parse the ADR fields and normalize status, including indented block scalars."""
     location = f"decisions/{name}"
     lines = _decode(location, content).splitlines()
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
@@ -867,27 +1093,42 @@ def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dic
         key = match[1]
         fields[key] = [match[2]]
     values = {}
-    for field in _ADR_FIELDS:
-        parts = fields.get(field, [])
-        block = bool(parts and re.fullmatch(r"[|>][+-]?", parts[0]))
-        if block:
-            parts = parts[1:]
-        value = " ".join(part for part in parts if part).strip()
+    text = ""
+    for field, parts in fields.items():
+        block = bool(re.fullmatch(r"[|>][+-]?", parts[0]))
+        value = " ".join(part for part in (parts[1:] if block else parts) if part).strip()
         if field == "decision":
             text = value if block else _plain(value)
-        if value.strip("\"' ") in ("", "null", "~"):
-            raise ValueError(f"{location}: missing non-empty {field}")
         values[field] = value
-    status = values["status"].strip("\"'")
+    status = values.get("status", "").strip("\"'")
+    if status in ("", "null", "~"):
+        raise ValueError(f"{location}: missing non-empty status")
     if status not in ("proposed", "accepted", "superseded"):
         raise ValueError(f"{location}: status must be proposed, accepted or superseded")
+    return lines, end, {**values, "status": status}, text
+
+
+def decision_status(name: str, content: bytes) -> str | None:
+    """Read status without validating the rest of the record or its question link."""
+    try:
+        return _decision_frontmatter(name, content)[2]["status"]
+    except ValueError:
+        return None  # Record validation owns malformed ADRs.
+
+
+def _parse_decision(project_dir: Path, n: int, name: str, content: bytes) -> dict:
+    location = f"decisions/{name}"
+    lines, end, values, text = _decision_frontmatter(name, content)
+    for field in _ADR_FIELDS:
+        if values.get(field, "").strip("\"' ") in ("", "null", "~"):
+            raise ValueError(f"{location}: missing non-empty {field}")
     source = values["source_question"].strip("\"'")
     question = re.fullmatch(rf"(?:\.\./)?questions/(Q-{_ID}\.md)", source)
     if not question or not (Path(project_dir) / "questions" / question[1]).is_file():
         raise ValueError(f"{location}: source_question must point to an existing questions/Q-<n>.md")
     title = next((match[1] for line in lines[end + 1:]
                   if (match := re.fullmatch(r"# (\S.*?)\s*", line))), "")
-    return {"id": f"ADR-{n}", "n": n, "status": status, "source_question": question[1][:-3],
+    return {"id": f"ADR-{n}", "n": n, "status": values["status"], "source_question": question[1][:-3],
             "title": re.sub(rf"\AADR-{n}\s*[:—-]\s*", "", title),
             "context": values["context"], "decision": values["decision"], "text": text,
             "consequences": values["consequences"]}
@@ -897,6 +1138,23 @@ def parse_decisions(project_dir: Path) -> list[dict]:
     """Read decisions/ADR-<n>.md in numeric order."""
     return [_parse_decision(project_dir, n, name, content)
             for n, name, content in _record_files(project_dir, "decisions", "ADR")]
+
+
+def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes]) -> str:
+    """Say in Korean why this converged cycle's final review no longer covers the spec, or return ''.
+
+    `adrs` holds the ADR files; the cycle pins the Git blob IDs of the accepted ones.
+    """
+    label = f"C-{cycle['cycle']}"
+    if cycle["digest"] != digest:
+        return f"{label} 뒤에 명세가 바뀌었습니다."
+    if not cycle["gate"]["ready"] or cycle.get("final", {}).get("verdict") != "pass":
+        return f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다."
+    blobs = {Path(name).stem: sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+             for name, raw in adrs.items() if decision_status(Path(name).name, raw) == "accepted"}
+    if cycle["integrated"].get("pins", {}).get("decisions", {}) != blobs:
+        return f"{label} 뒤에 승인된 결정 기록이 바뀌었습니다."
+    return ""
 
 
 def _check_brief(text: str) -> None:
@@ -1133,12 +1391,64 @@ def _validate_adjustments_status(value: object) -> None:
                      f"{where}.directives must use {', '.join(DIRECTIVE_STATUSES)}")
 
 
+def _validate_cycle_reviews(record: dict) -> None:
+    from productforge.schemas import validate_recorded_review
+
+    inbox = record.get("inbox", [])
+    rulings = record.get("inbox_rulings", [])
+    _require(isinstance(inbox, list) and isinstance(rulings, list), "inbox and inbox_rulings must be lists")
+    ids = set()
+    for row in inbox:
+        _mapping(row, ("id", "feature", "kind", "text"), "inbox row")
+        _string_fields(row, tuple(row), "inbox row")
+        _require(bool(row["id"].strip() and row["text"].strip()) and row["id"] not in ids
+                 and bool(FEATURE_ID_RE.fullmatch(row["feature"]))
+                 and row["kind"] in ("question", "outline_proposal"), "invalid or duplicate inbox row")
+        ids.add(row["id"])
+    integrated = record["integrated"]
+    directions = integrated.get("directions", [])
+    direction_ids = {row["id"] for row in directions}
+    ruled = set()
+    for row in rulings:
+        _mapping(row, ("id", "direction", "reason"), "inbox ruling")
+        _string_fields(row, tuple(row), "inbox ruling")
+        _require(row["id"] in ids - ruled and (row["direction"] in direction_ids and row["reason"] == ""
+                 or row["direction"] == "" and bool(row["reason"].strip())), "invalid or duplicate inbox ruling")
+        ruled.add(row["id"])
+    if "inbox_rulings" in record:
+        _require(ruled == ids, "inbox_rulings must rule on every inbox entry")
+    if "final" not in record:
+        return
+    final = _mapping(record["final"], ("base_commit", "changed_nodes", "verdict", "digest", "summary", "items",
+                                       "findings", "directions"), "final")
+    _string_fields(final, ("base_commit", "summary"), "final")
+    _require(bool(re.fullmatch(r"(?:[0-9a-f]{40})?", final["base_commit"])), "final.base_commit must be a commit or empty")
+    _strings(final["changed_nodes"], "final.changed_nodes")
+    _require(final["verdict"] in ("pass", "fail"), "final.verdict must be pass or fail")
+    _digest_or_empty(final["digest"], "final.digest")
+    _require(bool(final["digest"]) and final["digest"] == integrated["digest"], "final must review the integrated digest")
+    _findings(final["findings"], "final.findings", integrated=True)
+    _require(isinstance(final["items"], list), "final.items must be a list")
+    items = set()
+    for item in final["items"]:
+        _mapping(item, ("id", "status", "evidence", "note"), "final item")
+        _string_fields(item, ("id", "status", "note"), "final item")
+        _strings(item["evidence"], "final item evidence")
+        _require(item["id"].startswith("page:") and item["id"] not in items
+                 and item["status"] in ("met", "partial", "missing"), "invalid or duplicate final item")
+        items.add(item["id"])
+    validate_recorded_review(final, record["cycle"], direction_offset=len(directions))
+    if final["verdict"] == "pass":
+        _require(not final["directions"] and all(row["status"] == "met" for row in final["items"])
+                 and all(row["severity"] == "low" for row in final["findings"]), "final pass has unresolved items")
+
+
 def _validate_cycle(record: object) -> dict:
     record = _mapping(record, _CYCLE_KEYS, "record", optional=_CYCLE_OPTIONAL)
-    if "final_commit" in record:
-        _require(isinstance(record["final_commit"], str)
-                 and bool(re.fullmatch(r"[0-9a-f]{40}", record["final_commit"])),
-                 "final_commit must be 40 lowercase hex digits")
+    for key in ("final_commit", "shared_commit"):
+        if key in record:
+            _require(isinstance(record[key], str) and bool(re.fullmatch(r"[0-9a-f]{40}", record[key])),
+                     f"{key} must be 40 lowercase hex digits")
     _require(type(record["cycle"]) is int and record["cycle"] >= 1, "cycle must be a positive integer")
     validate_workflow_id(record["workflow_id"])
     _require(isinstance(record["base_commit"], str)
@@ -1148,7 +1458,11 @@ def _validate_cycle(record: object) -> dict:
              and bool(re.fullmatch(rf"D-{_ID}", record["outline_approval"])),
              "outline_approval must be D-<n>")
     inputs = _mapping(record["inputs"], ("carried_from", "findings", "adjustments"), "inputs",
-                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice", "plan", "bootstrap"))
+                      optional=("carry_source_questions", "excluded_findings", "answered", "source", "slice", "plan", "bootstrap",
+                                "contract_commit"))
+    if "contract_commit" in inputs:
+        _require(isinstance(inputs["contract_commit"], str) and bool(re.fullmatch(r"[0-9a-f]{40}", inputs["contract_commit"])),
+                 "inputs.contract_commit must be 40 lowercase hex digits")
     _require(isinstance(inputs["carried_from"], str)
              and bool(re.fullmatch(rf"(C-{_ID})?", inputs["carried_from"])),
              "inputs.carried_from must be C-<n> or empty")
@@ -1191,6 +1505,7 @@ def _validate_cycle(record: object) -> dict:
             validate_recorded_review(integrated, record["cycle"])
         except ValueError as error:
             raise ValueError(f"cycle record: integrated: {error}") from None
+    _validate_cycle_reviews(record)
     if inputs.get("bootstrap"):
         _require("directions" in integrated and integrated["verdict"] != "skipped",
                  "a bootstrap must record a full integrated review with directions")
@@ -1311,8 +1626,13 @@ def check_project(project_dir: Path) -> list[str]:
     if project_dir.is_symlink() or not project_dir.is_dir():
         return [f"{project_dir}: expected an ordinary project directory"]
     errors: list[str] = []
+    directions = []
+
+    def collect_direction(n, name, content):
+        directions.append(_parse_direction(name, n, _decode(f"directions/{name}", content)))
+
     kinds = (
-        ("directions", "D", lambda n, name, content: _parse_direction(name, n, _decode(f"directions/{name}", content))),
+        ("directions", "D", collect_direction),
         ("cycles", "C", _parse_cycle_file),
         ("questions", "Q", lambda n, name, content: _parse_question(name, n, content)),
         ("decisions", "ADR", lambda n, name, content: _parse_decision(project_dir, n, name, content)),
@@ -1326,6 +1646,11 @@ def check_project(project_dir: Path) -> list[str]:
         for record in records:
             try:
                 parse(*record)
+            except ValueError as error:
+                errors.append(str(error))
+        if prefix == "D" and not errors:
+            try:
+                validate_replacements(directions)
             except ValueError as error:
                 errors.append(str(error))
     brief = project_dir / "brief.md"

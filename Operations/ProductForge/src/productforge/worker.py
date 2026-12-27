@@ -24,6 +24,7 @@ from productforge.spec_feature_nodes import (
     update_feature_source_map_activity,
 )
 from productforge.spec_manager import compose_spec_cycle_activity
+from productforge.spec_shared import repair_shared_spec_activity
 from productforge.spec_v2_activities import (
     commit_v2_records_activity,
     commit_v2_spec_activity,
@@ -139,6 +140,7 @@ def create_worker(
         commit_v2_records_activity,
         prepare_spec_cycle_activity,
         prepare_cycle_worktrees_activity,
+        repair_shared_spec_activity,
         update_feature_source_map_activity,
         ensure_feature_worktree_activity,
         feature_reference_tree_activity,

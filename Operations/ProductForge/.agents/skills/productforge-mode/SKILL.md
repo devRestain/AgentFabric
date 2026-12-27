@@ -53,7 +53,12 @@ Hand off exploration and conversation records to `productforge-interview`, spec 
 For a status question, inspect current records and effects without dispatching. For `HALTED`,
 check the latest integrated record and allowance before proposing the owner-confirmed full-mode route
 in `SPEC.md` §§3 and 5. Check project history before proposing a free legacy review;
-a scoped failure does not reset bootstrap eligibility.
+a scoped failure does not reset bootstrap eligibility. For `final_review`, read the recorded final
+summary and findings, explain the next decision to the owner and leave the PR draft. After a focused
+or micro failure, propose an unfiltered full Cycle; never start it without confirmation. Route an
+open Q to the interview first. If the owner wants all nodes read, pass that request to
+`productforge-spec` without expanding edit scope. Show resolved reviewer choices from STATUS when
+relevant; route a replacement through `productforge-interview`.
 For a slice,
 verify default-branch authority separately from Specs approval and the integration head (see
 `spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed

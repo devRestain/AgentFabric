@@ -116,13 +116,14 @@ def snapshot(project):
             for path in (project / "spec").rglob("*") if path.is_file()}
 
 
-def direction(project, n, kind, status=None, *, date=STAMP, words="사용자가 한 말", directives=None):
+def direction(project, n, kind, status=None, *, date=STAMP, words="사용자가 한 말", directives=None, replaces=None):
     status = status or {"adjust": "queued"}.get(kind, "confirmed")
     if directives is None:
         directives = [] if kind in ("outline_approve", "park", "resume") else ["검색을 먼저 만든다."]
     bullets = "".join(f"- D{k}: {text}\n" for k, text in enumerate(directives, 1))
+    target = f"replaces: {replaces}\n" if replaces is not None else ""
     return write(project, f"directions/D-{n}.md",
-                 f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\ndate: {date}\n---\n"
+                 f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\ndate: {date}\n{target}---\n"
                  f"## User words\n{words}\n\n## Directives\n{bullets}")
 
 
@@ -638,6 +639,32 @@ def test_cycle_record_round_trip(changes, with_final_commit):
     assert specs.render_cycle_record(parsed, date=parsed["date"]) == text
     assert text.startswith(f"---\ncycle: 2\nworkflow_id: pf-demo-cycle-2\ndate: {STAMP}\n")
     assert "## 요약\n" in text and "## 기록\n```json\n" in text
+
+
+def test_cycle_round_trips_inbox_and_combines_final_without_changing_integrated():
+    from productforge.integration_plan import open_directions, review_packet
+
+    digest = "sha256:" + "a" * 64
+    record = cycle_record(2, decision="continue", digest=digest)
+    detail = {"level": "detail", "feature": "search", "requirement": "REQ-100"}
+    record["integrated"].update(verdict="pass", findings=[{**detail, "severity": "low", "text": "나중에 확인합니다."}])
+    record["inbox"] = [{"id": "C2-inbox-1", "feature": "save-note", "kind": "question", "text": "값을 어디에 쓰나요?"}]
+    record["inbox_rulings"] = [{"id": "C2-inbox-1", "direction": "", "reason": "기존 규칙을 링크합니다."}]
+    path = "spec/features/search/requirements.md"
+    record["final"] = {"base_commit": "", "changed_nodes": ["REQ-100"], "verdict": "fail", "digest": digest,
+        "summary": "검색 기준이 부족합니다.",
+        "items": [{"id": "page:search", "status": "partial", "evidence": ["REQ-100"], "note": "기준이 빠졌습니다."}],
+        "findings": [{**detail, "severity": "medium", "text": "기준이 빠졌습니다."}],
+        "directions": [{"id": "I-2-1", "resolves": [1], "rule": "검색 기준이 필요합니다.", "references": [],
+            "authority": {"kind": "feature", "path": path, "heading": ""}, "check": "검색 기준을 확인합니다.",
+            "changes": [{"path": path, "feature": "search", "requirement": "REQ-100", "action": "기준을 적습니다."}],
+            "needs_owner": False, "question": "", "decided": ""}]}
+    parsed = specs.parse_cycle_text(specs.render_cycle_record(record, date=STAMP))
+    assert parsed == {**record, "date": STAMP, "digest": digest}
+    combined = review_packet(parsed)
+    assert combined["verdict"] == "fail" and combined["directions"][0]["resolves"] == [2]
+    assert parsed["integrated"]["verdict"] == "pass" and parsed["final"]["directions"][0]["resolves"] == [1]
+    assert open_directions([parsed])["I-2-1"]["affected_features"] == ["search"]
 
 
 def extended_cycle_record():

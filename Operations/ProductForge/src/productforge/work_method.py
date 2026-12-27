@@ -39,6 +39,7 @@ class NodeHandler:
     child_workflow: bool = False
     activity_options: Mapping | None = None
     before_start: Callable[[_Segment], Awaitable[None]] | None = None
+    mechanical: bool = False  # a deterministic task can have a graph assignment without a provider invocation
 
 
 @dataclass(frozen=True)
