@@ -33,6 +33,7 @@ class SeedTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_CEILING_DIRECTORIES=str(self.root.parent))
         self.core = self.root / "Core"
         shutil.copytree(CORE, self.core, ignore=shutil.ignore_patterns("__pycache__"))
         self.operation = self.root / "Operations/Demo"
@@ -46,7 +47,7 @@ class SeedTest(unittest.TestCase):
         return tuple(map(int, self.versions[profile].split(".")))
 
     def command(self, *args, code=0, path=None):
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        env = self.env.copy()
         if path is not None:
             env["PATH"] = str(path)
         result = subprocess.run(args, cwd=self.root, capture_output=True, text=True, env=env, timeout=30)
@@ -113,7 +114,7 @@ class SeedTest(unittest.TestCase):
         self.assertIn("conformance of Demo", output)
 
         (self.operation / "README.md").unlink()
-        result = subprocess.run(check, cwd=self.root, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(check, cwd=self.root, env=self.env, capture_output=True, text=True, timeout=30)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Demo: missing README.md", result.stderr)
 
