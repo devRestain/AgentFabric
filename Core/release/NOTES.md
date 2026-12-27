@@ -1,5 +1,15 @@
 # Core release notes
 
+## Core 1.15.0 — `experience` 1.3.0
+
+Git mailbox content no longer names Hermes conversation originals as a
+separate exclusion, because Hermes is retired. A conversation excerpt follows
+the same rules as any other text: `public` or `internal` only, redacted before
+it is sent, complete within the payload bound and never published raw to the
+hub. `confidential` and `restricted` content stays excluded, which still covers
+the preserved Hermes records. This relaxes one rule, so the profile takes a
+minor bump. Record shapes, limits and adoption ranges are unchanged.
+
 ## Core 1.14.0 — `kernel` 1.3.0
 
 `host_layout.operation_paths` adds the optional `pages` location, `Sites/<operation_id>`, and names the default runtime `Runtimes/<operation_id>` without the former `-runtime` suffix. An installed runtime at the former path keeps working through its private configuration until its owner moves it. The seeded Operation `AGENTS.md` lists related locations and the only writer of each. Record shapes are unchanged.

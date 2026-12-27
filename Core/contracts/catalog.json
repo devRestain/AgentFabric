@@ -1,6 +1,6 @@
 {
   "catalog_id": "agentfabric.core.contract-catalog",
-  "core_release_version": "1.14.0",
+  "core_release_version": "1.15.0",
   "profiles": {
     "kernel": {
       "version": "1.3.0",
@@ -70,7 +70,7 @@
       }
     },
     "experience": {
-      "version": "1.2.1",
+      "version": "1.3.0",
       "previous_majors": [],
       "status": "optional",
       "summary": "Experience source events, candidates, delivery and receipts toward the experience authority, and capability promotion.",
@@ -12482,7 +12482,7 @@
       "settled_or_duplicate": "Commit candidate identity and content, request scope and digest, and exact receipt atomically before acknowledgment. Authorized exact duplicates and queries replay the retained receipt unchanged; changed effective content for the same key scope or candidate identity conflicts. Queries never admit. Duplicate lookup precedes the accepted-version check, so a retained receipt still replays."
     },
     "mailbox": {
-      "content": "Require source_instance_id and content on git-mailbox. Keep observation_summary and include the complete nonempty redacted observation and all evidence relied on. Each distinct inline artifact_id has one matching same-owner ArtifactReference with availability unavailable, media_type text/plain, no export_capability_id, and digest and size of the exact UTF-8 text. Inline artifact_ids are unique, and evidence_references holds exactly one entry for each and no others. The reference describes the redacted snapshot; source_record pins the origin, not a lookup instruction. Candidate and evidence must be public or internal; no confidential, restricted or Hermes L0 content. Oversize or unsafe accounts stay local; no truncation, splitting or pointer-only fallback. Direct bindings remain references-only.",
+      "content": "Require source_instance_id and content on git-mailbox. Keep observation_summary and include the complete nonempty redacted observation and all evidence relied on. Each distinct inline artifact_id has one matching same-owner ArtifactReference with availability unavailable, media_type text/plain, no export_capability_id, and digest and size of the exact UTF-8 text. Inline artifact_ids are unique, and evidence_references holds exactly one entry for each and no others. The reference describes the redacted snapshot; source_record pins the origin, not a lookup instruction. Candidate and evidence must be public or internal; no confidential or restricted content. Oversize or unsafe accounts stay local; no truncation, splitting or pointer-only fallback. Direct bindings remain references-only.",
       "bounds": "Apply interop_policy.bindings.git-mailbox.limits, not direct candidate or queue byte/count limits, TTL, lease, retry or deduplication limits. Queue and intent stay Operation-owned; do not repurpose ExperienceOutboxEntry.",
       "result": "LemnosIsland signs a coded rejection or owner-durable admission tied to the pinned source repo, exact source path and original blob digest. Result path producer and instance match producer_operation_id and source_instance_id. Check a nested admission receipt with its exact pinned Experience codec and match source key, candidate ID, owner, recipient, source revision and payload digest. No candidate text or diagnostic strings. Temporary resource or tool failure, untrusted history and unbounded inputs get no signed per-item result.",
       "dedupe": "Apply git-mailbox per-path replay first. Only admissions consume digest_policy.idempotency_scope_fields and (repo_id, instance_id, candidate_id) uniqueness. Keep the unchanged effective-request digest for audit. Refusals retain per-path results, not admission uniqueness.",
