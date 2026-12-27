@@ -26,6 +26,7 @@
 /decision id=D_NO_AGENT_SKILLS state=accepted action="Adopt no agent-generated skills or autonomous skill growth as decided in H-D3" source=https://github.com/devRestain/AgentFabric/issues/52
 /decision id=D_NAME state=accepted action="Name the Operation LemnosIsland with ID lemnosisland replacing HermesTrace" source=https://github.com/devRestain/AgentFabric/issues/52
 /decision id=D_HERMES_RECORDS state=accepted action="Preserve Hermes conversation records unchanged as confidential L0 source copies with a digest manifest and reuse them as sources with derived conversions as decided in H-D6" source=https://github.com/devRestain/AgentFabric/issues/52
+/decision id=D_HERMES_TEST_ONLY state=accepted action="Use the preserved Hermes records only as reworked test data and never as an operating source which supersedes D_HERMES_RECORDS" source=user_request
 /decision id=D_KERNEL_FIRST state=accepted action="Seed with kernel only and declare experience receiver and interop envelope receiving when the receiver is implemented" source=https://github.com/devRestain/AgentFabric/issues/52
 /decision id=D_NO_025_COMPAT state=accepted action="Guarantee no 0.25.0 compatibility and use frozen KnowledgeOS candidates only as test data restructured after the Core experience extension" source=https://github.com/devRestain/AgentFabric/issues/53
 /decision id=D_RECEIVER_FIRST state=pending action="Order the receiver goal before the preference layer because KnowledgeOS C9 already addresses lemnosisland" source=none
