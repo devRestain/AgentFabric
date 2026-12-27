@@ -238,7 +238,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
     project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
     a rename) and optional `page_rows` (edited or transferred feature ID → distinct readable name
-    in the page's feature table). `spec_scope.edits` and `spec_adds` name what the next Outline
+    in the page's `기능` section). `spec_scope.edits` and `spec_adds` name what the next Outline
     writes and apply only to it; line spans and new paths refer to the tree at the commit that
     confirmed the record. The `verify` map can select mapped neighbors with real criteria for
     read-only review. IDs, paths and entries must be distinct where applicable; verify-only gets no writes.

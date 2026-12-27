@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 import hashlib
+import itertools
 import posixpath
 import re
 from urllib.parse import unquote
@@ -109,7 +110,7 @@ _FENCE = re.compile(r"(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)")
 _LABEL = re.compile(r"!?\[((?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(")
 _LIST = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)])[ \t]+")
 _IDENTIFIER = re.compile(r"[^\W\d][\w./:-]*\Z")
-_ORDINAL = re.compile(r"\d{1,3}[.)][ \t]+")
+_ORDINAL = re.compile(r"\d{1,3}[.)](?:[ \t]+|$)")
 _TABLES = ("기능", "소유자가 결정하는 것", "이런 상황에서는", "이번 버전에서 되는 것", "하지 않는 일")
 
 
@@ -537,7 +538,10 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     content[id].table = item.table
                 if item.line in headings:  # The item runs to the next heading of its level or above.
                     if id:
-                        owners[item.line] = anchors[path, slug_at[item.line]] = id
+                        owners[item.line] = id
+                        for n in itertools.takewhile(lambda n: n == item.line or len(headings[n][1]) > 3,
+                                                     (n for n in headings if n >= item.line)):
+                            anchors[path, slug_at[n]] = id
                     continue
                 if id:
                     extras.append((id, item.line, row))

@@ -54,11 +54,11 @@ def test_owner_page_accepts_numbered_items_without_tables_and_rejects_unjudged_l
                         "| 종류 | 기간 |\n|---|---|\n| 글 | 1년 |\n\n### 2. 찾기\n\n- 기존 방식 유지\n")
     assert "|---" not in page.replace("|---|---|\n| 글", "")
     assert specs.owner_page_failures(page.encode(), ["alpha"], ()) == []
-    broken = page.replace("### 2. 찾기", "### 2. 저장").replace("## 이런 상황에서는\n", "## 이런 상황에서는\n\n- 늦었을 때\n")
+    broken = page.replace("### 2. 찾기", "### 2. 저장").replace("## 이런 상황에서는\n", "## 이런 상황에서는\n\n  - 늦었을 때\n\n### 2.\n")
     failures = specs.owner_page_failures(broken.encode(), ["alpha", "beta"], ())
-    for message in ("different item name from '저장'", "a list item here is not judged", "mapped feature 'beta'"):
+    for message in ("different item name from '저장'", "a list item here is not judged", "Give this item a name", "mapped feature 'beta'"):
         assert any(message in failure for failure in failures), failures
-    assert len(failures) == 3
+    assert len(failures) == 4
 
 
 def test_owner_page_wrong_heading_is_not_repeated_for_each_feature(monkeypatch):

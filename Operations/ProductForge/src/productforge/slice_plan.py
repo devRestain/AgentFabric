@@ -125,7 +125,7 @@ def validate_plan(value: object) -> SlicePlan:
     rows = plan.get("page_rows", {})
     if (not isinstance(rows, dict) or rows.keys() - changed or any(not _text(name) for name in rows.values())
             or len(set(rows.values())) != len(rows)):
-        raise ValueError("page_rows must map edited or transferred features to distinct owner-page row names")
+        raise ValueError("page_rows must map edited or transferred features to distinct owner-page feature names")
 
     def review_entry(value: object, *, preserve: bool) -> bool:
         text_key = "invariant" if preserve else "description"

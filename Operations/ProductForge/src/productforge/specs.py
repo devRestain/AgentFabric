@@ -801,7 +801,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
                 check_feature(item, lines[n - 1])
     for n, line in visible:
         above = next((h for h, _ in reversed(headings) if h < n), 0)
-        if (re.match(r"(?:[-+*]|\d{1,3}[.)])[ \t]", line) and not any(above < h < n for h in item_headings)
+        if (re.match(r" {0,3}(?:[-+*]|\d{1,3}[.)])[ \t]", line) and not any(above < h < n for h in item_headings)
                 and any(_in_owner_section(n, headings, name) for name in spec_graph._TABLES)):
             fail(n, "Write each item of this section as a '### 1. <이름>' heading with text below it; "
                     "a list item here is not judged.")
