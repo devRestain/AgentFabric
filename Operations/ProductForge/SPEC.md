@@ -524,12 +524,15 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      feature parts of open directions, supplied unfinished adjust directives, carried findings, AC/Verify gaps or unapplied
      answers mapped to features. A shared-only direction does not need the Manager. With no rework use the fixed review-only graph. For any feature in
      these segments without a valid pass or writing assignment, review its own carried items once
-     without Detail, `find_fix` or `fix`.
+     without Detail, `find_fix` or `fix`. Outside the bootstrap, skip that review when the feature has a known
+     structure failure: its text is unchanged, so it would only fail again.
    - **Allocation:** give the usage-gated Manager those items, feature one-liners, relation groups,
+     the undefined names that several features use with one line per use, the links between features,
      file sizes and remaining segments, not the full spec. Code splits mixed directions once by `changes`:
      only the shared half goes to `shared` and only the feature half goes to the Manager, with the same ID.
      The Manager provides goals, assigns each feature half to all its affected features and covers each
-     adjust directive, or defers items with reasons. Code derives affected features from `changes`, or from the named features of
+     adjust directive, or defers items with a reason and a cause (`dependency`, `owner_decision` or `limit`).
+     It may name the one feature that `defines` a shared name; the writers receive that decision. Code derives affected features from `changes`, or from the named features of
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
      are deferred together by feature ID. A finding covered by an open direction for one of its
      affected features is not a separate own item, even when the feature takes other directions.
@@ -549,9 +552,10 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially; provider panes
    use per-node working folders. Code groups assigned features linked by a shared direction, a
-   shared D record or a reference (including authority). Independent groups run in parallel; each
-   group is one chain ordered by compatible `after` hints, then authority count, then feature-map
-   order. A shared D record only sets the order, so later features read earlier verified results.
+   reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
+   Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
+   group is one chain ordered by `after`, then the count of rules and names the feature owns, then
+   feature-map order. A shared name or `after` only sets the order, so later features read earlier verified results.
    An earlier assignment related by a direction or reference and without a verified pass blocks its
    consumer before any provider runs (`prerequisite_failed`); keep the consumer's own items and directions
    available for reallocation. Other domain non-passes likewise supply evidence rather than

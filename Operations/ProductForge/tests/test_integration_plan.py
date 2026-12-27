@@ -36,7 +36,7 @@ def assignment(fid, *, directions=(), adjustments=(), after=None):
 
 
 def plan(assignments=(), deferred=()):
-    return {"assignments": list(assignments), "deferred": [{"item": item, "reason": "다음 사이클에서 처리합니다."}
+    return {"assignments": list(assignments), "deferred": [{"item": item, "reason": "다음 사이클에서 처리합니다.", "cause": "limit"}
                                                                for item in deferred],
             "summary": "참조를 정리하고 남은 작업을 나눴습니다."}
 
@@ -107,19 +107,52 @@ def test_real_direction_sets_compile(variant, findings, count):
         assert expected == {r["path"] for r in step.references if "path" in r}
 
 
-def test_c6_adjust_only_conflict_and_parallel_unrelated_feature():
+def test_c6_undefined_name_orders_and_a_shared_adjust_runs_in_parallel():
     finding = cycle(6)["integrated"]["findings"][1]
     assert finding["feature"] == "intake-resilience" and "contract_violation" in finding["text"]
     assert "mailbox-intake" in finding["text"] and "D10" in finding["text"]
     alpha, beta, independent = FEATURES[:3]
-    checked = plan([assignment(beta, adjustments=["D-11/D10"]), assignment(alpha, adjustments=["D-11/D6"]),
-                    assignment(independent, adjustments=["D-12/D1"], after=[beta])])
+    checked = plan([assignment(fid, adjustments=["D-11/D10"]) for fid in (beta, alpha, independent)])
     steps = derive_chains(checked, {}, FEATURES)
-    assert [step.feature for step in steps] == [alpha, beta, independent]
-    assert steps[1].predecessors == [] and steps[1].after == alpha  # a shared adjust orders, it does not block
-    assert steps[1].references == [{"kind": "feature", "feature": alpha}]
-    assert steps[2].predecessors == [] and steps[2].after is None
+    assert [(step.feature, step.after) for step in steps] == [(alpha, None), (beta, None), (independent, None)]
     compose_graph(steps)
+
+    use = {"at": "spec/x.md:1", "text": "contract_violation"}
+    names = {"contract_violation": {alpha: use, beta: use}}
+    steps = derive_chains(checked, {}, FEATURES, names)
+    assert [step.feature for step in steps] == [alpha, beta, independent]
+    assert steps[1].predecessors == [] and steps[1].after == alpha  # an undefined name orders, it does not block
+    assert steps[1].references == [{"kind": "feature", "feature": alpha}]
+    assert steps[2].after is None
+    compose_graph(steps)
+
+    checked["assignments"][0]["defines"] = ["contract_violation"]  # the definer writes first, whatever the map order
+    assert [(s.feature, s.after) for s in derive_chains(checked, {}, FEATURES, names)] == [
+        (beta, None), (alpha, beta), (independent, None)]
+    checked["assignments"][2].update(after=[beta], after_reason="앞 기능이 바꾸는 규칙을 읽어야 합니다.")
+    steps = derive_chains(checked, {}, FEATURES)  # the Manager can order features that share nothing else
+    assert [(s.feature, s.after) for s in steps] == [(alpha, None), (beta, None), (independent, beta)]
+    compose_graph(steps)
+
+
+def test_manager_order_names_and_deferrals_are_checked():
+    a, b = "alpha", "bravo"
+    use = {"at": "spec/x.md:1", "text": "`state`"}
+    names = {"state": {a: use, b: use}, "only_b": {b: use}}
+    rework = {"directions": {}, "directives": {"D-1/D1": "정리"}, "own_items": {}}
+    rows = [assignment(a, adjustments=["D-1/D1"]), assignment(b, adjustments=["D-1/D1"])]
+    rows[0].update(defines=["state"], after=[b], after_reason="b의 값을 읽습니다.")
+    assert validate_plan(plan(rows), rework, [a, b], shared_names=names) == []
+    rows[0]["defines"] = ["state", "only_b"]
+    rows[1].update(defines=["state"], after=[a])
+    assert validate_plan(plan(rows), rework, [a, b], shared_names=names) == [
+        "alpha: 'only_b' is not a listed shared name that this feature uses",
+        "bravo: give after_reason exactly when after names a feature",
+        "'state': only one feature may define it, not alpha and bravo", "after must not form a cycle"]
+    late = plan(deferred=["D-1/D1"])
+    late["deferred"][0].pop("cause")
+    assert validate_plan(late, rework, [a, b]) == [
+        "D-1/D1: give the deferral cause, one of dependency, owner_decision, limit"]
 
 
 def test_only_an_explicit_replacement_supersedes_a_choice():
@@ -182,12 +215,12 @@ def test_validate_plan_exact_refusals(valid_plan):
         (lambda p: p["assignments"].append(p["assignments"][0]), ["alpha: duplicate assignment"]),
         (lambda p: p["assignments"].append(assignment("delta")), ["delta: assignment has no open rework items"]),
         (lambda p: p["assignments"][0]["adjustments"].append("D-2/D1"), ["alpha: unknown or closed item D-2/D1"]),
-        (lambda p: p["assignments"][0].update(after=["alpha", "delta"]),
+        (lambda p: p["assignments"][0].update(after=["alpha", "delta"], after_reason="순서"),
          ["alpha: after must name another assigned feature, not alpha",
           "alpha: after must name another assigned feature, not delta"]),
         (lambda p: p["deferred"].extend(p["deferred"]), ["charlie: duplicate deferral"]),
-        (lambda p: p["deferred"].append({"item": "D-2/D1", "reason": "나중에"}), ["D-2/D1: no open item to defer"]),
-        (lambda p: p["deferred"].append({"item": "I-7-1", "reason": "나중에"}),
+        (lambda p: p["deferred"].append({"item": "D-2/D1", "reason": "나중에", "cause": "limit"}), ["D-2/D1: no open item to defer"]),
+        (lambda p: p["deferred"].append({"item": "I-7-1", "reason": "나중에", "cause": "limit"}),
          ["I-7-1: cannot be assigned and deferred"]),
         (lambda p: p["assignments"].pop(), ["I-7-1: assign to exactly these affected features: alpha, bravo"]),
         (lambda p: p["assignments"].append(assignment("delta", directions=["I-7-1"])),
@@ -406,7 +439,7 @@ async def test_empty_new_cycle_fields_omitted_and_manager_packet_temporal_round_
     assert "mode" not in cycle_payload(prepare)
     assert cycle_payload(review).keys().isdisjoint({"directions", "goals", "contract_references"})
     assert cycle_payload(feature).keys().isdisjoint({"review_only", "directives", "directions", "goal", "references",
-                                                    "contract_references", "blocked_by"})
+                                                    "contract_references", "blocked_by", "defines", "defined_elsewhere"})
     feature.review_only = True
     assert cycle_payload(feature)["review_only"] is True
     decoded, = await default().decode(await default().encode([cycle_payload(feature)]), [SpecFeatureInput])

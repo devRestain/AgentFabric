@@ -107,8 +107,14 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
 
 
 def managed_scopes(plan: Mapping, assigned: Mapping[str, dict]) -> dict:
-    """Only the Manager's assignments may edit; any missing current pass still needs a review."""
+    """Only the Manager's assignments may edit; review any other missing pass that a review could still give.
+
+    An unassigned feature keeps its text, so one with a known structure failure would only fail again.
+    """
     valid = set(plan["valid_passed_features"])
+    if not plan.get("bootstrap"):
+        valid.update(fid for fid, items in plan["rework"]["own_items"].items()
+                     if any(item.get("kind") == "gate" for item in items))
     return {
         "detail_scope": [fid for fid in plan["all_features"] if fid in assigned],
         "detail_reasons": {fid: [row["goal"]] for fid, row in assigned.items()},

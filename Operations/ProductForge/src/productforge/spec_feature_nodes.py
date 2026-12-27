@@ -765,7 +765,10 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "listed edits, use the answer and its check to identify only the necessary edits within this feature. "
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
-        "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths."
+        "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths. "
+        "`defines` lists the shared names this feature defines, unless one is an ordinary word that only needs its backticks "
+        "removed. `defined_elsewhere` maps each other name to the feature that defines it: link that fact when it is supplied, "
+        "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
         f"{judgement}\n"
     )
 
@@ -1314,6 +1317,7 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
                                     "directions": state.get("directions", []), "directives": directives,
                                     "own_items": state.get("carried_findings", []), "base_commit": state["base_commit"],
                                     "references": state.get("references", []),
+                                    **{key: state[key] for key in ("defines", "defined_elsewhere") if state.get(key)},
                                     **({"contract_references": state["contract_references"]} if state.get("contract_references") else {})})
         if directives:
             files["directions.md"], _ = format_adjust_context(

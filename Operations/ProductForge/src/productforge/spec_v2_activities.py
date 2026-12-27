@@ -1788,6 +1788,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if scope and graph_repairs:
             return {"base_commit": base_commit, "outline_approved": outline_approved, "scoped_graph_repairs": graph_repairs}
         graph_invalid = {item["feature"] for item in graph_findings}
+        shared_names: dict[str, dict[str, dict]] = {}
+        for problem in problems:
+            fid = spec_graph_inputs.feature_owner(graph, problem)
+            if problem.name and fid in writable:
+                line = files[problem.path].decode("utf-8", errors="replace").splitlines()[problem.line - 1]
+                shared_names.setdefault(problem.name, {}).setdefault(
+                    fid, {"at": f"spec/{problem.path}:{problem.line}", "text": line.strip()[:200]})
         current_findings = [*history["carried_findings"], *graph_findings]
         evidence: dict[str, list[str]] = {}
         valid_passed: list[str] = []
@@ -1966,7 +1973,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 management["earlier_findings"] = earlier
             if managed:
                 management.update(
-                    managed=True, reference_inventory=inventory,
+                    managed=True, reference_inventory=inventory, shared_names=shared_names,
+                    feature_links=spec_graph.feature_links(graph),
                     feature_summaries=[{"feature": f["id"], "summary": f["summary"]}
                                        for f in index["features"] if f["id"] in writable],
                     directive_progress=integration_plan.directive_progress(cycles), owner_adjustments=admitted_adjusts,

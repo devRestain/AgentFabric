@@ -39,7 +39,7 @@ def row(n, feature, path, *, authority=None, also=None, question="", references=
 def allocation(*assignments, deferred=()):
     return {"assignments": [{"feature": feature, "goal": "인계 값을 일치시킵니다.", "directions": ids, "adjustments": []}
                             for feature, ids in assignments],
-            "deferred": [{"item": item, "reason": "다음 검토 때 처리합니다."} for item in deferred],
+            "deferred": [{"item": item, "reason": "다음 검토 때 처리합니다.", "cause": "limit"} for item in deferred],
             "summary": "연결된 작업부터 배분했습니다."}
 
 

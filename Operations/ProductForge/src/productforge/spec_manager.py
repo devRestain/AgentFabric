@@ -8,18 +8,28 @@ from pathlib import Path
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import config, integration_plan, schemas
+from productforge import config, integration_plan, schemas, spec_graph
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, ComposeSpecCycleOutput
 from productforge.work_method import DEFINITE_FAILURE, PROVIDER_LIMIT
 
 
 def _prompt(params: ComposeSpecCycleInput) -> str:
+    # The name table carries these findings once, with the text around each use.
+    named = {f"{use['at']}: {spec_graph.undefined_name(name)}"
+             for name, uses in params.shared_names.items() for use in uses.values()}
+    own_items = {}
+    for fid, items in params.rework["own_items"].items():
+        rows = [item for item in items if item["text"] not in named]
+        if count := len(items) - len(rows):
+            rows.append({"feature": fid, "text": f"Define or link {count} names from shared_names."})
+        own_items[fid] = rows
     data = {
         "project": params.project, "cycle": params.cycle, "remaining_segments": params.remaining_segments,
         "features": params.feature_summaries, "relation_groups": params.relation_groups,
         "file_sizes_bytes": params.file_sizes, "answered_questions": params.answered_questions,
-        "rework": params.rework,
+        "rework": {**params.rework, "own_items": own_items},
+        "shared_names": params.shared_names, "feature_links": params.feature_links,
     }
     return (
         "Allocate open rework for this one cycle. Use only the input JSON as data; do not open or review the spec.\n"
@@ -28,10 +38,17 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "An answered direction can have affected features even when `changes` is empty. Deferring a direction "
         "does not prevent assigning a feature's other directions. Assign or defer each adjustment directive. "
         "A feature's own items attach automatically when it is assigned; to defer them use the feature ID.\n"
-        "Group related interfaces, keep the cited definition owner, and give each feature one short outcome. "
+        "Assign every open item that can be done now, and an all-feature directive to every feature. Unrelated features run in "
+        "parallel, so a large round alone is not a reason to defer. Defer only with a cause: `dependency` (needs a result this "
+        "round cannot give), `owner_decision` or `limit` (a limit stated in the input).\n"
+        "`shared_names` are identifiers used by several features that no fact defines yet. For each one that needs a definition, "
+        "list it in `defines` of the one feature whose behaviour would have to change if its meaning changed, and assign that "
+        "feature in this round. An owner directive about who defines names comes first. Skip ordinary words and tool names.\n"
+        "Give each feature one short outcome and keep the cited definition owner. "
         "A direction's owner answer takes precedence over its rule, and both override the goal. "
-        "Optional after entries are ordering hints for related assignments; "
-        "code derives dependencies and references. Defer work that does not fit, with a concrete reason.\n"
+        "Code runs features one after another when they share a direction, a reference or an undefined name; `relation_groups` "
+        "shows those groups if everything were assigned. Use `after` with `after_reason` only when a feature must read "
+        "text that another one changes in this round; `feature_links` shows who reads whom.\n"
         "Never ask questions, add or change rules, or edit other files. Return only the plan JSON with a short "
         "Korean summary.\n\n"
         f"Result JSON schema:\n{schemas.schema_json(schemas.SPEC_CYCLE_PLAN_SCHEMA)}\n\n"
@@ -59,7 +76,8 @@ async def run_compose_spec_cycle(params: ComposeSpecCycleInput, *, root: Path | 
     features = [row["feature"] for row in params.feature_summaries]
 
     def validate(output: dict) -> None:
-        errors = integration_plan.validate_plan(output, params.rework, features, answered_questions=params.answered_questions)
+        errors = integration_plan.validate_plan(output, params.rework, features, answered_questions=params.answered_questions,
+                                                shared_names=params.shared_names)
         if errors:
             raise ValueError("\n".join(errors))
 
