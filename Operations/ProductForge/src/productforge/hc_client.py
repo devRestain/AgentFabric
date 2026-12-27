@@ -17,6 +17,7 @@ from temporalio import activity
 
 from productforge import executors as pf_executors, work_records
 from productforge import provider_slots as pf_slots
+from productforge.pane_names import make_pane_name
 from productforge.schemas import load_and_validate_result
 
 logger = logging.getLogger("productforge.hc_client")
@@ -146,30 +147,6 @@ def normalize_status(info: dict[str, Any] | None) -> PaneStatus:
             msg=str(info.get("msg") or ""),
         )
     return PaneStatus()
-
-
-def make_pane_name(workflow_id: str, node: str, round_num: int) -> str:
-    """Build a deterministic hc pane name (1-32 chars, [a-z0-9_-]) from (wf, node, round)."""
-    wf_lower = workflow_id.lower()
-    node_lower = node.lower()
-    clean_wf = re.sub(r"[^a-z0-9_-]+", "-", wf_lower).strip("-_") or "wf"
-    clean_node = re.sub(r"[^a-z0-9_-]+", "_", node_lower).strip("-_") or "node"
-
-    # Use readable name directly when exact (no lossy sanitization) and within 32 chars.
-    lossless = (clean_wf == wf_lower) and (clean_node == node_lower)
-    candidate = f"{clean_wf}-{clean_node}-r{round_num}"
-    if lossless and len(candidate) <= 32:
-        return candidate
-
-    short_node = clean_node[:4]
-    digest = hashlib.sha256(f"{workflow_id}:{node}:{round_num}".encode("utf-8")).hexdigest()[:8]
-    suffix = f"-{digest}-{short_node}-r{round_num}"
-    if len(suffix) >= 32:
-        # Extreme round_num fallback: preserve uniqueness within 32 chars.
-        return f"p-{digest}-r{round_num}"[:32]
-    prefix_budget = 32 - len(suffix)
-    prefix = clean_wf[:prefix_budget].rstrip("-_") or "p"
-    return f"{prefix}{suffix}"[:32]
 
 
 def append_launch_log(

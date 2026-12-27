@@ -27,6 +27,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from productforge import admission, config, specs, work_records
 from productforge.models import OPERATION_ID, WorkRunInput
+from productforge.pane_names import wait_pane_name
 
 _WORKFLOW_TYPE = "WorkRunWorkflow"
 _STATES = {"complete": "completed", "return_to_director": "blocked", "failed": "failed"}
@@ -125,7 +126,7 @@ class _Work:
             work_records.publish_json(self.started, canonical({"workflow_id": self.workflow_id, "run_id": run_id}))
         except (OSError, ValueError):
             raise ValueError(f"started {self.workflow_id} run {run_id} but could not retain its identity; use status") from None
-        pane = "w-" + sha256(self.workflow_id.encode()).hexdigest()[:24]
+        pane = wait_pane_name(self.workflow_id)
         print(json.dumps({"workflow_id": self.workflow_id, "run_id": run_id, "pane": pane}))
         print(shlex.join(["hc", "run", "--bg", "--outlive-parent", "--name", pane, "--cwd", str(self.root), "--",
                           temporal, "workflow", "result", "--address", binding.address, "--namespace", binding.namespace,
@@ -399,7 +400,7 @@ async def _run(args: argparse.Namespace) -> None:
         await target.start(client, binding, os.path.abspath(temporal))
     else:
         observed, _ = await target.describe(client)
-        print(json.dumps(observed))
+        print(json.dumps({**observed, "pane": wait_pane_name(target.workflow_id)}))
 
 
 def main(argv: list[str] | None = None) -> int:
