@@ -49,7 +49,7 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
         path.write_text(path.read_text().replace("정상입니다.", "빠짐없이 처리합니다."))
     (checkout / "demo/spec/features/bravo/facts.md").unlink()
     path = checkout / "demo/spec/index.md"
-    path.write_text(path.read_text().replace("alpha 기능", "수정한 첫 기능"))
+    path.write_text(path.read_text().replace("[alpha](features/alpha/index.md)", "[**alpha**](features/alpha/index.md)"))
     put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\n---\n# 선택\n\n현재 값\n")
     head = commit(checkout, "demo")
     put(root, "config/spec-review.json", '{"packet_max_chars": 1}')
@@ -154,7 +154,7 @@ def test_first_failed_final_waives_only_charge_not_adjust_attempt_and_slice_key(
 def test_final_judges_page_items_whose_details_use_a_changed_fact():
     from productforge import spec_graph
 
-    page = b"# P\n\n## \xea\xb8\xb0\xeb\x8a\xa5\n\n| \xea\xb8\xb0\xeb\x8a\xa5 | d |\n|---|---|\n| [a](features/alpha/index.md) | d |\n"
+    page = "# P\n\n## 기능\n\n자세한 내용: [a](features/alpha/index.md)\n".encode()
     base = {"index.md": page, "contracts/index.md": "# c\n\n### F-1\n**한도.** 열 번까지다.\n".encode(),
             "features/alpha/index.md": b"# a\n",
             "features/alpha/requirements.md": "# r\n\n## REQ-1: 하나\n\n근거: a\n\n- AC-1-1: [규칙](details/x.md#규칙)대로 한다.\n".encode(),

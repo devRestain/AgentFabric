@@ -21,16 +21,14 @@ def ground_requirements(text: str, owner_item: str) -> str:
 
 
 def owner_page(features: Mapping[str, str], *, title: str = "데모") -> str:
-    """A page in the current authoring format. Empty judged tables let tests add their own rows."""
-    return (f"# {title}\n\n| 핵심 | 내용 |\n|---|---|\n| 누구 | 사용자 |\n\n"
-            "## 전체 흐름\n\n```mermaid\nflowchart LR\n  A[시작] --> B[완료]\n```\n\n"
-            "| 단계 | 결과 |\n|---|---|\n| 시작 | 끝 |\n\n## 기능\n\n| 묶음 | 기능 | 설명 |\n|---|---|---|\n"
-            + "".join(f"| | [{name}](features/{fid}/index.md) | 기능을 씁니다. |\n" for fid, name in features.items())
-            + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n"
-              "\n## 이런 상황에서는\n\n| 상황 | 응답 |\n|---|---|\n"
-              "\n## 이번 버전에서 되는 것\n\n아래 기능을 씁니다.\n\n## 하지 않는 일\n\n그 밖의 일은 하지 않습니다.\n\n"
-              "## 이 문서의 말\n\n사용자는 기능을 쓰는 사람입니다.\n\n## 더 읽을거리\n\n"
-              "[지도](map.md) [선택](choices.md) [용어](ontology.md) [공유 계약](contracts/index.md)\n")
+    """A page in the current authoring format; tests add owner items after its feature line."""
+    links = ", ".join(f"[{name}](features/{fid}/index.md)" for fid, name in features.items())
+    return (f"# {title}\n\n사용자가 기능을 씁니다.\n\n"
+            "## 한눈에 보기\n\n```mermaid\nflowchart LR\n  A[시작] --> B[완료]\n```\n\n"
+            f"## 1. 기능을 씁니다\n\n처음부터 끝까지 한 번에 씁니다.\n\n자세한 내용: {links}\n\n"
+            "## 이번 버전의 범위\n\n| 이번에 만듭니다 | 하지 않습니다 |\n|---|---|\n| 전체 과정 | 그 밖의 일 |\n\n"
+            "## 더 읽을거리\n\n"
+            "[지도](map.md) [선택](choices.md) [용어](ontology.md) [공유 계약](contracts/index.md)\n")
 
 
 def spec_tree(features: Mapping[str, tuple[int, int, str]], *, title: str = "데모",
@@ -38,8 +36,7 @@ def spec_tree(features: Mapping[str, tuple[int, int, str]], *, title: str = "데
     """spec/-relative documents for features given as ID -> (REQ low, REQ high, requirements.md)."""
     documents = {
         "index.md": f"# {title}\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) [공유 계약](contracts/index.md)\n\n"
-                    + "## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
-                    + "".join(f"| [{fid}](features/{fid}/index.md) | {fid} 기능 |\n" for fid in features),
+                    + "## 기능\n\n자세한 내용: " + ", ".join(f"[{fid}](features/{fid}/index.md)" for fid in features) + "\n",
         "map.md": feature_map({fid: (low, high) for fid, (low, high, _) in features.items()}),
         "choices.md": "# 설계 선택\n\n## 설계 선택\n\n없음\n",
         "ontology.md": "# 용어집\n\n## 용어\n기능: 한 가지 일\n\n## 관계\n기능을 조합합니다.\n",

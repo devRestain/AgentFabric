@@ -34,9 +34,7 @@ DOCS = {
     "index.md": (
         "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](ontology.md)\n"
         "- [계약](contracts/index.md)\n- [배경](background/history.md)\n"
-        "\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
-        "| [인증](features/auth/index.md) | 인증을 합니다. |\n"
-        "| [검색](features/search/index.md) | 검색합니다. |\n"
+        "\n## 기능\n\n자세한 내용: [인증](features/auth/index.md), [검색](features/search/index.md)\n"
     ),
     "map.md": (
         "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"

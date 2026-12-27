@@ -84,6 +84,7 @@ class _Content:
     pinned: bytes | None = None
     name_cell: tuple[int, int] | None = None
     table: str = ""
+    chapter: str = ""
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,12 @@ _LABEL = re.compile(r"!?\[((?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(")
 _LIST = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)])[ \t]+")
 _IDENTIFIER = re.compile(r"[^\W\d][\w./:-]*\Z")
 _ORDINAL = re.compile(r"\d{1,3}[.)](?:[ \t]+|$)")
-_TABLES = ("기능", "소유자가 결정하는 것", "이런 상황에서는", "이번 버전에서 되는 것", "하지 않는 일")
+FEATURE, DECISION, SITUATION = "기능", "소유자가 정하는 것", "문제가 생기면"
+OVERVIEW, SCOPE, NAMES, READING = "한눈에 보기", "이번 버전의 범위", "다른 곳에서 만나는 이름", "더 읽을거리"
+SCOPE_COLUMNS = ("이번에 만듭니다", "소유자가 승인하면 켭니다", "다음에 합니다", "하지 않습니다")
+_DETAILS = re.compile(r" {0,3}자세한 내용:[ \t]*")
+_DECISION_HEADING = re.compile(rf"{DECISION}(?:[ \t]*:[ \t]*|$)")
+_SITUATION = re.compile(r"( {0,3})(?:[-+*]|\d{1,3}[.)])[ \t]+(?:\*\*(.+?)\*\*)?")
 
 
 def _feature(path: str) -> str:
@@ -222,60 +228,77 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
         yield number, header, visible[start:cursor]
 
 
-def _link_features(links: Iterable[tuple[int, int, str, str]]) -> list[str]:
-    paths = (posixpath.normpath(unquote(dest.partition("#")[0])) for _, _, dest, _ in links)
-    return sorted({fid for path in paths if (fid := _feature(path))})
+@dataclass(frozen=True)
+class _Found:
+    """An owner item, its own text on the first line, and the name's span in that text."""
+    item: PageItem
+    text: str
+    span: tuple[int, int]
+    valid: bool = True
+    offset: int = 0  # where text starts on the page line
+    chapter: int = 0  # heading line of the chapter that explains a feature
 
 
-def _page_rows(visible: _Lines, tables: _Tables | None = None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
-    """Owner items in page order: '###' headings, and rows of tables that no such heading contains."""
-    yield from sorted((*_heading_items(visible), *_row_items(visible, tables)), key=lambda found: found[0].line)
+def _find_items(visible: _Lines, tables: _Tables | None = None) -> Iterator[_Found]:
+    """Owner items in page order; pf-spec-author defines the four forms."""
+    found = [*_chapter_items(visible), *_scope_items(visible, tables)]
+    yield from sorted(found, key=lambda f: (f.item.line, f.offset))
 
 
-def _heading_items(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
-    section = ""
+def _chapter_items(visible: _Lines) -> Iterator[_Found]:
+    chapter, block, indent = 0, "", None
     for n, line in visible:
-        if not (heading := _HEADING.fullmatch(line)):
+        if heading := _HEADING.fullmatch(line):
+            level, title = len(heading[1]), heading[2]
+            if level <= 2:
+                chapter, block = n if level == 2 and title not in (OVERVIEW, SCOPE, NAMES, READING) else 0, ""
+            elif level == 3 and chapter:
+                block, indent = title, None
+                if match := _DECISION_HEADING.match(title):
+                    span = (heading.start(2) + match.end(), heading.end(2))
+                    name = _plain(line[slice(*span)])
+                    yield _Found(PageItem(name, DECISION, name, "", "index.md", n), line, span)
+        elif not chapter:
             continue
-        if len(heading[1]) <= 2:
-            section = heading[2] if heading[1] == "##" else ""
-        elif len(heading[1]) == 3 and section in _TABLES:
-            # The number only shows the order; names and keys survive renumbering.
-            ordinal = _ORDINAL.match(line, heading.start(2), heading.end(2))
-            span = (ordinal.end() if ordinal else heading.start(2), heading.end(2))
-            value = line[slice(*span)]
-            name = _plain(value)
-            features = _link_features(_links(value)) if section == "기능" else []
-            feature = features[0] if features else ""
-            yield PageItem(feature or name, section, name, feature, "index.md", n), line, span, len(features) <= 1
+        elif not block and (details := _DETAILS.match(line)):
+            yield from _feature_items(n, line, details.end(), chapter)
+        elif block == SITUATION and (match := _SITUATION.match(line)):
+            indent = len(match[1]) if indent is None else indent
+            if len(match[1]) <= indent:  # A deeper list belongs to its situation.
+                name = _plain(match[2] or "").rstrip(" ,.:")
+                yield _Found(PageItem(name, SITUATION, name, "", "index.md", n), line, match.span(2) if match[2] else (0, 0))
 
 
-def _row_items(visible: _Lines, tables: _Tables | None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
-    # A table below a '###' heading belongs to that item.
-    sections = [(n, m[2] if m[1] == "##" else "") for n, line in visible
-                if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 3]
-    section = 0
+def _feature_items(n: int, line: str, start: int, chapter: int) -> Iterator[_Found]:
+    """Comma-separated readable names; each is one overview link or, for existing behavior, plain text."""
+    commas = [i for i, char in enumerate(_mask(line, ((a, b) for a, b, _, _ in _links(line)))) if char == "," and i >= start]
+    for left, right in zip([start, *(i + 1 for i in commas)], [*commas, len(line)]):
+        text = line[left:right]
+        left += len(text) - len(text.lstrip())
+        text = text.strip()
+        links = list(_links(text))
+        paths = [posixpath.normpath(unquote(dest.partition("#")[0])) for _, _, dest, _ in links]
+        feature = _feature(paths[0]) if paths else ""
+        whole = not links or (len(links) == 1 and links[0][:2] == (0, len(text)) and feature != "")
+        name = _plain(text)
+        yield _Found(PageItem(feature or name, FEATURE, name, feature, "index.md", n), text, (0, len(text)),
+                     bool(name) and whole, left, chapter)
+
+
+def _scope_items(visible: _Lines, tables: _Tables | None) -> Iterator[_Found]:
+    headings = [(n, m[2] if m[1] == "##" else "") for n, line in visible
+                if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
     for number, header, rows in _read_rows(visible) if tables is None else tables:
-        while section < len(sections) and sections[section][0] < number:
-            section += 1
-        table = sections[section - 1][1] if section else ""
-        if table not in _TABLES:
+        if next((title for n, title in reversed(headings) if n < number), "") != SCOPE:
             continue
-        column = header.index("기능") if table == "기능" and "기능" in header else 0
         for n, row in rows:
             cells = _cells(row)
-            span = cells[column] if column < len(cells) else (0, 0)
-            value = row[slice(*span)]
-            name = _plain(value)
-            # The feature link belongs in the feature cell, or elsewhere in a
-            # two-column table with a plain first-cell name.
-            features = []
-            if table == "기능":
-                feature_links = list(_links(value)) or (list(_links(row)) if len(header) == 2 else [])
-                features = _link_features(feature_links)
-            feature = features[0] if features else ""
-            yield (PageItem(feature or name, table, name, feature, "index.md", n), row, span,
-                   len(features) <= 1 and len(cells) == len(header))
+            for column, (start, end) in zip(header, cells):
+                if column in SCOPE_COLUMNS and (cell := row[start:end].strip()):
+                    name = _plain(cell)
+                    text = f"{column}: {cell}"
+                    yield _Found(PageItem(name, column, name, "", "index.md", n), text,
+                                 (len(text) - len(cell), len(text)), len(cells) == len(header), start)
 
 
 def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None) -> tuple[_Lines, bool]:
@@ -302,23 +325,23 @@ def page_unchanged(base: str, head: str, page_rows: Mapping[str, str]) -> bool:
     if not edits:
         return True
     visible, _ = _visible(base.splitlines())
-    rows = [(item, row, span) for item, row, span, valid in _page_rows(visible)
-            if valid and item.table == "기능"]
+    unlinked = defaultdict(list)
+    for found in _find_items(visible):
+        if found.valid and found.item.table == FEATURE and not found.item.feature:
+            unlinked[found.item.name].append(found)
+    wraps = defaultdict(list)
     for fid, name in page_rows.items():
-        matching = [(item, row, span) for item, row, span in rows if item.name == name]
-        if len(matching) != 1:
-            continue
-        item, row, (start, end) = matching[0]
-        if item.line not in edits or item.feature or any(_links(row[start:end])):
-            continue
-        cell = row[start:end]
-        label = cell.strip()
-        start += len(cell) - len(cell.lstrip())
-        end = start + len(label)
-        old = before[item.line - 1]
-        new = old[:start] + f"[{label}](features/{fid}/index.md)" + old[end:]
-        if new == after[item.line - 1]:
-            edits.remove(item.line)
+        if len(unlinked[name]) == 1:
+            found = unlinked[name][0]
+            link = f"[{found.text}](features/{fid}/index.md)"
+            if link in after[found.item.line - 1]:
+                wraps[found.item.line].append((found.offset, found.offset + len(found.text), link))
+    for n, links in wraps.items():
+        line = before[n - 1]
+        for start, end, link in sorted(links, reverse=True):
+            line = line[:start] + link + line[end:]
+        if line == after[n - 1]:
+            edits.discard(n)
     return not edits
 
 
@@ -332,7 +355,7 @@ def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) 
         tables = None
     else:
         visible, tables = markdown
-    return [item for item, _, _, _ in _page_rows(visible, tables)]
+    return [found.item for found in _find_items(visible, tables)]
 
 
 def _blocks(visible: _Lines, table_rows: set[int]) -> Iterator[_Lines]:
@@ -481,6 +504,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         enclosing = current
         slugs: set[str] = set()
         slug_at: dict[int, str] = {}
+        section_at: dict[int, str] = {}
         fact_file = path == "contracts/index.md" or path == f"features/{_feature(path)}/facts.md"
         for n, heading in headings.items():
             level, title = len(heading[1]), heading[2]
@@ -508,7 +532,9 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                             reqs[current] = 0  # cannot be in any parsed band
                         anchors[path, req[1].lower()] = current
                 else:
-                    current = add(f"{path}#{slug}", "section", path, n, title)
+                    # Chapter numbers show the order; renumbering keeps the node.
+                    ordinal = _ORDINAL.match(title) if path == "index.md" else None
+                    current = add(f"{path}#{_slug(title[ordinal.end():]) if ordinal else slug}", "section", path, n, title)
                 owners[n] = enclosing = current
             elif fact_file and level <= 3 and current != enclosing:
                 owners[n] = current = enclosing
@@ -524,27 +550,33 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 if current and not name:
                     problems.append(Problem("a", current, path, n, "Start this fact with a bold name ending in a period and its first sentence."))
             anchors[path, physical] = current or None
+            section_at[n] = enclosing
         landings[path] = owners.get(1) or None
         extras: list[tuple[str, int, str]] = []
         if path == "index.md":
-            for item, row, span, well_formed in _page_rows(visible):
+            for n in headings:
+                if n > 1:
+                    owners[n] = section_at[n]
+            for found in _find_items(visible):
+                item = found.item
                 page.append(item)
-                if not item.name or not well_formed:
+                if not item.name or not found.valid:
                     problems.append(Problem("a", f"page:{item.key}", path, item.line,
-                                            "Give this item a name with at most one feature link; a row must also match its table columns."))
+                                            "Name this owner item in one of the forms in pf-spec-author."))
                 id = add(f"page:{item.key}", "page", path, item.line, item.name, feature=item.feature)
                 if id:
-                    content[id].name_cell = span
-                    content[id].table = item.table
-                if item.line in headings:  # The item runs to the next heading of its level or above.
+                    content[id].name_cell, content[id].table = found.span, item.table
+                    content[id].chapter = section_at.get(found.chapter, "")
+                if item.table in (DECISION, SITUATION):  # The item runs to the next item or heading of its level.
                     if id:
                         owners[item.line] = id
+                    if id and item.line in headings:
                         for n in itertools.takewhile(lambda n: n == item.line or len(headings[n][1]) > 3,
                                                      (n for n in headings if n >= item.line)):
-                            anchors[path, slug_at[n]] = id
+                            owners[n] = anchors[path, slug_at[n]] = id
                     continue
                 if id:
-                    extras.append((id, item.line, row))
+                    extras.append((id, item.line, found.text))
                 hidden.add(item.line)
         elif path == "external.md":
             for n, xid, pointer in _external_rows(visible):
@@ -733,6 +765,8 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             problem("b", node, "Write `근거: <이름>` on its own plain line.")
         if node.kind == "external" and not external_target:
             problem("f", node, f"Link {id} to the specification node that acts on the external rule.")
+        if record.chapter:  # A change to the chapter reopens the features it explains.
+            links.add(record.chapter)
         text = _text(record.lines)
         if record.pinned is not None:
             text += "\n" + record.pinned.decode("utf-8", errors="replace")
@@ -746,7 +780,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             pass  # The layout check reports malformed authority or locators.
     for key, item in uncovered.items():
         node = nodes[f"page:{key}"]
-        if (item.feature and item.feature not in stubs) or (not sliced and item.table in _TABLES[1:3]):
+        if (item.feature and item.feature not in stubs) or (not sliced and item.table in (DECISION, SITUATION)):
             problem("b", node, "Name this owner item in a requirement's 근거 line.")
         else:
             notes.append(Note("b", node.id, node.path, node.line, "Review this owner item without requirement coverage."))
@@ -797,7 +831,9 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
             edits = [ref for ref in edits if ref not in contained]
             edits.append(_Ref(n, start, end, tuple(t for ref in contained for t in ref.targets)))
         # Keep prose and target IDs in separate fields, not ambiguous string markers.
-        last = named[0] if named and _HEADING.fullmatch(line) else 0  # Renumbering is not a change.
+        heading = _HEADING.fullmatch(line) if node.path == "index.md" else None
+        ordinal = _ORDINAL.match(line, heading.start(2)) if heading else None
+        last = ordinal.end() if ordinal else 0  # Renumbering is not a change.
         parts = []
         for ref in sorted(edits, key=lambda r: (r.start, -r.end)):
             if ref.start >= last:

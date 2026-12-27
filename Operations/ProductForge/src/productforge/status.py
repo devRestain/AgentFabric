@@ -404,7 +404,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
                 specs._inline(latest["summary"])]
     if flow := specs.owner_flowchart(text):
         fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", flow)), default=0))
-        sections.extend(["", "## 전체 흐름", "", f"{fence}mermaid", flow, fence])
+        sections.extend(["", "## 한눈에 보기", "", f"{fence}mermaid", flow, fence])
     if final := latest.get("final"):
         labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
         by_id = {f"page:{item.key}": item for item in spec_graph.page_items({"index.md": page})}
