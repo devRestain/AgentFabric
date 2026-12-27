@@ -119,8 +119,10 @@ revision (§5) before drafting a distinct Work with a new pin. Apply the scoped 
 
 ### Approved-spec change levels
 
-Every request on an approved (merged) spec uses System 1 assist (`productforge.lanes`) and owner
-confirmation (which the tiny scope proposal may carry jointly; never bypass System 1):
+A request on an approved (merged) spec needs a level the owner has confirmed (the tiny scope proposal
+may carry it jointly). When the owner names the spec work, an Outline or an adjustment, that is the
+confirmed level: do not call System 1. Otherwise use System 1 assist (`productforge.lanes`) and never
+choose the level without it:
 
 | Level | When | Path |
 |---|---|---|
@@ -129,7 +131,7 @@ confirmation (which the tiny scope proposal may carry jointly; never bypass Syst
 | Outline-level (former lane 3) | The owner page or mapped feature list changes (§4) | Record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
 
 System 1 answers typed Noul questions over only
-the request, requirement titles and cited criteria (never target program output); code maps answers
+the request, requirement titles and cited criteria (never target program output, nor criteria nobody cited); code maps answers
 via a truth table and returns a `change_level` of `none`, `detail` or `outline`. An unsettled answer
 (probability in `[0.3, 0.7]`) that can change the outcome yields the largest possible level and
 sets `ask_user`. The owner confirms the level. Any spec change needs fresh human approval on
