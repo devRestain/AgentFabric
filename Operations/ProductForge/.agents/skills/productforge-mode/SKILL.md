@@ -140,12 +140,9 @@ test -n "$TEMPORAL"
 The existing `productforge.work start` covers the Experience part of preflight;
 see `productforge-runtime` §4. Do not run a separate sender preflight.
 
-After start or when attaching to a known execution, derive its stable pane
-name (at most 32 characters from `[a-z0-9_-]`):
-
-```sh
-WF_PANE="w-$(printf %s "$WF_ID" | sha256sum | cut -c1-24)"
-```
+After start or when attaching to a known execution, set `WF_PANE` to the
+`pane` value that `productforge.work start` or `productforge.work status`
+prints. Do not compose the name yourself.
 
 Inspect `hc ls --json` and `hc get "$WF_PANE" --json`; reuse a live child of
 this terminal for the same run. If the name is occupied but identity or
