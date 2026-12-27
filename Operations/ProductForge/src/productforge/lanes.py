@@ -146,7 +146,7 @@ async def classify(state: dict, *, client: Any = None, log_dir: Path | None = No
         return route_answers({name: response.nouls[name].noul for name in QUESTIONS})
     except Exception as error:
         # SDK exception messages/metadata may contain credentials; never relay them.
-        raise ChangeLevelError(f"System 1 classification failed ({type(error).__name__})") from None
+        raise ChangeLevelError(f"System 1 classification failed ({system_one._error_summary(error)})") from None
 
 
 def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
@@ -187,8 +187,9 @@ def _cli_state(args: argparse.Namespace, *, with_authority: bool = False) -> dic
     requirements = _requirements(acceptance_sources(files))
     criteria = parse_acceptance(files)
     req_ids = {value for group in args.req for value in group} if args.req else {item["id"] for item in requirements}
+    # Without a citation send titles only: a whole specification exceeds the model's context.
     ac_ids = {value for group in args.ac for value in group} if args.ac else {
-        key for key, item in criteria.items() if item["req"] in req_ids
+        key for key, item in criteria.items() if args.req and item["req"] in req_ids
     }
     if req_ids - {item["id"] for item in requirements} or ac_ids - criteria.keys():
         raise ValueError("unknown cited requirement or acceptance criterion")
@@ -224,7 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
-        print(f"Change-level classification failed ({type(error).__name__})", file=sys.stderr)
+        detail = str(error) if isinstance(error, ChangeLevelError) else type(error).__name__
+        print(f"Change-level classification failed ({detail})", file=sys.stderr)
         return 1
 
 
