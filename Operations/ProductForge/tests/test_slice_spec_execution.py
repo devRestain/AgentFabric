@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from productforge import integrated_review, source_pin, spec_cycle_method, spec_v2_activities as activities
+from productforge import integrated_review, source_pin, spec_v2_activities as activities
 from productforge.gate import spec_digest
-from productforge.spec_cycle_method import _feature_inputs
+from productforge.spec_cycle_method import _feature_inputs, _read_only_failures, _slice_review_gaps
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
 from test_spec_v2_activities import _git, _init_v2_specs_repo
 from test_specs import direction, make_project, snapshot
@@ -99,6 +99,17 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
                                                        scope=scope, spec_adds=adds)
     assert committed["committed"] and set(committed["files"]) == {f"demo/{path}" for path in adds}
 
+    # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
+    (wt / "demo/STATUS.md").write_text("check failed\n")
+    pin = _commit(wt, "demo/STATUS.md")
+    (wt / "demo/spec/choices.md").write_text(files["choices.md"].decode() + "\n다시 씁니다.\n")
+    again = dict(mode="outline", node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin)
+    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/choices.md"]
+    extra.write_text("outside the scope")
+    pin = _commit(wt, "demo/spec/extra.md")
+    with pytest.raises(ValueError, match="outside scope"):
+        await activities.commit_v2_spec_changes(wt, "demo", **{**again, "admitted_commit": pin})
+
 
 async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):
     with pytest.raises(ValueError, match="envelope"):
@@ -109,7 +120,7 @@ async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):
         source_pin.slice_source(_plan(source, source={**_plan(source)["source"], "commit": "0" * 40}), source)
 
 
-async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp_path, source, monkeypatch):
+async def test_first_cycle_limits_writes_and_readiness_to_admitted_features(tmp_path, source):
     wt = _init_v2_specs_repo(tmp_path / "specs")
     _git(wt, "rm", "-r", "demo/spec")
     make_project(wt)
@@ -118,26 +129,25 @@ async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
-    scope = {"mode": "focused", "base_commit": base, "edits": [{"path": "spec/features/search/requirements.md",
-             "start": 3, "end": 3, "issue": "change search"}], "verify": {"search": "change"}}
     direction(wt / "demo", 4, "outline_approve")
     base = _commit(wt, "demo/directions/D-4.md")
-    scope["base_commit"] = base
-    params = PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope, scope_ref="D-1", slice_plan=plan, source=source)
+    params = PrepareCycleInput(str(wt), "demo", 1, "D-4", scope_ref="D-1", slice_plan=plan, source=source,
+                               slice_admission_commit=base, mode="full")
     prepared = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert prepared["all_features"] == ["search", "save-note"]
     assert prepared["verify_scope"] == prepared["required_feature_passes"] == ["search"]
     assert prepared["detail_scope"] == ["search"] and not prepared["review_baselines"]
     assert prepared["slice"]["direction_id"] == "D-1" and prepared["evidence"]["save-note"] == [fname]
-    assert all(not ids for ids in prepared["scope_gaps"].values())
-    params.scope = {**scope, "verify": {**scope["verify"], "save-note": "preserve behavior"}}
+    plan["spec_scope"]["verify"] = {"save-note": "preserve behavior"}
     explicit = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert explicit["required_feature_passes"] == ["search", "save-note"] and explicit["detail_scope"] == ["search"]
-    segment = SimpleNamespace(run=SimpleNamespace(admitted={"project": "demo", "context": {"method_inputs": asdict(params)}},
+    segment = SimpleNamespace(run=SimpleNamespace(admitted={"project": "demo", "context": {"method_inputs": {
+                                  **asdict(params), "slice": {"plan": plan}}}},
                                                 definition={"role_bindings": {}}), data={"plan": explicit, "cycle": 1},
                               results={"prepare": {"worktrees": {"save-note": {"worktree": str(wt), "branch": "demo"}}}})
     neighbor = _feature_inputs(segment, "feature.save-note", None, None)
-    assert neighbor["first_scoped_review"] and not neighbor["run_detail"] and not neighbor["scope"]["edits"]
+    assert neighbor["review_only"] and not neighbor["run_detail"] and not neighbor["scope"]
+    assert neighbor["slice_rows"] == {"change": [], "preserve": plan["preserve"], "exclude": [], "verify": "preserve behavior"}
 
     integrated = {"verdict": "pass", "digest": spec_digest(wt / "demo")}
     requirement = ReadinessGateV2Input(str(wt), "demo", integrated, {"search": "pass", "save-note": "not_run"},
@@ -147,61 +157,21 @@ async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp
     assert not (await activities.readiness_gate_v2_activity(requirement))["ready"]
 
 
-async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tmp_path, monkeypatch):
-    monkeypatch.setattr(spec_cycle_method.workflow, "info", lambda: SimpleNamespace(workflow_id="wf"))
-    wt = _init_v2_specs_repo(tmp_path / "specs")
-    _git(wt, "rm", "-r", "demo/spec")
-    make_project(wt)
-    head = _commit(wt, "demo/spec")
-    digest = spec_digest(wt / "demo")
-    pins = {"direction_id": "D-1"}
-    plan = {"scope": {"verify": {"search": "change"}}, "source": {}, "slice": pins, "slice_manifest": {},
-            "all_features": ["search", "save-note"], "required_feature_passes": ["search"], "verify_scope": ["search"],
-            "detail_scope": ["search"], "valid_passed_features": [], "adjustments": [], "scope_gaps": {},
-            "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True, "consumed_budget": 0}
-    criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review", "gate-final-review"]
-    integrated = {"verdict": "pass", "digest": digest, "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
-    calls = []
+async def test_slice_review_requires_reconfirmation_for_neighbor_writes_or_missing_evidence():
+    writable = {"search", "promoted"}
+    def direction(fid):
+        return {"id": f"I-2-{fid}", "needs_owner": False, "changes": [
+            {"path": f"spec/features/{fid}/details/rules.md", "feature": fid}]}
 
-    async def start_effect(name, params, _eid, **kwargs):
-        assert name == "v2_integrated_review"
-        calls.append("final" if params.get("final_review") else "integrated")
-        return (),
-
-    async def resume_limited(*args, **kwargs):
-        from stub_spec_review import final_pass
-
-        if calls[-1] == "final":
-            return final_pass(digest), None, {"test": "final"}
-        return integrated, None, {"test": "review"}
-
-    async def mechanical(run, name, params, eid, **kwargs):
-        assert name == "v2_readiness_gate"
-        assert params.required_feature_passes == ["search"] and params.feature_results == {"search": "pass", "save-note": "not_run"}
-        return await activities.readiness_gate_v2_activity(params), {}
-
-    async def noop(*args, **kwargs):
-        return {}
-
-    monkeypatch.setattr(spec_cycle_method, "_effect", mechanical)
-    run = SimpleNamespace(admitted={"project": "demo", "target": {"integration_worktree": str(wt)},
-                                    "context": {"method_inputs": {"slice": {"plan": {}}}}},
-                          spec={"work_id": "w", "spec_digest": "d", "acceptance_criteria": [{"criterion_id": c} for c in criteria]},
-                          definition={"evaluator_executor_id": "eval", "fallback_evaluator_executor_id": "gate",
-                                      "executor_refs": {"eval": "pinned"}, "role_bindings": {}, "ordinary_cycle_allowance": 3}, usage_refs=[],
-                          require_profile_budget=lambda: None, usage_gate=lambda: None, gate_fixed=noop, notice=noop,
-                          start_effect=start_effect, resume_limited=resume_limited, retain_evidence=noop)
-    segment = SimpleNamespace(run=run, data={"plan": plan, "cycle": 1, "features": {"search": {"result": "pass"}},
-                    "outputs": {"search": {"questions": [], "outline_proposals": [], "evidence_requests": []}}},
-                    results={"snapshot": {"commit": head, "digest": digest}, "merge": {"merged": ["search"]}},
-                    evidence=[{"node_id": "snapshot", "result_reference": {}}], graph_id="cycle")
-    checkpoint = {"state": "completed", "checkpoint_digest": "checkpoint"}
-    done = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
-    assert set(done.outcomes.values()) == {"satisfied"} and calls == ["integrated", "final"]
-    plan["scope_gaps"] = {"ac_gaps": ["search"]}
-    blocked = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
-    assert blocked.outcomes["gate-structure"] == "unmet" and blocked.director_stop
-    assert blocked.outcomes["gate-final-review"] == "not_run" and calls == ["integrated", "final"]
+    preservation = {"preservation": [{"obligation": 1, "status": "supported"}]}
+    assert _slice_review_gaps(writable, preservation, [direction("search"), direction("promoted")]) == []
+    gaps = _slice_review_gaps(writable, {"preservation": [{"obligation": 1, "status": "failed"}, {"obligation": 2, "status": "missing"}]},
+                              [direction("save-note")])
+    assert len(gaps) == 2 and "I-2-save-note" in gaps[0] and "보존 조건 2" in gaps[1]
+    # A read-only feature that fails cannot pass by trying again, unless permitted work is still open.
+    failed = {"save-note": {"result": "budget_exhausted"}, "search": {"result": "budget_exhausted"}}
+    assert ["save-note" in row for row in _read_only_failures(writable, failed, [])] == [True]
+    assert _read_only_failures(writable, failed, [direction("search")]) == []
 
 
 @pytest.mark.parametrize("verdict", ["supported", "missing"])
@@ -214,22 +184,21 @@ async def test_integration_review_requires_preservation_on_exact_evidence(tmp_pa
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
-    scope = {"mode": "focused", "base_commit": base, "edits": [], "verify": {"search": "review change"}}
     direction(wt / "demo", 4, "outline_approve")
     base = _commit(wt, "demo/directions/D-4.md")
-    scope["base_commit"] = base
-    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope,
-                         scope_ref="D-1", slice_plan=plan, source=source), root=tmp_path)
+    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-4", mode="full",
+                         scope_ref="D-1", slice_plan=plan, source=source, slice_admission_commit=base), root=tmp_path)
     digest = spec_digest(wt / "demo")
 
     async def pane(*, node, prompt, **kwargs):
-        assert node == "slice_integrated_review" and fname in prompt and "other.py" not in prompt
-        return {"summary": "확인했습니다.", "digest": digest, "verdict": "pass", "findings": [], "preservation": [
+        assert node == "integrated_review" and fname in prompt and "other.py" not in prompt
+        return {"summary": "확인했습니다.", "digest": digest, "verdict": "pass", "findings": [],
+                "directions": [], "previous": [], "preservation": [
             {"obligation": 1, "status": verdict, "path": fname, "line": 1, "note": "proof"}]}
 
     monkeypatch.setattr(integrated_review, "run_interactive_node", pane)
     inputs = IntegratedReviewActivityInput("slice-review", "demo", str(wt), 1, digest, base,
-              scope=scope, pins=prepared["pins"], source=source,
+              pins=prepared["pins"], source=source,
               slice_context={"plan": plan, "pins": prepared["slice"], "manifest": prepared["slice_manifest"]})
     if verdict == "supported":
         assert (await activities.run_integrated_review(inputs, root=tmp_path))["slice"] == prepared["slice"]

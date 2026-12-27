@@ -229,21 +229,14 @@ def _short(value: str, limit: int = 100) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, directions: list[dict]) -> list[str]:
+def _integration_lines(cycles: list[dict], mode: dict, directions: list[dict]) -> list[str]:
     if not cycles:
         return []
     latest = cycles[-1]
-    if "slice" in latest["inputs"]:
-        return []
     opened = integration_plan.open_directions(cycles)
     review = latest["integrated"]
     if not (opened or "directions" in review or latest["inputs"].get("plan") or latest["inputs"].get("bootstrap")):
         return []
-    try:
-        if specs.parse_index(project_dir).get("slice"):
-            return []
-    except ValueError:
-        pass  # The feature table reports a malformed map; retain history until opt-in can be verified.
     statuses = {"unresolved": "미해결", "partial": "일부 반영"}
     lines = [f"- 열린 통합 방향: {len(opened)}건"]
     for did, direction in opened.items():
@@ -253,7 +246,9 @@ def _integration_lines(project_dir: Path, cycles: list[dict], mode: dict, direct
             lines.append(f"- 종료된 통합 방향 `{previous['id']}`: {_short(previous['note'])}")
     if approval := mode["outline_approval"]:
         limit = registry.spec_cycle_allowance()
-        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[])
+        slice_id = next((row["slice_plan"]["slice_id"] for row in reversed(directions)
+                         if row["status"] in ("confirmed", "applied") and "slice_plan" in row), "")
+        consumed, _ = spec_scope.cycle_budget_history(cycles, outline_approval=approval, adjustments=[], slice_id=slice_id)
         lines.append(f"- 남은 사이클 예산: {max(0, limit - consumed)}회")
     for record in reversed(cycles):
         if plan := record["inputs"].get("plan"):
@@ -358,7 +353,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         resume.extend(f"> {line}".rstrip() for line in note.splitlines())
 
     cycle_lines = _cycle_lines(cycles)
-    if integration := _integration_lines(project_dir, cycles, mode, directions):
+    if integration := _integration_lines(cycles, mode, directions):
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
     decided = _decided_lines(cycles, directions)
@@ -386,17 +381,24 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
 
 def render_pr_body(repo: Path, project: str, head: str) -> str:
     """Render review evidence from one immutable Specs tree."""
-    from productforge.spec_admission import _ProjectTree, project_directions, project_spec_files
+    from productforge import slice_plan
+    from productforge.spec_admission import (_ProjectTree, project_cycles, project_directions, project_spec_files,
+                                             require_no_blocking_questions, review_gap)
 
     tree = _ProjectTree(repo, project, head)
     page = tree.blob("spec/index.md")
     text = specs._decode("spec/index.md", page)
     directions = project_directions(tree)
     approval = specs.current_outline_approval(directions)
-    cycles = [specs._parse_cycle_file(n, name, blob) for n, name, blob in sorted(tree.records("cycles", "C"))]
+    cycles = project_cycles(tree)
     if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
         raise ValueError("현재 제품 개요를 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
     latest = cycles[-1]
+    reached = None
+    if binding := latest["inputs"].get("slice"):
+        plan = slice_plan.select_plan(directions, binding["direction_id"], stage="cycle")["slice_plan"]
+        reached = slice_plan.writable_features(plan) | set(plan["verify_only_features"])
+    require_no_blocking_questions(tree, reached)
     title = specs._title(text.splitlines()) or project
     sections = [f"# {specs._inline(title)}", "", f"명세 커밋: `Specs@{head}`", "",
                 specs._inline(latest["summary"])]
@@ -423,8 +425,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     lows = list(dict.fromkeys(specs._inline(finding["text"]) for finding in findings if finding["severity"] == "low"))
     if lows:
         sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
-    gap = specs.final_review_gap(latest, _digest(project_spec_files(tree)),
-                                 spec_graph_inputs.committed_adrs(repo, project, head))
+    gap = review_gap(tree, latest, _digest(project_spec_files(tree)))
     sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
                      f"- 상세 검증 기록: C-{latest['cycle']}",
                      f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",

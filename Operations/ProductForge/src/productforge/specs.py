@@ -58,7 +58,7 @@ FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope
                    "outline_proposal", PREREQUISITE_FAILED)
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
-STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review")
+STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review", "slice_scope")
 
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
@@ -69,7 +69,7 @@ VERDICT_LABELS = {"pass": "통과", "fail": "실패", "skipped": "건너뜀"}
 DECISION_LABELS = {"continue": "다음 사이클 계속", "converged": "수렴", "stop": "중단"}
 STOP_LABELS = {
     "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
-    "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류",
+    "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류", "slice_scope": "범위 재확인 필요",
     "invalid_directions": "통합 지시 검증 실패",
     "final_review": "최종 검토 미통과",
 }
@@ -1140,19 +1140,23 @@ def parse_decisions(project_dir: Path) -> list[dict]:
             for n, name, content in _record_files(project_dir, "decisions", "ADR")]
 
 
-def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes]) -> str:
-    """Say in Korean why this converged cycle's final review no longer covers the spec, or return ''.
+def git_blob_id(raw: bytes) -> str:
+    return sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
 
-    `adrs` holds the ADR files; the cycle pins the Git blob IDs of the accepted ones.
-    """
+
+def final_review_gap(cycle: dict, digest: str, adrs: Mapping[str, bytes], *, brief: str) -> str:
+    """Say why the final review no longer covers the spec or its pinned owner records, or return ''."""
     label = f"C-{cycle['cycle']}"
     if cycle["digest"] != digest:
         return f"{label} 뒤에 명세가 바뀌었습니다."
     if not cycle["gate"]["ready"] or cycle.get("final", {}).get("verdict") != "pass":
         return f"{label}에 현재 명세의 최종 검토 통과 기록이 없습니다."
-    blobs = {Path(name).stem: sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-             for name, raw in adrs.items() if decision_status(Path(name).name, raw) == "accepted"}
-    if cycle["integrated"].get("pins", {}).get("decisions", {}) != blobs:
+    pins = cycle["integrated"].get("pins", {})
+    if pins.get("brief", "") != brief:
+        return f"{label} 뒤에 프로젝트 브리프가 바뀌었습니다. 상세 검증을 다시 실행해 주세요."
+    blobs = {Path(name).stem: git_blob_id(raw) for name, raw in adrs.items()
+             if decision_status(Path(name).name, raw) == "accepted"}
+    if pins.get("decisions", {}) != blobs:
         return f"{label} 뒤에 승인된 결정 기록이 바뀌었습니다."
     return ""
 
@@ -1276,10 +1280,9 @@ def _validate_recorded_plan(value: object) -> None:
 
 def _validate_input_extensions(inputs: dict) -> None:
     if "bootstrap" in inputs:
-        _require(inputs["bootstrap"] is True and not inputs["adjustments"] and "slice" not in inputs and "plan" not in inputs,
-                 "inputs.bootstrap must be true and excludes adjustments, slice and plan")
+        _require(inputs["bootstrap"] is True and not inputs["adjustments"] and "plan" not in inputs,
+                 "inputs.bootstrap must be true and excludes adjustments and plan")
     if "plan" in inputs:
-        _require("slice" not in inputs, "inputs.plan cannot be used with slice")
         _validate_recorded_plan(inputs["plan"])
     if "carry_source_questions" in inputs:
         _strings(inputs["carry_source_questions"], "inputs.carry_source_questions", rf"Q-{_ID}")
@@ -1392,7 +1395,7 @@ def _validate_adjustments_status(value: object) -> None:
 
 
 def _validate_cycle_reviews(record: dict) -> None:
-    from productforge.schemas import validate_recorded_review
+    from productforge.schemas import validate_recorded_preservation, validate_recorded_review
 
     inbox = record.get("inbox", [])
     rulings = record.get("inbox_rulings", [])
@@ -1406,6 +1409,8 @@ def _validate_cycle_reviews(record: dict) -> None:
                  and row["kind"] in ("question", "outline_proposal"), "invalid or duplicate inbox row")
         ids.add(row["id"])
     integrated = record["integrated"]
+    if "preservation" in integrated:
+        validate_recorded_preservation(integrated["preservation"])
     directions = integrated.get("directions", [])
     direction_ids = {row["id"] for row in directions}
     ruled = set()
@@ -1420,7 +1425,9 @@ def _validate_cycle_reviews(record: dict) -> None:
     if "final" not in record:
         return
     final = _mapping(record["final"], ("base_commit", "changed_nodes", "verdict", "digest", "summary", "items",
-                                       "findings", "directions"), "final")
+                                       "findings", "directions"), "final", optional=("preservation",))
+    if "preservation" in final:
+        validate_recorded_preservation(final["preservation"])
     _string_fields(final, ("base_commit", "summary"), "final")
     _require(bool(re.fullmatch(r"(?:[0-9a-f]{40})?", final["base_commit"])), "final.base_commit must be a commit or empty")
     _strings(final["changed_nodes"], "final.changed_nodes")
@@ -1491,7 +1498,7 @@ def _validate_cycle(record: object) -> dict:
         _validate_feature_extensions(feature, where)
     _strings(record["merged"], "merged", _FEATURE_ID)
     integrated = _mapping(record["integrated"], ("verdict", "digest", "findings"), "integrated",
-                          optional=("pins", "directions", "previous"))
+                          optional=("pins", "directions", "previous", "preservation"))
     _require(integrated["verdict"] in INTEGRATED_VERDICTS,
              f"integrated.verdict must be one of {', '.join(INTEGRATED_VERDICTS)}")
     _digest_or_empty(integrated["digest"], "integrated.digest")
@@ -1620,8 +1627,8 @@ def parse_cycles(project_dir: Path) -> list[dict]:
 # --- CLI ------------------------------------------------------------------------
 
 
-def check_project(project_dir: Path) -> list[str]:
-    """Return every malformed record and, once an outline exists, its failures."""
+def check_project(project_dir: Path, *, records_only: bool = False) -> list[str]:
+    """Check project records and, unless committing only records, the existing Outline."""
     project_dir = Path(project_dir)
     if project_dir.is_symlink() or not project_dir.is_dir():
         return [f"{project_dir}: expected an ordinary project directory"]
@@ -1660,8 +1667,8 @@ def check_project(project_dir: Path) -> list[str]:
         except (OSError, ValueError) as error:
             errors.append(str(error))
     spec = project_dir / "spec"
-    if spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
-                                for name in ("index.md", "map.md")):
+    if not records_only and (spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
+                                                     for name in ("index.md", "map.md"))):
         errors.extend(outline_check(project_dir))
     return errors
 
@@ -1671,16 +1678,51 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="validate every record of one project directory")
     check.add_argument("project_dir", type=Path)
+    check.add_argument("--records-only", action="store_true", help="skip Outline checks when committing owner records")
     digest = commands.add_parser("digest", help="print the digest of a project's spec/ directory")
     digest.add_argument("project_dir", type=Path)
     following = commands.add_parser("next", help="print the next free record number")
     following.add_argument("project_dir", type=Path)
     following.add_argument("kind", choices=["D", "Q", "ADR"])
+    neutral = commands.add_parser("page-unchanged", help="check that a page gained only the plan's links since its last approval")
+    neutral.add_argument("head")
+    neutral.add_argument("--project-dir", type=Path, default=Path.cwd())
+    neutral.add_argument("--scope-ref", required=True)
+    slice_check = commands.add_parser("check-slice-cycle", help="check the complete committed slice Cycle diff")
+    slice_check.add_argument("project_dir", type=Path)
+    slice_check.add_argument("head")
+    slice_check.add_argument("--admission-pin", required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command == "check":
+        if args.command in {"page-unchanged", "check-slice-cycle"}:
+            from productforge import slice_plan, spec_admission, spec_graph
+
+            project_dir = Path(os.path.abspath(args.project_dir))
+            project = validate_project_id(project_dir.name)
+            repo = project_dir.parent
+            if not slice_plan.SHA.fullmatch(args.head):
+                raise ValueError("head must be an exact Specs commit")
+            tree = spec_admission._ProjectTree(repo, project, args.head)
+            if args.command == "page-unchanged":
+                plan = slice_plan.select_plan(spec_admission.project_directions(tree), args.scope_ref, stage="cycle")["slice_plan"]
+                approved = spec_admission.approved_page(tree)
+                if approved is None or not spec_graph.page_unchanged(approved.decode(), tree.blob("spec/index.md").decode(),
+                                                                     plan.get("page_rows", {})):
+                    print("The page differs from the last approved page, or none was approved: ask the owner to approve it.",
+                          file=sys.stderr)
+                    return 1
+            else:
+                cycles = [_parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]
+                latest = max(cycles, key=lambda rec: rec["cycle"], default={})
+                binding = latest.get("inputs", {}).get("slice", {})
+                if binding.get("specs_commit") != args.admission_pin:
+                    raise ValueError("no slice Cycle result for the supplied admission pin")
+                plan = slice_plan.load_plan(repo, project, args.admission_pin, scope_ref=binding["direction_id"])
+                slice_plan.check_cycle_diff(tree, args.head, latest, cycles, plan)
+            print("OK")
+        elif args.command == "check":
             validate_project_id(Path(os.path.abspath(args.project_dir)).name)
-            errors = check_project(args.project_dir)
+            errors = check_project(args.project_dir, records_only=args.records_only)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1

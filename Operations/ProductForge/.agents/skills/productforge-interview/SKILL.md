@@ -145,20 +145,51 @@ its I-ID and the owner's replacement. In the new `adjust`, write the directive a
 `I-<cycle>-<n> 대신 <replacement>` and name the behavior and locations it affects. An I-ID
 without `대신` is only a mention and leaves the choice in effect.
 Do not use the D-only `replaces` field or rewrite the Cycle record. If the requested choice
-changes the page, take the Outline revision path instead.
+changes the page, record an `outline_revise` instead.
 
 For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
-Confirm the canonical target, initiating source pin, and scope with four views: change,
-preserved invariants with citations, exclusions, and exact edit/add/target paths and REQ joins.
-Embed the plan in the initiating `outline_revise` using `SPEC.md` §4. After Outline, record
-any Cycle spans and verify reasons in a new confirmed D record under the same slice ID,
-then confirm the current outline. A preservation-only feature is not an extra write. On
-cap overflow propose independently mergeable slices, not fewer required checks. For withdrawal,
-prove the candidate cannot land, then record the restoration as an abandonment Outline (§7),
-not an `adjust`.
+Every `outline_revise` in a sliced project carries a plan. A new slice uses its own D ID as
+`slice_id`. Any later change to it (an owner's page change, an answered page question, a
+`slice_scope` stop) is a new D record with the same `slice_id`: put what the Outline must write
+now in `spec_scope.edits` and `spec_adds`, and leave both empty when only the Cycle or BUILD
+scope changes. An Outline that failed or did not finish needs no new record: propose it again
+with the same D ID. Keep earlier changes under the same plan until restored (`SPEC.md` §4).
+After the slice's implementation is merged, start a new slice.
 
-Apply §1. Continue the conversation for a draft; for confirmed revisions,
-approvals or queued adjusts, hand off to `productforge-spec` §1.
+Confirm the canonical target, initiating source pin, changes, preserved invariants with
+citations, exclusions, exact Outline/BUILD paths and REQ joins. For a promotion, confirm the
+current local path and heading or symbol for the writer's `Target locator` (`SPEC.md` §7).
+If the slice uses shared
+contracts configured for the project, include `spec/external.md` in `spec_adds` when it does not
+exist: a Cycle cannot create a missing shared file. Show the current owner page, when it exists,
+and name the existing rows that may gain a feature link. If its text calls such a row
+`기존 방식 유지`, plan that wording as an edit too. Before asking for confirmation, explain the
+exact feature directories and permitted shared files:
+
+> 이 계획을 확인해 주시면, 마지막으로 승인하신 제품 개요와 비교해 그대로이거나 정한 기능의 링크만 추가되었을 때 제품 개요도 승인한 것으로 기록하겠습니다. 처음 쓰는 개요이거나 링크 외에 바뀐 내용이 있으면 개요를 보여 드리고 따로 승인을 받겠습니다.
+>
+> 상세 검증에서는 수정하거나 권위를 옮기기로 한 기능의 폴더 전체와 허용된 공통 문서를 고칠 수 있습니다. 허용된 공통 문서는 용어, 공통 규칙, 설계 선택, 배경 설명, 외부 규칙, 그리고 기능 지도의 번호 범위입니다. 검증만 하기로 한 기능은 파일을 바꾸지 않습니다. 그 밖의 수정이 필요하면 멈추고 범위를 다시 확인하겠습니다.
+
+Embed the plan in the `outline_revise` using `SPEC.md` §4. When mode returns `outline_review`,
+after a successful Outline or after committing a plan that needs none, check the committed page
+against the last approved one:
+
+```sh
+"$PY" -m productforge.specs page-unchanged "$(git -C "$PW" rev-parse "$PROJECT^{commit}")" \
+  --project-dir "$PW/$PROJECT" --scope-ref "$DIRECTION_ID"
+```
+
+If the check succeeds and the confirmation covered this approval, record an ordinary
+confirmed `outline_approve` with the verbatim plan confirmation in `## User words`.
+Otherwise show the current page and ask: `제품 개요를 확인해 주세요. 이 개요대로 상세 검증을 시작해도 될까요?`
+For a first page say `첫 제품 개요를 만들었습니다. 이 개요대로 상세 검증을 시작해도 될까요?`
+Do not record approval until the owner agrees. On cap overflow propose independently mergeable slices, not fewer required checks.
+For withdrawal, prove the candidate cannot land, then record the restoration as an
+abandonment Outline and follow its separate review (§7), not an `adjust`.
+
+Before recording any `outline_approve`, run the full `specs check "$PW/$PROJECT"` from the
+ProductForge venv. A record-only check does not approve a draft. Apply §1. Continue the conversation
+for a draft; for confirmed revisions, approvals or queued adjusts, hand off to `productforge-spec` §1.
 
 ## 5. Question interview
 

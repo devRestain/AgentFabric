@@ -6,7 +6,7 @@ import pytest
 
 from productforge.config import repo_root
 from productforge.spec_references import (
-    CONFIG_PATH, MAX_ITEM_BYTES, pin_contract_references, stage_contract_references,
+    CONFIG_PATH, MAX_ITEM_BYTES, graph_contracts, pin_contract_references, stage_contract_references,
 )
 from test_spec_v2_workflows import commit, git, put
 
@@ -80,8 +80,8 @@ def test_pin_uses_main_and_stage_uses_the_admitted_commit(repository, tmp_path):
     ('{"a": 0}', '/~2', 'invalid JSON pointer'),
     ('{"a": 0, "a": 1}', '/a', 'duplicate JSON key'),
     ('{"a": NaN}', '/a', 'non-JSON value'),
-    (json.dumps({'a': 'x' * MAX_ITEM_BYTES}), '/a', 'exceeds 131072 bytes'),
-    ('x' * (MAX_ITEM_BYTES + 1), None, 'exceeds 131072 bytes'),
+    (json.dumps({'a': 'x' * MAX_ITEM_BYTES}), '/a', 'exceeds 262144 bytes'),
+    ('x' * (MAX_ITEM_BYTES + 1), None, 'exceeds 262144 bytes'),
 ])
 def test_pin_rejects_invalid_or_oversize_items(repository, text, pointer, message):
     item = {"id": "x", "path": "x.json"}
@@ -117,12 +117,21 @@ def test_interrupted_publish_leaves_no_partial_reference(repository, tmp_path, m
 
 def test_item_and_total_inclusive_limits(repository):
     put(repository, "exact.md", "x" * MAX_ITEM_BYTES)
-    items = [{"id": f"file-{n}", "path": "exact.md"} for n in range(5)]
-    config(repository, items[:4])
-    assert pin_contract_references(repository, "demo")["items"] == items[:4]
+    items = [{"id": f"file-{n}", "path": "exact.md"} for n in range(3)]
+    config(repository, items[:2])
+    assert pin_contract_references(repository, "demo")["items"] == items[:2]
     config(repository, items)
     with pytest.raises(ValueError, match="524288 total bytes"):
         pin_contract_references(repository, "demo")
+
+
+def test_operation_documents_do_not_lend_their_names_to_the_spec(repository):
+    put(repository, "Operations/Demo/SPEC.md", "# Demo\n\n## Run\n\nUse `job_run`.\n")
+    put(repository, "Core/rules.md", "# Rules\n\nUse `trace_id`.\n")
+    config(repository, [{"id": "own", "path": "Operations/Demo/SPEC.md"}, {"id": "core", "path": "Core/rules.md"}])
+    resolved, names = graph_contracts(repository, "demo", pin_contract_references(repository, "demo"), {"own/run"})
+    assert b"job_run" in resolved["own/run"]
+    assert "trace_id" in names and "job_run" not in names
 
 
 def test_missing_and_nonregular_blobs_fail_closed(repository, tmp_path):

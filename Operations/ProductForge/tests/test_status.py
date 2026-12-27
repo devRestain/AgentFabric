@@ -148,6 +148,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
             ]
         else:
             cycle["integrated"]["previous"] = [{"id": "I-1-1", "status": "resolved", "note": "확인했습니다."}]
+            cycle["integrated"]["pins"] = {"brief": git(repo, "rev-parse", f"{head}:demo/brief.md")}
             cycle["final"] = {"verdict": "pass", "summary": "찾기 동작을 확인했습니다.", "findings": [], "directions": [],
                               "base_commit": "", "changed_nodes": ["page:search"], "digest": digest,
                               "items": [{"id": "page:search", "status": "met", "evidence": ["REQ-100"], "note": "검색"}]}
@@ -176,6 +177,10 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     git(repo, "update-ref", "refs/remotes/origin/demo", f"{head}^")
     assert status.main(args) == 1 and not capsys.readouterr().out
 
+    question(checkout / "demo")
+    asked = commit(checkout, "demo")
+    with pytest.raises(ValueError, match="차단 질문"):
+        status.render_pr_body(repo, "demo", asked)
     question(checkout / "demo", status="answered", answer="로컬")
     adr = decision(checkout / "demo")
     adr.write_text(adr.read_text().replace("status: accepted", "status: |\n  accepted"))

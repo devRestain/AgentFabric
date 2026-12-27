@@ -1,4 +1,47 @@
 {
+  "knowledgeos": [
+    {
+      "id": "user-feature-spec",
+      "path": "Operations/KnowledgeOS/USER_FEATURE_SPEC.md"
+    },
+    {
+      "id": "capabilities",
+      "path": "Operations/KnowledgeOS/docs/CAPABILITIES.md"
+    },
+    {
+      "id": "core-git-mailbox",
+      "path": "Core/contracts/catalog.json",
+      "pointer": "/interop_policy/bindings/git-mailbox"
+    },
+    {
+      "id": "core-experience-delivery-mailbox",
+      "path": "Core/contracts/catalog.json",
+      "pointer": "/interop_policy/experience_delivery_mailbox"
+    },
+    {
+      "id": "core-experience-mailbox",
+      "path": "Core/contracts/catalog.json",
+      "pointer": "/experience_policy/mailbox"
+    },
+    {
+      "id": "core-experience-versioning",
+      "path": "Core/contracts/catalog.json",
+      "pointer": "/experience_policy/delivery_versioning"
+    },
+    {
+      "id": "core-experience-cancellation",
+      "path": "Core/contracts/catalog.json",
+      "pointer": "/experience_policy/cancellation"
+    },
+    {
+      "id": "operationkit-mailbox",
+      "path": "OperationKit/docs/MAILBOX.md"
+    },
+    {
+      "id": "core-seed-adoption",
+      "path": "Core/.agents/skills/operation-seed/SKILL.md"
+    }
+  ],
   "lemnosisland": [
     {
       "id": "core-git-mailbox",

@@ -32,6 +32,9 @@ from productforge.config import PROJECT_ID_RE, state_root, validate_project_id
 
 SOURCE_KEYS = ("repo", "commit", "paths")
 SOURCE_MAP_LIMIT = 30
+# Limits for pinned slice evidence and contract references (SPEC.md section 5).
+MAX_ITEM_BYTES = 256 * 1024
+MAX_TOTAL_BYTES = 512 * 1024
 GIT_TIMEOUT_SECS = 120.0
 SNAPSHOT_DIR = ("Tmp", "worktrees", "pf-source")
 COMMIT_RE = re.compile(r"\A[0-9a-f]{40}\Z")
@@ -71,6 +74,11 @@ def _git(repo: str | Path, *args: str, check: bool = False) -> subprocess.Comple
     if check and proc.returncode != 0:
         raise ValueError(f"git {args[0]} failed in {repo}: {_text(proc.stderr) or _text(proc.stdout)}"[:300])
     return proc
+
+
+def changed_at(repo: str | Path, commit: str, path: str) -> str:
+    """Return the last commit up to ``commit`` that changed ``path``."""
+    return _text(_git(repo, "log", "-1", "--format=%H", commit, "--", path, check=True).stdout)
 
 
 def _text(data: bytes) -> str:
@@ -472,7 +480,7 @@ def evidence_manifest(source: Mapping[str, Any], paths: Iterable[str]) -> dict[s
         oid = fields[2].decode()
         size = int(_git(src["repo"], "cat-file", "-s", oid, check=True).stdout)
         total += size
-        if size > 128 * 1024 or total > 512 * 1024:
+        if size > MAX_ITEM_BYTES or total > MAX_TOTAL_BYTES:
             raise ValueError("Slice evidence exceeds the byte bound")
         data = _git(src["repo"], "cat-file", "blob", oid, check=True).stdout
         text = data.decode("utf-8")
