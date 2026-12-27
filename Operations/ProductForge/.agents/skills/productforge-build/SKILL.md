@@ -98,7 +98,10 @@ contradictory evidence stops publication. For AgentFabric finish the target's
 `branch-flow` integration, checks and publication steps; for an external target
 follow its Git/PR rules. For slices verify the aggregate decision's proof is for the exact
 candidate (including the target spec/trace, offline target checks and independent review),
-then recheck the diff and basis at publication and at handoff for owner merge. In the PR include
+then recheck the diff and basis at publication and at handoff for owner merge. Observe current
+Specs `main` and the target PR disposition again: compare the latest plan record and project `spec/`
+tree with the admitted head, and check that no target PR of the slice has merged (`SPEC.md` §5).
+In the PR include
 the body marker in `SPEC.md` §7 for later disposition observation. Do not report activation
 from the integration head or the Specs merge. Cite the approved pin, REQ/ACs and verification in the
 implementation PR. Report the observed link, then follow [SPEC.md §7](../../../SPEC.md#7-targets-and-git)

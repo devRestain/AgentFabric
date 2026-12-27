@@ -59,8 +59,11 @@ or micro failure, propose an unfiltered full Cycle; never start it without confi
 open Q to the interview first. If the owner wants all nodes read, pass that request to
 `productforge-spec` without expanding edit scope. Show resolved reviewer choices from STATUS when
 relevant; route a replacement through `productforge-interview`.
-For a slice,
-verify default-branch authority separately from Specs approval and the integration head (see
+For a `slice_scope` stop, show the edits or evidence its summary names and return to
+`productforge-interview` for a plan amendment; do not retry unchanged or broaden the Work.
+For a slice, `outline_round` means the latest confirmed plan still has Outline changes to write,
+also after a failed or unfinished Outline: propose that D ID again.
+For a slice, verify default-branch authority separately from Specs approval and the integration head (see
 `spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed
 withdrawal is proved. Do not use an old target change contract for lane 0: use §3 only for
 the features governed by their effective approved pin. If all touched features already have

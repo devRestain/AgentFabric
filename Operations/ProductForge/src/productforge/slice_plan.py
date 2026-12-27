@@ -1,11 +1,9 @@
 """Owner-confirmed slice envelopes and plans, read from exact Specs commits."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 import re
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 D_ID = re.compile(r"D-[1-9][0-9]*")
 FID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -27,6 +25,7 @@ class SlicePlan(TypedDict):
     spec_scope: dict
     spec_adds: list[str]
     target_paths: list[str]
+    page_rows: NotRequired[dict[str, str]]
 
 
 def _object(pairs: list[tuple[str, object]]) -> dict:
@@ -91,10 +90,10 @@ def locator(value: object, *, evidence: bool = False) -> dict:
     return result
 
 
-def normalize_scope(plan: SlicePlan, pin: str) -> dict:
+def normalize_scope(plan: SlicePlan, base: str) -> dict:
     from productforge.spec_boundary import validate_scope
 
-    scope = {**plan["spec_scope"], "base_commit": pin}
+    scope = {**plan["spec_scope"], "base_commit": base}
     if scope["mode"] == "focused" and scope["edits"] == [] and scope["verify"] == {}:
         return scope  # the pre-Outline envelope may have no SPEC hunks yet
     return validate_scope(scope)
@@ -103,7 +102,7 @@ def normalize_scope(plan: SlicePlan, pin: str) -> dict:
 def validate_plan(value: object) -> SlicePlan:
     from productforge.spec_boundary import _parse_spec_path
 
-    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
+    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan", optional={"page_rows"})
     if not _matches(D_ID, plan["slice_id"]):
         raise ValueError("slice_id must be D-<n>")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
@@ -122,6 +121,11 @@ def validate_plan(value: object) -> SlicePlan:
     changed = edited | transfers.keys()
     if not changed or changed & verify_only:
         raise ValueError("slice must edit or transfer a feature and cannot write verify-only features")
+
+    rows = plan.get("page_rows", {})
+    if (not isinstance(rows, dict) or rows.keys() - changed or any(not _text(name) for name in rows.values())
+            or len(set(rows.values())) != len(rows)):
+        raise ValueError("page_rows must map edited or transferred features to distinct owner-page row names")
 
     def review_entry(value: object, *, preserve: bool) -> bool:
         text_key = "invariant" if preserve else "description"
@@ -161,9 +165,136 @@ def validate_plan(value: object) -> SlicePlan:
 def check_cap(plan: SlicePlan, cap: int) -> None:
     if type(cap) is not int or not 1 <= cap <= MAX_ITEMS:
         raise ValueError("config/slice.json requires a positive max_features within the plan limit")
-    count = len(set(plan["edited_features"]) | plan["transfers"].keys())
+    count = len(writable_features(plan))
     if count > cap:
         raise ValueError(f"slice has {count} edited/transferring features; cap is {cap}. Split into separately mergeable slices")
+
+
+def writable_features(plan: SlicePlan) -> set[str]:
+    return set(plan["edited_features"]) | plan["transfers"].keys()
+
+
+def confirmed_at(tree, row: dict) -> str:
+    from productforge.source_pin import changed_at
+
+    path = f"{tree.project}/directions/{row['id']}.md"
+    confirmed = changed_at(tree.repo, tree.pin, path)
+    if row["status"] == "applied":
+        # Applying changes only the status. Read the preceding committed version if present.
+        confirmed = changed_at(tree.repo, f"{confirmed}^1", path) or confirmed
+    return confirmed
+
+
+def check_retained_changes(tree, row: dict) -> None:
+    """Keep the feature and transfer obligations of every unshipped change in this slice."""
+    from productforge import source_pin, specs
+    from productforge.spec_admission import _ProjectTree
+
+    plan = row["slice_plan"]
+    sid = plan["slice_id"]
+    added = source_pin._text(source_pin._git(
+        tree.repo, "--no-replace-objects", "log", "-1", "--format=%H", "--diff-filter=A", tree.pin,
+        "--", f"{tree.project}/directions/{sid}.md", check=True,
+    ).stdout)
+    if not added:
+        raise ValueError(f"Cannot find the initial plan of slice {sid}")
+    baseline = _ProjectTree(tree.repo, tree.project, f"{added}^1", missing_ok=True)
+
+    def features(snapshot):
+        result, authority = {}, {}
+        for path, entry in snapshot.files.items():
+            if path.startswith("spec/") and (fid := specs.feature_of_spec_path(path[5:])):
+                result.setdefault(fid, {})[path] = entry
+        if "spec/map.md" in snapshot.files:
+            # Compare rows even if a draft map currently fails its structure check.
+            lines = snapshot.blob("spec/map.md").decode().splitlines()
+            spans = specs._section_spans(lines, "기능 지도")
+            for number, line in specs._markdown(lines)[0]:
+                if spans and not any(start < number <= end for start, end in spans):
+                    continue
+                if match := re.match(rf"\s*\|\s*`({FID.pattern})`\s*\|", line):
+                    # As in a Cycle, a row's description is not part of the feature's obligation.
+                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                    result.setdefault(match[1], {})["map"] = cells[:3]
+                    authority[match[1]] = cells[4] if len(cells) > 4 else None
+        return result, authority
+
+    (before, old), (after, new) = features(baseline), features(tree)
+    # A row that existed without the column only opts in; a new row starts target-owned.
+    moved = {fid: dest for fid, dest in new.items() if dest != old.get(fid, "target") and (fid not in old or old[fid])}
+    changed = {fid for fid in before.keys() | after.keys() if before.get(fid) != after.get(fid)} | moved.keys()
+    if missing := changed - writable_features(plan):
+        raise ValueError(f"Slice {sid} must retain changed features or restore them first: {', '.join(sorted(missing))}")
+    if "abandoned" in row:
+        return
+    if missing := {fid for fid, dest in moved.items() if plan["transfers"].get(fid) != dest}:
+        raise ValueError(f"Slice {sid} must retain changed transfers or restore them first: {', '.join(sorted(missing))}")
+
+
+def cycle_path(path: str, writable: set[str]) -> bool:
+    from productforge.integration_plan import shared_path
+    from productforge.specs import SPEC_PATH_RE, feature_of_spec_path
+
+    return shared_path(path) or (path.startswith("spec/") and bool(SPEC_PATH_RE.fullmatch(path[5:]))
+                                 and feature_of_spec_path(path[5:]) in writable)
+
+
+def allows_direction(direction: dict, writable: set[str]) -> bool:
+    from productforge.integration_plan import affected_features
+
+    return (set(affected_features(direction)) <= writable
+            and all(cycle_path(row["path"], writable) for row in direction["changes"]))
+
+
+def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: SlicePlan) -> None:
+    """Check what the latest Cycle Work wrote, up to its last record, and that the spec has not changed since.
+
+    Owner records and merges from Specs main may follow that record; readiness judges those.
+    """
+    from productforge.source_pin import _git, changed_at
+    from productforge.spec_admission import _ProjectTree, project_directions
+    from productforge.specs import parse_feature_map_text
+
+    basis = latest["inputs"]["slice"]
+    pin = basis["specs_commit"]
+    run = [rec for rec in cycles if rec["workflow_id"] == latest["workflow_id"]]
+    direction_path = f"directions/{basis['direction_id']}.md"
+    base = _ProjectTree(tree.repo, tree.project, pin)
+    if (not run or min(run, key=lambda rec: rec["cycle"])["base_commit"] != pin or any(
+            any(rec["inputs"].get("slice", {}).get(key) != basis[key]
+                for key in ("specs_commit", "direction_id", "plan_blob", "slice_id", "source")) for rec in run)
+            or base.files.get(direction_path, (None, None))[1] != basis["plan_blob"]
+            or tree.files.get(direction_path) != base.files.get(direction_path)
+            or _git(tree.repo, "--no-replace-objects", "merge-base", "--is-ancestor", pin, head).returncode):
+        raise ValueError("Slice Cycle records do not match the original admitted Specs pin")
+    allowed = {"STATUS.md", *(f"cycles/C-{rec['cycle']}.md" for rec in run),
+               *(f"questions/{qid}.md" for rec in run for qid in rec["questions"])}
+    applied = {did for rec in run for did, status in rec.get("adjustments_status", {}).items()
+               if status["status"] == "applied"}
+    allowed.update(f"directions/{did}.md" for row in project_directions(base) if row["id"] in applied
+                   for did in (row["id"], row.get("replaces")) if did)
+    writes = writable_features(plan)
+    recorded = changed_at(tree.repo, head, f"{tree.project}/cycles/C-{latest['cycle']}.md")
+    reviewed, current = (root.spec_entries() for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
+    if reviewed != current:
+        raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
+    raw = _git(tree.repo, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", pin, recorded, check=True).stdout
+    prefix = f"{tree.project}/"
+    unexpected = []
+    for path in filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0")):
+        rel = path.removeprefix(prefix)
+        if not path.startswith(prefix) or not (rel in allowed or cycle_path(rel, writes)):
+            unexpected.append(path)
+    if unexpected:
+        raise ValueError("Slice Cycle diff exceeds the admitted write scope: " + ", ".join(unexpected))
+    if base.files.get("spec/map.md") != tree.files.get("spec/map.md"):
+        old, new = (parse_feature_map_text(root.blob("spec/map.md").decode(), link_cells=True)["features"]
+                    for root in (base, tree))
+        def identity(rows):
+            return [(row["id"], row["link"], row.get("authority"),
+                     row["band"] if row["id"] not in writes else None) for row in rows]
+        if identity(old) != identity(new):
+            raise ValueError("Slice Cycle changed the feature list, destination authority or a read-only REQ band")
 
 
 def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePlan:
@@ -182,8 +313,30 @@ def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePla
     return select_plan(project_directions(_ProjectTree(repo, project, pin)), scope_ref)["slice_plan"]
 
 
-def cycle_amendment(row: dict) -> bool:
-    return "slice_plan" in row and row["slice_plan"]["slice_id"] != row["id"] and "abandoned" not in row
+def pending_outlines(directions: list[dict]) -> list[dict]:
+    """Return the unapplied outline_revise records that still need an Outline Work.
+
+    A later plan of the same slice replaces an earlier one. After the slice's first Outline, a plan
+    without Outline changes only sets the Cycle and BUILD scope.
+    """
+    plans = [row for row in directions if "slice_plan" in row and row["status"] in {"confirmed", "applied"}]
+    latest = {row["slice_plan"]["slice_id"]: row["id"] for row in plans}
+    started = {row["slice_plan"]["slice_id"] for row in plans if row["status"] == "applied"}
+
+    def pending(row: dict) -> bool:
+        if row["kind"] != "outline_revise" or row["status"] == "applied":
+            return False
+        if (plan := row.get("slice_plan")) is None:
+            return True
+        if row["status"] == "confirmed" and latest[plan["slice_id"]] != row["id"]:
+            return False
+        return outline_changes(plan) or "abandoned" in row or plan["slice_id"] not in started
+
+    return [row for row in directions if pending(row)]
+
+
+def outline_changes(plan: SlicePlan) -> bool:
+    return bool(plan["spec_scope"]["edits"] or plan["spec_adds"])
 
 
 def select_plan(directions: list[dict], scope_ref: str, *, stage: str | None = None) -> dict:
@@ -202,8 +355,9 @@ def select_plan(directions: list[dict], scope_ref: str, *, stage: str | None = N
     latest = max((item for item in plans.values() if item["slice_plan"]["slice_id"] == plan["slice_id"]), key=lambda item: item["n"])
     if latest != row:
         raise ValueError("scope_ref is stale: use the latest confirmed direction for the slice")
-    if stage == "outline" and (row["status"] != "confirmed" or (row != initiator and "abandoned" not in row)):
-        raise ValueError("slice Outline requires the confirmed initiating direction or an abandonment revision")
-    if stage in {"cycle", "build"} and ("abandoned" in row or initiator["status"] != "applied"):
-        raise ValueError("Cycle/BUILD requires an applied initiating direction or a confirmed amendment, not an abandonment")
+    pending = row in pending_outlines(directions)
+    if stage == "outline" and not (pending and outline_changes(plan)):
+        raise ValueError("slice Outline requires the slice's latest confirmed plan with unapplied spec_scope.edits or spec_adds")
+    if stage in {"cycle", "build"} and ("abandoned" in row or pending):
+        raise ValueError("Cycle/BUILD requires the slice's latest plan with its Outline changes applied, not an abandonment")
     return row

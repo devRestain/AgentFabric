@@ -390,7 +390,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             attributes = event.start_child_workflow_execution_initiated_event_attributes
             [payload] = await DataConverter.default.decode(attributes.input.payloads)
             expected = legacy_children[payload["feature"]]
-            for key in ("first_scoped_review", "review_only", "goal", "directives", "directions", "references",
+            for key in ("slice_rows", "review_only", "goal", "directives", "directions", "references",
                         "contract_references", "graph_contract_references", "blocked_by"):
                 del expected[key]
             assert payload == expected

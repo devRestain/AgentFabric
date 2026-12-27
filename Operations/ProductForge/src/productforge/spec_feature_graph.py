@@ -47,9 +47,8 @@ class OutlineActivityInput:
     scope: dict[str, Any] = field(default_factory=dict)
     executor_ref: str | None = None
     role_bindings: dict[str, list[str]] = field(default_factory=dict)
-
-
     slice_plan: dict[str, Any] = field(default_factory=dict)
+    admitted_commit: str = ""  # Specs pin of a slice Work; its scope base is where the plan was confirmed
     authority_snapshot: dict[str, Any] = field(default_factory=dict)
     contract_references: ContractReferences | None = None
 
@@ -62,6 +61,7 @@ class OutlineCheckInput:
     project: str
     commit: str = ""
     contract_references: ContractReferences | None = None
+    scope_ref: str = ""
 
 
 @dataclass
@@ -77,6 +77,7 @@ class CommitV2SpecInput:
     previous_cycle_commit: str = ""
     scope: dict[str, Any] = field(default_factory=dict)
     spec_adds: list[str] = field(default_factory=list)
+    admitted_commit: str = ""
     discard: bool = False
 
 
@@ -184,6 +185,7 @@ class PrepareCycleInput:
 
     scope_ref: str = ""
     slice_plan: dict[str, Any] = field(default_factory=dict)
+    slice_admission_commit: str = field(default="", metadata={"omit_empty": True})
     mode: str = field(default="", metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
@@ -252,7 +254,7 @@ class MergePassedFeaturesInput:
     decisions: dict[str, dict[str, str]] = field(default_factory=dict)
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
-    slice_scope: dict[str, Any] = field(default_factory=dict)
+    slice_writes: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     shared_commit: str = field(default="", metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
@@ -299,7 +301,7 @@ class IntegratedReviewActivityInput:
 
 
 class IntegratedReviewOutput(TypedDict):
-    """Integrated review → Cycle evaluation; legacy and slice packets omit direction extensions."""
+    """Integrated review → Cycle evaluation; only inline scoped packets omit directions."""
 
     summary: str
     verdict: Literal["pass", "fail"]
@@ -307,6 +309,7 @@ class IntegratedReviewOutput(TypedDict):
     findings: list[dict[str, Any]]
     pins: dict[str, Any]
     slice: NotRequired[dict[str, Any]]
+    preservation: NotRequired[list[dict[str, Any]]]
     directions: NotRequired[list[ReviewDirection]]
     previous: NotRequired[list[Previous]]
     inbox_rulings: NotRequired[list[dict[str, Any]]]  # packet positions, not recorded I-IDs

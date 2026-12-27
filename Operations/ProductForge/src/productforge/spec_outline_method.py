@@ -37,7 +37,7 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
             **({"contract_references": inputs["contract_references"]} if inputs.get("contract_references") else {}),
-            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
+            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"], "admitted_commit": run.initial_head,
                 "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
 
@@ -53,7 +53,7 @@ def _commit_inputs(segment, _node, _assignment, _eid) -> dict:
     inputs = _inputs(run)
     return {**_checkout(run), "mode": "outline", "node": _write_key(run), "round": inputs["round"],
             "scope": inputs["scope"], "base_commit": inputs["scope"].get("base_commit", ""),
-            **({"spec_adds": inputs["slice"]["plan"]["spec_adds"], "discard": any(
+            **({"spec_adds": inputs["slice"]["plan"]["spec_adds"], "admitted_commit": run.initial_head, "discard": any(
                 q["blocking"] for q in segment.results["write"]["questions"]
             )} if inputs.get("scope_ref") else {})}
 
@@ -131,6 +131,8 @@ class OutlineMethod:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
             payload = {**_checkout(run), "commit": run.head}
+            if scope_ref := _inputs(run).get("scope_ref"):
+                payload["scope_ref"] = scope_ref
             if references := _inputs(run).get("contract_references"):
                 payload["contract_references"] = references
             check, ref = await _effect(run, segment, "outline_check", payload,

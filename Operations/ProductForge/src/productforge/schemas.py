@@ -530,17 +530,21 @@ _BUILD_TASK = {
 }
 _BUILD_SUMMARY = {"type": "string", "minLength": 1, "maxLength": 512,
                   "description": "Explain the split and its rationale in two or three plain Korean sentences."}
-NODE_SCHEMAS["slice_integrated_review"] = {
-    **_SCOPED_INTEGRATED_REVIEW,
-    "required": [*_SCOPED_INTEGRATED_REVIEW["required"], "preservation"],
-    "properties": {**_SCOPED_INTEGRATED_REVIEW["properties"], "preservation": {
-        "type": "array", "maxItems": 64, "items": _closed_object({
-            "obligation": {"type": "integer", "minimum": 1},
-            "status": {"enum": ["supported", "failed", "missing"]},
-            "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1}, "note": _SLICE_TEXT,
-        }),
-    }},
+_PRESERVATION = {
+    "type": "array", "maxItems": 64, "items": _closed_object({
+        "obligation": {"type": "integer", "minimum": 1},
+        "status": {"enum": ["supported", "failed", "missing"]},
+        "path": _SLICE_PATH, "line": {"type": "integer", "minimum": 1}, "note": _SLICE_TEXT,
+    }),
 }
+for _review in ("integrated_review", "final_review"):
+    NODE_SCHEMAS[_review]["properties"]["preservation"] = _PRESERVATION
+
+
+def validate_recorded_preservation(rows: object) -> None:
+    _validate_shape(_PRESERVATION, rows)
+    if [row["obligation"] for row in rows] != list(range(1, len(rows) + 1)):
+        raise ValueError("preservation: obligation numbers must be ordered and complete")
 
 NODE_SCHEMAS["build_graph_v1"] = {
     "type": "object", "additionalProperties": False, "required": ["summary"],
@@ -593,7 +597,7 @@ def resolve_schema_name(node: str) -> str:
     """
     if node in NODE_SCHEMAS:
         return node
-    if match := re.fullmatch(r"((?:scoped_|slice_)?integrated_review|final_review)(?:-part-[0-9]+)?(?:-retry)?", node):
+    if match := re.fullmatch(r"((?:scoped_)?integrated_review|final_review)(?:-part-[0-9]+)?(?:-retry)?", node):
         return match[1]
     if node.startswith("slice_outline-"):
         return "slice_outline"
