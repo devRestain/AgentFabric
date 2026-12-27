@@ -801,6 +801,11 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
         for missing in sorted(mapped - linked):
             fail(chapters[0][0], f"Link the mapped feature '{missing}' in the '자세한 내용:' line of its chapter.")
 
+    for n, line in visible:
+        if ((heading := g._HEADING.fullmatch(line)) and len(heading[1]) == 3 and re.match("소유자가|문제가", heading[2])
+                and heading[2] != g.SITUATION and not g._DECISION_HEADING.match(heading[2])
+                and any(start < n < end for start, end in chapters)):
+            fail(n, f"Write this heading as '### {g.DECISION}: <이름>' or '### {g.SITUATION}', or give it another title.")
     scope_columns = set()
     for n, header, rows in tables:
         if len(header) > 4:
@@ -814,7 +819,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
                 if name not in g.SCOPE_COLUMNS:
                     fail(n, f"Use only these columns here: {', '.join(g.SCOPE_COLUMNS)}.")
         elif _in_owner_section(n, headings, g.NAMES):
-            body = "\n".join(g._plain(t) for m, t in visible if m < sections[g.NAMES])
+            body = re.sub(r"\s+", " ", " ".join(g._plain(t) for m, t in visible if m < sections[g.NAMES]))
             for line, row in rows:
                 cells = g._cells(row)
                 for term in g._plain(row[slice(*cells[0])]).split(",") if cells else ():

@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 import hashlib
-import itertools
 import posixpath
 import re
 from urllib.parse import unquote
@@ -271,7 +270,7 @@ def _chapter_items(visible: _Lines) -> Iterator[_Found]:
 
 def _feature_items(n: int, line: str, start: int, chapter: int) -> Iterator[_Found]:
     """Comma-separated readable names; each is one overview link or, for existing behavior, plain text."""
-    commas = [i for i, char in enumerate(_mask(line, ((a, b) for a, b, _, _ in _links(line)))) if char == "," and i >= start]
+    commas = [i for i, char in enumerate(_mask(line, ((a, b) for a, b, _, _ in _links(line)))) if char == "," and i >= start and not _escaped(line, i)]
     for left, right in zip([start, *(i + 1 for i in commas)], [*commas, len(line)]):
         text = line[left:right]
         left += len(text) - len(text.lstrip())
@@ -298,7 +297,7 @@ def _scope_items(visible: _Lines, tables: _Tables | None) -> Iterator[_Found]:
                     name = _plain(cell)
                     text = f"{column}: {cell}"
                     yield _Found(PageItem(name, column, name, "", "index.md", n), text,
-                                 (len(text) - len(cell), len(text)), len(cells) == len(header), start)
+                                 (len(text) - len(cell), len(text)), len(cells) <= len(header), start)
 
 
 def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None) -> tuple[_Lines, bool]:
@@ -554,9 +553,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         landings[path] = owners.get(1) or None
         extras: list[tuple[str, int, str]] = []
         if path == "index.md":
-            for n in headings:
-                if n > 1:
-                    owners[n] = section_at[n]
+            starts: dict[int, str] = {}
             for found in _find_items(visible):
                 item = found.item
                 page.append(item)
@@ -568,16 +565,20 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     content[id].name_cell, content[id].table = found.span, item.table
                     content[id].chapter = section_at.get(found.chapter, "")
                 if item.table in (DECISION, SITUATION):  # The item runs to the next item or heading of its level.
-                    if id:
-                        owners[item.line] = id
-                    if id and item.line in headings:
-                        for n in itertools.takewhile(lambda n: n == item.line or len(headings[n][1]) > 3,
-                                                     (n for n in headings if n >= item.line)):
-                            owners[n] = anchors[path, slug_at[n]] = id
+                    starts[item.line] = id
                     continue
                 if id:
                     extras.append((id, item.line, found.text))
                 hidden.add(item.line)
+            owner = owners.get(1, "")
+            for n in sorted(headings.keys() | starts.keys()):
+                if n in starts:
+                    owner = starts[n] or section_at.get(n, owner)
+                elif len(headings[n][1]) <= 3:
+                    owner = section_at[n]
+                owners[n] = owner
+                if n in headings:
+                    anchors[path, slug_at[n]] = owner or None
         elif path == "external.md":
             for n, xid, pointer in _external_rows(visible):
                 row = lines[n - 1]
@@ -842,7 +843,7 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
         result.append((*parts, line[last:]))
     while result and result[-1] == ("",):
         result.pop()
-    return node.kind, node.feature, record.table, result, record.pinned
+    return node.kind, node.feature, record.table, record.chapter, result, record.pinned
 
 
 def changed(base: Graph, head: Graph, *, renamed: Mapping[str, str] = {}) -> dict[str, str]:

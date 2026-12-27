@@ -15,7 +15,7 @@ from test_spec_v2_workflows import commit, direction, project, put
 def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
     page = owner_page({"alpha": "저장", "beta": "저장"})
     page = page.replace("## 이번 버전의 범위", "### 소유자가 정하는 것\n\n고릅니다.\n\n### 문제가 생기면\n\n- 늦었을 때\n\n"
-                        "## 2. 설명 없는 장\n\n끝.\n\n## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n"
+                        "### 소유자가 결정하는 것: 옛 제목\n\n고릅니다.\n\n## 2. 설명 없는 장\n\n끝.\n\n## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n"
                         "| 기능, 허브 | x |\n\n## 이번 버전의 범위")
     page = page.replace("| 이번에 만듭니다 | 하지 않습니다 |", "| 지금 됩니다 | 하지 않습니다 |")
     page += "\n## 더 읽을거리\n\n| a | b | c | d | e |\n|---|---|---|---|---|\n"
@@ -32,7 +32,7 @@ def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
     assert all(re.match(r"spec/index.md:[1-9][0-9]*: \S", failure) for failure in failures)
     for message in ("duplicate", "Move '## 이번 버전의 범위'", "different item name", "at most four columns", "listed in map.md",
                     "mapped feature 'gamma'", "Give this item a name", "name in bold", "End this chapter's explanation",
-                    "Remove '허브'", "Use only these columns", "Add a table here with a '이번에 만듭니다' column",
+                    "Remove '허브'", "Write this heading as", "Use only these columns", "Add a table here with a '이번에 만듭니다' column",
                     "Replace the callout", "Replace the image", "instead of HTML", "instead of emoji", "circled numbers",
                     "Replace the record ID REQ-1", "Fix the Mermaid syntax: expected a node"):
         assert any(message in failure for failure in failures), (message, failures)
@@ -44,8 +44,8 @@ def test_owner_page_accepts_chapters_unlinked_features_and_hidden_link_targets(m
     page = owner_page({"alpha": "저장"}).replace("index.md)\n\n## 이번", "index.md), 읽기\n\n### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n"
                                                 "  - 한 번만 알립니다.\n\n### 참고\n\n- 자유로운 목록\n\n## 이번")
     page = page.replace("시작]", "시작<br/>첫 단계]").replace("```mermaid\nflowchart LR", "```Mermaid\ngraph LR")
-    page = page.replace("한 번에 씁니다.", "F-16까지<br>한 번에 씁니다.")
-    page = page.replace("## 더 읽을거리", "## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n| 저장, 읽기 | store |\n\n## 더 읽을거리")
+    page = page.replace("한 번에 씁니다.", "F-16까지<br>한 번에 자주\n씁니다.")
+    page = page.replace("## 더 읽을거리", "## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n| 저장, 읽기, 자주 씁니다 | store |\n\n## 더 읽을거리")
     page += "\n[근거](features/alpha/requirements.md#REQ-100)\n"
     monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None])
     assert specs.owner_page_failures(page.encode(), ["alpha"], {"F-1", "REQ-100"}) == []

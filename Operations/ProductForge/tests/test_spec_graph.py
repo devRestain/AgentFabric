@@ -9,12 +9,13 @@ from productforge.spec_graph import (Node, build, bundle, changed, check, featur
 
 
 def test_page_neutral_only_wraps_the_confirmed_feature_names():
-    base = "# 제품\n\n## 1. 글을 씁니다\n\n찾고 저장합니다.\n\n자세한 내용: 검색, [저장](features/save/index.md), 공유\n"
+    base = "# 제품\n\n## 1. 글을 씁니다\n\n찾고 저장합니다.\n\n자세한 내용: 검색, [저장](features/save/index.md), 공유, 알림\\, 기록\n"
     linked = base.replace(": 검색", ": [검색](features/search/index.md)")
     both = linked.replace(", 공유", ", [공유](features/share/index.md)")
     planned = {"search": "검색"}
     assert page_unchanged(base, linked, planned) and page_unchanged(base, base, {})
     assert page_unchanged(base, both, {**planned, "share": "공유"}) and page_unchanged(base, linked, {**planned, "share": "공유"})
+    assert page_unchanged(base, base.replace("알림\\, 기록", "[알림\\, 기록](features/log/index.md)"), {"log": "알림, 기록"})
     for before, after, rows in [
         ("", linked, planned), (base, linked, {}), (base, linked, {"search": "저장"}), (base, both, planned),
         (base, linked.replace("features/search/", "features/save/"), planned),
@@ -28,9 +29,9 @@ def test_page_neutral_only_wraps_the_confirmed_feature_names():
 def test_chapters_own_features_decisions_and_situations():
     page = ("# 제품\n\n## 1. 글을 씁니다\n\n저장합니다.\n\n자세한 내용: [저장](features/save/index.md), 검색\n\n"
             "### 소유자가 정하는 것: 지울지\n\n고릅니다.\n\n#### 예외\n\n쉬는 날은 묻지 않습니다.\n\n"
-            "### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n  다시 묻지 않습니다.\n  - **하위** 목록\n\n"
+            "### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n  다시 묻지 않습니다.\n  - **하위** 목록\n\n  #### 다음 날\n\n  또 알립니다.\n\n"
             "### 참고\n\n자세한 내용: 항목이 아님\n\n"
-            "## 더 읽을거리\n\n### 문제가 생기면\n\n- **항목이 아님** [지울지](#소유자가-정하는-것-지울지) [예외](#예외)\n")
+            "## 더 읽을거리\n\n### 문제가 생기면\n\n- **항목이 아님** [지울지](#소유자가-정하는-것-지울지) [예외](#예외) [다음](#다음-날)\n")
     files = {"index.md": page.encode(), "features/save/index.md": "# 저장\n".encode(),
              "features/save/requirements.md": "# 요구\n\n## REQ-1: 저장\n\n근거: 저장\n근거: 지울지\n근거: 늦었다면\n".encode()}
     assert [(i.key, i.table, i.name) for i in page_items(files)] == [
@@ -42,7 +43,7 @@ def test_chapters_own_features_decisions_and_situations():
     assert {"page:save", "page:지울지", "page:늦었다면"} <= graph.nodes["REQ-1"].links
     assert "쉬는 날" in graph.nodes["page:지울지"].text and "다시 묻지" in graph.nodes["page:늦었다면"].text
     assert "항목이 아님" in graph.nodes["index.md#글을-씁니다"].text
-    assert graph.nodes["index.md#더-읽을거리"].links == {"page:지울지"}
+    assert graph.nodes["index.md#더-읽을거리"].links == {"page:지울지", "page:늦었다면"}
 
     def revised(old, new):
         return build({**files, "index.md": page.replace(old, new).encode()})
@@ -53,6 +54,11 @@ def test_chapters_own_features_decisions_and_situations():
     # The chapter explains its features, so its text reopens them.
     assert changed(graph, revised("저장합니다.", "보관합니다.")) == {"index.md#글을-씁니다": "changed"}
     assert neighbours(graph, graph, ["index.md#글을-씁니다"]) == ["page:save", "page:검색"]
+    assert changed(graph, revised("또 알립니다", "그만둡니다")) == {"page:늦었다면": "changed"}
+    # Moving a feature to another chapter changes who explains it.
+    moved = page.replace(", 검색\n", "\n").replace("## 더 읽을거리", "## 2. 찾습니다\n\n자세한 내용: 검색\n\n## 더 읽을거리")
+    assert changed(graph, build({**files, "index.md": moved.encode()})) == {
+        "page:검색": "changed", "index.md#찾습니다": "added"}
     renamed = build({path: text.decode().replace("늦었다면", "지났다면").encode() for path, text in files.items()})
     assert changed(graph, renamed, renamed={"늦었다면": "지났다면"}) == {}
 

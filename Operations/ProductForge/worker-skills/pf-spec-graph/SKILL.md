@@ -12,7 +12,7 @@ to text that still repeats the value are worthless, so remove the repetition fir
 
 | Node | Where | Form |
 |---|---|---|
-| Owner item | features, decisions, situations and scope cells on `index.md`, in the forms `pf-spec-author` defines | `page:<key>`; no visible ID. A feature's key is its linked feature ID or unlinked name; other items use the name without markup or closing punctuation. A feature also depends on the text of its chapter. Names must be nonempty and unambiguous. |
+| Owner item | features, decisions, situations and scope cells on `index.md`, in the forms `pf-spec-author` defines | `page:<key>`; no visible ID. A feature's key is its linked feature ID or unlinked name; other items use the name without markup, and a situation also drops a closing comma, period or colon. A feature also depends on the text of its chapter. Names must be nonempty and unambiguous. |
 | Requirement | `features/<fid>/requirements.md` | `## REQ-<n>: <제목>` within its band, one intent sentence, `근거:` lines, then `- AC-<n>-<m>: <기준>` with `  - Verify: <검증 방법>` |
 | Fact | `features/<fid>/facts.md`, or `contracts/index.md` when no feature owns it | `### F-<n>`, then `**<이름>.** <한 문장>`, optional short prose or one table, optional `별명:` line |
 | External rule | a row of `external.md` | `X-<n>` in the first cell, pinned `contract-id/pointer` in the second, then the rule and a link to the node that acts on it |
@@ -21,7 +21,7 @@ to text that still repeats the value are worthless, so remove the repetition fir
 
 An AC belongs to its REQ and is not a node. Keep REQ/AC IDs stable; do not reuse retired IDs. `details/<name>.md` holds long content needed by one REQ. F numbers are unique only in their file; IDs are `<fid>/F-<n>` or `shared/F-<n>`. A feature with no facts needs no `facts.md`.
 
-Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name without markup or closing punctuation.
+Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name as in the table above.
 
 **The owner page is the one exception to single definition.** The owner approves values there, so an item states the value the owner chose in
 plain words and links the node that owns it. The two must agree; changing such a value changes the page and needs the owner. Never put a
