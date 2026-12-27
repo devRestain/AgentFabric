@@ -156,6 +156,16 @@ async def is_worktree_clean(worktree: str | Path) -> bool:
     return not _parse_porcelain_z(raw)
 
 
+async def _reach_base(wt: Path, branch: str, base: str) -> None:
+    if await is_ancestor(wt, base, "HEAD"):
+        return
+    if not await is_ancestor(wt, "HEAD", base) or not await is_worktree_clean(wt):
+        raise RuntimeError(f"Task worktree {wt} (branch {branch!r}) does not descend from base commit {base}")
+    code, out, err = await _run_git(wt, "merge", "--ff-only", base)
+    if code != 0:
+        raise RuntimeError(f"git merge --ff-only {base} failed in {wt}: {_decode(err) or _decode(out)}")
+
+
 async def ensure_task_worktree(
     repo: str | Path,
     branch: str,
@@ -165,7 +175,9 @@ async def ensure_task_worktree(
     """Create or reconcile a task branch and linked worktree from base_commit.
 
     Never destroys existing work on the expected branch; fails if an unrelated
-    directory or branch occupies the target worktree path.
+    directory or branch occupies the target worktree path. A clean branch whose
+    commits are all in base_commit holds no work of its own, for example after a
+    run that stopped once it had merged; it moves forward to base_commit.
     """
     repo_p = Path(repo)
     wt = Path(worktree)
@@ -190,10 +202,7 @@ async def ensure_task_worktree(
             raise GitInputError(
                 f"Task worktree {wt} is on branch {actual_branch!r}, expected {branch!r}"
             )
-        if not await is_ancestor(wt, base_full, "HEAD"):
-            raise RuntimeError(
-                f"Task worktree {wt} (branch {branch!r}) does not descend from base commit {base_full}"
-            )
+        await _reach_base(wt, branch, base_full)
         return {
             "created": False,
             "reconciled": True,
@@ -204,7 +213,8 @@ async def ensure_task_worktree(
 
     wt.parent.mkdir(parents=True, exist_ok=True)
     if await branch_exists(repo_p, branch):
-        if not await is_ancestor(repo_p, base_full, f"refs/heads/{branch}"):
+        if not (await is_ancestor(repo_p, base_full, f"refs/heads/{branch}")
+                or await is_ancestor(repo_p, f"refs/heads/{branch}", base_full)):
             raise RuntimeError(
                 f"Existing branch {branch!r} does not descend from base commit {base_full}"
             )
@@ -213,6 +223,7 @@ async def ensure_task_worktree(
             raise RuntimeError(
                 f"git worktree add {wt} {branch} failed: {_decode(err) or _decode(out)}"
             )
+        await _reach_base(wt, branch, base_full)
         return {
             "created": False,
             "reconciled": True,

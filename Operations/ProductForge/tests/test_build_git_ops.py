@@ -737,3 +737,29 @@ assert not any(is_forbidden(name) for name in sys.modules)
 """
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.asyncio
+async def test_a_leftover_worktree_moves_forward_only_without_its_own_work(tmp_path: Path) -> None:
+    repo, _, _ = _init_target_repo(tmp_path)
+    old = _git(repo, "rev-parse", "HEAD")
+    (repo / "merged.txt").write_text("merged\n")
+    _git(repo, "add", "merged.txt")
+    _git(repo, "commit", "-m", "merged by the earlier run")
+    base = _git(repo, "rev-parse", "HEAD")
+    for name in ("clean", "gone", "dirty", "ahead"):
+        _git(repo, "branch", f"wt/demo/{name}", old)
+        _git(repo, "worktree", "add", str(tmp_path / name), f"wt/demo/{name}")
+    _git(repo, "worktree", "remove", str(tmp_path / "gone"))
+    (tmp_path / "dirty/draft.txt").write_text("draft\n")
+    (tmp_path / "ahead/own.txt").write_text("own\n")
+    _git(tmp_path / "ahead", "add", "own.txt")
+    _git(tmp_path / "ahead", "commit", "-m", "own work")
+    own = _git(tmp_path / "ahead", "rev-parse", "HEAD")
+    for name in ("clean", "gone"):
+        task = await ensure_task_worktree(repo, f"wt/demo/{name}", tmp_path / name, base)
+        assert task["head"] == base and (tmp_path / name / "merged.txt").is_file()
+    for name, head in (("dirty", old), ("ahead", own)):
+        with pytest.raises(RuntimeError, match="does not descend"):
+            await ensure_task_worktree(repo, f"wt/demo/{name}", tmp_path / name, base)
+        assert _git(tmp_path / name, "rev-parse", "HEAD") == head
