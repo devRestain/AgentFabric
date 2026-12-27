@@ -73,7 +73,9 @@ Use `hc keys` for slash commands, not `hc send` (see `hc --skill`).
 
 ## 3. Approved-spec change-level intake
 
-Follow `SPEC.md` §3's approved-spec change levels. Retain the exact owner
+Follow `SPEC.md` §3's approved-spec change levels. If the owner asked for an Outline
+or an adjustment by name, state that level and go to its route without classifying.
+Otherwise retain the exact owner
 request as UTF-8 `REQUEST_FILE` under the intake run's `prompts/`. Verify the
 approved `SPECS_SHA` and cited REQ/AC IDs before classifying:
 
@@ -83,8 +85,8 @@ approved `SPECS_SHA` and cited REQ/AC IDs before classifying:
   --specs-root "$PW" --req REQ-3 --ac AC-3-1
 ```
 
-Repeat `--req` and `--ac` for cited IDs, or omit `--req` to include all
-requirements. Review the emitted `change_level`, `ask_user` and `reasons_ko`;
+Repeat `--req` and `--ac` for the IDs the request touches. Without `--req` only the
+titles of all requirements are sent, so no criterion can count as already covering it. Review the emitted `change_level`, `ask_user` and `reasons_ko`;
 retain the exact payload written under `States/Operations/productforge/lanes/`.
 On API failure stop; do not substitute a classification. Show the level and
 Korean reasons, obtain and retain explicit owner confirmation even if

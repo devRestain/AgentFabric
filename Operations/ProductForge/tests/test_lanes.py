@@ -222,7 +222,7 @@ def test_cli_default_selection(cli, tmp_path, monkeypatch, capsys):
     assert loads == [(tmp_path / "specs", "a" * 40, "demo")]
     state = client.calls[0]["state"]
     assert [item["id"] for item in state["requirements"]] == ["REQ-1", "REQ-2"]
-    assert [item["id"] for item in state["criteria"]] == ["AC-1-1", "AC-2-1"]
+    assert state["criteria"] == []  # only cited criteria are sent
 
 
 @pytest.mark.parametrize("selection", [["--req", "REQ-2"], ["--ac", "AC-2-1"],
@@ -252,7 +252,7 @@ def test_cli_api_error_exit_one_no_guessed_level_or_key(cli, monkeypatch, tmp_pa
     assert lanes.main(args) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err and KEY not in captured.err
+    assert "(RuntimeError)" in captured.err and KEY not in captured.err
     assert client.closed
     log, = (tmp_path / "state" / "lanes").glob("*.json")
     assert KEY not in log.read_text()

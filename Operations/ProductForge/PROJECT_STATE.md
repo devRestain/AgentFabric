@@ -289,4 +289,5 @@
 /accept id=SPEC_REDESIGN.SLICE_BOUNDARIES state=pass action="Retain pending slice obligations and recheck the current review and BUILD basis before admission offline" evidence=E_SLICE_BOUNDARIES
 /evidence id=E_SLICE_BOUNDARIES class=static result=pass source="tests/test_slice_admission.py;tests/test_slice_end_to_end.py;tests/test_admission.py;tests/test_status.py" observed="Pass 630 focused tests including slice amendments withdrawn plans late brief and question records locator validation and drift of cited contract excerpts with disposable Git and scripted providers"
 /accept id=SPEC_REDESIGN.SLICE_GRAPH_LIVE state=not_run action="Observe owner approval of the graph slice contract and run the deployed slice workflow" evidence=none
+/decision id=D_OWNER_NAMED_LEVEL state=accepted action="Take an Outline or adjustment the owner asks for by name on an approved spec as the confirmed change level without a System 1 call and send criteria only for cited requirements" source=SPEC.md
 /handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract before deploying graph slices or starting the first KnowledgeOS slice"
