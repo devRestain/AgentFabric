@@ -57,7 +57,17 @@ Two to four short paragraphs usually explain a chapter, and one to three sentenc
 
 **Say each thing once.** State a fact in the chapter where it matters and do not restate it in the opening, another chapter or the scope table. If a later chapter shares a rule, say in one sentence that the same applies. When two decisions offer the same choices, list them once. The scope table names things; it does not explain them.
 
-**Names.** Use one name for one thing throughout. Use an everyday word only when it explains more than the formal one, as `우편함` does for a mailbox branch; adding or dropping a word (`허브` to `허브 브랜치`) explains nothing. Explain a new word in the sentence where it first appears. List in `다른 곳에서 만나는 이름` only names the page uses and the reader will meet elsewhere.
+**Names.** Use one name for one thing throughout, in the diagram, headings and text alike.
+
+- Keep proper nouns: products, tools, formats and project terms the owner already uses, such as `Discord`, `PR`, `Skill Markdown` or `Operation`. Do not invent a Korean name for them; add a few words of explanation at first use only if needed.
+- Replace technical compounds, where nouns are stacked into a label (`대여 확정 잠금`, `연체 판정 유예 기간`, `검증용 단말`). Ask what it is or does for the owner and say that: `빌린 기록`, `늦어도 봐주는 기간`, `시험용 기기`. Often a sentence with a verb is better than any noun: `대여 승인 철회` becomes `빌려주기로 한 것을 취소합니다`.
+- Replace ordinary-looking words used in a technical sense too, because the reader takes them literally: `소비자` for a program that receives something, `후보` for a record waiting for a check, `승격` for widening who gets it, `서명` for proving who sent it. Say what actually happens.
+- Use one verb for one act. If the page says `적용합니다`, it does not also say `채택합니다` for the same thing.
+- A replacement must be understood without its explanation. Swapping one label for another (`다이제스트` to `내용 지문`), or adding or dropping a word (`허브` to `허브 브랜치`), does not help.
+- Name decisions, situations and scope items as the owner would say them: `빌린 책을 더 오래 볼지`, not `대여 기간 연장 승인 여부`.
+- After drafting, list every noun in the diagram, headings, bold names and scope table. Mark each as a proper noun, an everyday word or a technical label, and rewrite every technical label throughout the page. Feature names in `자세한 내용:` keep the names in the map.
+
+In `다른 곳에서 만나는 이름`, list the replaced compounds the owner will meet under their formal name elsewhere. Leave out proper nouns kept as they are.
 
 **Current sources only.** Do not mention retired tools or past designs, even to exclude them, unless the owner asks.
 
@@ -101,7 +111,7 @@ Before reporting, check the page as the owner:
 1. Can I see what this version will let me do, and what does not exist yet?
 2. When I must decide something, does the page say where and how I will learn about it, and what happens if I say no?
 3. Does it say what changes and what does not change when I approve?
-4. Is every new word explained in plain words where it first appears?
+4. Would someone who has read no other document understand every name, including those in the diagram and headings?
 5. Does every sentence answer one of the four questions under Depth?
 6. Can I read from top to bottom without going back, and is nothing told twice?
 7. On a revision: does every decision, limit and promise the owner approved keep its meaning? Detail may leave the page when a linked node holds it.
