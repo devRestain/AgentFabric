@@ -26,12 +26,12 @@ Let the owner judge the product and its decisions without opening another file. 
 | `## 기능` | A feature table with a `기능` column. In that column, link each mapped feature once by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
 | `## 소유자가 결정하는 것` | When the owner decides, what they see and what they decide. |
 | `## 이런 상황에서는` | Concrete situations, including failures or exceptions, and what happens. |
-| `## 이번 버전에서 되는 것` | What works now, what needs separate activation and what comes later. |
+| `## 이번 버전에서 되는 것` | What this version delivers, what needs separate activation and what comes later. Until it is built write `이번에 만듭니다`, not that it works now. |
 | `## 하지 않는 일` | Explicit exclusions. |
 | `## 이 문서의 말` | Everyday word, formal term and a short explanation. |
 | `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
 
-Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid, except `<br>`. Tables have at most four columns. Give each judged row a distinct readable name, repeated rather than left empty for grouped rows: in the `기능` column for features and in the first cell for owner decisions, situations, version scope and exclusions. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
+Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid, except `<br>`. Tables have at most four columns. Give each judged row a distinct readable name, repeated rather than left empty for grouped rows: in the `기능` column for features and in the first cell for owner decisions, situations, version scope and exclusions. Put one short sentence in a cell and leave detailed conditions to the linked requirement; shortening must not change what is compared, decided or refused. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
 
 On the first slice, use the supplied target documents to cover the whole product on the
 page. Keep untouched features unlinked with their existing behavior; do not make map rows
