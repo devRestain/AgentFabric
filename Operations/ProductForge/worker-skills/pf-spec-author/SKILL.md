@@ -20,10 +20,10 @@ Let the owner judge the product and its decisions without opening another file. 
 
 | Part, in this order | What to show |
 |---|---|
-| Opening, before the first H2 | Product title, what it does, whom it helps and why. Name the owner's decisions and say how far this version goes. |
-| `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show the main steps in chapter order, where the owner decides and what follows each answer, including no. |
+| Opening, before the first H2 | Product title, what it does, whom it helps and why. Name the owner's decisions and say how far this version goes. Until it is built, write what this version will do (`만듭니다`), never that it works now. |
+| `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show only the main steps in chapter order, the owner decisions and what follows each answer, including no. Leave out hand-offs between internal parts. |
 | `## 1. <장 제목>` ... | One chapter for each stage of the product's work, in the order things happen. Work done only while building or operating goes in a last chapter. |
-| `## 이번 버전의 범위` | One table with the columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item, and rows need not match across. |
+| `## 이번 버전의 범위` | One table with the columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item, and rows need not match across. Under `하지 않습니다`, list only what the owner might otherwise expect and no chapter has already ruled out. |
 | `## 다른 곳에서 만나는 이름` (optional) | A two-column table from a name used on this page to the name the reader meets in other documents, screens or messages. |
 | `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
 
@@ -31,12 +31,31 @@ Let the owner judge the product and its decisions without opening another file. 
 
 1. Explain in prose what normally happens, when, and what comes out. Explain a place or a concept where the reader first needs it, not in a section of its own.
 2. End the explanation with `자세한 내용: [<기능 이름>](features/<fid>/index.md), ...`, separating names with commas. Each mapped feature is linked in one such line, in the chapter that explains it. A name without a link means `기존 방식 유지`.
-3. For each owner decision, add `### 소유자가 정하는 것: <이름>`: what the owner sees, every choice including declining, and what changes and does not change.
+3. For each owner decision, add `### 소유자가 정하는 것: <이름>`: what the owner sees, every choice including declining, and what changes and does not change. Give three or more choices as a list, one line each: `- **보류:** 나중에 다시 봅니다.`
 4. For failures and exceptions, add `### 문제가 생기면` with one list item each, starting with its name in bold: `- **받는 도중에 끊겼다면,** 다음 실행에서 남은 것부터 받습니다.`
 
 Order 3 and 4 as the reader needs them, and omit them when there is nothing to say. Give every feature, decision, situation and scope item on the page a distinct name.
 
-**Say each thing once.** State a fact in the chapter where it matters and do not restate it in the opening, another chapter or the scope table. If a later chapter shares a rule, say in one sentence that the same applies. The scope table names things; it does not explain them.
+**Depth.** The page is for deciding, not for building, and it is not a summary of the requirements. `근거:` links already cover them, so a requirement needs no sentence here. Every sentence must answer one of the owner's questions:
+
+- What will I get, and when does it happen?
+- What do I have to decide, and what follows each answer?
+- What will I notice when something goes wrong, and do I have to act?
+- What might I wrongly expect it to do?
+
+Everything else belongs to the linked feature, even when it is true and important: how a rule is enforced (signatures, keys, locks, formats, versions, identity checks), which internal part does the work, who stores what, and guarantees about internal states the owner never sees.
+
+For example, instead of
+
+> 알림은 Host의 기존 전송 경로로 보내며 봇 토큰은 Host만 관리합니다. 새 봇이나 상시 서버, 별도 예약 작업은 추가하지 않습니다. 기다리는 책이 없으면 보내지 않습니다. 제목, 본문, 대여자 정보는 넣지 않고 건수와 링크만 담습니다.
+
+write
+
+> 기다리는 책이 있으면 아침에 한 번 알려 드립니다. 메시지에는 건수와 링크만 있습니다.
+
+Two to four short paragraphs usually explain a chapter, and one to three sentences a situation. After drafting, go through the page once only to delete: remove each sentence that answers none of the four questions. Do this before polishing sentences.
+
+**Say each thing once.** State a fact in the chapter where it matters and do not restate it in the opening, another chapter or the scope table. If a later chapter shares a rule, say in one sentence that the same applies. When two decisions offer the same choices, list them once. The scope table names things; it does not explain them.
 
 **Names.** Use one name for one thing throughout. Use an everyday word only when it explains more than the formal one, as `우편함` does for a mailbox branch; adding or dropping a word (`허브` to `허브 브랜치`) explains nothing. Explain a new word in the sentence where it first appears. List in `다른 곳에서 만나는 이름` only names the page uses and the reader will meet elsewhere.
 
@@ -79,12 +98,13 @@ and wrap the confirmed item name in its feature overview link.
 
 Before reporting, check the page as the owner:
 
-1. Can I see what I can actually do with this version?
+1. Can I see what this version will let me do, and what does not exist yet?
 2. When I must decide something, does the page say where and how I will learn about it, and what happens if I say no?
 3. Does it say what changes and what does not change when I approve?
 4. Is every new word explained in plain words where it first appears?
-5. Can I read from top to bottom without going back, and is nothing told twice?
-6. On a revision: is every fact of the earlier page still there with the same meaning, on the page or in the node it links?
+5. Does every sentence answer one of the four questions under Depth?
+6. Can I read from top to bottom without going back, and is nothing told twice?
+7. On a revision: does every decision, limit and promise the owner approved keep its meaning? Detail may leave the page when a linked node holds it.
 
 ### Feature overviews
 
