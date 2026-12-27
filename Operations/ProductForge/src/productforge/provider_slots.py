@@ -1,7 +1,7 @@
-"""Per-harness provider slots: a host-level lease per spec provider pane.
+"""Per-harness provider slots: a lease per provider pane, counted within one project.
 
 A lease is a file named after the pane under
-`States/Operations/productforge/provider-slots/<harness>/` and is free when its pane is not live
+`States/Operations/productforge/provider-slots/<project>/<harness>/` and is free when its pane is not live
 (and not just being launched). `max_panes` 0 means the harness is not slot-limited.
 """
 
@@ -16,19 +16,28 @@ import time
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from productforge.config import state_root
+from productforge.config import state_root, validate_project_id
 
 SLOT_GRACE_SECS = 180.0  # a lease whose pane does not exist yet is still launching for this long
 SLOT_POLL_SECS = 5.0
 
 
+_project = ""  # set once by the furnace, which serves a single project
+
+
+def use_project(project: str) -> None:
+    """Count this process's slots separately from other projects' furnaces."""
+    global _project
+    _project = validate_project_id(project)
+
+
 def slots_dir(root: Path | None = None) -> Path:
-    return state_root(root) / "provider-slots"
+    return state_root(root) / "provider-slots" / _project
 
 
 @contextlib.asynccontextmanager
 async def _slot_lock(harness: str, root: Path | None, *, poll: float = 0.02, timeout: float = 30.0) -> AsyncIterator[None]:
-    """Exclusive host-level fcntl lock for one harness's leases (never blocks the event loop)."""
+    """Exclusive fcntl lock for one harness's leases in this project (never blocks the event loop)."""
     base = slots_dir(root)
     base.mkdir(parents=True, exist_ok=True)
     fd = os.open(base / f"{harness}.lock", os.O_CREAT | os.O_RDWR, 0o600)

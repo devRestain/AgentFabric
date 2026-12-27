@@ -19,7 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
-from productforge.integration_plan import InboxItem, OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
+from productforge.integration_plan import InboxItem, NameUse, OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
 from productforge.spec_references import ContractReferences
 
@@ -160,6 +160,8 @@ class ComposeSpecCycleInput:
     executor_ref: str
     role_bindings: dict[str, list[str]]
     answered_questions: list[str] = field(default_factory=list)
+    shared_names: dict[str, dict[str, NameUse]] = field(default_factory=dict)
+    feature_links: dict[str, list[str]] = field(default_factory=dict)  # feature → features whose nodes it links
 
 
 @dataclass

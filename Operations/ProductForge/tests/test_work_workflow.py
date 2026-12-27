@@ -1000,7 +1000,8 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
 
     scenario = Scenario(example, case, fake_hc_cls)
     handle = temporal_env.client.get_workflow_handle(workflow_id, run_id=run_id)
-    async with work_worker(temporal_env.client, task_queue=queue, activities=scenario.activities):
+    project = config.project_task_queue(binding, admission.show(work_id, root=example.root, revision=1)["receipt"]["resolution"]["project"])
+    async with work_worker(temporal_env.client, task_queue=project, activities=scenario.activities):
         expected = await asyncio.wait_for(original_result(handle), timeout=25)
     assert json.loads(await command("status"))["status"] == "COMPLETED"
     with pytest.raises(ValueError, match="already started"):

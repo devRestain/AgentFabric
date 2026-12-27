@@ -1249,7 +1249,7 @@ def _validate_recorded_plan(value: object) -> None:
     _require(isinstance(plan["deferred"], list), f"{where}.deferred must be a list")
     deferred = []
     for item in plan["deferred"]:
-        row = _mapping(item, ("item", "reason"), f"{where}.deferred entry", optional=("findings",))
+        row = _mapping(item, ("item", "reason"), f"{where}.deferred entry", optional=("findings", "cause"))
         _string_fields(row, ("item", "reason"), f"{where}.deferred entry")
         feature = FEATURE_ID_RE.fullmatch(row["item"])
         _require(bool(feature) == ("findings" in row), f"{where}.deferred: only a feature id requires findings")
@@ -1257,7 +1257,7 @@ def _validate_recorded_plan(value: object) -> None:
             _findings(row["findings"], f"{where}.deferred.findings")
             _require(row["findings"] and all(f.get("feature") == row["item"] for f in row["findings"]),
                      f"{where}.deferred.findings must contain the deferred feature's own items")
-        deferred.append({"item": row["item"], "reason": row["reason"]})
+        deferred.append({key: value for key, value in row.items() if key != "findings"})
     try:
         validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred})
     except ValueError as error:

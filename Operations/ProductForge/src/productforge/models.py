@@ -161,6 +161,8 @@ class SpecFeatureInput:
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})  # assigned subset
     graph_contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
     blocked_by: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    defines: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    defined_elsewhere: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
 
 
 class SpecFeatureState(TypedDict):
@@ -222,3 +224,5 @@ class SpecFeatureState(TypedDict):
     contract_references: NotRequired[ContractReferences]
     graph_contract_references: NotRequired[ContractReferences]
     blocked_by: NotRequired[list[str]]
+    defines: NotRequired[list[str]]
+    defined_elsewhere: NotRequired[dict[str, str]]

@@ -1,6 +1,6 @@
 ---
 name: productforge-mode
-description: Derive ProductForge mode, route owner input, collect approved-spec change-level confirmation, switch projects, and handle workflow wake and unavoidable restart.
+description: Derive ProductForge mode, route owner input, collect approved-spec change-level confirmation, park and resume, and handle workflow wake and unavoidable restart.
 ---
 
 # ProductForge Mode
@@ -94,7 +94,7 @@ Korean reasons, obtain and retain explicit owner confirmation even if
 Confirmation may share the scope proposal in `productforge-spec` §1. Use
 `productforge-runtime` for TypeSafe key operations.
 
-## 4. Park, resume, and project switching
+## 4. Park and resume
 
 At the boundary required by `SPEC.md` §11, inspect workflow state via
 `productforge-runtime` §4 and check `hc ls --json`. While work is running,
@@ -104,9 +104,9 @@ To park, flush the in-progress conversation record and write the confirmed
 `park` direction via the `productforge-interview` record procedure. After
 `spec-git` step 2, publish the update if the project has a configured upstream
 and an open draft PR. Send the notice below and report the commit, generated
-`## 재개 지점` and observed delivery outcome. For a switch, have the owner
-open a fresh conversation with `/new` (same `hc` terminal); to change target
-roots quit the old session and launch from the new root (`blacksmith-profile`).
+`## 재개 지점` and observed delivery outcome. Another project needs no park: the
+owner opens it with `blacksmith <project>`. To change target roots quit the old
+session and launch from the new root (`blacksmith-profile`).
 
 To resume in a fresh session, verify the boundary, read the resume point and
 its source records, and derive the mode (§1). Once the owner confirms, write
@@ -128,8 +128,8 @@ use `NODE=park`, `STATUS=parked` or `NODE=resume`, `STATUS=resumed`. Omit
 ### Preflight and attach
 
 For each top-level workflow, run this preflight in blacksmith's own shell
-before dispatch; if Temporal is missing, stop and report it. If no live
-ProductForge worker exists, start exactly one as blacksmith's child with
+before dispatch; if Temporal is missing, stop and report it. If this project's
+furnace is not live, start it as blacksmith's child with
 `productforge-runtime` §3 before continuing:
 
 ```sh

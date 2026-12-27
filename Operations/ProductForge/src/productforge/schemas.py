@@ -12,6 +12,7 @@ from typing import Any
 import jsonschema
 
 from productforge.integration_plan import (
+    DEFERRAL_CAUSES,
     ADJUST_DIRECTIVE_ID, DIRECTION_ID, FEATURE_ID, NUMBER, PREVIOUS_STATUSES, direction_id,
 )
 from productforge.slice_plan import relative_path
@@ -411,11 +412,13 @@ _ADJUST_DIRECTIVE = _token(ADJUST_DIRECTIVE_ID)
 _PLAN_ASSIGNMENT = _closed_object({
     "feature": _FID, "goal": {**_NONBLANK, "maxLength": 400},
     "directions": _unique_list(_IID), "adjustments": _unique_list(_ADJUST_DIRECTIVE),
-    "after": _unique_list(_FID),
+    "after": _unique_list(_FID), "after_reason": _NONBLANK, "defines": _unique_list(_NONBLANK),
 })
-_PLAN_ASSIGNMENT["required"].remove("after")
+for _key in ("after", "after_reason", "defines"):
+    _PLAN_ASSIGNMENT["required"].remove(_key)
 _PLAN_DEFERRAL = _closed_object({"item": _token(rf"{DIRECTION_ID}|{ADJUST_DIRECTIVE_ID}|{FEATURE_ID}"),
-                                 "reason": _NONBLANK})
+                                 "reason": _NONBLANK, "cause": {"enum": list(DEFERRAL_CAUSES)}})
+_PLAN_DEFERRAL["required"].remove("cause")  # absent from earlier records; the Manager must give it
 SPEC_CYCLE_PLAN_SCHEMA = "spec_cycle_plan"
 NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA] = _closed_object({
     "assignments": {"type": "array", "items": _PLAN_ASSIGNMENT},

@@ -146,6 +146,11 @@ class RuntimeBinding:
     packages: dict[str, str]
 
 
+def project_task_queue(binding: RuntimeBinding, project: str) -> str:
+    """Return the queue that only this project's furnace serves."""
+    return f"{binding.task_queue}.{validate_project_id(project)}"
+
+
 def load_runtime_binding(path: Path | None = None) -> RuntimeBinding:
     """Load and validate config/runtime-binding.json."""
     binding_file = runtime_binding_path() if path is None else Path(path)

@@ -391,7 +391,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             [payload] = await DataConverter.default.decode(attributes.input.payloads)
             expected = legacy_children[payload["feature"]]
             for key in ("slice_rows", "review_only", "goal", "directives", "directions", "references",
-                        "contract_references", "graph_contract_references", "blocked_by"):
+                        "contract_references", "graph_contract_references", "blocked_by", "defines", "defined_elsewhere"):
                 del expected[key]
             assert payload == expected
         if event.HasField("activity_task_scheduled_event_attributes"):
@@ -458,6 +458,51 @@ def managed_direction(*, question=""):
             "changes": [{"feature": fid, "requirement": req, "path": f"spec/features/{fid}/requirements.md",
                          "action": "규칙과 일치시킨다."} for fid, req in [("auth", "REQ-200"), ("search", "REQ-100")]],
             "needs_owner": bool(question), "question": question}
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_shared_adjust_runs_in_parallel_and_the_named_definer_goes_first(temporal_env, tmp_path):
+    repo = project(tmp_path, ["search", "auth", "audit", "export", "sync"])
+    harness = CycleHarness(temporal_env, repo, "parallel-rework")
+    finding = {"severity": "medium", "level": "detail", "feature": "audit", "requirement": "REQ-300", "text": "값이 다릅니다."}
+    harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
+    alone = managed_direction()
+    alone["authority"]["path"] = "spec/features/audit/requirements.md"
+    alone["changes"] = [{**alone["changes"][0], "feature": "audit", "requirement": "REQ-300", "path": alone["authority"]["path"]}]
+    harness.review_extensions = {2: {"directions": [alone]}, 3: {"directions": [], "previous": [
+        {"id": "I-2-1", "status": "resolved", "note": "재검토"}]}}
+    async with harness.worker():
+        await harness.cycle(1)
+        paths = []
+        for name, users in {"shared_state": ("search", "auth"), "late_state": ("export", "sync")}.items():
+            for fid in users:
+                path = f"demo/spec/{specs.feature_requirements_path(fid)}"
+                put(repo, path, (repo / path).read_text() + f"\n`{name}` 값을 읽는다.\n")
+                paths.append(path)
+        commit(repo, *paths)
+        direction(repo, "D-3", "adjust", "queued")
+        shared = ["D-3/D1"]
+        harness.allocations[3] = {"plan": {"assignments": [
+            {"feature": "search", "goal": "정의를 따릅니다.", "directions": [], "adjustments": shared},
+            {"feature": "auth", "goal": "값을 정의합니다.", "directions": [], "adjustments": shared, "defines": ["shared_state"]},
+            {"feature": "audit", "goal": "따로 고칩니다.", "directions": ["I-2-1"], "adjustments": shared},
+        ], "deferred": [{"item": fid, "reason": "다음에 정리합니다.", "cause": "limit"} for fid in ("export", "sync")],
+            "summary": "세 기능에 나눴습니다."}}
+        await harness.cycle(2, mode="full", segments=2, adjustments=["D-3"])
+    [compose] = harness.manager
+    assert {name: sorted(uses) for name, uses in compose.shared_names.items()} == {
+        "shared_state": ["auth", "search"], "late_state": ["export", "sync"]}
+    assert compose.shared_names["shared_state"]["auth"]["text"] == "`shared_state` 값을 읽는다."
+    children = {child.feature: child for child in harness.child.inputs if child.cycle == 3}
+    assert set(children) == {"search", "auth", "audit"}  # no review for deferred features that cannot pass
+    assert children["auth"].defines == ["shared_state"] and not children["auth"].defined_elsewhere
+    assert children["search"].defined_elsewhere == {"shared_state": "auth"} and not children["search"].defines
+    record = specs.parse_cycles(repo / "demo")[-1]
+    assert record["inputs"]["plan"]["order"] == ["auth", "search", "audit"]
+    assert record["inputs"]["plan"]["references"]["search"][0] == {"kind": "feature", "feature": "auth"}
+    assert all(row["kind"] != "feature" for row in record["inputs"]["plan"]["references"]["audit"]) and record["decision"] != "converged"
+    links = {(row["source_node_id"], row["target_node_id"]) for row in list(harness.records.values())[-1]["GraphEdge"]}
+    assert {("prepare", "feature.auth"), ("feature.auth", "feature.search"), ("prepare", "feature.audit")} <= links
 
 
 @pytest.mark.asyncio(loop_scope="module")

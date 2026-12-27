@@ -33,6 +33,7 @@ class Problem:
     path: str
     line: int
     message: str
+    name: str = ""  # the shared identifier that no fact defines yet
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class Graph:
     _content: Mapping[str, _Content]
     _page: tuple[PageItem, ...]
     _incoming: Mapping[str, tuple[str, ...]]
+    defined_names: frozenset[str] = frozenset()  # titles and aliases claimed by facts
 
     def users(self, id: str) -> list[str]:
         return list(self._incoming.get(id, ()))
@@ -788,8 +790,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     for token, uses in sorted(code_by_name.items()):
         if len(uses) > 1:
             for node in uses.values():
-                problem("e", node, f"Define {token!r} once as a fact alias and link its uses in each feature, "
-                        "or drop the backticks if it is an ordinary word or tool name.")
+                problems.append(Problem("e", node.id, node.path, node.line, undefined_name(token), token))
 
     incoming: dict[str, list[str]] = defaultdict(list)
     for id, node in sorted(nodes.items()):
@@ -802,9 +803,24 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 notes.append(Note("c", id, node.path, node.line,
                                   "Keep this fact in its requirement unless it has two users or a cross-feature hand-off."))
     graph = Graph(dict(sorted(nodes.items())), dict(sorted(files.items())), content, tuple(page),
-                  {id: tuple(users) for id, users in sorted(incoming.items())})
+                  {id: tuple(users) for id, users in sorted(incoming.items())}, frozenset(names))
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)
+
+
+def undefined_name(name: str) -> str:
+    return (f"Define {name!r} once as a fact alias and link its uses in each feature, "
+            "or drop the backticks if it is an ordinary word or tool name.")
+
+
+def feature_links(graph: Graph) -> dict[str, list[str]]:
+    """Map each feature to the other features whose nodes it links."""
+    links: dict[str, set[str]] = defaultdict(set)
+    for node in graph.nodes.values():
+        if node.feature and node.kind != "page":
+            links[node.feature].update(other.feature for id in node.links if (other := graph.nodes.get(id))
+                                       and other.kind != "page" and other.feature not in ("", node.feature))
+    return {fid: sorted(users) for fid, users in sorted(links.items()) if users}
 
 
 def build(files: Files, *, adrs: Files = {}, contracts: Files = {}) -> Graph:

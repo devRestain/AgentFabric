@@ -128,8 +128,10 @@ import json, os, sys
 from pathlib import Path
 log = Path(os.environ["FAKE_HC_LOG"])
 args = sys.argv[1:]
-if args[0] == "get":
-    if log.exists():
+if args[0] == "ls":
+    print(json.dumps({"terminals": [{"name": "demo.furnace", "state": "live"}, {"name": "other", "state": "live"}, {"agent": "zsh"}]}))
+elif args[0] == "get":
+    if args[1] == "demo.blacksmith" and log.exists():
         print(json.dumps({"state": "live", "cwd": os.environ["PROJECT"], "address": "test"}))
 elif args == ["--skill"]:
     print("test manual")
@@ -143,27 +145,33 @@ else:
     log = tmp_path / "hc.log"
     monkeypatch.setenv("FAKE_HC_LOG", str(log))
     launcher = str(bin_dir / "blacksmith")
-    subprocess.run([launcher, "up"], cwd=project, check=True)
+    subprocess.run([launcher, "demo", "up"], cwd=project, check=True)
     run, wait = [json.loads(line) for line in log.read_text().splitlines()]
-    assert run[:9] == ["run", "--bg", "--no-parent", "--no-notify", "--name", "blacksmith", "--cwd", str(project), "--"]
+    assert run[:9] == ["run", "--bg", "--no-parent", "--no-notify", "--name", "demo.blacksmith", "--cwd", str(project), "--"]
     assert run[10] == "-ic"
     manual = agent / "hc-skill.md"
     assert manual.read_text() == "test manual\n"
     expected_skills = [part for name in names for part in ("--skill", str(skills / name / "SKILL.md"))]
     assert shlex.split(run[11]) == [
         "exec", "env", "TZ=Asia/Seoul", "pi", "--agent-dir", str(agent),
-        "--session-dir", str(root / "States/Operations/productforge/blacksmith/sessions"), "-c",
+        "--session-dir", str(root / "States/Operations/productforge/blacksmith/sessions/demo"), "-c",
         "--no-context-files", "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-skills",
         *expected_skills, "--skill", str(window), "-e", str(director / "guard.ts"), "--append-system-prompt", str(director / "SOUL.md"),
         "--append-system-prompt", str(skills / "productforge-mode/SKILL.md"), "--append-system-prompt", str(manual),
+        "--append-system-prompt", "Your project (`PROJECT`) is `demo`. This session never works on another project.",
     ]
-    assert wait == ["wait", "blacksmith", "--timeout", "60"]
-    status = subprocess.run([launcher, "status"], cwd=project, check=True, capture_output=True, text=True)
-    assert f"blacksmith: live at test, project {project}" in status.stdout
-    refused = subprocess.run([launcher, "up"], cwd=other, capture_output=True, text=True)
-    assert refused.returncode == 1 and "To switch projects" in refused.stderr
-    subprocess.run([launcher], cwd=project, check=True)
-    assert [json.loads(line) for line in log.read_text().splitlines()] == [run, wait, ["attach", "blacksmith"]]
+    assert wait == ["wait", "demo.blacksmith", "--timeout", "60"]
+    status = subprocess.run([launcher, "demo", "status"], cwd=project, check=True, capture_output=True, text=True)
+    assert f"demo.blacksmith: live at test, checkout {project}" in status.stdout
+    refused = subprocess.run([launcher, "demo", "up"], cwd=other, capture_output=True, text=True)
+    assert refused.returncode == 1 and "To switch checkouts" in refused.stderr
+    subprocess.run([launcher, "demo"], cwd=project, check=True)
+    assert [json.loads(line) for line in log.read_text().splitlines()] == [run, wait, ["attach", "demo.blacksmith"]]
+    listed = subprocess.run([launcher], cwd=project, check=True, capture_output=True, text=True)
+    assert listed.stdout == "demo.furnace: live\n"
+    assert subprocess.run([launcher, "demo", "attach", "typo"], cwd=project, capture_output=True).returncode == 2
+    for bad in ("up", "main", "Demo", "a-project-id-longer-than-21"):
+        assert subprocess.run([launcher, bad], cwd=project, capture_output=True).returncode == 2
 
 
 def test_guard_tool_calls(tmp_path: Path) -> None:

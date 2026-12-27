@@ -215,7 +215,11 @@ def _feature_inputs(segment, nid, _assignment, _eid):
             supplied.update(item["id"] for item in contracts["items"])
         task = {"goal": row["goal"], "directives": row["adjustments"], "blocked_by": blocked,
                 "directions": [_assigned_direction(rework["directions"][did], supplied) for did in row["directions"]],
-                "references": references, "contract_references": contracts}
+                "references": references, "contract_references": contracts,
+                "defines": row.get("defines", []),
+                "defined_elsewhere": {name: other["feature"] for other in plan["allocation"]["assignments"]
+                                      for name in other.get("defines", [])
+                                      if other["feature"] != fid and fid in plan["shared_names"][name]}}
         adjustments = list(dict.fromkeys(item.split("/")[0] for item in row["adjustments"]))
         if not baseline and fid in plan["passing_baselines"]:
             # Historical pass suppresses issue hunting, but the new Detail is still reviewed in full.
@@ -384,7 +388,7 @@ def _relation_groups(plan):
                                                        if fid in affected_features(row)],
              "adjustments": []} for fid in plan["all_features"]]
     chains = derive_chains({"assignments": rows, "deferred": [], "summary": "배분 후보"},
-                           rework["directions"], plan["all_features"])
+                           rework["directions"], plan["all_features"], plan["shared_names"])
     groups = []
     for row in chains:
         if row.after is None:
@@ -413,7 +417,8 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
             remaining_segments=min(run.max_segments - run.segment + 1,
                                    run.definition["ordinary_cycle_allowance"] - plan["consumed_budget"]),
             executor_ref=run.definition["executor_refs"][executor], role_bindings={role: run.definition["role_bindings"][role]},
-            answered_questions=plan["answered_questions"],
+            answered_questions=plan["answered_questions"], shared_names=plan["shared_names"],
+            feature_links=plan["feature_links"],
         ))
         eid = effect_id(f"{graph_id}.compose")
         effect = await run.start_effect(SPEC_CYCLE_COMPOSE_ACTIVITY, payload, eid, graph_id=graph_id,
@@ -431,7 +436,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
                 raise TechnicalStop(errors[0])
             raise DirectorStop("Spec Manager: " + "; ".join(errors))
         allocation = result["plan"]
-        chains = derive_chains(allocation, plan["rework"]["directions"], plan["all_features"])
+        chains = derive_chains(allocation, plan["rework"]["directions"], plan["all_features"], plan["shared_names"])
         plan["allocation"] = record_plan(allocation, chains, plan["rework"]["own_items"])
         ref = await run.retain_evidence(effect_id(f"{graph_id}.allocation"), plan["allocation"])
         plan["read_verified_trees"] = [row.after for row in chains if row.after is not None]
