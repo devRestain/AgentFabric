@@ -14,8 +14,11 @@ from test_spec_v2_workflows import commit, direction, project, put
 
 def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
     page = owner_page({"alpha": "저장", "beta": "저장"})
-    page = page.replace("## 이번 버전에서 되는 것", "## 하지 않는 일")
-    page += "\n## 더 읽을거리\n\n## 다른 제목\n\n| a | b | c | d | e |\n|---|---|---|---|---|\n"
+    page = page.replace("## 이번 버전의 범위", "### 소유자가 정하는 것\n\n고릅니다.\n\n### 문제가 생기면\n\n- 늦었을 때\n\n"
+                        "### 소유자가 결정하는 것: 옛 제목\n\n고릅니다.\n\n## 2. 설명 없는 장\n\n끝.\n\n## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n"
+                        "| 기능, 허브 | x |\n\n## 이번 버전의 범위")
+    page = page.replace("| 이번에 만듭니다 | 하지 않습니다 |", "| 지금 됩니다 | 하지 않습니다 |")
+    page += "\n## 더 읽을거리\n\n| a | b | c | d | e |\n|---|---|---|---|---|\n"
     page += "\n> [!WARNING] REQ-1 😀 ①\n\n![그림][파일] <b>설명</b>\n"
     calls = []
 
@@ -27,45 +30,28 @@ def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
     failures = specs.owner_page_failures(page.encode(), ["alpha", "gamma"], {"REQ-1"})
     assert calls == [["flowchart LR\n  A[시작] --> B[완료]"]]
     assert all(re.match(r"spec/index.md:[1-9][0-9]*: \S", failure) for failure in failures)
-    for message in ("duplicate", "has only the sections", "Add the '## 이번 버전에서 되는 것'",
-                    "different item name", "at most four columns", "listed in map.md", "mapped feature 'gamma'",
+    for message in ("duplicate", "Move '## 이번 버전의 범위'", "different item name", "at most four columns", "listed in map.md",
+                    "mapped feature 'gamma'", "Give this item a name", "name in bold", "End this chapter's explanation",
+                    "Remove '허브'", "Write this heading as", "Use only these columns", "Add a table here with a '이번에 만듭니다' column",
                     "Replace the callout", "Replace the image", "instead of HTML", "instead of emoji", "circled numbers",
                     "Replace the record ID REQ-1", "Fix the Mermaid syntax: expected a node"):
-        assert any(message in failure for failure in failures), failures
+        assert any(message in failure for failure in failures), (message, failures)
     diagram_line = page.splitlines().index("  A[시작] --> B[완료]") + 1
     assert f"spec/index.md:{diagram_line}: Fix the Mermaid syntax: expected a node" in failures
 
 
-def test_owner_page_accepts_group_column_unlinked_rows_and_hidden_link_targets(monkeypatch):
-    page = owner_page({"alpha": "저장"})
-    page = page.replace("\n## 소유자가 결정하는 것", "| | 읽기 | 기존 방식 유지 |\n\n## 소유자가 결정하는 것")
+def test_owner_page_accepts_chapters_unlinked_features_and_hidden_link_targets(monkeypatch):
+    page = owner_page({"alpha": "저장"}).replace("index.md)\n\n## 이번", "index.md), 읽기\n\n### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n"
+                                                "  - 한 번만 알립니다.\n\n### 참고\n\n- 자유로운 목록\n\n## 이번")
     page = page.replace("시작]", "시작<br/>첫 단계]").replace("```mermaid\nflowchart LR", "```Mermaid\ngraph LR")
-    page = page.replace("사용자는 기능을 쓰는 사람입니다.", "사용자는 F-16을<br>쓰는 사람입니다.")
+    page = page.replace("한 번에 씁니다.", "F-16까지<br>한 번에 자주\n씁니다.")
+    page = page.replace("## 더 읽을거리", "## 다른 곳에서 만나는 이름\n\n| 이 문서 | 다른 곳 |\n|---|---|\n| 저장, 읽기, 자주 씁니다 | store |\n\n## 더 읽을거리")
     page += "\n[근거](features/alpha/requirements.md#REQ-100)\n"
     monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None])
     assert specs.owner_page_failures(page.encode(), ["alpha"], {"F-1", "REQ-100"}) == []
     assert "graph LR" in specs.owner_flowchart(page)
-
-
-def test_owner_page_accepts_numbered_items_without_tables_and_rejects_unjudged_lists(monkeypatch):
-    monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None])
-    page = re.sub(r"(?m)^\|.*\n", "", owner_page({}))
-    page = page.replace("## 기능\n", "## 기능\n\n### 1. [저장](features/alpha/index.md)\n\n글을 저장합니다.\n\n"
-                        "| 종류 | 기간 |\n|---|---|\n| 글 | 1년 |\n\n### 2. 찾기\n\n- 기존 방식 유지\n")
-    assert "|---" not in page.replace("|---|---|\n| 글", "")
-    assert specs.owner_page_failures(page.encode(), ["alpha"], ()) == []
-    broken = page.replace("### 2. 찾기", "### 2. 저장").replace("## 이런 상황에서는\n", "## 이런 상황에서는\n\n  - 늦었을 때\n\n### 2.\n")
-    failures = specs.owner_page_failures(broken.encode(), ["alpha", "beta"], ())
-    for message in ("different item name from '저장'", "a list item here is not judged", "Give this item a name", "mapped feature 'beta'"):
-        assert any(message in failure for failure in failures), failures
-    assert len(failures) == 4
-
-
-def test_owner_page_wrong_heading_is_not_repeated_for_each_feature(monkeypatch):
-    monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None])
-    page = owner_page({"alpha": "저장", "beta": "찾기"}).replace("## 기능\n", "## 기능 목록\n")
-    failures = specs.owner_page_failures(page.encode(), ["alpha", "beta"], ())
-    assert len(failures) == 2 and "'## 기능 목록'" in failures[0] + failures[1] and "Add the '## 기능'" in failures[0] + failures[1]
+    prose = page.replace("자세한 내용: ", "자세한 내용: 아래를 보세요 ")
+    assert any("write only feature names" in failure for failure in specs.owner_page_failures(prose.encode(), ["alpha"], ()))
 
 
 def test_record_ids_are_definitions_not_mentions():

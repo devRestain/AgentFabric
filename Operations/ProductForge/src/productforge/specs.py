@@ -673,8 +673,6 @@ def outline_check(project_dir: Path) -> list[str]:
 
 # --- Owner page -----------------------------------------------------------------
 
-_OWNER_HEADINGS = ("전체 흐름", "주고받는 곳", "기능", "소유자가 결정하는 것", "이런 상황에서는",
-                   "이번 버전에서 되는 것", "하지 않는 일", "이 문서의 말", "더 읽을거리")
 _OWNER_IDS = re.compile(r"(?<![A-Za-z0-9_-])(?:REQ|AC|ADR|D|Q|C|I|F|X)-[0-9]+(?:-[0-9]+)?(?![A-Za-z0-9_-])")
 _DEFINED_ID = re.compile(r"(?m)^(?:#{2,3} |- |\| *)((?:REQ|AC|F|X)-[0-9]+(?:-[0-9]+)?)(?=[ :|]|$)")
 _OWNER_CIRCLED = re.compile(r"[\u2460-\u249b\u24ea-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf]")
@@ -702,10 +700,12 @@ def _in_owner_section(line: int, headings: list[tuple[int, str]], section: str) 
 
 
 def owner_flowchart(page: str) -> str:
-    """Return the source of the first flowchart in the owner's main flow section."""
+    """Return the source of the first flowchart in the owner's overview section."""
+    from productforge import spec_graph
+
     _, headings, diagrams, _ = _owner_markdown(page)
     return next((diagram for start, diagram in diagrams if _FLOWCHART.match(diagram)
-                 and _in_owner_section(start, headings, "전체 흐름")), "")
+                 and _in_owner_section(start, headings, spec_graph.OVERVIEW)), "")
 
 
 def record_ids(names: Iterable[str], spec: Iterable[bytes], cycles: Iterable[bytes]) -> set[str]:
@@ -734,100 +734,101 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
     def fail(line: int, message: str) -> None:
         failures.append((line, message))
 
+    g = spec_graph
+    order = (g.OVERVIEW, "", g.SCOPE, g.NAMES, g.READING)  # "" stands for the freely named chapters.
     sections: dict[str, int] = {}
-    last = -1
-    for n, name in headings:
+    chapters: list[tuple[int, int]] = []
+    last = 0
+    ends = [n for n, _ in headings[1:]] + [len(text.splitlines()) + 1]
+    for (n, name), end in zip(headings, ends):
         if not name:
-            continue
-        if name not in _OWNER_HEADINGS:
-            fail(n, f"Move the content of '## {name}' into the fitting section and remove this heading; "
-                    "the owner page has only the sections in pf-spec-author.")
             continue
         if name in sections:
             fail(n, f"Combine this duplicate '## {name}' with line {sections[name]}.")
             continue
         sections[name] = n
-        position = _OWNER_HEADINGS.index(name)
+        position = order.index(name) if name in order else 1
+        if position == 1:
+            chapters.append((n, end))
         if position < last:
-            fail(n, f"Move '## {name}' into the section order in pf-spec-author.")
+            fail(n, f"Move '## {name}': the order is '{g.OVERVIEW}', the chapters, '{g.SCOPE}', '{g.NAMES}', '{g.READING}'.")
         last = max(last, position)
-    for position, name in enumerate(_OWNER_HEADINGS):
-        if name not in sections and name != "주고받는 곳":
-            before = next((sections[h] for h in _OWNER_HEADINGS[position + 1:] if h in sections), 1)
-            fail(before, f"Add the '## {name}' section in the order in pf-spec-author.")
-
-    if flow := sections.get("전체 흐름"):
-        if not any(_in_owner_section(n, headings, "전체 흐름") and _FLOWCHART.match(diagram)
-                   for n, diagram in diagrams):
-            fail(flow, "Add a ```mermaid block that starts with 'flowchart' or 'graph' to '## 전체 흐름'.")
+    first = min(sections.values(), default=1)
+    for name in (g.OVERVIEW, g.SCOPE, g.READING):
+        if name not in sections:
+            fail(first, f"Add the '## {name}' section in the order in pf-spec-author.")
+    if not chapters:
+        fail(first, f"Explain the product in chapters between '## {g.OVERVIEW}' and '## {g.SCOPE}'.")
+    if (flow := sections.get(g.OVERVIEW)) and not owner_flowchart(text):
+        fail(flow, f"Add a ```mermaid block that starts with 'flowchart' or 'graph' to '## {g.OVERVIEW}'.")
     if unclosed:
         fail(len(text.splitlines()), "Close the last fenced block.")
 
-    by_line = {item.line: item for item in spec_graph.page_items({}, markdown=(visible, tables))}
+    found = list(g._find_items(visible, tables))
     names: dict[str, int] = {}
     linked: set[str] = set()
     mapped = None if mapped_features is None else set(mapped_features)
     existing = set(existing_ids)
-    item_headings = [n for n, line in visible if (m := spec_graph._HEADING.fullmatch(line)) and len(m[1]) == 3]
-
-    def check_name(item: spec_graph.PageItem) -> None:
+    for one in found:
+        item = one.item
         if not item.name:
-            fail(item.line, "Give this item a name; repeat a row's name with what differs instead of grouping rows.")
+            fail(item.line, "Start this situation with its name in bold, such as '- **받는 도중에 끊겼다면,** ...'."
+                 if item.table == g.SITUATION else "Give this item a name; see the item forms in pf-spec-author.")
         elif item.name in names:
             fail(item.line, f"Use a different item name from '{item.name}' on line {names[item.name]}; "
                             "add the situation or result that tells them apart.")
         else:
             names[item.name] = item.line
-
-    def check_feature(item: spec_graph.PageItem, name: str) -> None:
-        links = list(spec_graph._links(name))
-        if not links and not item.feature:
-            return  # An unlinked feature name means the existing behavior stays.
-        if (len(links) != 1 or not item.feature
-                or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature)):
-            fail(item.line, "Link the feature name to that feature's overview (features/<fid>/index.md).")
+        if item.table != g.FEATURE:
+            continue
+        links = list(g._links(one.text))
+        if not links and one.valid:
+            continue  # An unlinked feature name means the existing behavior stays.
+        if not one.valid or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature):
+            fail(item.line, "After '자세한 내용:' write only feature names separated by commas, each linked to its "
+                            "overview (features/<fid>/index.md).")
         elif mapped is not None and item.feature not in mapped:
             fail(item.line, "Link only features listed in map.md; leave unchanged, unmapped features unlinked.")
         elif item.feature in linked:
-            fail(item.line, "Link this mapped feature only once in '## 기능'.")
+            fail(item.line, "Give this mapped feature one '자세한 내용:' link, in the chapter that explains it.")
         else:
             linked.add(item.feature)
+    explained = {one.chapter for one in found if one.item.table == g.FEATURE}
+    for n, _ in chapters:
+        if n not in explained:
+            fail(n, "End this chapter's explanation with a '자세한 내용:' line naming its features, before the first '###'.")
+    if mapped is not None and chapters:  # Otherwise the missing chapters are the one error.
+        for missing in sorted(mapped - linked):
+            fail(chapters[0][0], f"Link the mapped feature '{missing}' in the '자세한 내용:' line of its chapter.")
 
-    lines = text.splitlines()
-    for n in item_headings:
-        if item := by_line.get(n):
-            check_name(item)
-            if item.table == "기능":
-                check_feature(item, lines[n - 1])
     for n, line in visible:
-        above = next((h for h, _ in reversed(headings) if h < n), 0)
-        if (re.match(r" {0,3}(?:[-+*]|\d{1,3}[.)])[ \t]", line) and not any(above < h < n for h in item_headings)
-                and any(_in_owner_section(n, headings, name) for name in spec_graph._TABLES)):
-            fail(n, "Write each item of this section as a '### 1. <이름>' heading with text below it; "
-                    "a list item here is not judged.")
+        if ((heading := g._HEADING.fullmatch(line)) and len(heading[1]) == 3 and re.match("소유자가|문제가", heading[2])
+                and heading[2] != g.SITUATION and not g._DECISION_HEADING.match(heading[2])
+                and any(start < n < end for start, end in chapters)):
+            fail(n, f"Write this heading as '### {g.DECISION}: <이름>' or '### {g.SITUATION}', or give it another title.")
+    scope_columns = set()
     for n, header, rows in tables:
         if len(header) > 4:
             fail(n, "Use at most four columns in this table.")
-        above = next((h for h, _ in reversed(headings) if h < n), 0)
-        feature_table = _in_owner_section(n, headings, "기능") and not any(above < h < n for h in item_headings)
-        if feature_table and header.count("기능") != 1:
-            fail(n, "Use one column named '기능' for the readable feature names and links.")
         for line, row in rows:
-            cells = spec_graph._cells(row)
-            if len(cells) > 4 and len(header) <= 4:
+            if len(g._cells(row)) > 4 and len(header) <= 4:
                 fail(line, "Use at most four cells in this row; escape a literal pipe as '\\|'.")
-            item = by_line.get(line)
-            if item is None:
-                continue
-            check_name(item)
-            if not feature_table or header.count("기능") != 1:
-                continue
-            column = header.index("기능")
-            if column < len(cells):
-                check_feature(item, row[slice(*cells[column])])
-    if mapped is not None and "기능" in sections:  # Otherwise the missing section is the one error.
-        for missing in sorted(mapped - linked):
-            fail(sections["기능"], f"Add an item linking the mapped feature '{missing}' to its overview.")
+        if _in_owner_section(n, headings, g.SCOPE):
+            scope_columns.update(header)
+            for name in header:
+                if name not in g.SCOPE_COLUMNS:
+                    fail(n, f"Use only these columns here: {', '.join(g.SCOPE_COLUMNS)}.")
+        elif _in_owner_section(n, headings, g.NAMES):
+            body = re.sub(r"\s+", " ", " ".join(g._plain(t) for m, t in visible if m < sections[g.NAMES]))
+            for line, row in rows:
+                cells = g._cells(row)
+                for term in g._plain(row[slice(*cells[0])]).split(",") if cells else ():
+                    if term.strip() and term.strip() not in body:
+                        fail(line, f"Remove '{term.strip()}'; the page never uses this name.")
+    if g.SCOPE in sections:
+        for name in (g.SCOPE_COLUMNS[0], g.SCOPE_COLUMNS[-1]):
+            if name not in scope_columns:
+                fail(sections[g.SCOPE], f"Add a table here with a '{name}' column.")
 
     for n, line in visible:
         if _DEFINITION.fullmatch(line):

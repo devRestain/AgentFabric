@@ -669,8 +669,8 @@ def test_page_is_compared_with_the_last_approved_page(spec_project, capsys):
     checkout, tip = spec_project.spec_checkout, "a" * 40
     git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _write_opted(checkout)
-    page = "# 제품\n\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n| 검색 | 문서를 찾습니다. |\n"
-    linked = page.replace("| 검색 |", "| [검색](features/search/index.md) |")
+    page = "# 제품\n\n## 기능\n\n문서를 찾습니다.\n\n자세한 내용: 검색\n"
+    linked = page.replace(": 검색", ": [검색](features/search/index.md)")
 
     def unchanged(text, ref):
         _put(checkout, "spec/index.md", text)
@@ -696,7 +696,7 @@ async def test_map_stub_readers_and_actual_pass(tmp_path):
     _write_opted(tmp_path)
     project = tmp_path / PROJECT
     page = project / "spec/index.md"
-    page.write_text(page.read_text() + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n")
+    page.write_text(page.read_text() + "\n## 승인\n\n### 소유자가 정하는 것: 승인 시간\n\n아침에 승인합니다.\n")
     assert specs.outline_check(project) == []
     assert await outline_check_activity(OutlineCheckInput(str(tmp_path), PROJECT)) == {"passed": True, "failures": []}
     assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}

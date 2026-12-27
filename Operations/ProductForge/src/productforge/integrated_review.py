@@ -294,7 +294,7 @@ def _validate_items(result, targets, graph, files, *, target_documents=None):
         id = row["id"]
         if row["status"] != "met" and id not in finding_ids:
             raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the page ID")
-        if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않는 일":
+        if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않습니다":
             raise ValueError(f"{id}: a met item requires evidence")
         passages = {cite for cite in row["evidence"] if _cites_passage(cite, files, target_documents or set())}
         if (target_documents is not None and row["status"] == "met" and targets[id]["table"] == "기능"

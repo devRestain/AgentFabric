@@ -270,10 +270,10 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
         anchor = "#관계" if node == "outline-fix" else "#없는-제목"
         page = cwd / "demo/spec/index.md"
         page_text = page.read_text()
-        if node == "outline" and "| 승인 시간 |" not in page_text:
-            page.write_text(page_text.replace("\n## 이런 상황에서는", "| 승인 시간 | 아침 |\n\n## 이런 상황에서는")
-                            .replace("\n## 이번 버전에서 되는 것", "| 승인 지연 | 기다립니다. |\n\n## 이번 버전에서 되는 것")
-                            .replace("| 누구 | 사용자 |", "| 누구 | 사용자 😀 |"))
+        if node == "outline" and "승인 시간" not in page_text:
+            page.write_text(page_text.replace("\n## 이번 버전의 범위", "\n### 소유자가 정하는 것: 승인 시간\n\n아침입니다.\n\n"
+                                              "### 문제가 생기면\n\n- **승인 지연,** 기다립니다.\n\n## 이번 버전의 범위")
+                            .replace("사용자가 기능을 씁니다.", "사용자가 기능을 씁니다. 😀"))
         elif node == "outline-fix":
             page.write_text(page_text.replace(" 😀", ""))
         grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
@@ -311,11 +311,11 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
-    assert "spec/index.md:5: Write the meaning in words instead of emoji" in calls[1]["prompt"]
+    assert "spec/index.md:3: Write the meaning in words instead of emoji" in calls[1]["prompt"]
     assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
     page_lines = (harness.project / "spec/index.md").read_text().splitlines()
-    for name in ("승인 시간", "승인 지연"):
-        line = next(n for n, text in enumerate(page_lines, 1) if text.startswith(f"| {name} |"))
+    for start in ("### 소유자가 정하는 것: 승인 시간", "- **승인 지연,**"):
+        line = next(n for n, text in enumerate(page_lines, 1) if text.startswith(start))
         assert f"spec/index.md:{line}: Name this owner item" in calls[1]["prompt"]
     for call in calls:
         prompt = call["prompt"]
@@ -323,7 +323,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
                       "기능 | 파일 | REQ 대역 | 설명", "[features/<fid>/index.md](features/<fid>/index.md)",
                       "`external.md`", "features/<fid>/facts.md", "## 설계 선택", "## 공유 계약"):
             assert token in prompt, token
-        assert "## 전체 흐름" not in prompt  # page form is supplied by the role brief
+        assert "## 한눈에 보기" not in prompt  # page form is supplied by the role brief
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
