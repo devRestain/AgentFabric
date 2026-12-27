@@ -36,8 +36,9 @@ SKIPPED_DIRECTORIES = {"node_modules", "__pycache__"}
 
 
 def verified_catalog() -> dict:
-    release.verified()
-    return release.load_catalog()
+    catalog = release.load_catalog()
+    release.verified(catalog)
+    return catalog
 
 
 def default_range(profile: dict) -> str:

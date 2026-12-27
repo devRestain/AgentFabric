@@ -200,6 +200,22 @@ class SeedTest(unittest.TestCase):
                 seed.new("Demo", None)
         self.assertEqual(list(self.operation.parent.iterdir()), [])
 
+    def test_verified_catalog_returns_the_checked_object_and_reloads_each_call(self):
+        with patch.object(seed.release, "CORE", self.core), \
+             patch.object(seed.release, "load_catalog", wraps=seed.release.load_catalog) as load, \
+             patch.object(seed.release, "verified", wraps=seed.release.verified) as verify:
+            catalog = seed.verified_catalog()
+            load.assert_called_once_with()
+            verify.assert_called_once_with(catalog)
+            self.assertIs(catalog, verify.call_args.args[0])
+
+            self.catalog["catalog_id"] += ".changed"
+            self.write_json(self.core / "contracts/catalog.json", self.catalog)
+            with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+                seed.verified_catalog()
+            self.assertEqual(load.call_count, 2)
+            self.assertEqual(verify.call_args.args[0], self.catalog)
+
     def test_new_and_check_verify_the_frozen_release(self):
         self.seed("init")
         path = self.core / "schemas/ResourceReference.schema.json"
