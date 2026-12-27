@@ -138,7 +138,7 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
     ("pf-pf.lemnosisland.b30-r1", "outline", 14, "lemnosisland.outline.r14."),
     ("pf-pf.lemnosisland.b30-r1", "spec_cycle_plan", 18, "lemnosisland.plan.r18."),
     ("pf-pf.lemnosisland.b30-r1", "final_review-part-2", 18, "lemnosisland.final-p2.r18."),
-    ("pf.lemnosisland.b31.r1.s1.graph.mailbox-intake-api.n3", "worker-mailbox-intake-api", 1, "mailbox-intake-api.build.r1."),
+    ("pf.lemnosisland.b31.r1.s1.graph.mailbox-intake-api.n3", "worker-mailbox-intake-api", 1, "mailbox-intake-a.build.r1."),
     ("pf.lemnosisland.b31.r1.s1.graph.x.n4", "task_review-mailbox-intake-api", 1, "mailbox-intake.review.r1."),
 ])
 def test_pane_name_shows_who_works_on_what(workflow_id, node, round_num, readable):
@@ -151,6 +151,22 @@ def test_every_provider_step_has_a_readable_name():
 
     assert set(schemas.NODE_SCHEMAS) <= set(pane_names._STEPS)
     assert pane_names.wait_pane_name("pf-pf.lemnosisland.b30-r1")[:-6] == "lemnosisland.b30.wait."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("hint", "sends"), [("nothing was typed; check hc read t1, then retry", 3), ("it may have arrived", 1)])
+async def test_a_pane_that_is_still_drawing_gets_the_prompt_later(monkeypatch, hint, sends):
+    monkeypatch.setattr(hc_client, "SEND_RETRY_SECS", 0)
+    replies = [(5, {"error": {"kind": "unavailable", "hint": hint}})] * 2 + [(0, {"reason": "status"})]
+    sent = []
+
+    class Starting:
+        async def send(self, pane, text, *, wait, timeout):
+            sent.append(text)
+            return replies[len(sent) - 1]
+
+    code, _ = await hc_client._send_when_settled(Starting(), "pane", "go", stage="primary", timeout=1)
+    assert len(sent) == sends and code == (0 if sends == 3 else 5)
 
 
 def test_status_object_normalization() -> None:

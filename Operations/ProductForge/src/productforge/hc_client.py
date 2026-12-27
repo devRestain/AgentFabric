@@ -25,6 +25,8 @@ logger = logging.getLogger("productforge.hc_client")
 HC_WAIT_TIMEOUT_SECS = 20
 MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
+SEND_SETTLE_SECS = 180  # how long a starting pane may refuse input before the launch fails
+SEND_RETRY_SECS = 3.0
 
 
 class ProviderLimitError(RuntimeError):
@@ -505,6 +507,24 @@ async def _wait_for_pane_ready(
     )
 
 
+async def _send_when_settled(hc: HcClient, pane: str, text: str, *, stage: str, timeout: int) -> tuple[int, dict[str, Any]]:
+    """Send once the pane accepts input.
+
+    hc refuses while a starting program still draws, such as an animated welcome screen, and confirms that it
+    typed nothing. Only that refusal is safe to repeat.
+    """
+    deadline = asyncio.get_running_loop().time() + SEND_SETTLE_SECS
+    while True:
+        code, result = await hc.send(pane, text, wait=True, timeout=timeout)
+        error = result.get("error")
+        refused = isinstance(error, dict) and error.get("kind") == "unavailable" and "nothing was typed" in str(error.get("hint"))
+        if code == 0 or not refused or asyncio.get_running_loop().time() >= deadline:
+            return code, result
+        _heartbeat({"pane": pane, "stage": f"{stage}:starting"})
+        logger.info("pane=%s is still starting; sending again (%s)", pane, stage)
+        await asyncio.sleep(SEND_RETRY_SECS)
+
+
 async def _send_prompt_and_wait(
     hc: HcClient,
     pane: str,
@@ -518,9 +538,7 @@ async def _send_prompt_and_wait(
     """Send a one-line trigger via `hc send --wait --timeout 20` and loop `hc wait`."""
     _heartbeat({"pane": pane, "stage": f"{stage}:send"})
     logger.info("sending pane=%s stage=%s timeout=%d", pane, stage, wait_timeout)
-    code, send_res = await hc.send(
-        pane, prompt_line, wait=True, timeout=wait_timeout
-    )
+    code, send_res = await _send_when_settled(hc, pane, prompt_line, stage=stage, timeout=wait_timeout)
     info = await hc.get(pane)
     reason = _extract_reason(send_res)
     if info is None:
@@ -555,9 +573,7 @@ async def _send_prompt_and_wait(
                 trust_settle_delay=trust_settle_delay,
             )
             _heartbeat({"pane": pane, "stage": f"{stage}:resend"})
-            code, send_res = await hc.send(
-                pane, prompt_line, wait=True, timeout=wait_timeout
-            )
+            code, send_res = await _send_when_settled(hc, pane, prompt_line, stage=stage, timeout=wait_timeout)
             info = await hc.get(pane)
             reason = _extract_reason(send_res)
             if info is None:

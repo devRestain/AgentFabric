@@ -348,6 +348,8 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
     awaited = state.get("defined_elsewhere", {})
     failures = [*(spec_graph_inputs.location(p) for p in problems
                   if spec_graph_inputs.feature_owner(graph, p) == fid and p.name not in awaited),
+                *(f"spec/{prefix}facts.md: Define {name!r} as a fact alias. This task assigns its definition to this feature."
+                  for name in state.get("defines", ()) if name not in graph.defined_names),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
@@ -770,8 +772,8 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths. "
-        "`defines` lists the shared names this feature defines, unless one is an ordinary word that only needs its backticks "
-        "removed. `defined_elsewhere` maps each other name to the feature that defines it: link that fact when it is supplied, "
+        "`defines` lists the shared names this feature must define in its `facts.md`; other features rely on them. "
+        "`defined_elsewhere` maps each other name to the feature that defines it: link that fact when it is supplied, "
         "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
         f"{judgement}\n"
     )
