@@ -532,7 +532,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      only the shared half goes to `shared` and only the feature half goes to the Manager, with the same ID.
      The Manager provides goals, assigns each feature half to all its affected features and covers each
      adjust directive, or defers items with a reason and a cause (`dependency`, `owner_decision` or `limit`).
-     It may name the one feature that `defines` a shared name; the writers receive that decision. Code derives affected features from `changes`, or from the named features of
+     It may name the one feature that `defines` a shared name; the writers receive that decision. A feature that
+     runs before the definer may pass with the name undefined; the check of the merged spec then asks for its link. Code derives affected features from `changes`, or from the named features of
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
      are deferred together by feature ID. A finding covered by an open direction for one of its
      affected features is not a separate own item, even when the feature takes other directions.

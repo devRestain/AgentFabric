@@ -140,7 +140,6 @@
 /decision id=D_FEATURE_THREADS state=rejected action="Supersede by D_CYCLE_THREADS the earlier rule of one persistent Discord thread per project and feature across cycles" source="user_request;SPEC.md"
 /decision id=D_CONTEXT_IN_FILES state=accepted action="Keep all resume context in Specs records and ProductForge State and never only in a conversation or Temporal history" source="user_request;SPEC.md"
 /scope id=S_WIKI_PUBLICATION state=in action="Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites"
-/scope id=S_CONCURRENT state=out action="Run several projects concurrently"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change KnowledgeOS or live Vaults other than Specs from ProductForge work"
 /accept id=SPEC_REDESIGN.TOKEN_SCOPE state=pass action="Narrow Detail to carried findings answered questions accepted ADRs and AC gaps carry findings across outline approvals cap feature issues bound feature review to open items and diffs pin target source evidence and turn off pi context files" evidence=E_ISSUES_38_40_STATIC

@@ -472,7 +472,7 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
         if fid in assigned:
             errors.append(f"{fid}: duplicate assignment")
         assigned.add(fid)
-        if not (row["directions"] or row["adjustments"] or own.get(fid)):
+        if not (row["directions"] or row["adjustments"] or own.get(fid) or row.get("defines")):
             errors.append(f"{fid}: assignment has no open rework items")
         for item in [*row["directions"], *row["adjustments"]]:
             taken[item].add(fid)
@@ -488,8 +488,8 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
         if bool(row.get("after")) != bool(row.get("after_reason")):
             errors.append(f"{fid}: give after_reason exactly when after names a feature")
         for name in row.get("defines", []):
-            if fid not in shared_names.get(name, {}):
-                errors.append(f"{fid}: {name!r} is not a listed shared name that this feature uses")
+            if name not in shared_names:
+                errors.append(f"{fid}: {name!r} is not a listed shared name")
             elif name in definer:
                 errors.append(f"{name!r}: only one feature may define it, not {definer[name]} and {fid}")
             definer.setdefault(name, fid)
@@ -582,7 +582,7 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
     definer = {name: fid for fid, row in rows.items() for name in row.get("defines", [])}
     # These two only order features, so a later one sees the earlier result without being blocked by it.
     for name, uses in shared_names.items():
-        together = rows.keys() & uses.keys()
+        together = rows.keys() & {*uses, definer.get(name)}
         for a, b in combinations(sorted(together), 2):
             relate(a, b, related)
         if len(together) > 1 and name in definer:

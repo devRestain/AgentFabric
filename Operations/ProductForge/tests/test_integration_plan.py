@@ -143,10 +143,10 @@ def test_manager_order_names_and_deferrals_are_checked():
     rows = [assignment(a, adjustments=["D-1/D1"]), assignment(b, adjustments=["D-1/D1"])]
     rows[0].update(defines=["state"], after=[b], after_reason="b의 값을 읽습니다.")
     assert validate_plan(plan(rows), rework, [a, b], shared_names=names) == []
-    rows[0]["defines"] = ["state", "only_b"]
+    rows[0]["defines"] = ["state", "only_b", "unknown"]  # a definer need not use the name itself
     rows[1].update(defines=["state"], after=[a])
     assert validate_plan(plan(rows), rework, [a, b], shared_names=names) == [
-        "alpha: 'only_b' is not a listed shared name that this feature uses",
+        "alpha: 'unknown' is not a listed shared name",
         "bravo: give after_reason exactly when after names a feature",
         "'state': only one feature may define it, not alpha and bravo", "after must not form a cycle"]
     late = plan(deferred=["D-1/D1"])

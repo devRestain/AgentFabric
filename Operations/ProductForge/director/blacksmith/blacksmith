@@ -42,6 +42,7 @@ if ! [[ "$project" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || [ ${#project} -gt 21 ]
   echo "blacksmith: $project is not a project ID of at most 21 characters" >&2
   exit 2
 fi
+[ $# -le 2 ] || action=invalid
 case "$action" in attach | up | status) ;; *)
   echo "usage: blacksmith [<project> [attach|up|status]]" >&2
   exit 2

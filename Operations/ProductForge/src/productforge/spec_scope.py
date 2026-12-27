@@ -113,8 +113,7 @@ def managed_scopes(plan: Mapping, assigned: Mapping[str, dict]) -> dict:
     """
     valid = set(plan["valid_passed_features"])
     if not plan.get("bootstrap"):
-        valid.update(fid for fid, items in plan["rework"]["own_items"].items()
-                     if any(item.get("kind") == "gate" for item in items))
+        valid.update(plan["structure_failures"])
     return {
         "detail_scope": [fid for fid in plan["all_features"] if fid in assigned],
         "detail_reasons": {fid: [row["goal"]] for fid, row in assigned.items()},

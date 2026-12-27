@@ -1974,6 +1974,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             if managed:
                 management.update(
                     managed=True, reference_inventory=inventory, shared_names=shared_names,
+                    structure_failures=sorted(graph_invalid),
                     feature_links=spec_graph.feature_links(graph),
                     feature_summaries=[{"feature": f["id"], "summary": f["summary"]}
                                        for f in index["features"] if f["id"] in writable],

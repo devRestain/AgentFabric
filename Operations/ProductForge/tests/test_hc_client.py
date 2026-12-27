@@ -132,25 +132,25 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
 
 
 @pytest.mark.parametrize(("workflow_id", "node", "round_num", "readable"), [
-    ("pf.lemnosisland.b30.r1.s1.feature.experience-synthesis.n4", "fix", 1, "experience-synthesis.fix.r1."),
+    ("pf.lemnosisland.b30.r1.s1.feature.experience-synthesis.n4", "fix", 1, "experience-synthes.fix.r1."),
     ("pf.lemnosisland.b30.r1.s1.feature.mailbox-intake.n2", "feature_review", 2, "mailbox-intake.review.r2."),
-    ("pf.lemnosisland.b30.r1.s1.feature.experience-synthesis.n4", "feature_review", 1, "experience-synthe.review.r1."),
+    ("pf.lemnosisland.b30.r1.s1.feature.experience-synthesis.n4", "feature_review", 1, "experience-synt.review.r1."),
     ("pf-pf.lemnosisland.b30-r1", "outline", 14, "lemnosisland.outline.r14."),
     ("pf-pf.lemnosisland.b30-r1", "spec_cycle_plan", 18, "lemnosisland.plan.r18."),
     ("pf-pf.lemnosisland.b30-r1", "final_review-part-2", 18, "lemnosisland.final-p2.r18."),
     ("pf.lemnosisland.b31.r1.s1.graph.mailbox-intake-api.n3", "worker-mailbox-intake-api", 1, "mailbox-intake-api.build.r1."),
-    ("pf.lemnosisland.b31.r1.s1.graph.x.n4", "task_review-mailbox-intake-api", 1, "mailbox-intake-ap.review.r1."),
+    ("pf.lemnosisland.b31.r1.s1.graph.x.n4", "task_review-mailbox-intake-api", 1, "mailbox-intake.review.r1."),
 ])
 def test_pane_name_shows_who_works_on_what(workflow_id, node, round_num, readable):
     name = make_pane_name(workflow_id, node, round_num)
-    assert name[:-4] == readable and len(name) <= 32
+    assert name[:-6] == readable and len(name) <= 32
 
 
 def test_every_provider_step_has_a_readable_name():
     from productforge import pane_names, schemas
 
     assert set(schemas.NODE_SCHEMAS) <= set(pane_names._STEPS)
-    assert pane_names.wait_pane_name("pf-pf.lemnosisland.b30-r1")[:-4] == "lemnosisland.b30.wait."
+    assert pane_names.wait_pane_name("pf-pf.lemnosisland.b30-r1")[:-6] == "lemnosisland.b30.wait."
 
 
 def test_status_object_normalization() -> None:

@@ -343,7 +343,11 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
 
     changes = _introduced_failures(specs._outline_failures(list(before.items())),
                                    specs._outline_failures(list(view.items()))) if view != before else []
-    failures = [*(spec_graph_inputs.location(p) for p in problems if spec_graph_inputs.feature_owner(graph, p) == fid),
+    # A name assigned to a feature that has not written it yet is not this feature's failure. The check of the
+    # merged spec still requires the definition and the link.
+    awaited = state.get("defined_elsewhere", {})
+    failures = [*(spec_graph_inputs.location(p) for p in problems
+                  if spec_graph_inputs.feature_owner(graph, p) == fid and p.name not in awaited),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]

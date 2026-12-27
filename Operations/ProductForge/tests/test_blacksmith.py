@@ -169,6 +169,7 @@ else:
     assert [json.loads(line) for line in log.read_text().splitlines()] == [run, wait, ["attach", "demo.blacksmith"]]
     listed = subprocess.run([launcher], cwd=project, check=True, capture_output=True, text=True)
     assert listed.stdout == "demo.furnace: live\n"
+    assert subprocess.run([launcher, "demo", "attach", "typo"], cwd=project, capture_output=True).returncode == 2
     for bad in ("up", "main", "Demo", "a-project-id-longer-than-21"):
         assert subprocess.run([launcher, bad], cwd=project, capture_output=True).returncode == 2
 

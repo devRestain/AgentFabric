@@ -1102,6 +1102,20 @@ GRAPH_SKILL = "Follow the bound `pf-spec-graph` skill."
 
 
 @pytest.mark.asyncio
+async def test_a_name_another_feature_will_define_does_not_fail_this_feature(tmp_path):
+    repo = make_repo(tmp_path)
+    paths = [repo / PROJECT / f"spec/features/{fid}/requirements.md" for fid in ("auth", "search")]
+    for path in paths:
+        path.write_text(path.read_text() + "\n`next_day`와 `own_name`을 읽는다.\n")
+    git(repo, "add", *map(str, paths))
+    git(repo, "commit", "-m", "shared names")
+    state = make_state(repo, base_commit=git(repo, "rev-parse", "HEAD"))
+    assert len((await nodes.load_context(state)).structure) == 2
+    [left] = (await nodes.load_context({**state, "defined_elsewhere": {"next_day": "search"}})).structure
+    assert "'own_name'" in left["text"]
+
+
+@pytest.mark.asyncio
 async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(tmp_path, fake_hc_cls, monkeypatch):
     repo = make_repo(tmp_path)
     base = git(repo, "rev-parse", "HEAD")
