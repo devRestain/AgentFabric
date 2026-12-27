@@ -20,10 +20,10 @@ Let the owner judge the product and its decisions without opening another file. 
 
 | Section | What to show |
 |---|---|
-| Opening, before the first H2 | Product title, what it does, whom it helps and why. Add a small summary table. |
-| `## 전체 흐름` | A fenced `mermaid` diagram starting with `flowchart` or `graph`, and a step table: who does what, in what order, with what result. Use the same plain names as the feature table and show where the owner decides. |
-| `## 주고받는 곳` (only when the structure needs explaining) | Where inputs and outputs go and who can use each place, with a Mermaid flowchart and a table. |
-| `## 기능` | A feature table with a `기능` column. In that column, link each mapped feature once by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
+| Opening, before the first H2 | Product title, what it does, whom it helps and why. |
+| `## 전체 흐름` | A fenced `mermaid` diagram starting with `flowchart` or `graph`, and numbered steps: who does what, in what order, with what result. Use the same plain names as `기능` and show where the owner decides. |
+| `## 주고받는 곳` (only when the structure needs explaining) | Where inputs and outputs go and who can use each place, with a Mermaid flowchart. |
+| `## 기능` | What each feature does for the user and when it runs. Link each mapped feature once by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
 | `## 소유자가 결정하는 것` | When the owner decides, what they see and what they decide. |
 | `## 이런 상황에서는` | Concrete situations, including failures or exceptions, and what happens. |
 | `## 이번 버전에서 되는 것` | What this version delivers, what needs separate activation and what comes later. Until it is built write `이번에 만듭니다`, not that it works now. |
@@ -31,13 +31,34 @@ Let the owner judge the product and its decisions without opening another file. 
 | `## 이 문서의 말` | Everyday word, formal term and a short explanation. |
 | `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
 
-Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid, except `<br>`. Tables have at most four columns. Give each judged row a distinct readable name, repeated rather than left empty for grouped rows: in the `기능` column for features and in the first cell for owner decisions, situations, version scope and exclusions. Put one short sentence in a cell and leave detailed conditions to the linked requirement; shortening must not change what is compared, decided or refused. Use everyday words and one idea per sentence; no visible record, requirement or feature IDs, file paths or other machine identifiers. There is no minimum or maximum length.
+**Items.** In `기능`, `소유자가 결정하는 것`, `이런 상황에서는`, `이번 버전에서 되는 것` and `하지 않는 일`, write each item as a `### 1. <이름>` heading with its explanation below. Number the items of a section in reading order. Give every item on the page a distinct readable name; `근거:` lines use it without the number. In `기능`, link the name: `### 1. [대여 접수](features/loan/index.md)`.
+
+**Paragraphs, lists and tables.** Explain in short paragraphs. Use a numbered list for steps and a plain list for parallel points. Use a table only when the reader compares the same few attributes across several entries and every cell is a few words. If a cell needs a sentence, write paragraphs instead. No section requires a table, and a table has at most four columns.
+
+**Sentences.** There is no limit on sentences or length.
+
+- Give each sentence one job. Put the condition, what happens and the result in separate sentences when one sentence would carry them all.
+- Do not compress. Unpack stacked Sino-Korean nouns into verbs and particles: not `미확인 결과 자동 재제출 금지`, but `결과를 확인하지 못했다면, 자동으로 다시 제출하지 않습니다.`
+- Put a comma where the reader should pause, and do not chain clauses with `-고` or `-며`.
+- Leave detailed conditions to the linked requirement. Rewording must not change what is compared, decided or refused.
+
+For example:
+
+```markdown
+### 2. 반납이 늦어졌을 때
+
+예정일이 지나면 다음 날 아침에 알림을 보냅니다. 알림은 하루에 한 번만 갑니다.
+
+일주일이 지나도 돌아오지 않으면 새 대여를 막습니다. 책을 반납하면 바로 다시 빌릴 수 있습니다.
+```
+
+Use everyday words. Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid, except `<br>`. Show no record, requirement or feature IDs, file paths or other machine identifiers.
 
 On the first slice, use the supplied target documents to cover the whole product on the
 page. Keep untouched features unlinked with their existing behavior; do not make map rows
-or stubs for them, and say once above the feature table that a name without a link keeps its
-existing behavior, not in each row. For a link-only revision, keep all other page text verbatim
-and wrap the confirmed row name in its feature overview link.
+or stubs for them, and say once at the start of `기능` that a name without a link keeps its
+existing behavior, not in each item. For a link-only revision, keep all other page text verbatim
+and wrap the confirmed item name in its feature overview link.
 
 Before reporting, check the page as the owner:
 
@@ -45,7 +66,8 @@ Before reporting, check the page as the owner:
 2. When I must decide something, does the page say where and how I will learn about it?
 3. Does it say what changes and what does not change when I approve?
 4. Is every new word explained in plain words where it first appears?
-5. On a revision: is every fact of the earlier page still there with the same meaning, on the page or in the node it links?
+5. Read aloud, is every sentence understood the first time?
+6. On a revision: is every fact of the earlier page still there with the same meaning, on the page or in the node it links?
 
 ### Feature overviews
 

@@ -756,12 +756,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
             before = next((sections[h] for h in _OWNER_HEADINGS[position + 1:] if h in sections), 1)
             fail(before, f"Add the '## {name}' section in the order in pf-spec-author.")
 
-    first_h2 = next((n for n, name in headings if name), len(text.splitlines()) + 1)
-    if not any(n < first_h2 for n, _, _ in tables):
-        fail(first_h2, "Put a short summary table before the first '##' heading.")
     if flow := sections.get("전체 흐름"):
-        if not any(_in_owner_section(n, headings, "전체 흐름") for n, _, _ in tables):
-            fail(flow, "Add a step table to '## 전체 흐름'.")
         if not any(_in_owner_section(n, headings, "전체 흐름") and _FLOWCHART.match(diagram)
                    for n, diagram in diagrams):
             fail(flow, "Add a ```mermaid block that starts with 'flowchart' or 'graph' to '## 전체 흐름'.")
@@ -773,10 +768,48 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
     linked: set[str] = set()
     mapped = None if mapped_features is None else set(mapped_features)
     existing = set(existing_ids)
+    item_headings = [n for n, line in visible if (m := spec_graph._HEADING.fullmatch(line)) and len(m[1]) == 3]
+
+    def check_name(item: spec_graph.PageItem) -> None:
+        if not item.name:
+            fail(item.line, "Give this item a name; repeat a row's name with what differs instead of grouping rows.")
+        elif item.name in names:
+            fail(item.line, f"Use a different item name from '{item.name}' on line {names[item.name]}; "
+                            "add the situation or result that tells them apart.")
+        else:
+            names[item.name] = item.line
+
+    def check_feature(item: spec_graph.PageItem, name: str) -> None:
+        links = list(spec_graph._links(name))
+        if not links and not item.feature:
+            return  # An unlinked feature name means the existing behavior stays.
+        if (len(links) != 1 or not item.feature
+                or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature)):
+            fail(item.line, "Link the feature name to that feature's overview (features/<fid>/index.md).")
+        elif mapped is not None and item.feature not in mapped:
+            fail(item.line, "Link only features listed in map.md; leave unchanged, unmapped features unlinked.")
+        elif item.feature in linked:
+            fail(item.line, "Link this mapped feature only once in '## 기능'.")
+        else:
+            linked.add(item.feature)
+
+    lines = text.splitlines()
+    for n in item_headings:
+        if item := by_line.get(n):
+            check_name(item)
+            if item.table == "기능":
+                check_feature(item, lines[n - 1])
+    for n, line in visible:
+        above = next((h for h, _ in reversed(headings) if h < n), 0)
+        if (re.match(r" {0,3}(?:[-+*]|\d{1,3}[.)])[ \t]", line) and not any(above < h < n for h in item_headings)
+                and any(_in_owner_section(n, headings, name) for name in spec_graph._TABLES)):
+            fail(n, "Write each item of this section as a '### 1. <이름>' heading with text below it; "
+                    "a list item here is not judged.")
     for n, header, rows in tables:
         if len(header) > 4:
             fail(n, "Use at most four columns in this table.")
-        feature_table = _in_owner_section(n, headings, "기능")
+        above = next((h for h, _ in reversed(headings) if h < n), 0)
+        feature_table = _in_owner_section(n, headings, "기능") and not any(above < h < n for h in item_headings)
         if feature_table and header.count("기능") != 1:
             fail(n, "Use one column named '기능' for the readable feature names and links.")
         for line, row in rows:
@@ -786,34 +819,15 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
             item = by_line.get(line)
             if item is None:
                 continue
-            if not item.name:
-                fail(line, "Write the name in this row too; repeat it with what differs instead of grouping rows.")
-            elif item.name in names:
-                fail(line, f"Use a different row name from '{item.name}' on line {names[item.name]}; "
-                           "add the situation or result that tells them apart.")
-            else:
-                names[item.name] = line
+            check_name(item)
             if not feature_table or header.count("기능") != 1:
                 continue
             column = header.index("기능")
-            if column >= len(cells):
-                continue
-            start, end = cells[column]
-            links = list(spec_graph._links(row[start:end]))
-            if not links and not item.feature:
-                continue  # An unlinked feature name means the existing behavior stays.
-            if (len(links) != 1 or not item.feature
-                    or posixpath.normpath(unquote(links[0][2])) != feature_doc_path(item.feature)):
-                fail(line, "Link the name in the '기능' column to that feature's overview (features/<fid>/index.md).")
-            elif mapped is not None and item.feature not in mapped:
-                fail(line, "Link only features listed in map.md; leave unchanged, unmapped features unlinked.")
-            elif item.feature in linked:
-                fail(line, "Link this mapped feature only once in the '기능' table.")
-            else:
-                linked.add(item.feature)
+            if column < len(cells):
+                check_feature(item, row[slice(*cells[column])])
     if mapped is not None and "기능" in sections:  # Otherwise the missing section is the one error.
         for missing in sorted(mapped - linked):
-            fail(sections["기능"], f"Add a row linking the mapped feature '{missing}' to its overview.")
+            fail(sections["기능"], f"Add an item linking the mapped feature '{missing}' to its overview.")
 
     for n, line in visible:
         if _DEFINITION.fullmatch(line):
@@ -822,7 +836,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
         if _OWNER_IMAGE.search(markup):
             fail(n, "Replace the image with text or a Mermaid diagram.")
         if re.match(r" {0,3}(?:>[ \t]*)+\[!", markup):
-            fail(n, "Replace the callout with plain text or a table.")
+            fail(n, "Replace the callout with plain text.")
         # Link destinations are not displayed; do not flag IDs, HTML delimiters or emoji there.
         for start, end, _, label in reversed(list(spec_graph._links(markup))):
             markup = markup[:start] + label + markup[end:]

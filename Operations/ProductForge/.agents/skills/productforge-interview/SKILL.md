@@ -164,7 +164,7 @@ current local path and heading or symbol for the writer's `Target locator` (`SPE
 If the slice uses shared
 contracts configured for the project, include `spec/external.md` in `spec_adds` when it does not
 exist: a Cycle cannot create a missing shared file. Show the current owner page, when it exists,
-and name the existing rows that may gain a feature link. If its text calls such a row
+and name the existing feature items that may gain a link. If its text calls such an item
 `기존 방식 유지`, plan that wording as an edit too. Before asking for confirmation, explain the
 exact feature directories and permitted shared files:
 

@@ -24,6 +24,33 @@ def test_page_neutral_only_wraps_the_confirmed_feature_cell():
         assert not page_unchanged(before, after, rows)
 
 
+def test_numbered_headings_are_owner_items_and_renumbering_is_not_a_change():
+    page = ("# 제품\n\n## 기능\n\n### 1. [저장](features/save/index.md)\n\n저장합니다.\n\n"
+            "| 종류 | 기간 |\n|---|---|\n| 글 | 1년 |\n\n### 2. 검색\n\n찾습니다.\n\n"
+            "## 이런 상황에서는\n\n### 1. 늦었을 때\n\n알립니다.\n\n#### 예외\n\n쉬는 날은 보내지 않습니다.\n\n"
+            "## 더 읽을거리\n\n### 1. 항목이 아님\n\n[늦으면](#1-늦었을-때) [예외](#예외)\n")
+    files = {"index.md": page.encode(), "features/save/index.md": "# 저장\n".encode(),
+             "features/save/requirements.md": "# 요구\n\n## REQ-1: 저장\n\n근거: 저장\n근거: 늦었을 때\n".encode()}
+    assert [(i.key, i.table, i.name, i.feature) for i in page_items(files)] == [
+        ("save", "기능", "저장", "save"), ("검색", "기능", "검색", ""), ("늦었을 때", "이런 상황에서는", "늦었을 때", "")]
+    problems, _ = check(files)
+    assert not [p for p in problems if p.rule == "b"], problems
+    graph = build(files)
+    assert {"page:save", "page:늦었을 때"} <= graph.nodes["REQ-1"].links
+    assert "| 글 | 1년 |" in graph.nodes["page:save"].text and "쉬는 날" in graph.nodes["page:늦었을 때"].text
+    assert graph.nodes["index.md#더-읽을거리"].links == {"page:늦었을 때"}
+
+    def revised(old, new):
+        return build({**files, "index.md": page.replace(old, new).encode()})
+
+    assert changed(graph, revised("### 2. 검색", "### 3. 검색")) == {}
+    assert changed(graph, revised("쉬는 날은", "주말에는")) == {"page:늦었을 때": "changed"}
+    renamed = build({path: text.decode().replace("늦었을", "지났을").encode() for path, text in files.items()})
+    assert changed(graph, renamed, renamed={"늦었을 때": "지났을 때"}) == {}
+    linked = page.replace("### 2. 검색", "### 2. [검색](features/search/index.md)")
+    assert page_unchanged(page, linked, {"search": "검색"}) and not page_unchanged(page, linked, {})
+
+
 def md(text):
     return dedent(text).lstrip("\n").encode()
 
