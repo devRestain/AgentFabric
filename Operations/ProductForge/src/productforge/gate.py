@@ -226,7 +226,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
              open_high_issues: int, outline_approved: bool, include_criteria: bool = False,
              required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None,
              contract_references=None, adrs: dict[str, bytes] | None = None) -> dict:
-    """Check the five readiness conditions; optionally return their failure evidence by criterion.
+    """Check readiness prerequisites before the Cycle method runs final review.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.

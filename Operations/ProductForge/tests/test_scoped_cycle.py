@@ -787,7 +787,7 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
 
     def on_int(hc: Any, pane: str, text: str) -> None:
         digest_to_write = "sha256:" + "0" * 64 if len(hc.sent) == 1 else expected_digest
-        (res_dir / "integrated_review_r2.json").write_text(
+        (res_dir / "scoped_integrated_review_r2.json").write_text(
             json.dumps(
                 {
                     "summary": "범위 내 통합 검토를 통과했습니다.",
@@ -841,14 +841,16 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
     assert out["digest"] == expected_digest
 
     prompt = (
-        root / "States" / "Operations" / "productforge" / "runs" / "wf-scoped-int" / "prompts" / "integrated_review_r2.md"
+        root / "States" / "Operations" / "productforge" / "runs" / "wf-scoped-int" / "prompts" / "scoped_integrated_review_r2.md"
     ).read_text(encoding="utf-8")
     assert "Scoped Integrated Specification Review" in prompt
     assert "REQ-101" in prompt
     assert "토큰 만료 시간을 1시간으로 명시" in prompt
     assert "만료 토큰 거부 인터페이스 확인" in prompt
-    assert "do NOT conduct new unrelated exploration" in prompt
-    assert "billing" not in prompt
+    from stub_spec_review import review_data
+
+    data = review_data(prompt)
+    assert "billing" not in data["feature_results"] and "billing" not in data["features"]
 
 
 def _pass_state(fid: str, verified: str, basis: str) -> dict[str, Any]:
@@ -906,7 +908,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     result_dir = results_dir("wf-feature-dir-int", root=root)
 
     def on_review(hc: Any, pane: str, text: str) -> None:
-        (result_dir / "integrated_review_r2.json").write_text(
+        (result_dir / "scoped_integrated_review_r2.json").write_text(
             json.dumps({"summary": "통과했습니다.", "verdict": "pass", "digest": digest, "findings": []}),
             encoding="utf-8",
         )
@@ -923,13 +925,11 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     )
     prompt = (
         root / "States" / "Operations" / "productforge" / "runs" / "wf-feature-dir-int" / "prompts"
-        / "integrated_review_r2.md"
+        / "scoped_integrated_review_r2.md"
     ).read_text(encoding="utf-8")
-    for token in ("`demo/spec/features/auth/`", "`spec/map.md`", "`spec/contracts/index.md`",
-                  "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
-                  '"REQ-100"', '"REQ-101"'):
-        assert token in prompt, token
-    assert "severity findings" not in prompt and "All four are advisory" not in prompt
+    from stub_spec_review import review_data
+
+    assert review_data(prompt)["scoped_target"]["selected_requirements"]["auth"]["selected_requirements"] == ["REQ-100", "REQ-101"]
 
     # Shared documents are still no cycle target.
     with pytest.raises(ValueError, match="spec/features/<fid>/"):

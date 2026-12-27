@@ -53,8 +53,8 @@ there and what you changed.
    that the owner can read on a phone.
 5. Reply `Done.` and stop. Never wait for a human answer; blocking questions go
    in the result as the schema allows.
-6. If the workflow sends a correction about an invalid result, fix only the
-   result file.
+6. If the workflow sends a correction, fix only the reported errors. Edit files
+   again only when the node's writer procedure authorizes a draft correction.
 
 ## Honesty
 

@@ -12,7 +12,8 @@ from temporalio import workflow
 from productforge import registry, spec_admission, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, affected_features, derive_chains, direction_id, record_plan,
+    DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
+    outline_direction, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
 from productforge.spec_feature_graph import (
@@ -27,6 +28,7 @@ from productforge.spec_feature_graph import (
     PrepareCycleWorktreesInput,
     ReadinessGateV2Input,
     RenderStatusInput,
+    SharedRepairInput,
     WriteCycleRecordInput,
     WriteQuestionsInput,
 )
@@ -41,6 +43,13 @@ CAPABILITIES = {"spec_feature_loop": registry.Capability(
     {"type": "object", "required": ["feature", "branch", "workflow_id", "result", "verified_commit"],
      "properties": {"feature": {"type": "string"}, "branch": {"type": "string"}, "workflow_id": {"type": "string"},
                     "result": {"enum": list(_FEATURE_RESULTS)}, "verified_commit": {"type": "string"}}},
+), "spec_cycle_shared": registry.Capability(
+    "1.0.0", "Repair designated shared spec files on a task branch based on the exact Cycle parent.",
+    {"type": "object", "required": ["commit", "branch"],
+     "properties": {"commit": {"type": "string"}, "branch": {"type": "string"}}},
+), "spec_cycle_prepare": registry.Capability(
+    "1.0.0", "Materialize admitted feature worktrees at the exact Cycle candidate without a provider.",
+    {"type": "object", "required": ["worktrees"], "properties": {"worktrees": {"type": "object"}}},
 )}
 _MECHANICAL = {"start_to_close_timeout": COMMIT_TIMEOUT, "retry_policy": COMMIT_RETRY}
 _GIT = {**_MECHANICAL, "start_to_close_timeout": timedelta(minutes=2)}
@@ -97,12 +106,41 @@ async def _effect(run, name: str, params, eid: str, *, graph_id=None, options=_M
     return result, ref
 
 
+def _shared_inputs(segment, _node, assignment, eid):
+    run, plan = segment.run, segment.data["plan"]
+    role, executor = assignment["role_id"], assignment["executor_id"]
+    return asdict(SharedRepairInput(
+        project=run.admitted["project"], specs_repo=run.admitted["context"]["specs_repo"], cycle=segment.data["cycle"],
+        base_commit=plan["base_commit"], workflow_id=eid, executor_ref=run.definition["executor_refs"][executor],
+        directions=plan["shared_directions"], graph_repairs=plan["graph_repairs"],
+        role_bindings={role: run.definition["role_bindings"][role]},
+        contract_references=run.admitted["context"]["method_inputs"].get("contract_references"),
+    ))
+
+
+async def _shared_settled(segment, _node, _eid, result, success):
+    if errors := result.get("errors"):
+        summary = "공유 파일을 고치지 못했습니다. 오류를 확인하고 수정 방향을 다시 정해 주세요. " + "; ".join(errors)
+        await _notice(segment, "feature_start", 1, status="error", detail=summary, features_run=0)
+        raise DirectorStop(summary)
+    _require_success("shared", success)
+    segment.data["shared_commit"] = result["commit"]
+
+
 def _prepare_inputs(segment, *_):
     run, plan = segment.run, segment.data["plan"]
-    return asdict(PrepareCycleWorktreesInput(
+    params = asdict(PrepareCycleWorktreesInput(
         **_checkout(run), specs_repo=run.admitted["context"]["specs_repo"], cycle=segment.data["cycle"],
         base_commit=plan["base_commit"], features=plan["verify_scope"],
+        shared_commit=segment.data.get("shared_commit", ""),
     ))
+    if not params["shared_commit"]:
+        params.pop("shared_commit")
+    return params
+
+
+def _candidate(segment):
+    return segment.data.get("shared_commit") or segment.data["plan"]["base_commit"]
 
 
 async def _prepare_settled(segment, _nid, _eid, _result, success):
@@ -119,6 +157,9 @@ def _assignment_references(segment, fid):
     admitted = segment.run.admitted["context"]["method_inputs"].get("contract_references")
     by_id = {item["id"]: item for item in admitted["items"]} if admitted else {}
     base = plan["reference_inventory"]
+    if "spec_inventory" in segment.results["prepare"]:
+        base = {**{path: meta for path, meta in base.items() if not path.startswith("spec/")},
+                **segment.results["prepare"]["spec_inventory"]}
     for ref in selectors:
         kind, source = ref["kind"], ref.get("feature")
         if kind == "contract":
@@ -129,7 +170,7 @@ def _assignment_references(segment, fid):
                     references["contract", path] = {"commit": admitted["commit"], "path": path, "blob": meta["blob"]}
             continue
         prior = segment.data.get("verified_trees", {}).get(source)
-        commit, files = prior if prior is not None else (plan["base_commit"], base)
+        commit, files = prior if prior is not None else (_candidate(segment), base)
         paths = ([ref["path"]] if kind == "spec" else
                  [path for path in files if _edit_feature(path) == source])
         for path in paths:
@@ -146,8 +187,8 @@ def _assigned_direction(direction, supplied):
 
 def _review_extensions(plan, contract_references=None):
     if plan["scope"] or plan.get("slice"):
-        return {}
-    return {"directions": plan["rework"]["directions"], "earlier_findings": plan.get("earlier_findings", []),
+        return {"contract_references": contract_references}
+    return {"directions": plan["open_directions"], "earlier_findings": plan.get("earlier_findings", []),
             "owner_can_supersede": plan["owner_can_supersede"], "goals": {fid: row["goal"] for fid, row in plan.get("managed_assignments", {}).items()},
             "contract_references": contract_references}
 
@@ -160,7 +201,8 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     run_detail = fid in (plan["detail_scope"] if scope else plan["detail_reasons"])
     own = [f for f in plan["carried_findings"] if f.get("feature") == fid or (not scope and not f.get("feature"))]
     adjustments = plan["adjustments"] if run_detail else []
-    baseline = plan["review_baselines"].get(fid, "")
+    shared_basis = _candidate(segment) != plan["base_commit"] and fid in plan.get("shared_features", [])
+    baseline = "" if shared_basis else plan["review_baselines"].get(fid, "")
     task = {}
     if row := plan.get("managed_assignments", {}).get(fid):
         rework = plan["rework"]
@@ -177,18 +219,18 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         adjustments = list(dict.fromkeys(item.split("/")[0] for item in row["adjustments"]))
         if not baseline and fid in plan["passing_baselines"]:
             # Historical pass suppresses issue hunting, but the new Detail is still reviewed in full.
-            baseline = plan["base_commit"]
-    elif plan.get("managed") and (plan.get("bootstrap") or plan["detail_done_before"]):
+            baseline = _candidate(segment)
+    elif plan.get("managed_rework"):
         own = plan["rework"]["own_items"].get(fid, [])
         task = {"review_only": True}
     payload = cycle_payload(SpecFeatureInput(
         project=segment.run.admitted["project"], feature=fid, cycle=segment.data["cycle"],
-        worktree=wt["worktree"], branch=wt["branch"], base_commit=plan["base_commit"],
+        worktree=wt["worktree"], branch=wt["branch"], base_commit=_candidate(segment),
         carried_findings=own,
         review_budget=1 if scope.get("mode") == "micro" else inputs.get("review_budget", 5),
         issue_cap=inputs.get("issue_cap", 10), run_detail=run_detail,
         detail_reasons=plan["detail_reasons"].get(fid, []),
-        first_detail=not scope and run_detail and not plan["detail_done_before"],
+        first_detail=not scope and run_detail and not (plan["detail_done_before"] or plan.get("managed_rework")),
         adjustments=adjustments, decisions=plan["feature_decisions"][fid],
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid], scope=_project_child_scope(scope, fid),
@@ -247,7 +289,8 @@ def _merge_inputs(segment, *_):
         order = [*allocation["order"], *(fid for fid in features if fid not in plan["managed_assignments"])]
     payload = cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
-        decisions=plan["decision_blobs"], source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
+        shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"],
+        source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
         slice_scope=plan["scope"] if plan.get("slice") else {},
         contract_references=segment.run.admitted["context"]["method_inputs"].get("contract_references"),
         candidates=[{"feature": fid, "branch": row["branch"], "verified_commit": row["verified_commit"],
@@ -350,8 +393,9 @@ def _relation_groups(plan):
 
 
 async def _manage_segment(run, plan, cycle, graph_id, ref):
-    if not plan.get("bootstrap") and not plan["detail_done_before"]:
+    if not (plan.get("bootstrap") or plan["detail_done_before"] or plan["open_directions"]):
         return ref, None
+    plan["managed_rework"] = True
     allocation = None
     chains = None
     if not plan.get("bootstrap") and any(plan["rework"].values()):
@@ -365,7 +409,8 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
             rework=plan["rework"], feature_summaries=plan["feature_summaries"],
             relation_groups=_relation_groups(plan),
             file_sizes={path: entry["size"] for path, entry in plan["reference_inventory"].items()},
-            remaining_segments=run.max_segments - run.segment + 1,
+            remaining_segments=min(run.max_segments - run.segment + 1,
+                                   run.definition["ordinary_cycle_allowance"] - plan["consumed_budget"]),
             executor_ref=run.definition["executor_refs"][executor], role_bindings={role: run.definition["role_bindings"][role]},
             answered_questions=plan["answered_questions"],
         ))
@@ -408,9 +453,10 @@ def _managed_links(chains, selected):
             + [(f"feature.{fid}", "merge") for fid in selected if fid not in parents])
 
 
-def _review_progress(plan, review, integrated, merged, cycle):
+def _review_progress(plan, review, integrated, merged, cycle, *, shared_changed=False):
     """Apply the independent snapshot review; accept obsolete only with a basis for closure."""
-    directions = plan["rework"]["directions"]
+    directions = plan["open_directions"]
+    shared = plan.get("shared_directions", {})
     assigned = {}
     for fid, row in plan.get("managed_assignments", {}).items():
         for did in row["directions"]:
@@ -429,9 +475,10 @@ def _review_progress(plan, review, integrated, merged, cycle):
             rows.append(earlier)
             continue
         status = judged["status"]
-        participants = assigned.get(did)
-        if status == "obsolete" and not (did in plan.get("owner_can_supersede", ()) or
-                                         (participants and participants <= merged) or did in removed):
+        participants = assigned.get(did, set())
+        integrated_edits = (shared_changed and set(affected_features(shared[did])) <= participants <= merged
+                            if did in shared else bool(participants) and participants <= merged)
+        if status == "obsolete" and not (did in plan.get("owner_can_supersede", ()) or did in removed or integrated_edits):
             rows.append(earlier)
         else:
             rows.append(judged)
@@ -445,37 +492,53 @@ def _review_progress(plan, review, integrated, merged, cycle):
     if invalid or open_ids or new:
         integrated["verdict"] = "fail"
     # Only real results in this review count, not a persisted partial from an earlier cycle.
-    return open_ids, bool(assigned) and not progressed, invalid
+    return open_ids, (bool(assigned or shared) and not progressed
+                      or bool(plan.get("graph_repairs")) and not (shared_changed or progressed)), invalid
 
 
-def _cycle_summary(disposition, domain, *, scoped):
+def _finding_levels(review):
+    page_findings = {n for row in review["directions"] if outline_direction(row) for n in row["resolves"]}
+    review["findings"] = [{**finding, "level": "outline" if n in page_findings else "detail"}
+                          for n, finding in enumerate(review["findings"], 1)]
+
+
+def _cycle_summary(disposition, domain, *, scoped, sliced=False):
     merged = len(domain["merged"])
     if disposition.outcome == "complete":
         return domain["integrated_summary"] or "모든 기능 검증과 통합 검토를 통과했습니다."
     if disposition.outcome == "continue":
         return f"통과한 기능 {merged}개를 반영했고 남은 항목을 다음 사이클에서 이어갑니다."
+    if domain["stop_reason"] == "error":
+        return ("최종 검토 담당이 두 번 모두 확인할 수 있는 결과를 내지 못해 멈췄습니다. 명세가 통과하지 못했다는 뜻은 아니며, "
+                "이번 사이클은 한도에서 빼지 않습니다. 사이클을 다시 실행해 주세요.")
     if domain["stop_reason"] == "outline":
         return "개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다."
     if domain["stop_reason"] == "question":
         return "사용자 답변이 필요한 차단 질문이 있어 사이클을 멈췄습니다."
+    if domain["stop_reason"] == "final_review":
+        action = ("남은 지적을 확인하고 고치려면 전체 사이클을 승인해 주세요." if scoped and not sliced else
+                  "남은 지적을 확인하고 다음 수정 방향을 정해 주세요.")
+        return f"최종 검토를 통과하지 못했습니다. {domain['final']['summary']} {action}"
     if domain["stop_reason"] == "invalid_directions":
         return "통합 검토의 수정 지시를 검증하지 못해 사이클을 멈췄습니다. 지적 사항은 기록에 남겼습니다."
-    if domain.get("needs_full_cycle"):
-        return "열린 통합 방향을 처리하려면 기능을 제한하지 않은 전체 사이클이 필요합니다."
     if domain.get("open_directions") and domain["stop_reason"] == "no_progress":
         return "통합 지시에서 확인된 진전이 없어 사이클을 멈췄습니다."
-    if disposition.reason == "max_segments":
+    if domain["stop_reason"] == "cycle_budget" or disposition.reason == "max_segments":
         return f"사이클 한도에 도달해 중단했습니다(통과 병합 {merged}개)."
     if scoped:
         return "지정 범위 작업을 마쳤지만 남은 승인 조건이 있어 자동 계속 없이 중단했습니다."
-    return "같은 미충족 기준이 반복되어 사이클을 중단했습니다."
+    return "남은 명세에서 진전을 확인하지 못해 사이클을 멈췄습니다."
 
 
 class CycleMethod:
     owns_segment_notices = True
     handlers = {
+        "productforge.spec_cycle_shared": NodeHandler("v2_repair_shared_spec", _shared_inputs,
+                                                      lambda row: bool(row.get("commit")), _shared_settled,
+                                                      activity_options=_REVIEW),
         "productforge.spec_cycle_prepare": NodeHandler("v2_prepare_cycle_worktrees", _prepare_inputs,
-                                                       lambda row: "worktrees" in row, _prepare_settled, activity_options=_GIT),
+                                                       lambda row: "worktrees" in row, _prepare_settled,
+                                                       activity_options=_GIT, mechanical=True),
         "productforge.spec_feature_loop": NodeHandler("SpecFeatureWorkflow", _feature_inputs,
                                                       lambda row: row.get("result") in _FEATURE_RESULTS,
                                                       _feature_settled, child_workflow=True),
@@ -496,22 +559,30 @@ class CycleMethod:
         managed = spec_admission.unfiltered_full_cycle(inputs) and bool(run.definition.get("method_manager_executor_id"))
         plan, ref = await _effect(run, "v2_prepare_cycle", PrepareCycleInput(
             **_checkout(run), cycle=cycle, outline_approval=inputs["outline_approval"], adjustments=adjustments,
-            features=inputs.get("features", []), scope=inputs["scope"], mode="full" if managed else "",
+            scope=inputs["scope"], mode="full" if managed else "",
             contract_references=inputs.get("contract_references"),
             **({"scope_ref": inputs["scope_ref"], "slice_plan": inputs["slice"]["plan"],
                 "source": inputs["source"]} if inputs.get("scope_ref") else {}),
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
+        if message := plan.get("outline_approval_required"):
+            raise DirectorStop(message)
         if plan["base_commit"] != run.head or not plan["outline_approved"]:
             raise TechnicalStop("Cycle preparation does not match the approved outline and pinned head")
-        if shared := plan.get("shared_graph_failures"):
-            raise DirectorStop("기능 작업 범위 밖의 명세 오류를 먼저 고쳐야 합니다: " + "; ".join(shared))
+        if owner := plan.get("owner_graph_failures"):
+            raise DirectorStop("소유자 페이지나 결정 기록을 확인하고 오류를 고쳐 주세요: " + "; ".join(owner))
+        if repairs := plan.get("scoped_graph_repairs"):
+            raise DirectorStop("공유 파일을 고치려면 전체 사이클을 승인해 주세요: " + ", ".join(repairs))
         scope = plan["scope"]
         if inputs["scope"] != scope:
             raise TechnicalStop("Cycle preparation changed the admitted scope")
         chains = None
         if managed and plan.get("managed"):
             ref, chains = await _manage_segment(run, plan, cycle, graph_id, ref)
-        selected = plan["verify_scope"]
+        shared = bool(plan.get("shared_directions") or plan.get("graph_repairs"))
+        plan["shared_features"] = sorted({fid for row in plan.get("shared_directions", {}).values()
+                                         for fid in affected_features(row)})
+        selected = plan["verify_scope"] = [fid for fid in plan["all_features"]
+                                          if fid in plan["verify_scope"] or fid in plan["shared_features"]]
         if scope:
             writes, targets = _declared_scope_targets(scope)
             if not targets or set(selected) - targets or set(plan["detail_scope"]) - writes:
@@ -524,7 +595,7 @@ class CycleMethod:
                     or set(required) - set(plan["all_features"])
                     or plan.get("slice", {}).get("direction_id") != inputs["scope_ref"]):
                 raise TechnicalStop("Cycle preparation changed the admitted feature-pass or slice binding")
-        if len(selected) + 3 > run.admitted["limits"]["max_graph_nodes"]:
+        if len(selected) + 3 + shared > run.admitted["limits"]["max_graph_nodes"]:
             raise TechnicalStop("Cycle graph exceeds the admitted node bound")
         candidates = [row for row in run.definition["candidate_executors"] if row["role_id"] == "spec_feature_loop"]
         if len(candidates) != 1 or not run.definition.get("composite_executors", {}).get(candidates[0]["executor_id"]):
@@ -537,7 +608,8 @@ class CycleMethod:
         nodes = [records.graph_node(**ids, node_id=nid, node_kind=kind, handler_id=f"productforge.{handler}",
                                     handler_version="1.0.0", **fields)
                  for nid, kind, handler, fields in [
-                     ("prepare", "start", "spec_cycle_prepare", {"task_reference": ref}),
+                     *([("shared", "task", "spec_cycle_shared", {"task_reference": ref})] if shared else []),
+                     ("prepare", "task" if shared else "start", "spec_cycle_prepare", {"task_reference": ref}),
                      *((nid, "task", "spec_feature_loop", {}) for nid in f_nodes),
                      ("merge", "join", "spec_cycle_merge", {"join_policy": "all"}),
                      ("snapshot", "decision", "spec_cycle_snapshot", {}),
@@ -546,11 +618,20 @@ class CycleMethod:
                  if f_nodes else [("prepare", "merge")])
         if chains:
             links = _managed_links(chains, selected)
+        if shared:
+            links.insert(0, ("shared", "prepare"))
         edges = [records.graph_edge(**ids, edge_id=f"e{index:03}", source_node_id=src, target_node_id=dst, condition="success")
                  for index, (src, dst) in enumerate([*links, ("merge", "snapshot")], 1)]
         assignments = [records.graph_assignment(run.pins, run.spec, profile, **ids, node_id=nid,
                                                 work_run_id=run.run_id, selection_authority="operation_fixed") for nid in f_nodes]
-        return {"graph_spec": records.graph_spec(run.pins, **ids, start_node_id="prepare", max_steps=len(nodes),
+        if shared:
+            # A post-root fork must be a task in work 3. Its local deterministic
+            # assignment satisfies the graph contract without launching a profile.
+            for nid, role in (("prepare", "spec_method"), ("shared", "spec_feature_fixer")):
+                fixed, = [row for row in run.definition["candidate_executors"] if row["role_id"] == role]
+                assignments.insert(0, records.graph_assignment(run.pins, run.spec, fixed, **ids, node_id=nid,
+                                                               work_run_id=run.run_id, selection_authority="operation_fixed"))
+        return {"graph_spec": records.graph_spec(run.pins, **ids, start_node_id="shared" if shared else "prepare", max_steps=len(nodes),
                                                  nodes=nodes, edges=edges),
                 "nodes": nodes, "edges": edges, "assignments": assignments, "target_criterion_ids": criteria,
                 "cap": inputs.get("max_parallel"), "data": {"plan": plan, "cycle": cycle}}
@@ -572,15 +653,20 @@ class CycleMethod:
             evidence.append(ref)
             return result
 
-        questions = [{"text": q["text"], "requirement": q["requirement"], "blocking": q["blocking"],
-                      "raised_by": q.get("raised_by") or "productforge"} for out in outputs.values() for q in out["questions"]]
+        inbox_mode = not plan["scope"] and not plan.get("slice")
+        inbox = cycle_inbox(cycle, plan.get("pending_inbox", []), outputs) if inbox_mode else []
+        questions = ([] if inbox_mode else [
+            {"text": q["text"], "requirement": q["requirement"], "blocking": q["blocking"],
+             "raised_by": q.get("raised_by") or "productforge"} for out in outputs.values() for q in out["questions"]
+        ])
         written = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=questions), "questions") if questions else {}
         effective = {fid: features[fid]["result"] if fid in features else ("pass" if fid in plan["valid_passed_features"] else "not_run")
                      for fid in plan["all_features"]}
-        proposals = list(dict.fromkeys(p for out in outputs.values() for p in out["outline_proposals"]))
-        outline = bool(proposals) or any(row["result"] == "outline_proposal" for row in features.values())
+        proposals = [] if inbox_mode else list(dict.fromkeys(p for out in outputs.values() for p in out["outline_proposals"]))
+        outline = not inbox_mode and (bool(proposals) or any(row["result"] == "outline_proposal" for row in features.values()))
         blocking = (bool(plan["existing_open_blocking_questions"]) or bool(written.get("has_blocking"))
-                    or any(q["blocking"] for q in questions) or any(row["result"] == "needs_human" for row in features.values()))
+                    or any(q["blocking"] for q in questions) or (not inbox_mode and any(
+                        row["result"] == "needs_human" for row in features.values())))
         feature_findings = [f for row in features.values() if row["result"] != "pass" for f in row["findings"]]
         high = sum(f.get("severity") == "high" for f in feature_findings)
         if plan.get("allocation"):
@@ -594,6 +680,46 @@ class CycleMethod:
         question_ids = list(written.get("question_ids", []))
         direction_review = False
         executor = run.definition["evaluator_executor_id"]
+        inputs = run.admitted["context"]["method_inputs"]
+        review_inputs = dict(**project, workflow_id=workflow.info().workflow_id, cycle=cycle, commit=snapshot["commit"],
+                             digest=snapshot["digest"], pins=plan["pins"], role_bindings=_cycle_role_bindings(run),
+                             executor_ref=run.definition["executor_refs"][executor])
+
+        async def call_reviewer(params, suffix):
+            run.require_profile_budget()
+            offset = len(run.usage_refs)
+            usage = run.usage_gate()
+            await run.gate_fixed(executor, usage)
+            name, review_id = "v2_integrated_review", effect_id(f"{eid}{suffix}")
+            payload = cycle_payload(IntegratedReviewActivityInput(**review_inputs, **params))
+            if not payload["slice_context"]:
+                payload.pop("slice_context")
+            effect = await run.start_effect(name, payload, review_id, graph_id=segment.graph_id, profile=True, activity_options=_REVIEW)
+            limit_receipts = []
+            result, _, ref = await run.resume_limited(effect, name, payload, review_id, usage, executor, lambda _: True,
+                                                      graph_id=segment.graph_id, activity_options=_REVIEW,
+                                                      on_limit=lambda receipt, _: limit_receipts.append(receipt))
+            if result is None or result.get("failed"):
+                raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned review inputs")
+            evidence.extend([ref, await run.retain_evidence(f"{review_id}.usage", {
+                "usage_references": run.usage_refs[offset:], "limit_receipts": limit_receipts,
+            })])
+            return result
+
+        async def write_review_questions(directions):
+            for row in directions:
+                if not row["needs_owner"]:
+                    continue
+                requirement = next((change["requirement"] for change in row["changes"]
+                                    if re.fullmatch(r"REQ-[1-9][0-9]*", change["requirement"])), "none")
+                question = {"text": row["question"], "requirement": requirement, "blocking": True,
+                            "raised_by": "spec_macro_review"}
+                written = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=[question]),
+                                           f"question.{row['id']}")
+                row["question_id"] = written["question_ids"][0]
+                questions.append(question)
+                question_ids.extend(written["question_ids"])
+
         required = plan.get("required_feature_passes")
         needed = effective if required is None else required
         reached_gaps = {reason: targets for reason, targets in plan["scope_gaps"].items() if targets} if plan.get("slice") else {}
@@ -606,62 +732,37 @@ class CycleMethod:
             integrated = {"verdict": "skipped", "digest": snapshot["digest"], "findings": [], "pins": plan["pins"]}
             summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
         else:
-            run.require_profile_budget()
-            usage_offset = len(run.usage_refs)
-            usage_gate = run.usage_gate()
-            await run.gate_fixed(executor, usage_gate)
-            name = "v2_integrated_review"
-            params = cycle_payload(IntegratedReviewActivityInput(
-                **project, workflow_id=workflow.info().workflow_id, cycle=cycle, commit=snapshot["commit"],
-                digest=snapshot["digest"], feature_summary=features, merged=merged, pins=plan["pins"],
-                source=plan["source"], scope=plan["scope"], executor_ref=run.definition["executor_refs"][executor],
-                role_bindings=_cycle_role_bindings(run),
+            review = await call_reviewer(dict(
+                feature_summary=features, merged=merged, source=plan["source"], scope=plan["scope"], inbox=inbox,
                 assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
                                     "acceptance_criteria": run.spec["acceptance_criteria"],
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
                 slice_context=({"pins": plan["slice"], "manifest": plan["slice_manifest"],
-                                "plan": run.admitted["context"]["method_inputs"]["slice"]["plan"]} if plan.get("slice") else {}),
-                **_review_extensions(plan, run.admitted["context"]["method_inputs"].get("contract_references")),
-            ))
-            if not plan.get("slice"):
-                params.pop("slice_context")
-            effect = await run.start_effect(name, params, eid, graph_id=segment.graph_id, profile=True, activity_options=_REVIEW)
-            limit_receipts = []
-            review, _, ref = await run.resume_limited(effect, name, params, eid, usage_gate, executor, lambda _: True,
-                                                      graph_id=segment.graph_id, activity_options=_REVIEW,
-                                                      on_limit=lambda receipt, _: limit_receipts.append(receipt))
-            if (review is None or review.get("failed") or (plan.get("slice") and
-                    (review.get("slice") != plan["slice"] or review.get("digest") != snapshot["digest"]))):
-                raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned review inputs")
-            evidence.extend([ref, await run.retain_evidence(f"{eid}.usage", {
-                "usage_references": run.usage_refs[usage_offset:], "limit_receipts": limit_receipts,
-            })])
+                                "plan": inputs["slice"]["plan"]} if plan.get("slice") else {}),
+                **plan.get("integrated_base", {}), **_review_extensions(plan, inputs.get("contract_references")),
+            ), "")
+            if plan.get("slice") and (review.get("slice") != plan["slice"] or review.get("digest") != snapshot["digest"]):
+                raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned slice inputs")
             integrated = {key: review[key] for key in ("verdict", "digest", "findings", "pins")}
             summary = review["summary"]
             # The Activity's directions field identifies the protocol even when it is empty.
             direction_review = not plan["scope"] and not plan.get("slice") and "directions" in review
             if direction_review:
-                open_ids, no_progress, invalid = _review_progress(plan, review, integrated, merged, cycle)
-                for row in integrated["directions"]:
-                    if not row["needs_owner"]:
-                        continue
-                    requirement = next((change["requirement"] for change in row["changes"]
-                                        if re.fullmatch(r"REQ-[1-9][0-9]*", change["requirement"])), "none")
-                    question = {"text": row["question"], "requirement": requirement, "blocking": True,
-                                "raised_by": "spec_macro_review"}
-                    answer = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=[question]),
-                                              f"question.{row['id']}")
-                    row["question_id"] = answer["question_ids"][0]
-                    questions.append(question)
-                    question_ids.extend(answer["question_ids"])
-                    blocking = True
-                outline = (outline or any(plan["rework"]["directions"][did]["outline"] for did in open_ids)
-                           or any(_edit_feature(change["path"]) != change["feature"]
-                                  for row in integrated["directions"] for change in row["changes"]))
+                open_ids, no_progress, invalid = _review_progress(
+                    plan, review, integrated, merged, cycle, shared_changed=_candidate(segment) != plan["base_commit"],
+                )
+                await write_review_questions(integrated["directions"])
+                blocking = blocking or bool(questions)
+                outline = (any(plan["open_directions"][did]["outline"] for did in open_ids)
+                           or any(outline_direction(row) for row in integrated["directions"]))
                 blocking = blocking or any(
                     row["needs_owner"] and row.get("question_id") not in plan["answered_questions"]
-                    for did, row in plan["rework"]["directions"].items() if did in open_ids
+                    for did, row in plan["open_directions"].items() if did in open_ids
                 )
+        rulings = None
+        if inbox and not invalid:
+            rulings = [{**row, "direction": direction_id(cycle, row["direction"]) if row["direction"] else ""}
+                       for row in review["inbox_rulings"]]
         await _notice(segment, "integrated_review", 3, verdict=integrated["verdict"], summary=summary,
                       findings=len(integrated["findings"]), digest=snapshot["digest"].removeprefix("sha256:")[:12])
         high += sum(f.get("severity") == "high" for f in integrated["findings"])
@@ -673,10 +774,12 @@ class CycleMethod:
         ), "gate")
         if assessment["digest"] != snapshot["digest"]:
             raise TechnicalStop("Readiness gate did not check the merged spec snapshot")
-        outline = outline or any(f.get("level") == "outline" for f in integrated["findings"])
+        if direction_review:
+            _finding_levels(integrated)
         judged = assessment["criterion_failures"]
         criteria = [row["criterion_id"] for row in run.spec["acceptance_criteria"]]
-        failures = {cid: list(judged.get(cid, [f"{cid}: no current readiness evidence"])) for cid in criteria}
+        failures = {cid: list(judged.get(cid, [f"{cid}: no current readiness evidence"]))
+                    for cid in criteria if cid != "gate-final-review"}
         # A scoped Work does not reserve criteria for unrelated features, but
         # current passes for those features are still required to converge.
         failures["gate-structure"].extend(message for cid, messages in judged.items() if cid not in failures
@@ -698,24 +801,54 @@ class CycleMethod:
             open_count = len(open_ids) + len(integrated["directions"])
             if open_count and not failures["gate-integrated-review"]:
                 failures["gate-integrated-review"].append("Integration directions remain open.")
-            # Keep the C gate consistent with the method's additional convergence conditions.
-            assessment["ready"] = not any(failures.values())
-            for messages in failures.values():
-                for message in messages:
-                    if message not in assessment["failures"]:
-                        assessment["failures"].append(message)
-        await _notice(segment, "readiness_gate", 4, status="ready" if assessment["ready"] else "running",
-                      verdict="pass" if assessment["ready"] else "fail", failures=len(assessment["failures"]),
-                      gate_failures=len(assessment["failures"]))
+        final, final_stop, failed_final, unusable = None, False, False, ""
+        if not skipped and not any(failures.values()):
+            replaced = {id for did, row in adjustments.items() if row["status"] == "applied"
+                        for id in plan.get("decided_replacements", {}).get(did, ())}
+            decided = {id: text for id, text in plan.get("decided", {}).items() if id not in replaced}
+            closed = {row["id"] for row in integrated.get("previous", ()) if row["status"] == "resolved"}
+            decided.update((id, row["decided"]) for id, row in plan.get("open_directions", {}).items()
+                           if id in closed and row.get("decided") and id not in replaced)
+            final = await call_reviewer(dict(final_review=True, full_read=inputs.get("final_scope") == "full",
+                                            decided=decided, contract_references=inputs.get("contract_references"),
+                                            **plan.get("final_base", {})), ".final")
+            if final.get("stop_reason") == "error":
+                final, unusable = None, final["summary"]
+        if final:
+            if final["digest"] != snapshot["digest"]:
+                raise TechnicalStop("Final review did not check the merged spec snapshot")
+            final["directions"] = [{**row, "id": direction_id(cycle, n)} for n, row in enumerate(
+                final["directions"], len(integrated.get("directions", [])) + 1)]
+            _finding_levels(final)
+            failed_final = final["verdict"] == "fail"
+            if failed_final:
+                await write_review_questions(final["directions"])
+                if questions:
+                    blocking = True
+                    failures["gate-no-blocking-question"].append("최종 검토에서 소유자 답변이 필요한 질문이 생겼습니다.")
+                outline = any(outline_direction(row) for row in final["directions"])
+                final_stop = bool(plan["scope"] or plan.get("failed_final_before") or not final["directions"])
+                open_count += len(final["directions"])
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}
         if skipped:
             outcomes["gate-integrated-review"] = "not_run"
-        needs_full_cycle = bool(open_count and not plan.get("managed"))
-        reason = ("invalid_directions" if invalid else "outline" if outline else "question" if blocking else
-                  "no_progress" if reached_gaps or no_progress or needs_full_cycle else "")
+        failures["gate-final-review"] = ([unusable or final["summary"]] if unusable or failed_final else [] if final else
+                                          ["다른 승인 조건이 남아 최종 검토를 하지 않았습니다."])
+        outcomes["gate-final-review"] = "unmet" if failed_final else "satisfied" if final else "not_run"
+        assessment["ready"] = all(value == "satisfied" for value in outcomes.values())
+        assessment["failures"] = list(dict.fromkeys([*assessment["failures"], *(msg for rows in failures.values() for msg in rows)]))
+        await _notice(segment, "readiness_gate", 4, status="ready" if assessment["ready"] else "running",
+                      verdict="pass" if assessment["ready"] else "fail", failures=len(assessment["failures"]),
+                      gate_failures=len(assessment["failures"]))
+        allowance = run.definition["ordinary_cycle_allowance"]
+        used = plan["consumed_budget"] + spec_scope.charges_cycle_allowance(
+            bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"),
+            technical=bool(unusable))
+        budget_exhausted = plan.get("managed") and used >= allowance and not assessment["ready"]
+        reason = ("error" if unusable else "invalid_directions" if invalid else "final_review" if final_stop else "outline" if outline else "question" if blocking
+                  else "no_progress" if reached_gaps or (no_progress and not failed_final) else "cycle_budget" if budget_exhausted else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
-            "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
-            else "열린 통합 방향을 처리하려면 기능을 제한하지 않은 전체 사이클이 필요합니다." if needs_full_cycle
+            unusable or final["summary"] if unusable or failed_final else "개요 수준 수정이 필요합니다." if outline else "사용자 답변이 필요합니다." if blocking
             else "사이클 승인 조건이 남았습니다."
         )
         # The assessment repeats its citation on every criterion. Keep the
@@ -727,9 +860,11 @@ class CycleMethod:
             "integrated": integrated, "integrated_summary": summary, "merged": merged, "adjustments": adjustments,
             "gate": {key: assessment[key] for key in ("ready", "failures")}, "failures": failures,
             "questions": questions, "question_ids": list(dict.fromkeys(question_ids)), "outline_proposals": proposals,
-            **({"open_directions": open_count, "needs_full_cycle": needs_full_cycle} if direction_review else {}),
-            "outstanding_findings": len(feature_findings) + len(integrated["findings"]),
-            "effective_feature_results": effective, "stop_reason": reason,
+            **({"open_directions": open_count} if direction_review else {}),
+            **({"inbox": inbox} if inbox else {}), **({"inbox_rulings": rulings} if rulings is not None else {}),
+            **({"final": final} if final is not None else {}),
+            "outstanding_findings": len(feature_findings) + len(integrated["findings"]) + len(final["findings"] if final else []),
+            "effective_feature_results": effective, "stop_reason": reason, "remaining_cycles": max(0, allowance - used),
         }, director_stop=bool(reason or reached_gaps), assessment_evidence=[proof])
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
@@ -744,16 +879,19 @@ class CycleMethod:
         decision = {"complete": "converged", "continue": "continue", "return_to_director": "stop"}[disposition.outcome]
         stop_reason = domain["stop_reason"] or {"no_policy": "no_progress", "repeated_gap": "no_progress",
                                                 "max_segments": "cycle_budget"}.get(disposition.reason, "")
-        summary = _cycle_summary(disposition, domain, scoped=disposition.reason == "no_policy")
+        summary = _cycle_summary(disposition, domain, scoped=bool(plan["scope"]), sliced=bool(plan.get("slice")))
+        contracts = run.admitted["context"]["method_inputs"].get("contract_references")
         record = {
             "cycle": cycle, "workflow_id": workflow.info().workflow_id,
             "base_commit": plan["base_commit"], "final_commit": segment.results["snapshot"]["commit"],
+            **({"shared_commit": segment.data["shared_commit"]} if "shared_commit" in segment.data else {}),
             "outline_approval": plan["pins"]["outline_approval"],
             "inputs": {"carried_from": plan["carried_from"], "findings": plan["carried_findings"],
                        "adjustments": plan["new_adjustments"], "carry_source_questions": plan["carry_source_questions"],
                        "excluded_findings": plan["excluded_findings"], "answered": plan["answered"],
                        **({"plan": plan["allocation"]} if "allocation" in plan else {}),
                        **({"bootstrap": True} if plan.get("bootstrap") else {}),
+                       **({"contract_commit": contracts["commit"]} if contracts else {}),
                        **({"slice": plan["slice"]} if plan.get("slice") else
                           {"source": plan["source"]} if plan["source"] else {})},
             "detail": {"commit": plan["base_commit"], "scope": plan["detail_scope"], "reasons": plan["detail_reasons"],
@@ -763,6 +901,7 @@ class CycleMethod:
                        "findings_status": {fid: out["findings_status"] for fid, out in outputs.items() if out["findings_status"]}},
             "adjustments_status": domain["adjustments"], "features": features, "merged": merged,
             "integrated": domain["integrated"], "gate": domain["gate"], "questions": domain["question_ids"],
+            **{key: domain[key] for key in ("final", "inbox", "inbox_rulings") if key in domain},
             "decision": decision, "stop_reason": stop_reason, "summary": summary,
         }
         observed_at = workflow.now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -792,8 +931,7 @@ class CycleMethod:
             notice_detail = json.dumps({
                 **({"plan": plan["allocation"]} if "allocation" in plan else {}),
                 "open_directions": domain["open_directions"],
-                "remaining_cycles": max(0, run.definition["continuation"]["max_segments"] - plan["consumed_budget"]
-                                        - (not plan.get("bootstrap"))),
+                "remaining_cycles": domain["remaining_cycles"],
                 "obsolete_directions": [row["id"] for row in domain["integrated"].get("previous", []) if row["status"] == "obsolete"],
             }, ensure_ascii=False)
         await _notice(

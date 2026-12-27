@@ -324,6 +324,8 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
     ], "changed")
     assert neighbours(before, head, ["ADR-2"]) == ["REQ-11"]
     assert check(spec, adrs=ADR)[0] == []
+    block = {key: data.replace(b"status: accepted", b"status: |\n  accepted") for key, data in ADR.items()}
+    assert "ADR-2" in build(spec, adrs=block).nodes["REQ-11"].links
     proposed = {key: data.replace(b"accepted", b"proposed") for key, data in ADR.items()}
     assert check(spec, adrs=proposed)[0] == []
     assert "ADR-2" not in build(spec, adrs=proposed).nodes
@@ -436,7 +438,8 @@ def test_m4_neighbour_context_is_only_relevant_blocks_and_bundles_split(spec):
     assert "관련 없는" not in packet.files["neighbours.md"]
     assert "Verify:" not in packet.files["neighbours.md"]
     assert "관련 없는" in packet.files["nodes/REQ-1.md"]
-    assert packet.chars == sum(len(text) for path, text in packet.files.items() if not path.startswith("nodes/"))
+    assert packet.chars == sum(len(text) for path, text in packet.files.items()
+                               if not path.startswith("nodes/") and path != "all-nodes.tsv")
     parts = bundle(None, head, ["REQ-11", "REQ-1"], max_chars=1)
     assert [part.features for part in parts] == [("loan",), ("notice",)]
     assert all(part.files["outline.md"] == packet.files["outline.md"] for part in parts)

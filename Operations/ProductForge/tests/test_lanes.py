@@ -149,7 +149,7 @@ async def test_failure_logs_request_and_suppresses_key(tmp_path):
 @pytest.mark.asyncio
 async def test_incomplete_response_is_failure():
     with pytest.raises(lanes.ChangeLevelError):
-        await lanes.classify(STATE, client=FakeClient({"large_redesign": 0.9}))
+        await lanes.classify(STATE, client=FakeClient({"outline_changes": 0.9}))
 
 
 @pytest.mark.asyncio

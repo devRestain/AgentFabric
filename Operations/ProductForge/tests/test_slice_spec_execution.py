@@ -11,7 +11,7 @@ from productforge.gate import spec_digest
 from productforge.spec_cycle_method import _feature_inputs
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, OutlineActivityInput, PrepareCycleInput, ReadinessGateV2Input
 from test_spec_v2_activities import _git, _init_v2_specs_repo
-from test_specs import make_project, snapshot
+from test_specs import direction, make_project, snapshot
 
 pytestmark = pytest.mark.asyncio
 
@@ -120,7 +120,10 @@ async def test_first_cycle_limits_reviews_and_readiness_to_admitted_features(tmp
     }])
     scope = {"mode": "focused", "base_commit": base, "edits": [{"path": "spec/features/search/requirements.md",
              "start": 3, "end": 3, "issue": "change search"}], "verify": {"search": "change"}}
-    params = PrepareCycleInput(str(wt), "demo", 1, "D-2", scope=scope, scope_ref="D-1", slice_plan=plan, source=source)
+    direction(wt / "demo", 4, "outline_approve")
+    base = _commit(wt, "demo/directions/D-4.md")
+    scope["base_commit"] = base
+    params = PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope, scope_ref="D-1", slice_plan=plan, source=source)
     prepared = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert prepared["all_features"] == ["search", "save-note"]
     assert prepared["verify_scope"] == prepared["required_feature_passes"] == ["search"]
@@ -155,17 +158,21 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
     plan = {"scope": {"verify": {"search": "change"}}, "source": {}, "slice": pins, "slice_manifest": {},
             "all_features": ["search", "save-note"], "required_feature_passes": ["search"], "verify_scope": ["search"],
             "detail_scope": ["search"], "valid_passed_features": [], "adjustments": [], "scope_gaps": {},
-            "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True}
-    criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review"]
+            "existing_open_blocking_questions": [], "pins": {}, "outline_approved": True, "consumed_budget": 0}
+    criteria = ["gate-structure", "gate-no-blocking-question", "gate-integrated-review", "gate-final-review"]
     integrated = {"verdict": "pass", "digest": digest, "findings": [], "pins": {}, "slice": pins, "summary": "검토했습니다."}
     calls = []
 
     async def start_effect(name, params, _eid, **kwargs):
         assert name == "v2_integrated_review"
-        calls.append(name)
+        calls.append("final" if params.get("final_review") else "integrated")
         return (),
 
     async def resume_limited(*args, **kwargs):
+        from stub_spec_review import final_pass
+
+        if calls[-1] == "final":
+            return final_pass(digest), None, {"test": "final"}
         return integrated, None, {"test": "review"}
 
     async def mechanical(run, name, params, eid, **kwargs):
@@ -181,7 +188,7 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
                                     "context": {"method_inputs": {"slice": {"plan": {}}}}},
                           spec={"work_id": "w", "spec_digest": "d", "acceptance_criteria": [{"criterion_id": c} for c in criteria]},
                           definition={"evaluator_executor_id": "eval", "fallback_evaluator_executor_id": "gate",
-                                      "executor_refs": {"eval": "pinned"}, "role_bindings": {}}, usage_refs=[],
+                                      "executor_refs": {"eval": "pinned"}, "role_bindings": {}, "ordinary_cycle_allowance": 3}, usage_refs=[],
                           require_profile_budget=lambda: None, usage_gate=lambda: None, gate_fixed=noop, notice=noop,
                           start_effect=start_effect, resume_limited=resume_limited, retain_evidence=noop)
     segment = SimpleNamespace(run=run, data={"plan": plan, "cycle": 1, "features": {"search": {"result": "pass"}},
@@ -190,11 +197,11 @@ async def test_slice_convergence_uses_selected_passes_and_blocks_reached_gaps(tm
                     evidence=[{"node_id": "snapshot", "result_reference": {}}], graph_id="cycle")
     checkpoint = {"state": "completed", "checkpoint_digest": "checkpoint"}
     done = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
-    assert set(done.outcomes.values()) == {"satisfied"} and calls == ["v2_integrated_review"]
+    assert set(done.outcomes.values()) == {"satisfied"} and calls == ["integrated", "final"]
     plan["scope_gaps"] = {"ac_gaps": ["search"]}
     blocked = await spec_cycle_method.METHOD.evaluate(run, segment, checkpoint)
     assert blocked.outcomes["gate-structure"] == "unmet" and blocked.director_stop
-    assert calls == ["v2_integrated_review"]
+    assert blocked.outcomes["gate-final-review"] == "not_run" and calls == ["integrated", "final"]
 
 
 @pytest.mark.parametrize("verdict", ["supported", "missing"])
@@ -208,7 +215,10 @@ async def test_integration_review_requires_preservation_on_exact_evidence(tmp_pa
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
     scope = {"mode": "focused", "base_commit": base, "edits": [], "verify": {"search": "review change"}}
-    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-2", scope=scope,
+    direction(wt / "demo", 4, "outline_approve")
+    base = _commit(wt, "demo/directions/D-4.md")
+    scope["base_commit"] = base
+    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-4", scope=scope,
                          scope_ref="D-1", slice_plan=plan, source=source), root=tmp_path)
     digest = spec_digest(wt / "demo")
 

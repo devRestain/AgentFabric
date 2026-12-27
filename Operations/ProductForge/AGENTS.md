@@ -47,10 +47,12 @@ Put each rule in its owner below; link to it instead of restating it.
 | `config/executors.json` | Harnesses and admitted executor keys, role SOULs and skills, and local and API role bindings. |
 | `config/role-bindings.json` | Ordered model executor selections for roles. |
 | `config/harness/` | Harness-specific launch configuration and role adapters used by the executor registry. |
+| `config/mermaid/` | Locked Node dependency and syntax-only stdin checker for owner-page diagrams. |
 | `config/runtime-binding.json` | Temporal endpoint, namespace, task queue, engine and runtime version pins. |
 | `config/core-adoption.json` | Adopted Core profile roles, version ranges and listeners. |
 | `config/registry.json` | Teams: fixed and per-method Managers, candidates, evaluators, caps, methods and continuation. |
 | `config/spec-references.json` | Project-to-contract selectors for admission; `src/productforge/spec_references.py` owns pinning and staging. |
+| `config/spec-review.json` | Graph packet size for integrated and final review. |
 | `config/slice.json` | Slice feature cap, independent of the Team digest. |
 | `src/productforge/slice_plan.py` | Pinned SlicePlan grammar, selection and cap accounting. |
 | `config/model-guide.md` | Model traits and executor fit. |

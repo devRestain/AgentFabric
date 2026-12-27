@@ -1,0 +1,7 @@
+{
+  "name": "productforge-mermaid-check",
+  "private": true,
+  "dependencies": {
+    "pele": "1.13.0"
+  }
+}

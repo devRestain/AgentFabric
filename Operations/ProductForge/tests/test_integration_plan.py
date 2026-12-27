@@ -9,7 +9,7 @@ from temporalio.converter import default
 from productforge import config, registry, schemas, specs, work_records as records
 from productforge.integration_plan import (
     adjustment_completed, carry_deferred_own_items, derive_chains, direction_id, directive_progress,
-    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, open_directions,
+    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, replaced_choices, open_directions,
     open_rework_items, record_plan, validate_plan,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
@@ -116,10 +116,15 @@ def test_c6_adjust_only_conflict_and_parallel_unrelated_feature():
                     assignment(independent, adjustments=["D-12/D1"], after=[beta])])
     steps = derive_chains(checked, {}, FEATURES)
     assert [step.feature for step in steps] == [alpha, beta, independent]
-    assert steps[1].predecessors == [alpha] and steps[1].after == alpha
+    assert steps[1].predecessors == [] and steps[1].after == alpha  # a shared adjust orders, it does not block
     assert steps[1].references == [{"kind": "feature", "feature": alpha}]
     assert steps[2].predecessors == [] and steps[2].after is None
     compose_graph(steps)
+
+
+def test_only_an_explicit_replacement_supersedes_a_choice():
+    rows = [{"kind": "adjust", "directives": ["D1: I-1-1은 그대로 두고 문구만 다듬습니다.", "D2: I-1-2 대신 백 번으로 바꿉니다."]}]
+    assert replaced_choices(rows) == {"I-1-2"}
 
 
 def test_hints_and_authority_break_cycles_without_widening_blockers():

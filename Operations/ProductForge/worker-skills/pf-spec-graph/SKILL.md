@@ -48,7 +48,8 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 1. Ground every REQ in the owner items it serves. Cover every linked `기능` row with a REQ in its feature. Without slices, also cover every decision and situation row. Other uncovered rows are for review, not automatic failures. Report missing authority or coverage instead of inventing it.
 2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns
    it. Write those decisions as facts first. When the task supplies an outline of existing facts, search it and reuse one that already
-   decides the matter.
+   decides the matter. Define a shared name in your own `facts.md` unless an earlier feature or a shared file already defines it, and
+   report the choice in your result. Unclear ownership of a name is not an Outline proposal; code reports duplicate definitions.
 3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the fact in that
    sentence and do not repeat the value, even in Verify or in an example. Give a command-checkable or observable Verify with an expected result; make each command's exit status observable in multi-command checks. Describe boundaries relative to the fact: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
 4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; that row is
@@ -64,6 +65,18 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 3. When a fact changes meaning, keep the ID only if it still answers the same question. Otherwise retire the ID and create a new node.
 4. When two places disagree, do not merge them silently. Record both statements with their locations and what you wrote. Decide only what the
    task lets you decide; otherwise return the question.
+
+### Shared repair in a Cycle
+
+Use only the listed directions and structural errors as your task. Read the project `spec/`,
+`brief.md`, accepted decisions and supplied external references as needed; do not use other projects
+or Git history. Read the approved page and relevant decisions before changing a shared rule.
+Edit only `editable_files`. Do not edit the owner page, feature list or any feature file, and do not
+stage or commit. Keep every existing REQ in its band; only change bands for features named by that
+map direction. Work on the owning node, keep its citations accurate, and leave feature edits to their
+writers. If you cannot make a listed repair, leave that text unchanged and explain the obstacle in
+one short Korean summary. On a corrective turn, fix the reported errors, including undoing any
+of your own edits outside `editable_files`.
 
 ## Example
 

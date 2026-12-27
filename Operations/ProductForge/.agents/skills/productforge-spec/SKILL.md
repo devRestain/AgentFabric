@@ -19,7 +19,9 @@ and §5 for scope, including when full mode is authorized. For historical eviden
 order recovery use the retained inputs named in `SPEC.md` §5, not today's map or STATUS.
 For an eligible full-mode continuation confirm the Work, not a feature allocation; show the latest
 review, open rework and budget. Draft `mode: "full"` without `features` or `scope`. Do not draft
-or write a plan record; the Manager's checked allocation belongs to the Work.
+or write a plan record; the Manager's checked allocation belongs to the Work. When the owner asks
+for a full final read, add `"final_scope": "full"` to the Cycle constraints; explain that it is a
+read request, not permission to edit more files.
 
 Prepare the clean checkout using `spec-git` steps 0–1 and confirm availability
 with `productforge-runtime`. If a stale lock cannot be reclaimed, follow `SPEC.md` §5 and reconcile the old run/panes and checkout with the owner before retrying; do not clear the lock manually.
@@ -133,7 +135,10 @@ Cycle, read every `C-<n>.md` bound to this run in cycle order, match the final o
 to the collected result and approval, and report scopes, review/merge results,
 partial adjustments, gate evidence and retained task branches. Where present, check the bootstrap
 against an unchanged spec tree, the recorded allocations and deferrals against the Cycle results,
-and reported reference pins against the verified producers. On a compose error report the final
+and reported reference pins against the verified producers. Report the final verdict separately,
+including its scope and any item gaps. A pending inbox is not a question for the owner. On a
+final-review stop (`final_review` or `error`, see `SPEC.md` §5), leave the PR draft and use the halt route in `productforge-mode`.
+On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For each slice compare the
 recorded D blob, source and evidence manifest to the admitted plan and exact digest; require

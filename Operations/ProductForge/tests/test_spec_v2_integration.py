@@ -19,7 +19,8 @@ from temporalio.worker import Replayer, Worker
 
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, spec_graph, spec_scope, specs, work_activities
-from productforge import integrated_review, spec_v2_activities as activities
+from productforge import integrated_review, mermaid, spec_v2_activities as activities
+from spec_tree import owner_page
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -70,21 +71,28 @@ class FakeProviders:
                     "summary": "통합 검토를 마쳤습니다.", "verdict": "pass", "findings": [],
                     "digest": "sha256:" + "0" * 64 if self.wrong_digest_echo and turn == 1 else kwargs["expected_digest"],
                 }
-                full_review = "## Integration Directions" in prompt
+                from stub_spec_review import final_pass, review_data
+
+                if node == "final_review":
+                    result = final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=Path(kwargs["cwd"]))
+                    result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                    return
+                full_review = "open_directions" in review_data(prompt)
                 if full_review:
                     result.update(directions=[], previous=[])
                 if self.integrated_outline_finding:
                     result.update(verdict="fail", findings=[{
                         "requirement": "none", "feature": "", "level": "outline", "severity": "medium",
-                        "text": "공유 계약에 세션 규칙이 없습니다.",
+                        "text": "제품 개요에 세션 규칙이 없습니다.",
                     }])
                     if full_review:
                         result["directions"] = [{
                             "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
                             "authority": {"kind": "shared", "path": "spec/contracts/index.md", "heading": "공유 계약"},
                             "references": [], "changes": [{"feature": "", "requirement": "none",
-                                                           "path": "spec/contracts/index.md", "action": "세션 규칙을 명시합니다."}],
-                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": False, "question": "",
+                                                           "path": "spec/index.md", "action": "세션 규칙을 명시합니다."}],
+                            "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": True,
+                            "question": "세션 규칙을 제품 개요에 어떻게 쓸까요?", "decided": "",
                         }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
@@ -96,9 +104,7 @@ class FakeProviders:
         prefix = "demo/spec/"
         spec = cwd / prefix
         if not (spec / "map.md").is_file():
-            put(spec, "index.md", "# 데모\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) "
-                "[규칙](contracts/index.md)\n\n## 기능\n\n| 기능 | 설명 |\n|---|---|\n"
-                "| [인증](features/auth/index.md) | 로그인 |\n")
+            put(spec, "index.md", owner_page({"auth": "인증"}))
             put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
                 "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n")
             put(spec, "choices.md", "# 설계 선택\n\n## 설계 선택\n없음\n")
@@ -236,6 +242,7 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     monkeypatch.setattr(admission, "_spec_target", spec_target)
     # State (run dirs, results) must land in tmp_path too, or stale results from an earlier run are adopted.
     monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None] * len(diagrams))
     for module in (activities, integrated_review):
         monkeypatch.setattr(module, "repo_root", lambda: tmp_path)
         monkeypatch.setattr(module, "run_interactive_node", providers.run)
@@ -263,9 +270,12 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
         anchor = "#관계" if node == "outline-fix" else "#없는-제목"
         page = cwd / "demo/spec/index.md"
         page_text = page.read_text()
-        if node == "outline" and "## 소유자가 결정하는 것" not in page_text:
-            page.write_text(page_text + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n"
-                            "\n## 이런 상황에서는\n\n| 상황 | 응답 |\n|---|---|\n| 승인 지연 | 기다립니다. |\n")
+        if node == "outline" and "| 승인 시간 |" not in page_text:
+            page.write_text(page_text.replace("\n## 이런 상황에서는", "| 승인 시간 | 아침 |\n\n## 이런 상황에서는")
+                            .replace("\n## 이번 버전에서 되는 것", "| 승인 지연 | 기다립니다. |\n\n## 이번 버전에서 되는 것")
+                            .replace("| 누구 | 사용자 |", "| 누구 | 사용자 😀 |"))
+        elif node == "outline-fix":
+            page.write_text(page_text.replace(" 😀", ""))
         grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
         put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
             f"[로그인](../../ontology.md{anchor})\n근거: 인증\n{grounds}")
@@ -301,6 +311,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
+    assert "spec/index.md:5: Write the meaning in words instead of emoji" in calls[1]["prompt"]
     assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
     page_lines = (harness.project / "spec/index.md").read_text().splitlines()
     for name in ("승인 시간", "승인 지연"):
@@ -330,7 +341,9 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
     root.mkdir()
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
-    before = (harness.project / "spec/index.md").read_text()
+    before = owner_page({"auth": "auth"})
+    put(harness.repo, "demo/spec/index.md", before)
+    commit(harness.repo, "demo/spec/index.md")
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
     head = git(harness.repo, "rev-parse", "HEAD")
     # The failed outline is valid as an edit to line 1, but its new links are broken.
@@ -473,16 +486,12 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     recorded = specs.parse_cycles(harness.project)[0]
     assert result["integrated"] == recorded["integrated"]
     assert recorded["digest"] == gate.spec_digest(harness.project)
-    prompt = harness.providers.calls[-1]["prompt"]
-    pins = recorded["integrated"]["pins"]
-    assert json.dumps(pins, indent=2, ensure_ascii=False) in prompt
-    assert "Intent satisfaction" in prompt and prompt.count("`spec/contracts/index.md`") >= 2
-    for token in [
-        "`spec/map.md`", "`spec/choices.md`", "fixable inside `spec/features/<fid>/`",
-        "Follow the bound `pf-spec-graph` skill", "`spec/external.md`", "optional `facts.md`",
-    ]:
-        assert token in prompt, token
-    assert "severity findings" not in prompt and "All four are advisory" not in prompt
+    from stub_spec_review import review_data
+
+    integrated, final = harness.providers.calls[-2:]
+    assert review_data(integrated["prompt"])["intent_pins"] == recorded["integrated"]["pins"]
+    assert final["node"] == "final_review" and final["cwd"] != integrated["cwd"]
+    assert recorded["final"]["verdict"] == "pass" and recorded["final"]["digest"] == recorded["digest"]
     assert "digest mismatch" in harness.providers.corrections[0]
     assert all(not notice.thread for notice, _ in harness.notices)
     assert harness.notices[-1][0].status == "converged"
@@ -503,8 +512,12 @@ async def test_integrated_provider_checks_exact_input_and_echoes_pins(harness, t
     harness.providers.wrong_digest_echo = True
     result = await activities.run_integrated_review(params, root=root)
     prompt = harness.providers.calls[0]["prompt"]
-    assert json.dumps(params.pins, indent=2, ensure_ascii=False) in prompt
-    assert prompt.count("`spec/contracts/index.md`") >= 2 and "Target source (pinned)" in prompt
+    from stub_spec_review import review_data
+
+    data = review_data(prompt)
+    assert data["intent_pins"] == params.pins
+    assert data["source"]["commit"] == sha and data["source"]["paths"] == ["src"]
+    assert "pf-spec-macro-review" in prompt
     assert result["pins"] == params.pins and result["digest"] == params.digest
     assert "digest mismatch" in harness.providers.corrections[0]
 
@@ -532,7 +545,7 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
         result = await harness.cycle(2)
     assert result["detail"]["skipped"] and not harness.child.inputs
     assert (result["decision"], result["stop_reason"]) == ("stop", "outline")
-    assert harness.mode() == "OUTLINE_REVIEW"
+    assert harness.mode() == "INTERVIEW"
     assert "세션 규칙" in (harness.project / "STATUS.md").read_text()
     assert any("상세 작성 생략" in text for _, text in harness.notices)
     assert [call["role"] for call in harness.providers.calls] == ["spec_macro_review"]

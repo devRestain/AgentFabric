@@ -36,8 +36,8 @@ def decisions(project_dir: Path) -> dict[str, bytes]:
 
 
 def _decision_documents(records: Iterable[tuple[int, str, bytes]]) -> dict[str, bytes]:
-    # The graph admits bare Markdown from already-filtered callers; Specs ADR status is front matter.
-    return {name: raw for _, name, raw in records if raw.startswith((b"---\n", b"---\r\n"))}
+    # A bare Markdown file is not an ADR. The record parser owns the fields.
+    return {name: raw for _, name, raw in records if raw.splitlines()[:1] == [b"---"]}
 
 
 def inputs(files: dict[str, bytes], adrs: dict[str, bytes], project: str,
