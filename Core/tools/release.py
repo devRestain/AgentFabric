@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict, deque
 from fnmatch import fnmatchcase
+from io import BytesIO
 from pathlib import Path
 
 from schema import CATALOG, generate, ownership, pointer, schema_paths, value_at, version_parts
@@ -518,16 +519,46 @@ def profile_changes(path, old, new, note):
             note("patch", at, f"reordered {key}")
 
 
-def git(cwd, *args, absent=()):
+def git(cwd, *args, absent=(), data=None):
     try:
         return subprocess.run(["git", *args], cwd=cwd, env=dict(os.environ, LC_ALL="C"),
-                              check=True, capture_output=True).stdout
+                              input=data, check=True, capture_output=True).stdout
     except FileNotFoundError:
         raise ValueError("compat requires git on PATH") from None
     except subprocess.CalledProcessError as error:
         if error.returncode in absent and (error.returncode != 128 or b"not a git repository" in error.stderr):
             return None
         raise ValueError(f"compat: git {args[0]} failed: {error.stderr.decode(errors='replace').strip()}") from None
+
+
+def frozen_schemas(root, revision, paths):
+    """Read exactly the historical schema blobs used for compatibility."""
+    if not paths:
+        return {}
+    specs = {name: f"{revision}:{(CORE / path).relative_to(root).as_posix()}" for name, path in paths.items()}
+    # Older Git versions use newline-delimited batch requests.
+    if any("\n" in spec for spec in specs.values()):
+        return {name: git(root, "cat-file", "blob", spec) for name, spec in specs.items()}
+
+    requests = b"".join(os.fsencode(spec) + b"\n" for spec in specs.values())
+    stream = BytesIO(git(root, "cat-file", "--batch", data=requests))
+    schemas = {}
+    for name, spec in specs.items():
+        # Git can report a missing object in-band even on a successful exit.
+        header = re.fullmatch(rb"[0-9a-f]+ blob ([0-9]+)\n", stream.readline())
+        if not header:
+            raise ValueError(f"compat: missing or invalid schema blob {spec}")
+        try:
+            size = int(header[1])
+            content = stream.read(size)
+        except (ValueError, OverflowError):
+            raise ValueError(f"compat: invalid schema blob size for {spec}") from None
+        if len(content) != size or stream.read(1) != b"\n":
+            raise ValueError(f"compat: truncated schema blob {spec}")
+        schemas[name] = content
+    if stream.read(1):
+        raise ValueError("compat: unexpected data after schema blobs")
+    return schemas
 
 
 def base_revision(root, catalog, base):
@@ -566,10 +597,7 @@ def compat(catalog, claims, base):
         print("compat skipped: git repository has no commits")
         return 0
 
-    def old_file(path):
-        return git(root, "show", f"{revision}:{(CORE / path).relative_to(root).as_posix()}")
-
-    previous = json.loads(old_file(CATALOG))
+    previous = json.loads(git(root, "show", f"{revision}:{(CORE / CATALOG).relative_to(root).as_posix()}"))
     if "profiles" not in previous:
         print("base predates profiles (initial profile release)")
         return 0
@@ -577,6 +605,9 @@ def compat(catalog, claims, base):
     new_content = owned_content(catalog, claims, for_compat=True)
     old_paths, new_paths = schema_paths(previous), schema_paths(catalog)
     outputs = generate(catalog, claims)
+    shared = {name: previous["profiles"][name]["types"].keys() & catalog["profiles"][name]["types"].keys()
+              for name in previous["profiles"].keys() & catalog["profiles"].keys()}
+    frozen = frozen_schemas(root, revision, {t: old_paths[t] for types in shared.values() for t in types})
     failed = False
     for name in sorted(old_content.keys() | new_content.keys()):
         old = previous["profiles"].get(name)
@@ -606,8 +637,8 @@ def compat(catalog, claims, base):
                     type_changes(path, left, right, old["types"].get(path[1]), new["types"].get(path[1]), note)
                 else:
                     value_changes(path, left, right, note)
-            for type_name in old["types"].keys() & new["types"].keys():
-                left = version_neutral_schema(old_file(old_paths[type_name]), name, type_name, old["version"])
+            for type_name in shared[name]:
+                left = version_neutral_schema(frozen[type_name], name, type_name, old["version"])
                 right = version_neutral_schema(outputs[new_paths[type_name]], name, type_name, new["version"])
                 if left != right:
                     at = ("schemas", type_name)

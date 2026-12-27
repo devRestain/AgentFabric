@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import release
 from release import assertions, schema_changes, value_changes
 from schema import generate, schema_paths, value_at
 
@@ -248,6 +250,41 @@ class ReleaseTest(unittest.TestCase):
         result = self.release("compat", code=1).stdout
         self.assertIn(f"kernel {before} -> {after}: requires major FAIL", result)
         self.assertIn("/types/ResourceReference/fields/0/type: changed type", result)
+
+    def test_frozen_schemas_read_exact_historical_bytes_in_one_batch(self):
+        base = self.history()
+        paths = schema_paths(self.catalog)
+        expected = {name: (self.core / path).read_bytes() for name, path in paths.items()}
+        (self.core / paths["WorkSpec"]).write_bytes(b"local edit")
+        with patch.object(release, "CORE", self.core), patch.object(release, "git", wraps=release.git) as git:
+            self.assertEqual(release.frozen_schemas(self.root, base, paths), expected)
+            self.assertEqual(git.call_count, 1)
+
+    def test_compat_rejects_missing_historical_schema_even_if_present_locally(self):
+        self.history()
+        path = schema_paths(self.catalog)["WorkSpec"]
+        schema = self.core / path
+        saved = schema.read_bytes()
+        schema.unlink()
+        broken = self.commit(path)
+        schema.write_bytes(saved)
+        for action in ("compat", "freeze"):
+            with self.subTest(action=action):
+                self.assertIn(path, self.release(action, "--base", broken, code=1).stderr)
+
+    def test_compat_with_a_newline_in_the_core_parent(self):
+        nested = self.root / "경로\nfolder"
+        nested.mkdir()
+        self.core = self.core.rename(nested / "Core")
+        base = self.history()
+        self.assertIn("requires none ok", self.release("compat", "--base", base).stdout)
+
+    def test_frozen_schemas_reject_invalid_batch_responses(self):
+        paths = {"WorkSpec": "schemas/WorkSpec.schema.json"}
+        for reply in (b"", b"abcd tree 0\n\n", b"abcd blob 8\n{}\n", b"abcd blob 2\n{}", b"abcd blob 2\n{}\nextra"):
+            with self.subTest(reply=reply), patch.object(release, "git", return_value=reply):
+                with self.assertRaisesRegex(ValueError, "compat:"):
+                    release.frozen_schemas(CORE.parent, "HEAD", paths)
 
     def test_compat_stable_rule_levels(self):
         self.history()
