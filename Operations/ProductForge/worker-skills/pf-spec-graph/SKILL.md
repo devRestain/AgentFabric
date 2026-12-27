@@ -12,7 +12,7 @@ to text that still repeats the value are worthless, so remove the repetition fir
 
 | Node | Where | Form |
 |---|---|---|
-| Owner item | rows under `기능`, `소유자가 결정하는 것`, `이런 상황에서는`, `이번 버전에서 되는 것`, `하지 않는 일` on `index.md` | `page:<key>`; no visible ID. A `기능` row's key is its linked feature ID or unlinked feature name. For other rows use the first cell without markup. Names must be nonempty and unambiguous. |
+| Owner item | `### <n>. <이름>` items under `기능`, `소유자가 결정하는 것`, `이런 상황에서는`, `이번 버전에서 되는 것`, `하지 않는 일` on `index.md` | `page:<key>`; no visible ID. A `기능` item's key is its linked feature ID or unlinked feature name; other items use the name without number or markup. A table row directly in the section is also an item, named by its first cell (`기능` column for features). Names must be nonempty and unambiguous. |
 | Requirement | `features/<fid>/requirements.md` | `## REQ-<n>: <제목>` within its band, one intent sentence, `근거:` lines, then `- AC-<n>-<m>: <기준>` with `  - Verify: <검증 방법>` |
 | Fact | `features/<fid>/facts.md`, or `contracts/index.md` when no feature owns it | `### F-<n>`, then `**<이름>.** <한 문장>`, optional short prose or one table, optional `별명:` line |
 | External rule | a row of `external.md` | `X-<n>` in the first cell, pinned `contract-id/pointer` in the second, then the rule and a link to the node that acts on it |
@@ -21,9 +21,9 @@ to text that still repeats the value are worthless, so remove the repetition fir
 
 An AC belongs to its REQ and is not a node. Keep REQ/AC IDs stable; do not reuse retired IDs. `details/<name>.md` holds long content needed by one REQ. F numbers are unique only in their file; IDs are `<fid>/F-<n>` or `shared/F-<n>`. A feature with no facts needs no `facts.md`.
 
-Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name without markup (the feature name in the `기능` column).
+Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name without its number or markup.
 
-**The owner page is the one exception to single definition.** The owner approves values there, so a row states the value the owner chose in
+**The owner page is the one exception to single definition.** The owner approves values there, so an item states the value the owner chose in
 plain words and links the node that owns it. The two must agree; changing such a value changes the page and needs the owner. Never put a
 number on the page that the owner did not choose.
 
@@ -45,7 +45,7 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 
 ## Writing a new specification
 
-1. Ground every REQ in the owner items it serves. Cover every linked `기능` row with a REQ in its feature. Without slices, also cover every decision and situation row. Other uncovered rows are for review, not automatic failures. Report missing authority or coverage instead of inventing it.
+1. Ground every REQ in the owner items it serves. Cover every linked `기능` item with a REQ in its feature. Without slices, also cover every decision and situation item. Other uncovered items are for review, not automatic failures. Report missing authority or coverage instead of inventing it.
 2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns
    it. Write those decisions as facts first. When the task supplies an outline of existing facts, search it and reuse one that already
    decides the matter. Define a shared name in your own `facts.md` unless an earlier feature or a shared file already defines it, and

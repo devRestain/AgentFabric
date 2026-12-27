@@ -109,6 +109,7 @@ _FENCE = re.compile(r"(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)")
 _LABEL = re.compile(r"!?\[((?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(")
 _LIST = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)])[ \t]+")
 _IDENTIFIER = re.compile(r"[^\W\d][\w./:-]*\Z")
+_ORDINAL = re.compile(r"\d{1,3}[.)][ \t]+")
 _TABLES = ("기능", "소유자가 결정하는 것", "이런 상황에서는", "이번 버전에서 되는 것", "하지 않는 일")
 
 
@@ -220,9 +221,38 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
         yield number, header, visible[start:cursor]
 
 
+def _link_features(links: Iterable[tuple[int, int, str, str]]) -> list[str]:
+    paths = (posixpath.normpath(unquote(dest.partition("#")[0])) for _, _, dest, _ in links)
+    return sorted({fid for path in paths if (fid := _feature(path))})
+
+
 def _page_rows(visible: _Lines, tables: _Tables | None = None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
+    """Owner items in page order: '###' headings, and rows of tables that no such heading contains."""
+    yield from sorted((*_heading_items(visible), *_row_items(visible, tables)), key=lambda found: found[0].line)
+
+
+def _heading_items(visible: _Lines) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
+    section = ""
+    for n, line in visible:
+        if not (heading := _HEADING.fullmatch(line)):
+            continue
+        if len(heading[1]) <= 2:
+            section = heading[2] if heading[1] == "##" else ""
+        elif len(heading[1]) == 3 and section in _TABLES:
+            # The number only shows the order; names and keys survive renumbering.
+            ordinal = _ORDINAL.match(line, heading.start(2), heading.end(2))
+            span = (ordinal.end() if ordinal else heading.start(2), heading.end(2))
+            value = line[slice(*span)]
+            name = _plain(value)
+            features = _link_features(_links(value)) if section == "기능" else []
+            feature = features[0] if features else ""
+            yield PageItem(feature or name, section, name, feature, "index.md", n), line, span, len(features) <= 1
+
+
+def _row_items(visible: _Lines, tables: _Tables | None) -> Iterator[tuple[PageItem, str, tuple[int, int], bool]]:
+    # A table below a '###' heading belongs to that item.
     sections = [(n, m[2] if m[1] == "##" else "") for n, line in visible
-                if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
+                if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 3]
     section = 0
     for number, header, rows in _read_rows(visible) if tables is None else tables:
         while section < len(sections) and sections[section][0] < number:
@@ -241,9 +271,7 @@ def _page_rows(visible: _Lines, tables: _Tables | None = None) -> Iterator[tuple
             features = []
             if table == "기능":
                 feature_links = list(_links(value)) or (list(_links(row)) if len(header) == 2 else [])
-                paths = (posixpath.normpath(unquote(dest.partition("#")[0]))
-                         for _, _, dest, _ in feature_links)
-                features = sorted({fid for path in paths if (fid := _feature(path))})
+                features = _link_features(feature_links)
             feature = features[0] if features else ""
             yield (PageItem(feature or name, table, name, feature, "index.md", n), row, span,
                    len(features) <= 1 and len(cells) == len(header))
@@ -294,7 +322,7 @@ def page_unchanged(base: str, head: str, page_rows: Mapping[str, str]) -> bool:
 
 
 def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
-    """List the judged owner rows in page order, reusing Markdown tables if supplied."""
+    """List the judged owner items in page order, reusing Markdown tables if supplied."""
     if markdown is None:
         try:
             visible, _ = _visible(_decode(files.get("index.md", b"")).split("\n"))
@@ -451,6 +479,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         current = owners.get(1, "")
         enclosing = current
         slugs: set[str] = set()
+        slug_at: dict[int, str] = {}
         fact_file = path == "contracts/index.md" or path == f"features/{_feature(path)}/facts.md"
         for n, heading in headings.items():
             level, title = len(heading[1]), heading[2]
@@ -461,6 +490,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 suffix += 1
                 physical = f"{slug}-{suffix}"
             slugs.add(physical)
+            slug_at[n] = physical
             req = _REQ.fullmatch(title)
             if title.startswith("REQ-"):
                 if not req or level != 2 or not strict_req.fullmatch(lines[n - 1]):
@@ -500,11 +530,16 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 page.append(item)
                 if not item.name or not well_formed:
                     problems.append(Problem("a", f"page:{item.key}", path, item.line,
-                                            "Give this row a name and match the table columns with at most one feature link."))
+                                            "Give this item a name with at most one feature link; a row must also match its table columns."))
                 id = add(f"page:{item.key}", "page", path, item.line, item.name, feature=item.feature)
                 if id:
                     content[id].name_cell = span
                     content[id].table = item.table
+                if item.line in headings:  # The item runs to the next heading of its level or above.
+                    if id:
+                        owners[item.line] = anchors[path, slug_at[item.line]] = id
+                    continue
+                if id:
                     extras.append((id, item.line, row))
                 hidden.add(item.line)
         elif path == "external.md":
@@ -748,15 +783,17 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
     for ref in record.refs:
         refs[ref.line].append(ref)
     result = []
+    node = graph.nodes[id]
     for n, line in record.lines:
         edits = refs[n]
-        if rename and record.name_cell:
-            start, end = record.name_cell
+        named = record.name_cell if n == node.line else None
+        if rename and named:
+            start, end = named
             contained = [ref for ref in edits if start <= ref.start and ref.end <= end]
             edits = [ref for ref in edits if ref not in contained]
             edits.append(_Ref(n, start, end, tuple(t for ref in contained for t in ref.targets)))
         # Keep prose and target IDs in separate fields, not ambiguous string markers.
-        last = 0
+        last = named[0] if named and _HEADING.fullmatch(line) else 0  # Renumbering is not a change.
         parts = []
         for ref in sorted(edits, key=lambda r: (r.start, -r.end)):
             if ref.start >= last:
@@ -765,7 +802,6 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
         result.append((*parts, line[last:]))
     while result and result[-1] == ("",):
         result.pop()
-    node = graph.nodes[id]
     return node.kind, node.feature, record.table, result, record.pinned
 
 
