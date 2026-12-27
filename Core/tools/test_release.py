@@ -32,7 +32,7 @@ class ReleaseTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
+        self.root = Path(scratch.name).resolve()
         # Core is deliberately not at the top level or one level below it.
         self.core = self.root / "nested space/kit/Core"
         shutil.copytree(CORE, self.core, ignore=shutil.ignore_patterns("__pycache__"))
@@ -41,6 +41,8 @@ class ReleaseTest(unittest.TestCase):
         self.types = self.catalog["types"]
 
     def command(self, *args, env=None, code=0):
+        # A temporary copy inside a checkout must see only its own Git history.
+        env = dict(os.environ if env is None else env, GIT_CEILING_DIRECTORIES=str(self.root.parent))
         result = subprocess.run(args, cwd=self.root, capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
