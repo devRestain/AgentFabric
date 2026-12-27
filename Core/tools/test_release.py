@@ -132,6 +132,29 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(field["x-agentfabric-pin"], fields[name]["pin_source"])
                 self.assertEqual(field["x-agentfabric-error"], fields[name]["pin_error"])
 
+    def test_owned_content_cuts_nested_claims_and_shares_intact_subtrees(self):
+        intact = {"items": [1, 2]}
+        catalog = {"profiles": {"kernel": {}, "interop": {}},
+                   "rules": {"items": [intact, "foreign", {"meta": True, "keep": 3}]}}
+        claims = {("rules",): "kernel", ("rules", "items", "1"): "interop",
+                  ("rules", "items", "2", "meta"): None}
+        for compat in (False, True):
+            owned = release.owned_content(catalog, claims, for_compat=compat)
+            self.assertEqual(owned, {"kernel": {("rules",): {"items": [intact, {"keep": 3}]}},
+                                     "interop": {("rules", "items", "1"): "foreign"}})
+            self.assertIs(owned["kernel"][("rules",)]["items"][0], intact)
+
+    def test_compat_projects_types_separately_from_same_owner_ancestors(self):
+        record = {"fields": ["id"]}
+        catalog = {"profiles": {"kernel": {}}, "types": {"Entry": record}}
+        claims = {("types",): "kernel", ("types", "Entry"): "kernel", ("types", "Entry", "fields"): "kernel"}
+        owned = release.owned_content(catalog, claims)
+        self.assertEqual(owned["kernel"][("types",)], {"Entry": record})
+        compat = release.owned_content(catalog, claims, for_compat=True)
+        self.assertEqual(compat["kernel"], {("types",): {}, ("types", "Entry"): record})
+        root = release.owned_content(catalog, {(): "kernel"}, for_compat=True)
+        self.assertEqual(root["kernel"][()]["types"], {})
+
     def test_manifest_and_profile_digests(self):
         # The escaped list element is interop's; the surrounding list and other keys are kernel's.
         self.catalog["extra"] = {"/~": ["규칙", "foreign", "after"], "/~suffix": True}

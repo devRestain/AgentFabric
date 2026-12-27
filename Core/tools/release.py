@@ -41,13 +41,19 @@ def load_catalog():
 
 
 def owned_content(catalog, claims, *, for_compat=False):
-    """Project each explicit or implicit claim, cutting out foreign subtrees."""
+    """Project claims for read-only use. Uncut subtrees share the catalog's objects."""
+    ancestors = {path[:i] for path in claims for i in range(len(path))}
+    if for_compat:
+        ancestors |= {(), ("types",)}  # Descend to the per-type boundary even without a claim.
+
     def project(value, path, owner, start):
         if claims.get(path, owner) != owner:
             return MISSING
         # Compat classifies each type separately, even under a same-owner ancestor.
         if for_compat and start != path and len(path) == 2 and path[0] == "types":
             return MISSING
+        if path not in ancestors:
+            return value
         if isinstance(value, dict):
             return {key: item for key, child in value.items()
                     if (item := project(child, (*path, key), owner, start)) is not MISSING}
