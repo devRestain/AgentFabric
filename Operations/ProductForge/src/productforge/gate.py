@@ -224,14 +224,15 @@ def feature_criterion_id(feature: str) -> str:
 
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
              open_high_issues: int, outline_approved: bool, include_criteria: bool = False,
-             required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None) -> dict:
+             required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None,
+             contract_references=None, adrs: dict[str, bytes] | None = None) -> dict:
     """Check the five readiness conditions; optionally return their failure evidence by criterion.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
     """
     # specs builds on this module's grammar, so it is imported at call time.
-    from productforge import specs
+    from productforge import spec_graph_inputs, specs
 
     project_dir = Path(project_dir)
     questions_failures: list[str] = []
@@ -259,15 +260,22 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
         else:
             digest = _digest(files)
             structure_failures.extend(specs._outline_failures(files))
+            try:
+                graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
+                                                project_dir.name, contract_references)
+                problems, _ = graph.check()
+                if contract_references and "external.md" not in graph.files:
+                    structure_failures.append("spec/external.md: missing for the admitted external contracts")
+                structure_failures.extend(map(spec_graph_inputs.location, problems))
+            except (OSError, ValueError) as error:
+                structure_failures.append(str(error))
             stubs = set()
             try:
                 contents = dict(files)
-                layout = specs.spec_layout_from_names(contents)
-                index = specs.parse_feature_map_text(
-                    contents[specs.feature_map_path(layout)].decode("utf-8"), layout)
+                index = specs.parse_feature_map_text(contents[specs.FEATURE_MAP_PATH].decode("utf-8"))
                 features = [feature["id"] for feature in index["features"]]
                 stubs = specs.pointer_only_requirements(files)
-                stub_features = {fid for fid in features if specs.feature_requirements_path(layout, fid) in stubs}
+                stub_features = {fid for fid in features if specs.feature_requirements_path(fid) in stubs}
                 if reached_features is not None:
                     # Pass membership alone cannot classify verify-only preservation questions.
                     if (not isinstance(reached_features, list) or not isinstance(required_feature_passes, list)
@@ -277,7 +285,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
                         project_failures.append("invalid admitted question reach")
                     elif not structure_failures:
                         for fid in set(features) - set(reached_features):
-                            text = contents[specs.feature_requirements_path(layout, fid)].decode("utf-8")
+                            text = contents[specs.feature_requirements_path(fid)].decode("utf-8")
                             unrelated.update(match[1] for _, line in specs._markdown(text.splitlines())[0]
                                              if (match := _REQ.fullmatch(line)))
             except (KeyError, ValueError):

@@ -20,7 +20,7 @@ def params():
     return ComposeSpecCycleInput(
         "pf-cycle-probe", "demo", 7,
         {"directions": {}, "directives": {ITEM: "확인 절차를 명확히 한다."}, "own_items": {}},
-        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/reader.md": 256}, 2,
+        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/reader/requirements.md": 256}, 2,
         REF, {"spec_manager": [REF]},
     )
 
@@ -38,7 +38,7 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     op = tmp_path / "Operations/ProductForge"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, op / directory)
-    spec = tmp_path / "Vaults/Specs/demo/spec/features/reader.md"
+    spec = tmp_path / "Vaults/Specs/demo/spec/features/reader/requirements.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("PRIVATE WHOLE SPEC")
     invalid = {"assignments": [], "deferred": [], "summary": "아직 배분하지 않았습니다."}

@@ -48,15 +48,12 @@ def node_of(cwd: Path) -> tuple[str, int]:
 
 
 def feature_of(cwd: Path) -> str:
-    """The feature a node workspace belongs to; a layered `work/` is the feature directory itself."""
-    if (cwd / "work" / "requirements.md").is_file():
-        return cwd.parent.parent.name.rsplit(".feature.", 1)[1].rsplit(".n", 1)[0]  # child effect id
-    return next((cwd / "work").glob("*.md")).stem
+    """The feature a node workspace belongs to; `work/` is the feature directory itself."""
+    return cwd.parent.parent.name.rsplit(".feature.", 1)[1].rsplit(".n", 1)[0]  # child effect id
 
 
-def requirements_of(cwd: Path, fid: str) -> Path:
-    layered = cwd / "work" / "requirements.md"
-    return layered if layered.is_file() else cwd / "work" / f"{fid}.md"
+def requirements_of(cwd: Path) -> Path:
+    return cwd / "work" / "requirements.md"
 
 
 def fail(text: str = "기준이 부족합니다.") -> dict[str, Any]:
@@ -100,7 +97,7 @@ class Behavior:
             if len(self.arrived[node]) >= self.barrier[node]:
                 self.released[node].set()
             await asyncio.wait_for(self.released[node].wait(), timeout=20)
-        text = requirements_of(cwd, fid).read_text(encoding="utf-8")
+        text = requirements_of(cwd).read_text(encoding="utf-8")
         req = re.search(r"## REQ-(\d+)", text).group(1)  # type: ignore[union-attr]
         result: dict[str, Any]
         if node in ("detail", "fix"):
@@ -109,7 +106,7 @@ class Behavior:
             else:
                 count = len(re.findall(rf"AC-{req}-\d+:", text))
                 text += f"- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n"
-            requirements_of(cwd, fid).write_text(text, encoding="utf-8")
+            requirements_of(cwd).write_text(text, encoding="utf-8")
             for name, content in self.extra_files.get((fid, node), {}).items():
                 (cwd / "work" / name).write_text(content, encoding="utf-8")
             result = {"summary": SUMMARY, "needs_human": False, "questions": []}
@@ -203,7 +200,7 @@ class Rig:
 
 @pytest.fixture
 def make_rig(temporal_env, tmp_path, monkeypatch, request):
-    def build(features: list[str], *, legacy: bool = True, layered: bool = False) -> Rig:
+    def build(features: list[str]) -> Rig:
         behavior = Behavior()
         hub = Hub(behavior)
         monkeypatch.setattr(pf_config, "repo_root", lambda: tmp_path)
@@ -226,7 +223,7 @@ def make_rig(temporal_env, tmp_path, monkeypatch, request):
                 behavior.inflight.discard(fid)
 
         monkeypatch.setattr(nodes, "run_interactive_node", provider)
-        repo = project(tmp_path, features, legacy=legacy, layered=layered)
+        repo = project(tmp_path, features)
         return Rig(RealChildHarness(temporal_env, repo, request.node.name[-40:].replace("_", "-")), behavior, hub)
 
     return build
@@ -269,7 +266,7 @@ async def test_worker_restart_mid_cycle_adopts_results_and_never_duplicates_pane
     # The first Worker is gone while charlie's find_fix pane is still live and other nodes already answered.
     # (It ran without a sticky workflow cache so the second Worker takes the workflow tasks over at once.)
     assert [pane for pane, path in rig.hub.cwds.items()
-            if pane in rig.hub.panes and path.name == "find_fix_r1" and (path / "work" / "charlie.md").exists()]
+            if pane in rig.hub.panes and path.name == "find_fix_r1" and feature_of(path) == "charlie"]
     answered = {entry for entry in rig.behavior.sent}
     rig.behavior.hold.clear()
     async with rig.harness.worker():
@@ -296,10 +293,10 @@ async def test_new_full_write_cycle_then_narrow_followup_with_carry_and_answered
         assert first["detail"]["scope"] == features and first["merged"] == ["auth", "help"]
         assert first["features"]["search"]["result"] == "budget_exhausted" and first["features"]["search"]["reviews"] == 2
         assert first["features"]["billing"]["result"] == "needs_human" and first["question_ids"] == ["Q-1"]
-        assert "search 기본" not in (rig.repo / "demo/spec/features/search.md").read_text()
+        assert "search 기본" not in (rig.repo / "demo/spec/features/search/requirements.md").read_text()
         assert git(rig.repo, "rev-parse", first["features"]["search"]["branch"])  # failed draft kept, never merged
-        main_search = (rig.repo / "demo/spec/features/search.md").read_text()
-        assert "detail 보강" not in main_search and "detail 보강" not in (rig.repo / "demo/spec/features/billing.md").read_text()
+        main_search = (rig.repo / "demo/spec/features/search/requirements.md").read_text()
+        assert "detail 보강" not in main_search and "detail 보강" not in (rig.repo / "demo/spec/features/billing/requirements.md").read_text()
 
         # The owner answers billing's question; its ADR is accepted.
         qpath = rig.repo / "demo/questions/Q-1.md"
@@ -334,8 +331,8 @@ async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in
     async with rig.harness.worker():
         first = await rig.harness.cycle(1)
         assert first["merged"] == features
-        # An owner outline edit touches only search.md; its first review in this cycle fails once.
-        path = "demo/spec/features/search.md"
+        # An owner outline edit touches only search's requirements; its first review in this cycle fails once.
+        path = "demo/spec/features/search/requirements.md"
         put(rig.repo, path, (rig.repo / path).read_text() + "- AC-200-9: 수동 수정\n  - Verify: 확인\n")
         commit(rig.repo, path)
         rig.reset()
@@ -352,21 +349,28 @@ async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in
     assert any(n.status == "skipped" and not n.thread for n in rig.harness.notices)
 
 
-async def test_shared_input_change_voids_every_pass_and_reverifies_without_detail(make_rig):
+async def test_fact_edit_reverifies_its_owner_and_linked_features_only(make_rig):
     features = ["auth", "search", "billing"]
-    rig = make_rig(features, legacy=False)
+    rig = make_rig(features)
+    fact = "demo/spec/features/auth/facts.md"
+    text = "# 사실\n\n### F-1\n**세션 기한.** 한 시간 동안 유지합니다.\n"
+    put(rig.repo, fact, text)
+    for fid, link in (("auth", "facts.md"), ("search", "../auth/facts.md")):
+        req = f"demo/spec/features/{fid}/requirements.md"
+        put(rig.repo, req, (rig.repo / req).read_text() + f"\n[세션 기한]({link}#f-1)을 확인합니다.\n")
+    commit(rig.repo, "demo/spec")
     async with rig.harness.worker():
         first = await rig.harness.cycle(1)
-        shared = "demo/spec/contracts.md"
-        put(rig.repo, shared, (rig.repo / shared).read_text() + "\n공통 입력 검사를 추가합니다.\n")
-        commit(rig.repo, shared)
+        assert first["merged"] == features and first["gate"]["ready"]
+        put(rig.repo, fact, text.replace("한 시간", "두 시간"))
+        commit(rig.repo, fact)
         rig.reset()
         second = await rig.harness.cycle(2)
     assert rig.sends("detail") == set()
-    assert rig.sends("find_fix") == set(features) == rig.sends("feature_review")
-    assert all(second["features"][f]["review_modes"] == ["full"] for f in features)  # no valid baseline left
-    assert all(second["features"][f]["basis"] != first["features"][f]["basis"] for f in features)
-    assert second["merged"] == features and second["gate"]["ready"]
+    assert rig.sends("find_fix") == {"auth", "search"} == rig.sends("feature_review")
+    assert all(second["features"][f]["review_modes"] == ["full"] for f in ("auth", "search"))
+    assert all(second["features"][f]["basis"] != first["features"][f]["basis"] for f in ("auth", "search"))
+    assert second["merged"] == ["auth", "search"] and "billing" not in second["features"] and second["gate"]["ready"]
 
 
 async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_rig):
@@ -379,7 +383,7 @@ async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_r
         result = await rig.harness.cycle(1, adjustments=["D-3"], review_budget=2)
     assert result["merged"] == ["auth", "search"]
     assert result["features"]["billing"]["result"] == "budget_exhausted"
-    assert "보강" not in (rig.repo / "demo/spec/features/billing.md").read_text()
+    assert "보강" not in (rig.repo / "demo/spec/features/billing/requirements.md").read_text()
     assert git(rig.repo, "rev-parse", result["features"]["billing"]["branch"]) != main
     assert result["adjustments_status"]["D-3"]["status"] == "queued"
     assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
@@ -417,7 +421,7 @@ async def test_gate_rejects_an_integrated_review_digest_mismatch_on_real_childre
 
 async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_and_runs_one_child(make_rig, tmp_path):
     features = ["auth", "search", "billing"]
-    rig = make_rig(features, legacy=False)
+    rig = make_rig(features)
     upstream = tmp_path / "target-source"
     upstream.mkdir()
     git(upstream, "init", "-b", "main")
@@ -439,7 +443,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             reordered = source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=tmp_path)
             assert reordered["paths"] == [b, a]
 
-        shared = "demo/spec/contracts.md"
+        shared = "demo/spec/contracts/index.md"
         put(
             rig.repo,
             shared,
@@ -462,7 +466,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             "base_commit": base,
             "edits": [
                 {
-                    "path": "spec/features/auth.md",
+                    "path": "spec/features/auth/requirements.md",
                     "start": 4,
                     "end": 5,
                     "issue": "AC-100-1에 인증 토큰 규칙을 반영한다.",
@@ -486,7 +490,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
 
 async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pass_is_missing(make_rig):
     features = ["auth", "search", "billing"]
-    rig = make_rig(features, legacy=False)
+    rig = make_rig(features)
     rig.behavior.reviews["billing"] = [fail("청구 기준이 부족합니다.")]
     async with rig.harness.worker():
         first = await rig.harness.cycle(1, review_budget=1)
@@ -503,7 +507,7 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
         scope = {
             "mode": "micro",
             "base_commit": base,
-            "edits": [{"path": "spec/features/auth.md", "start": 4, "end": 5,
+            "edits": [{"path": "spec/features/auth/requirements.md", "start": 4, "end": 5,
                        "issue": "AC-100-1에 만료 토큰 거부를 명시한다."}],
             "verify": {"auth": "만료 토큰 거부 기준 확인"},
         }
@@ -550,8 +554,8 @@ def add_token_rule(text: str, _node: str, _number: int) -> str:
     return text + f"- AC-100-2: 만료된 토큰은 거부합니다. [토큰 규칙]({TOKEN})\n  - Verify: 테스트\n"
 
 
-async def test_layered_real_children_commit_the_feature_directory_and_refuse_other_files(make_rig):
-    rig = make_rig(["auth", "search"], layered=True)
+async def test_real_children_commit_the_feature_directory_and_refuse_other_files(make_rig):
+    rig = make_rig(["auth", "search"])
     rig.behavior.edit_fn["auth"] = add_token_rule
     rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
     rig.behavior.extra_files[("search", "detail")] = {"map.md": "# 바꾼 지도\n"}  # a shared document
@@ -569,12 +573,11 @@ async def test_layered_real_children_commit_the_feature_directory_and_refuse_oth
         refused = first["features"]["search"]
         assert refused["result"] == "scope_violation"
         finding = refused["findings"][-1]["text"]
-        assert "map.md" in finding and "requirements.md, details/<name>.md" in finding
-        assert "work/search.md" not in finding  # the next Detail reads this finding
+        assert "map.md" in finding and "requirements.md, facts.md, details/<name>.md" in finding
         assert {name: (spec / name).read_bytes() for name in before} == before
         prompt = rig.behavior.prompts[("auth", "detail", 1)]
-        assert "work/requirements.md" in prompt and "work/auth.md" not in prompt
-        assert "## Layered feature" in rig.behavior.prompts[("auth", "feature_review", 1)]
+        assert "work/requirements.md" in prompt
+        assert "## Feature files" in rig.behavior.prompts[("auth", "feature_review", 1)]
 
         rig.reset()
         rig.behavior.edit_fn.clear()
@@ -587,8 +590,8 @@ async def test_layered_real_children_commit_the_feature_directory_and_refuse_oth
     assert specs.outline_check(rig.repo / "demo") == []
 
 
-async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(make_rig):
-    rig = make_rig(["auth", "search"], layered=True)
+async def test_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(make_rig):
+    rig = make_rig(["auth", "search"])
     rig.behavior.edit_fn["auth"] = add_token_rule
     rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
     document = rig.repo / "demo/spec/features/auth" / TOKEN
@@ -603,7 +606,7 @@ async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_
 
         refused = await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
         assert refused["outcome"] == "failed" and refused["segments"] == 0
-        assert "layered spec path" in str(rig.harness.prepare_errors[-1])
+        assert "edit.path must be" in str(rig.harness.prepare_errors[-1])
 
         # The writer also touches requirements.md, which the plan does not name.
         rig.reset()
@@ -627,8 +630,8 @@ async def test_layered_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_
     assert done["gate"] == {"ready": True, "failures": []} and done["decision"] == "converged"
 
 
-async def test_layered_structure_failures_send_real_children_to_fix_and_block_the_merge(make_rig):
-    rig = make_rig(["auth", "search"], layered=True)
+async def test_structure_failures_send_real_children_to_fix_and_block_the_merge(make_rig):
+    rig = make_rig(["auth", "search"])
     unlinked = {"details/extra.md": "# 추가\n\n연결 전 문서입니다.\n"}
     rig.behavior.extra_files[("auth", "detail")] = unlinked
     rig.behavior.extra_files[("search", "detail")] = unlinked

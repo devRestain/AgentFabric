@@ -576,7 +576,7 @@ def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh
     main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main")
     if "spec/map.md" not in tree.files:
         return None
-    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"), "layered")
+    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"))
     basis = dict(plan, edited_features=[row["id"] for row in index["features"]], verify_only_features=[], transfers={})
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, basis, gh)
     approvals = {}
@@ -744,6 +744,9 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
     _require_component_paths(plan, repo, head)
     all_files = spec_admission.project_spec_files(tree)
     failures = spec_format._outline_failures(all_files)
+    from productforge import spec_graph_inputs
+    graph = spec_graph_inputs.inputs(dict(all_files), spec_graph_inputs.committed_adrs(spec_repo, project, pin), project)
+    failures.extend(spec_graph_inputs.location(p) for p in graph.check()[0] if p.rule == "a")
     gate._check_specs(all_files, failures)
     if failures:
         raise ValueError("invalid slice specification: " + "; ".join(dict.fromkeys(failures)))
@@ -761,7 +764,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, scope_ref: str, target
             raise ValueError(f"{fid}: declared transfer does not change effective authority")
         if snapshot["features"][fid]["locator"] is None:
             raise ValueError(f"{fid}: effective target authority needs a pinned local locator")
-        path = spec_format.feature_requirements_path("layered", fid)
+        path = spec_format.feature_requirements_path(fid)
         criteria = parse_acceptance([(path, tree.blob(f"spec/{path}"))])
         reqs = {req for item in obligations if item["feature"] == fid for req in item.get("requirements", [])}
         if reqs - {ac["req"] for ac in criteria.values()}:
@@ -790,7 +793,7 @@ def _opted_map(specs: Path, project: str, pin: str) -> dict | None:
     raw = tree.blob("spec/map.md")
     if "목표 권위".encode() not in raw:
         return None
-    index = spec_format.parse_feature_map_text(raw.decode("utf-8"), "layered")
+    index = spec_format.parse_feature_map_text(raw.decode("utf-8"))
     return index if index.get("slice") else None
 
 
@@ -955,10 +958,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
 
         spec_admission.cap_policy(content, method_id, inputs["mode"], cap)
         resolution["definition"] = registry.resolve_team(name, SPEC_CAPABILITIES, method_id=method_id, registry=reg)
-        if method_id == "spec_cycle" and spec_admission.unfiltered_full_cycle(inputs):
-            references = spec_references.pin_contract_references(base, project)
-            if references is not None and references["items"]:
-                inputs["contract_references"] = references
+        if references := spec_references.pin_contract_references(base, project):
+            inputs["contract_references"] = references
         if "slice" in inputs:
             plan = inputs["slice"]["plan"]
             if plan["source"]["repo"].casefold() != _TARGET_REMOTE.casefold():

@@ -33,7 +33,7 @@ from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
 from productforge import work_workflow
 from productforge.work_workflow import WorkRunWorkflow
-from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
+from test_admission import FakeGh, PROJECT, REQUIREMENTS, admit, example, git  # pytest fixture
 from test_build_method import graph_output
 from test_experience_sources import configured_policy, extract_account
 from test_work_records import WORK_ID, copy_core
@@ -315,7 +315,7 @@ def prepare(example, case):
         verify = "grep -q 'VERSION = 1' src/1.py" if case == "regression" else "test -r src/1.py"
         acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `{verify}` exits zero.\n"
         example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2", "description": "AC-1-2: Keep the checkout readable."})
-    spec = example.specs / PROJECT / "spec/index.md"
+    spec = example.specs / PROJECT / REQUIREMENTS
     spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")

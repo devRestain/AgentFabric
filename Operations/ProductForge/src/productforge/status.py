@@ -99,10 +99,8 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
         return ["아직 아웃라인이 없습니다."]
     try:
         index = specs.parse_index(project_dir)
-        title = index["title"]
-        if specs.spec_layout(project_dir) == "layered":
-            # The product title is the overview's; map.md is titled as a map.
-            title = specs._title(specs._spec_file(project_dir, "index.md").splitlines()) or title
+        # The product title is the overview's; map.md is titled as a map.
+        title = specs._title(specs._spec_file(project_dir, "index.md").splitlines()) or index["title"]
     except ValueError as error:
         return ["기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
     sliced = bool(index.get("slice"))

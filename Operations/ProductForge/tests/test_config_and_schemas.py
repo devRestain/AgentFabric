@@ -26,6 +26,7 @@ from productforge.config import (
 )
 from productforge.schemas import NODE_SCHEMAS, load_and_validate_result, schema_json, validate_node_result
 from productforge.worker import parse_args
+from spec_tree import spec_tree, write_spec
 
 
 def test_paths_derived_from_package_location() -> None:
@@ -138,7 +139,7 @@ def test_v2_schema_validation_all_nodes() -> None:
         "outline",
         {
             "summary": "개요와 기능 지도를 작성했습니다.",
-            "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search.md"],
+            "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"],
             "needs_human": False,
             "questions": [],
             "directives_applied": [
@@ -318,11 +319,7 @@ def test_v2_schema_validation_all_nodes() -> None:
 
 def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     wt = tmp_path / "wt"
-    (wt / "demo" / "spec" / "features").mkdir(parents=True)
-    (wt / "demo" / "spec" / "index.md").write_text("# 데모\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "ontology.md").write_text("# 용어\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "features" / "search.md").write_text("# 검색\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "features" / "auth.md").write_text("# 인증\n", encoding="utf-8")
+    write_spec(wt / "demo", spec_tree({"search": (1, 9, "# 검색\n"), "auth": (10, 19, "# 인증\n")}))
     (wt / "demo" / "questions").mkdir(parents=True)
     (wt / "demo" / "questions" / "Q-1.md").write_text("q\n", encoding="utf-8")
 
@@ -331,7 +328,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     # outline may write spec/** only.
     res_file.write_text(json.dumps({
         "summary": "개요를 작성했습니다.",
-        "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search.md"],
+        "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"],
         "needs_human": False,
         "questions": [],
         "directives_applied": [],
@@ -357,7 +354,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
         assert "files" not in NODE_SCHEMAS[node]["properties"]
         res_file.write_text(json.dumps({
             "summary": "범위를 선언했습니다.",
-            "files": ["demo/spec/features/search.md"],
+            "files": ["demo/spec/features/search/requirements.md"],
             "issues": [],
             "needs_human": False,
             "questions": [],

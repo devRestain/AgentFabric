@@ -492,7 +492,7 @@ def target_handoffs(repo: Path, commit: str, component: str) -> tuple[dict, dict
 def _reference(repo: Path, entries: dict, locator: dict, fid: str, row: dict, *, specs_repo: str,
                project: str, pin: str, component: str) -> None:
     expected = {"repo": specs_repo, "project": project, "feature": fid, "ref": pin,
-                "path": f"{project}/spec/{specs.feature_requirements_path('layered', fid)}"}
+                "path": f"{project}/spec/{specs.feature_requirements_path(fid)}"}
     if row != expected:
         raise ValueError(f"{fid}: target reference must match the exact Specs repo/project/feature/pin/path")
     path = locator["path"]
@@ -528,7 +528,7 @@ def _reference(repo: Path, entries: dict, locator: dict, fid: str, row: dict, *,
 
 
 def _feature_acceptance(files: list[tuple[str, bytes]], fid: str) -> dict:
-    name = specs.feature_requirements_path("layered", fid)
+    name = specs.feature_requirements_path(fid)
     try:
         content = dict(files)[name]
     except KeyError as error:
@@ -712,12 +712,12 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
                                            for line in local.splitlines() if line.strip()):
                 raise ValueError(f"{fid}: missing local normative text")
             if transfer:
-                requirements = specs.feature_requirements_path("layered", fid)
+                requirements = specs.feature_requirements_path(fid)
                 old_sha = old_pin.removeprefix("Specs@")
                 old_link = f"https://github.com/{repo_id}/blob/{old_sha}/{project}/spec/{requirements}"
                 pinned = dict(files)
                 source_links = (pinned.get(path, b"").decode("utf-8").splitlines() for path in
-                                (requirements, specs.feature_doc_path("layered", fid)))
+                                (requirements, specs.feature_doc_path(fid)))
                 if not any(target == old_link for lines in source_links
                            for _, target in specs._link_targets(specs._markdown(lines)[0])):
                     raise ValueError(f"{fid}: demotion must cite the exact previous Specs requirements")

@@ -10,7 +10,7 @@ from productforge.spec_boundary import _parse_spec_path, check_text_scope, valid
 BASE = "a1b2c3d4e5f6" * 3 + "1234"
 
 
-def _edit(path: str = "spec/features/auth.md", start: int = 2, end: int = 4, issue: str = "fix ac") -> dict:
+def _edit(path: str = "spec/features/auth/requirements.md", start: int = 2, end: int = 4, issue: str = "fix ac") -> dict:
     return {"path": path, "start": start, "end": end, "issue": issue}
 
 
@@ -38,7 +38,7 @@ def test_validate_scope_normalizes_and_copies() -> None:
         "base_commit": BASE.upper(),
         "edits": [
             {"path": "spec/ontology.md", "start": 10, "end": 12, "issue": "  clarify term  "},
-            {"path": "spec/features/save-note.md", "start": 1, "end": 1, "issue": "fix verify"},
+            {"path": "spec/features/save-note/requirements.md", "start": 1, "end": 1, "issue": "fix verify"},
         ],
         "verify": {"save-note": "  edited feature  ", "export": "contract impact"},
     }
@@ -51,7 +51,7 @@ def test_validate_scope_normalizes_and_copies() -> None:
         "base_commit": BASE,
         "edits": [
             {"path": "spec/ontology.md", "start": 10, "end": 12, "issue": "clarify term"},
-            {"path": "spec/features/save-note.md", "start": 1, "end": 1, "issue": "fix verify"},
+            {"path": "spec/features/save-note/requirements.md", "start": 1, "end": 1, "issue": "fix verify"},
         ],
         "verify": {"save-note": "edited feature", "export": "contract impact"},
     }
@@ -67,7 +67,7 @@ def test_validate_scope_focused_allows_verify_only_and_shared_only() -> None:
     assert verify_only["edits"] == []
     assert verify_only["verify"] == {"auth": "reverify"}
 
-    for shared in ("spec/index.md", "spec/contracts.md", "spec/ontology.md"):
+    for shared in ("spec/index.md", "spec/contracts/index.md", "spec/ontology.md"):
         shared_only = validate_scope(
             _scope(mode="focused", edits=[_edit(path=shared, start=1, end=3)], verify={})
         )
@@ -80,8 +80,8 @@ def test_validate_scope_micro_allows_single_feature_with_multiple_disjoint_spans
         _scope(
             mode="micro",
             edits=[
-                _edit(path="spec/features/auth.md", start=12, end=15, issue="second"),
-                _edit(path="spec/features/auth.md", start=3, end=5, issue="first"),
+                _edit(path="spec/features/auth/requirements.md", start=12, end=15, issue="second"),
+                _edit(path="spec/features/auth/requirements.md", start=3, end=5, issue="first"),
             ],
             verify={"auth": "micro check"},
         )
@@ -95,9 +95,9 @@ def test_validate_scope_allows_adjacent_non_overlapping_and_cross_file_same_line
         _scope(
             mode="focused",
             edits=[
-                _edit(path="spec/features/auth.md", start=2, end=3, issue="part 1"),
-                _edit(path="spec/features/auth.md", start=4, end=5, issue="part 2"),
-                _edit(path="spec/contracts.md", start=2, end=3, issue="shared"),
+                _edit(path="spec/features/auth/requirements.md", start=2, end=3, issue="part 1"),
+                _edit(path="spec/features/auth/requirements.md", start=4, end=5, issue="part 2"),
+                _edit(path="spec/contracts/index.md", start=2, end=3, issue="shared"),
             ],
             verify={"auth": "edited"},
         )
@@ -171,14 +171,16 @@ def test_validate_scope_rejects_bad_commit(bad_commit) -> None:
         "spec/README.md",
         "brief.md",
         "STATUS.md",
-        "spec/features/.md",
-        "spec/features/Auth.md",
-        "spec/features/a_b.md",
-        "spec/features/a--b.md",
-        "spec/features/-a.md",
-        "spec/features/1a.md",
+        "spec/features//index.md",
+        "spec/features/Auth/index.md",
+        "spec/features/a_b/index.md",
+        "spec/features/a--b/index.md",
+        "spec/features/-a/index.md",
+        "spec/features/1a/index.md",
         "spec/features/a/b.md",
-        "spec/features/auth.txt",
+        "spec/features/auth/index.txt",
+        "spec/features/auth.md",
+        "spec/contracts.md",
         None,
         42,
     ],
@@ -244,10 +246,10 @@ def test_validate_scope_rejects_empty_plan_and_unverified_feature_edit() -> None
     with pytest.raises(ValueError):
         validate_scope(_scope(mode="focused", edits=[], verify={}))
     with pytest.raises(ValueError):
-        validate_scope(_scope(mode="focused", edits=[_edit(path="spec/features/auth.md")], verify={}))
+        validate_scope(_scope(mode="focused", edits=[_edit(path="spec/features/auth/requirements.md")], verify={}))
     with pytest.raises(ValueError):
         validate_scope(
-            _scope(mode="focused", edits=[_edit(path="spec/features/auth.md")], verify={"export": "only"})
+            _scope(mode="focused", edits=[_edit(path="spec/features/auth/requirements.md")], verify={"export": "only"})
         )
 
 
@@ -255,12 +257,12 @@ def test_validate_scope_rejects_empty_plan_and_unverified_feature_edit() -> None
     ("edits", "verify"),
     [
         ([], {"auth": "recheck"}),
-        ([_edit(path="spec/contracts.md")], {"auth": "recheck"}),
+        ([_edit(path="spec/contracts/index.md")], {"auth": "recheck"}),
         ([_edit(path="spec/index.md")], {}),
-        ([_edit(path="spec/features/auth.md"), _edit(path="spec/features/export.md")], {"auth": "a", "export": "b"}),
-        ([_edit(path="spec/features/auth.md")], {}),
-        ([_edit(path="spec/features/auth.md")], {"export": "wrong"}),
-        ([_edit(path="spec/features/auth.md")], {"auth": "ok", "export": "extra"}),
+        ([_edit(path="spec/features/auth/requirements.md"), _edit(path="spec/features/export/requirements.md")], {"auth": "a", "export": "b"}),
+        ([_edit(path="spec/features/auth/requirements.md")], {}),
+        ([_edit(path="spec/features/auth/requirements.md")], {"export": "wrong"}),
+        ([_edit(path="spec/features/auth/requirements.md")], {"auth": "ok", "export": "extra"}),
     ],
 )
 def test_validate_scope_rejects_wrong_micro_shape(edits, verify) -> None:
@@ -273,7 +275,7 @@ def test_validate_scope_rejects_wrong_micro_shape(edits, verify) -> None:
 
 def test_check_text_scope_allows_ordinary_inline_edits_and_noop() -> None:
     before = "## REQ-1: Login\n- AC-1-1: old text\n  - Verify: old cmd\n## REQ-2: Logout\n"
-    edits = [_edit(path="spec/features/auth.md", start=2, end=3)]
+    edits = [_edit(path="spec/features/auth/requirements.md", start=2, end=3)]
 
     check_text_scope(before, before, edits)
 
@@ -356,7 +358,7 @@ def test_check_text_scope_rejects_unauthorized_line_same_file() -> None:
         "- AC-2-1: keep\n"
         "  - Verify: cmd2\n"
     )
-    edits = [_edit(path="spec/features/auth.md", start=2, end=3)]
+    edits = [_edit(path="spec/features/auth/requirements.md", start=2, end=3)]
 
     # Unauthorized modification in REQ-2 of the same file.
     after_req2 = (
@@ -430,7 +432,7 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
         check_text_scope(
             "a\nb\n",
             "a\nb\n",
-            [_edit(path="spec/index.md", start=1, end=1), _edit(path="spec/contracts.md", start=2, end=2)],
+            [_edit(path="spec/index.md", start=1, end=1), _edit(path="spec/contracts/index.md", start=2, end=2)],
         )
     with pytest.raises(ValueError):
         check_text_scope(
@@ -442,7 +444,7 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
         check_text_scope(b"a\n", "a\n", [])  # type: ignore[arg-type]
 
 
-# --------------------------------------------------------------------------- layered layout
+# --------------------------------------------------------------------------- spec tree paths
 
 
 @pytest.mark.parametrize(
@@ -458,7 +460,7 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
         "spec/background/flow-v2.md",
     ],
 )
-def test_validate_scope_accepts_layered_shared_paths_in_focused_and_rejects_in_micro(
+def test_validate_scope_accepts_shared_paths_in_focused_and_rejects_in_micro(
     shared_path: str,
 ) -> None:
     assert _parse_spec_path(shared_path) == (shared_path, None)
@@ -477,7 +479,7 @@ def test_validate_scope_accepts_layered_shared_paths_in_focused_and_rejects_in_m
         ("spec/features/save-note/details/edge-cases.md", "save-note"),
     ],
 )
-def test_validate_scope_accepts_layered_feature_paths_and_maps_fid(
+def test_validate_scope_accepts_feature_paths_and_maps_fid(
     feature_path: str, expected_fid: str
 ) -> None:
     assert _parse_spec_path(feature_path) == (feature_path, expected_fid)
@@ -485,14 +487,14 @@ def test_validate_scope_accepts_layered_feature_paths_and_maps_fid(
         _scope(
             mode="micro",
             edits=[_edit(path=feature_path, start=1, end=2)],
-            verify={expected_fid: "check layered"},
+            verify={expected_fid: "check overview"},
         )
     )
     assert res["edits"][0]["path"] == feature_path
-    assert res["verify"] == {expected_fid: "check layered"}
+    assert res["verify"] == {expected_fid: "check overview"}
 
 
-def test_validate_scope_layered_multi_file_same_feature_in_micro_and_unverified_rejected() -> None:
+def test_validate_scope_multi_file_same_feature_in_micro_and_unverified_rejected() -> None:
     edits = [
         _edit(path="spec/features/auth/index.md", start=1, end=2, issue="update overview"),
         _edit(path="spec/features/auth/requirements.md", start=3, end=4, issue="fix ac"),
@@ -518,7 +520,7 @@ def test_validate_scope_layered_multi_file_same_feature_in_micro_and_unverified_
 
 
 @pytest.mark.parametrize(
-    "bad_layered_path",
+    "bad_path",
     [
         "spec/features/auth/",
         "spec/features/auth/other.md",
@@ -534,12 +536,12 @@ def test_validate_scope_layered_multi_file_same_feature_in_micro_and_unverified_
         "spec/choices.md/",
     ],
 )
-def test_validate_scope_rejects_disallowed_layered_paths(bad_layered_path: str) -> None:
+def test_validate_scope_rejects_disallowed_tree_paths(bad_path: str) -> None:
     with pytest.raises(ValueError):
-        validate_scope(_scope(edits=[_edit(path=bad_layered_path)], verify={"auth": "r"}))
+        validate_scope(_scope(edits=[_edit(path=bad_path)], verify={"auth": "r"}))
 
 
-def test_check_text_scope_works_on_layered_paths() -> None:
+def test_check_text_scope_works_on_detail_paths() -> None:
     before = "# 한도\n\n최대 10개\n"
     edits = [_edit(path="spec/features/auth/details/limits.md", start=3, end=3)]
     check_text_scope(before, "# 한도\n\n최대 20개\n", edits)

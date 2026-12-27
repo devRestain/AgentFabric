@@ -12,9 +12,11 @@ from operationkit.canonical import canonical
 import pytest
 
 from productforge import admission, config, registry
+from spec_tree import spec_tree, write_spec
 
 
 PROJECT = "example"
+REQUIREMENTS = "spec/features/example/requirements.md"
 SAMPLE_ID = f"pf.{PROJECT}.b1"
 
 
@@ -64,17 +66,15 @@ def example(tmp_path):
 
     specs = root / "Vaults/Specs"
     main = init(specs, "main")
-    spec_file = specs / PROJECT / "spec/index.md"
-    spec_file.parent.mkdir(parents=True)
-    spec_file.write_text("# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n"
-                         "  - Verify: `never-run-this` then inspect.\n", encoding="utf-8")
-    git(specs, "add", "--", str(spec_file.relative_to(specs)))
+    write_spec(specs / PROJECT, spec_tree({"example": (
+        1, 99, "# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
+    git(specs, "add", "--", PROJECT)
     tree = git(specs, "write-tree")
     pin = git(specs, "commit-tree", tree, "-p", main, "-m", "Approved project")
     merge = git(specs, "commit-tree", tree, "-p", main, "-p", pin, "-m", "Merge project")
     git(specs, "update-ref", "refs/heads/main", merge, main)
     # The current filesystem text is not the authority for AC mapping.
-    spec_file.write_text("changed checkout text", encoding="utf-8")
+    (specs / PROJECT / REQUIREMENTS).write_text("changed checkout text", encoding="utf-8")
 
     worktrees = tmp_path / "external"
     checkout = worktrees / "pf" / PROJECT
@@ -378,7 +378,7 @@ def test_schema_refusal_does_not_write_work(example):
 
 
 def test_live_size_limit_measured_in_serialized_bytes(example):
-    spec_file = example.specs / PROJECT / "spec/index.md"
+    spec_file = example.specs / PROJECT / REQUIREMENTS
     text = "가" * 490
     lines = ["# Large", "", "## REQ-1: Large"]
     lines.extend(line for i in range(1, 15) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))

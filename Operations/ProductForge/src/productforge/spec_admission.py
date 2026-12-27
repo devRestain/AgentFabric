@@ -104,7 +104,7 @@ def _ids(data: dict, key: str, pattern: re.Pattern) -> list[str]:
 
 def _inputs(method_id: str, data: dict, pin: str) -> dict:
     outline = method_id == "spec_outline"
-    expected = {"round", "directions", "layout_migration"} if outline else {
+    expected = {"round", "directions"} if outline else {
         "cycle", "outline_approval", "adjustments", "features", "review_budget", "issue_cap", "max_parallel",
     }
     if not isinstance(data, dict) or data.keys() - (expected | {"mode", "scope", "scope_ref"}):
@@ -123,9 +123,6 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
     if mode == "micro" and not has_ref and scope.get("mode") != "micro":
         raise ValueError("micro mode requires a micro scope")
     if outline:
-        migration = data.get("layout_migration", "")
-        if migration not in ("", "layered") or (migration and mode != "full"):
-            raise ValueError("layout_migration must be 'layered' for a full Outline or absent")
         if mode == "scoped" and not (scope or has_ref):
             raise ValueError("scoped Outline requires scope")
         _ids(data, "directions", _D_ID)
@@ -208,8 +205,6 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         inputs.update(scope=scope, slice={"scope_ref": row["id"], "plan": plan, "cap": slice_cap})
         if cycle and plan["spec_adds"]:
             raise ValueError("exact structural additions belong to slice Outline, not Cycle")
-        if inputs.get("layout_migration"):
-            raise ValueError("Slice Outline does not migrate layouts")
         for path in plan["spec_adds"]:
             if (path in tree.files or any(slice_plan.under(path, existing) or slice_plan.under(existing, path)
                                           for existing in tree.files)):
@@ -218,18 +213,17 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if len(reach) + 3 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
             raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
     scope = inputs["scope"]
-    layout = specs.spec_layout_from_names(path.removeprefix("spec/") for path in tree.files if path.startswith("spec/"))
     known = []
-    map_path = f"spec/{specs.feature_map_path(layout)}"
-    if not plan and not cycle and layout == "layered" and map_path in tree.files:
+    map_path = f"spec/{specs.FEATURE_MAP_PATH}"
+    if not plan and not cycle and map_path in tree.files:
         raw = tree.blob(map_path)
-        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw), layout).get("slice"):
+        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw)).get("slice"):
             raise ValueError("opted-in slice Outline requires scope_ref")
     if cycle or (scope and scope["verify"] and not plan) or (plan and map_path in tree.files):
-        index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)), layout)
+        index = specs.parse_feature_map_text(specs._decode(map_path, tree.blob(map_path)))
         known = [row["id"] for row in index["features"]]
         if cycle and bool(plan) != bool(index.get("slice")):
-            raise ValueError("scoped slice Cycle requires an opted-in layered map and scope_ref")
+            raise ValueError("scoped slice Cycle requires an opted-in map and scope_ref")
     if scope:
         grouped = defaultdict(list)
         for edit in scope["edits"]:
@@ -252,10 +246,6 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             raise ValueError("confirmed slice Outline requires scope_ref")
         if "directions" in inputs and set(inputs["directions"]) != set(pending):
             raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
-        if inputs.get("layout_migration"):
-            if layout == "layered" or not pending:
-                raise ValueError("layout_migration requires an existing legacy or split outline and a confirmed outline revision")
-            tree.blob("spec/index.md")
         return {**inputs, "directions": pending}, [], 0
 
     approval = specs.current_outline_approval(directions)
@@ -280,7 +270,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:
         files = project_spec_files(tree)
-        stub_features = {fid for fid in known if specs.feature_requirements_path(layout, fid)
+        stub_features = {fid for fid in known if specs.feature_requirements_path(fid)
                          in specs.pointer_only_requirements(files)}
         changed = set(plan["edited_features"]) | plan["transfers"].keys()
         if changed - set(cycle_candidates) or changed & stub_features:

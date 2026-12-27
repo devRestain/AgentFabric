@@ -116,7 +116,8 @@ class SpecFeatureWorkflow:
             if params.first_scoped_review:
                 initial_state["first_scoped_review"] = True
 
-        for field in ("review_only", "goal", "directions", "directives", "references", "contract_references", "blocked_by"):
+        for field in ("review_only", "goal", "directions", "directives", "references", "contract_references",
+                      "graph_contract_references", "blocked_by"):
             if value := getattr(params, field):
                 initial_state[field] = value
 

@@ -137,11 +137,12 @@
   },
   "roles": {
     "spec_draft_full": {
-      "description": "Writes the outline (spec/index.md, layered spec/map.md, spec/choices.md, spec/contracts/, spec/background/, and spec/features/<fid>/ or legacy/split spec/contracts.md, index sections, and spec/features/<fid>.md, plus spec/ontology.md and REQ bands) or details one isolated feature.",
+      "description": "Writes the Outline or details one isolated feature.",
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-spec-author"
+          "pf-spec-author",
+          "pf-spec-graph"
         ],
         "deny": [
           "@manager",
@@ -158,7 +159,8 @@
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-spec-issues"
+          "pf-spec-issues",
+          "pf-spec-graph"
         ],
         "deny": [
           "@manager",
@@ -175,7 +177,8 @@
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-spec-review"
+          "pf-spec-review",
+          "pf-spec-graph"
         ],
         "deny": [
           "@manager",
@@ -221,7 +224,8 @@
       "souls": ["souls/worker.md"],
       "skills": {
         "use": [
-          "pf-spec-macro-review"
+          "pf-spec-macro-review",
+          "pf-spec-graph"
         ],
         "deny": [
           "@manager",

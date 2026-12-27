@@ -283,7 +283,7 @@ class _Work:
 
     def print_result(self, result: dict, run_id: str, **report) -> None:
         keys = ("outcome", "segments", "integration_head", "assessment_ref", "summary", "questions")
-        outline = {key: result[key] for key in ("status", "commit", "failures", "question_ids", "proposals", "layout_migration")
+        outline = {key: result[key] for key in ("status", "commit", "failures", "question_ids", "proposals")
                    if key in result}
         print(json.dumps({"work_id": self.work_id, "revision": self.revision, "workflow_id": self.workflow_id,
                           "run_id": run_id, **{key: result.get(key) for key in keys}, **outline, **report,

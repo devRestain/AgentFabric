@@ -169,8 +169,7 @@ def _publish_reference(path: Path, data: bytes) -> None:
             raise ValueError(f"Changed contract reference evidence: {path.name}")
 
 
-def stage_contract_references(repository: Path, references: ContractReferences, destination: Path) -> dict[str, Path]:
-    """Stage exactly the admitted (or assigned subset of) references, retaining identical files on retry."""
+def _pinned_files(repository: Path, references: ContractReferences, *, project: str | None = None) -> dict[str, tuple[str, bytes]]:
     if (not isinstance(references, dict) or set(references) != {"commit", "items"}
             or not isinstance(references["commit"], str) or not source_pin.COMMIT_RE.fullmatch(references["commit"])
             or not isinstance(references["items"], list)):
@@ -181,13 +180,48 @@ def stage_contract_references(repository: Path, references: ContractReferences, 
     config = _blob(repository, commit, CONFIG_PATH)
     if config is None:
         raise ValueError(f"Missing {CONFIG_PATH} at contract reference pin {commit}")
-    # Writer contexts select subsets; all selected entries must come from one configured project.
-    configured = _parse_config(config.decode("utf-8")).values()
+    configured = _parse_config(config.decode("utf-8"))
     items = references["items"]
-    if (not any(all(item in allowed for item in items) for allowed in configured)
-            or len({item["id"] for item in items}) != len(items)):
+    matches = (items == configured.get(project) if project is not None else
+               any(all(item in allowed for item in items) for allowed in configured.values()))
+    if not matches or len({item["id"] for item in items}) != len(items):
         raise ValueError("Contract reference items do not match the pinned config")
-    files = _reference_files(repository, references)
+    return _reference_files(repository, references)
+
+
+def graph_contracts(repository: Path, project: str, references: ContractReferences | None,
+                    pointers: set[str]) -> tuple[dict[str, bytes], set[str]]:
+    """Resolve X pointers relative to admitted excerpts; leave unknown pointers for rule f."""
+    from productforge.spec_graph import markdown_sections
+
+    if not references:
+        return {}, set()
+    files = _pinned_files(repository, references, project=project)
+    texts = {id: (name, raw.decode("utf-8")) for id, (name, raw) in files.items()}
+    names = {token.rstrip(".:/") for _, text in texts.values() for token in re.findall(r"[^\W\d][\w./:-]*", text)}
+    resolved = {}
+    sections: dict[str, dict[str, bytes]] = {}
+    for key in sorted(pointers):
+        id, _, pointer = key.partition("/")
+        if id not in texts or not pointer:
+            continue
+        name, text = texts[id]
+        if name.endswith(".json") and re.fullmatch(r"(?:/(?:[^/~]|~[01])*)+", "/" + pointer):
+            try:
+                resolved[key] = _extract(text, "/" + pointer)
+            except (ValueError, RecursionError):
+                continue
+        elif name.endswith(".md"):
+            if id not in sections:
+                sections[id] = markdown_sections(text)
+            if pointer in sections[id]:
+                resolved[key] = sections[id][pointer]
+    return resolved, names
+
+
+def stage_contract_references(repository: Path, references: ContractReferences, destination: Path) -> dict[str, Path]:
+    """Stage exactly the admitted (or assigned subset of) references, retaining identical files on retry."""
+    files = _pinned_files(repository, references)
     try:
         if destination.resolve() != destination.absolute():
             raise ValueError("Contract reference destination cannot traverse symlinks")

@@ -12,7 +12,7 @@ from productforge import specs
 from productforge.config import validate_project_id
 from productforge.specs import (
     _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
-    feature_requirements_path, spec_layout_from_names,
+    FEATURE_MAP_PATH, feature_requirements_path,
 )
 
 _ID = r"[1-9][0-9]*"
@@ -42,15 +42,15 @@ def _verification(value: str) -> tuple[str | None, str]:
 
 
 def authority_map(files: list[tuple[str, bytes]]) -> dict | None:
-    """Return the opted-in layered map, without tightening legacy map readers."""
-    content = dict(files).get("map.md")
+    """Return the opted-in feature map, without tightening other map readers."""
+    content = dict(files).get(FEATURE_MAP_PATH)
     if content is None or "목표 권위".encode() not in content:
         return None
     text = content.decode("utf-8")
     if not any(re.match(r"\s*\|\s*기능\s*\|", line) and "목표 권위" in [cell.strip() for cell in line.split("|")]
                for _, line in _markdown(text.splitlines())[0]):
         return None
-    return specs.parse_feature_map_text(text, "layered")
+    return specs.parse_feature_map_text(text)
 
 
 def pointer_stub(text: str) -> bool:
@@ -80,7 +80,7 @@ def acceptance_sources(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]
     contents = dict(files)
     sources = []
     for row in index["features"]:
-        name = feature_requirements_path("layered", row["id"])
+        name = feature_requirements_path(row["id"])
         content = contents.get(name)
         if content is None:
             raise ValueError(f"spec/{name}: missing ordinary requirements file")
@@ -317,23 +317,20 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     Like parse_acceptance, fenced examples do not define headings. A section
     ends at the next level-one/two heading outside a fence, or the file's end.
 
-    In a layered spec only the mapped features' requirements.md files define
-    sections, and each section is followed by the details/ documents of its
+    Only the mapped features' requirements.md files define sections, and each section is followed by the details/ documents of its
     feature that it links, directly or through other details, under a path header.
     """
     contents = dict(files)
-    features: dict[str, str] = {}  # layered requirements path -> feature id
-    layered = spec_layout_from_names(contents) == "layered"
-    if layered:
-        feature_map = specs.parse_feature_map_text(contents["map.md"].decode("utf-8"), "layered")
-        features = {feature_requirements_path("layered", item["id"]): item["id"]
-                    for item in feature_map["features"]}
+    if FEATURE_MAP_PATH not in contents:
+        raise ValueError(f"spec/{FEATURE_MAP_PATH}: missing feature map")
+    feature_map = specs.parse_feature_map_text(contents[FEATURE_MAP_PATH].decode("utf-8"))
+    features = {feature_requirements_path(item["id"]): item["id"] for item in feature_map["features"]}
     sources: dict[str, str] = {}
     sections: dict[str, str] = {}
     requested = dict.fromkeys(req_ids)
     problems: list[str] = []
     for name, content in files:
-        if not name.endswith(".md") or (layered and name not in features):
+        if name not in features:
             continue
         try:
             lines = content.decode("utf-8").splitlines(keepends=True)
@@ -371,9 +368,8 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     missing = [req for req in requested if req not in sections]
     if missing:
         problems.append("Missing cited requirements: " + ", ".join(missing))
-    if layered:
-        for req, section in sections.items():
-            sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
+    for req, section in sections.items():
+        sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
     if problems:
         raise ValueError("\n".join(problems))
     return {req: sections[req] for req in requested}

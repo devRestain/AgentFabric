@@ -7,7 +7,6 @@ from productforge.gate import spec_digest
 from test_specs import (
     STAMP, cycle_record, decision, direction, extended_cycle_record, make_project, question, write, write_cycle,
 )
-from test_specs_layered import make_layered
 
 
 COMMIT = "e" * 40
@@ -68,7 +67,7 @@ def test_status_replays_open_directions_and_shows_latest_goals_deferrals_and_bud
     direction(project, 1, "outline_approve")
     digest = spec_digest(project)
     feature = "search"
-    path = "spec/features/search.md"
+    path = "spec/features/search/requirements.md"
     item = {"resolves": [1], "rule": "검색 규칙을 한곳에서 정합니다.",
             "authority": {"kind": "feature", "path": path, "heading": "REQ-100"}, "references": [],
             "changes": [{"feature": feature, "requirement": "REQ-100", "path": path, "action": "표현을 맞춥니다."}],
@@ -205,7 +204,7 @@ def test_open_question_without_a_requirement(tmp_path):
 
 def test_unfinished_outline_is_reported_but_bad_records_raise(tmp_path):
     project = make_project(tmp_path)
-    write(project, "spec/index.md", "# 미완성\n")
+    write(project, "spec/map.md", "# 미완성\n")
     assert "기능 지도를 읽을 수 없습니다" in render(project)
     write(project, "directions/D-1.md", "broken")
     with pytest.raises(ValueError):
@@ -247,8 +246,8 @@ def test_cli_errors(tmp_path, capsys):
             status.main([*base, "--project", "demo", *extra])
 
 
-def test_layered_feature_list_uses_the_map_and_overview_title(tmp_path):
-    project = make_layered(tmp_path)
+def test_feature_list_uses_the_map_and_overview_title(tmp_path):
+    project = make_project(tmp_path)
     direction(project, 1, "outline_approve")
     write_cycle(project, 1)
 

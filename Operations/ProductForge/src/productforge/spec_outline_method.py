@@ -27,11 +27,6 @@ def _write_key(run) -> str:
     return "outline" if run.segment == 1 else "outline-fix"
 
 
-def _migration_inputs(segment, _node, _assignment, _eid) -> dict:
-    run = segment.run
-    return {**_checkout(run), "workflow_id": workflow.info().workflow_id, "directions": _inputs(run)["directions"]}
-
-
 def _write_inputs(segment, _node, assignment, _eid) -> dict:
     run = segment.run
     inputs = _inputs(run)
@@ -41,6 +36,7 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
+            **({"contract_references": inputs["contract_references"]} if inputs.get("contract_references") else {}),
             **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
                 "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
@@ -70,27 +66,8 @@ async def _settled(segment, node, _eid, result, success) -> None:
     if not success:
         segment.halt(TechnicalStop(f"Outline {node} failed: {result.get('summary', 'missing result evidence')}"))
         return
-    if node == "migrate":
-        segment.run.method_data["migration"] = {"layout": _inputs(segment.run)["layout_migration"],
-                                                "commit": result["commit"], "files": result["files"]}
-    if node in ("migrate", "commit"):
+    if node == "commit":
         segment.run.head = result["commit"]
-
-
-def _check_failures(check: dict, target: str, migration_failures=()) -> list[str]:
-    failures = list(check["failures"])
-    actual = check.get("layout", "")
-    if target == "layered" and actual in ("legacy", "split"):
-        failures.append(
-            "spec/: this round writes the layered layout; keep spec/map.md and the layered paths "
-            "instead of a legacy or split outline"
-        )
-    elif target in ("legacy", "split") and actual in ("legacy", "split", "layered") and actual != target:
-        detail = {"layered": "do not create spec/map.md or switch to the layered layout",
-                  "split": "do not create spec/contracts.md or switch to the split layout",
-                  "legacy": "keep spec/contracts.md and do not switch to the legacy layout"}[actual]
-        failures.append(f"spec/: this round keeps the {target} layout without layout_migration; {detail}")
-    return failures + list(migration_failures)
 
 
 def _unapplied_directions(run, writer: dict) -> list[str]:
@@ -115,7 +92,6 @@ async def _effect(run, segment, name: str, payload: dict, succeeded=lambda _resu
 class OutlineMethod:
     owns_segment_notices = True
     handlers = {
-        "productforge.spec_outline_migrate": NodeHandler("v2_migrate_layout", _migration_inputs, _has_commit, _settled),
         f"productforge.{_WRITE}": NodeHandler("v2_outline", _write_inputs, lambda row: "directives_applied" in row, _settled,
                                             before_start=_write_start),
         "productforge.spec_outline_commit": NodeHandler("v2_commit_spec", _commit_inputs, _has_commit, _settled),
@@ -123,10 +99,6 @@ class OutlineMethod:
 
     async def instantiate(self, run) -> dict:
         stages = [("write", "task", _WRITE), ("commit", "decision", "spec_outline_commit")]
-        if _inputs(run).get("scope_ref") and _inputs(run).get("layout_migration"):
-            raise TechnicalStop("Slice Outline does not migrate layouts")
-        if run.remaining is None and _inputs(run).get("layout_migration"):
-            stages.insert(0, ("migrate", "start", "spec_outline_migrate"))
         graph_key = {"graph_id": effect_id(f"{run.run_id}.s{run.segment}.graph"), "graph_revision": 1}
         criteria = ([gap["criterion_id"] for gap in run.remaining["gaps"]] if run.remaining else
                     [row["criterion_id"] for row in run.spec["acceptance_criteria"]])
@@ -154,15 +126,17 @@ class OutlineMethod:
                          summary=summary, detail=summary, questions=len(questions), **note)
         evidence = [row["result_reference"] for row in segment.evidence if row["result_reference"]]
         if needs_human:
-            check = {"layout": writer.get("written_layout", ""), "failures": []}
+            mechanical = []
         else:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
-            check, ref = await _effect(run, segment, "outline_check", {**_checkout(run), "commit": run.head},
+            payload = {**_checkout(run), "commit": run.head}
+            if references := _inputs(run).get("contract_references"):
+                payload["contract_references"] = references
+            check, ref = await _effect(run, segment, "outline_check", payload,
                                        lambda result: result.get("commit") == run.head)
             evidence.append(ref)
-        mechanical = _check_failures(check, writer["target_layout"], writer["migration_failures"])
-        if not needs_human:
+            mechanical = check["failures"]
             await run.notice("outline_check", key=key, step=2, status="check_failed" if mechanical else "pass",
                              verdict="fail" if mechanical else "pass", failures=len(mechanical), **note)
         unapplied = _unapplied_directions(run, writer)
@@ -219,8 +193,6 @@ class OutlineMethod:
         failures = domain["failures_by_criterion"][_CHECK]
         run.result_fields.update(status=status, commit=run.head, failures=failures, question_ids=question_ids,
                                  proposals=list(dict.fromkeys(proposals)), unapplied_directions=unapplied)
-        if "migration" in run.method_data:
-            run.result_fields["layout_migration"] = run.method_data["migration"]
         await run.notice("outline_done", round_num=inputs["round"], step=2, steps=2, status=status,
                          verdict="pass" if outlined else "fail", summary=evaluation.summary, detail=evaluation.summary,
                          failures=len(failures), questions=len(question_ids), commit=run.head[:7])
