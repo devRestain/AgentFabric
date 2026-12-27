@@ -64,7 +64,7 @@ def files_for_outline(intent, round_num, previous=None):
              if not name.startswith("features/") or name == "features/search/index.md"}
     files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
     files["index.md"] = owner_page({"search": "검색"}, title="이어 쓰기").replace(
-        "\n## 소유자가 결정하는 것", "| | 메모 저장 | 기존 방식 유지 |\n\n## 소유자가 결정하는 것")
+        "[검색](features/search/index.md)", "[검색](features/search/index.md), 메모 저장")
     files["index.md"] += "\n[흐름 설명](background/flow.md) [출처](background/sources.md)\n"
     files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
                        .replace("|---|---|---|---|", "|---|---|---|---|---|")

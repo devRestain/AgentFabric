@@ -8,47 +8,59 @@ from productforge.spec_graph import (Node, build, bundle, changed, check, featur
                                      neighbours, node_document, outline, page_items, page_unchanged)
 
 
-def test_page_neutral_only_wraps_the_confirmed_feature_cell():
-    base = ("# 제품\n\n## 기능\n\n| 묶음 | 기능 | 설명 |\n|---|---|---|\n"
-            "| | 검색 | 기존 방식 유지 |\n| | [저장](features/save/index.md) | 저장합니다. |\n")
-    linked = base.replace("| 검색 |", "| [검색](features/search/index.md) |")
+def test_page_neutral_only_wraps_the_confirmed_feature_names():
+    base = "# 제품\n\n## 1. 글을 씁니다\n\n찾고 저장합니다.\n\n자세한 내용: 검색, [저장](features/save/index.md), 공유, 알림\\, 기록\n"
+    linked = base.replace(": 검색", ": [검색](features/search/index.md)")
+    both = linked.replace(", 공유", ", [공유](features/share/index.md)")
     planned = {"search": "검색"}
     assert page_unchanged(base, linked, planned) and page_unchanged(base, base, {})
+    assert page_unchanged(base, both, {**planned, "share": "공유"}) and page_unchanged(base, linked, {**planned, "share": "공유"})
+    assert page_unchanged(base, base.replace("알림\\, 기록", "[알림\\, 기록](features/log/index.md)"), {"log": "알림, 기록"})
     for before, after, rows in [
-        ("", linked, planned), (base, linked, {}), (base, linked, {"search": "저장"}),
+        ("", linked, planned), (base, linked, {}), (base, linked, {"search": "저장"}), (base, both, planned),
         (base, linked.replace("features/search/", "features/save/"), planned),
         (base, linked.replace("features/save/", "features/archive/"), planned),
-        (base, linked.replace("기존 방식 유지", "새 방식 사용"), planned),
+        (base, linked.replace("찾고", "골라"), planned),
         (base, linked.replace("[검색]", "[찾기]"), planned), (base, linked.rstrip(), planned),
     ]:
         assert not page_unchanged(before, after, rows)
 
 
-def test_numbered_headings_are_owner_items_and_renumbering_is_not_a_change():
-    page = ("# 제품\n\n## 기능\n\n### 1. [저장](features/save/index.md)\n\n저장합니다.\n\n"
-            "| 종류 | 기간 |\n|---|---|\n| 글 | 1년 |\n\n### 2. 검색\n\n찾습니다.\n\n"
-            "## 이런 상황에서는\n\n### 1. 늦었을 때\n\n알립니다.\n\n#### 예외\n\n쉬는 날은 보내지 않습니다.\n\n"
-            "## 더 읽을거리\n\n### 1. 항목이 아님\n\n[늦으면](#1-늦었을-때) [예외](#예외)\n")
+def test_chapters_own_features_decisions_and_situations():
+    page = ("# 제품\n\n## 1. 글을 씁니다\n\n저장합니다.\n\n자세한 내용: [저장](features/save/index.md), 검색\n\n"
+            "### 소유자가 정하는 것: 지울지\n\n고릅니다.\n\n#### 예외\n\n쉬는 날은 묻지 않습니다.\n\n"
+            "### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n  다시 묻지 않습니다.\n  - **하위** 목록\n\n  #### 다음 날\n\n  또 알립니다.\n\n"
+            "### 참고\n\n자세한 내용: 항목이 아님\n\n"
+            "## 더 읽을거리\n\n### 문제가 생기면\n\n- **항목이 아님** [지울지](#소유자가-정하는-것-지울지) [예외](#예외) [다음](#다음-날)\n")
     files = {"index.md": page.encode(), "features/save/index.md": "# 저장\n".encode(),
-             "features/save/requirements.md": "# 요구\n\n## REQ-1: 저장\n\n근거: 저장\n근거: 늦었을 때\n".encode()}
-    assert [(i.key, i.table, i.name, i.feature) for i in page_items(files)] == [
-        ("save", "기능", "저장", "save"), ("검색", "기능", "검색", ""), ("늦었을 때", "이런 상황에서는", "늦었을 때", "")]
+             "features/save/requirements.md": "# 요구\n\n## REQ-1: 저장\n\n근거: 저장\n근거: 지울지\n근거: 늦었다면\n".encode()}
+    assert [(i.key, i.table, i.name) for i in page_items(files)] == [
+        ("save", "기능", "저장"), ("검색", "기능", "검색"), ("지울지", "소유자가 정하는 것", "지울지"),
+        ("늦었다면", "문제가 생기면", "늦었다면")]
     problems, _ = check(files)
     assert not [p for p in problems if p.rule == "b"], problems
     graph = build(files)
-    assert {"page:save", "page:늦었을 때"} <= graph.nodes["REQ-1"].links
-    assert "| 글 | 1년 |" in graph.nodes["page:save"].text and "쉬는 날" in graph.nodes["page:늦었을 때"].text
-    assert graph.nodes["index.md#더-읽을거리"].links == {"page:늦었을 때"}
+    assert {"page:save", "page:지울지", "page:늦었다면"} <= graph.nodes["REQ-1"].links
+    assert "쉬는 날" in graph.nodes["page:지울지"].text and "다시 묻지" in graph.nodes["page:늦었다면"].text
+    assert "항목이 아님" in graph.nodes["index.md#글을-씁니다"].text
+    assert graph.nodes["index.md#더-읽을거리"].links == {"page:지울지", "page:늦었다면"}
 
     def revised(old, new):
         return build({**files, "index.md": page.replace(old, new).encode()})
 
-    assert changed(graph, revised("### 2. 검색", "### 3. 검색")) == {}
-    assert changed(graph, revised("쉬는 날은", "주말에는")) == {"page:늦었을 때": "changed"}
-    renamed = build({path: text.decode().replace("늦었을", "지났을").encode() for path, text in files.items()})
-    assert changed(graph, renamed, renamed={"늦었을 때": "지났을 때"}) == {}
-    linked = page.replace("### 2. 검색", "### 2. [검색](features/search/index.md)")
-    assert page_unchanged(page, linked, {"search": "검색"}) and not page_unchanged(page, linked, {})
+    assert changed(graph, revised("## 1. 글을", "## 2. 글을")) == {}
+    assert changed(graph, revised("쉬는 날은", "주말에는")) == {"page:지울지": "changed"}
+    assert changed(graph, revised("다시 묻지", "더 묻지")) == {"page:늦었다면": "changed"}
+    # The chapter explains its features, so its text reopens them.
+    assert changed(graph, revised("저장합니다.", "보관합니다.")) == {"index.md#글을-씁니다": "changed"}
+    assert neighbours(graph, graph, ["index.md#글을-씁니다"]) == ["page:save", "page:검색"]
+    assert changed(graph, revised("또 알립니다", "그만둡니다")) == {"page:늦었다면": "changed"}
+    # Moving a feature to another chapter changes who explains it.
+    moved = page.replace(", 검색\n", "\n").replace("## 더 읽을거리", "## 2. 찾습니다\n\n자세한 내용: 검색\n\n## 더 읽을거리")
+    assert changed(graph, build({**files, "index.md": moved.encode()})) == {
+        "page:검색": "changed", "index.md#찾습니다": "added"}
+    renamed = build({path: text.decode().replace("늦었다면", "지났다면").encode() for path, text in files.items()})
+    assert changed(graph, renamed, renamed={"늦었다면": "지났다면"}) == {}
 
 
 def md(text):
@@ -75,41 +87,29 @@ def spec():
             # 도서 대여 알림
             책을 빌리면 돌아올 날을 알려 준다.
 
-            ## 기능
-
-            | 묶음 | 기능 | 하는 일 |
-            | --- | --- | --- |
-            | 이용 | [**대여**](features/loan/index.md) | 책을 빌린다. |
-            | | [알림](features/notice/index.md) | 돌아올 날을 알린다. |
-            | | **운영** | 기존 방식 유지 |
-
-            ## 소유자가 결정하는 것
-
-            | 결정 | 선택 |
-            | --- | --- |
-            | 대여 기간 | [14일](features/loan/facts.md#f-1) |
-
-            ## 이런 상황에서는
-
-            | 상황 | 응답 |
-            | --- | --- |
-            | 늦으면, 밤에는 | 아침에 알린다. |
-
-            ## 이번 버전에서 되는 것
-
-            | 구분 | 응답 |
-            | --- | --- |
-            | **밤\\|낮** | 기준 시각을 안내한다. |
-
-            ## 하지 않는 일
-
-            | 구분 | 내용 |
-            | --- | --- |
-            | 결제 | 돈을 받지 않는다. |
-
-            ## 전체 흐름
+            ## 한눈에 보기
 
             먼저 책을 빌리고 그 뒤에 알림을 받는다.
+
+            ## 1. 책을 빌려준다
+
+            돌아올 날을 알린다.
+
+            자세한 내용: [**대여**](features/loan/index.md), [알림](features/notice/index.md), **운영**
+
+            ### 소유자가 정하는 것: 대여 기간
+
+            [14일](features/loan/facts.md#f-1)로 한다.
+
+            ### 문제가 생기면
+
+            - **늦으면, 밤에는,** 아침에 알린다.
+
+            ## 이번 버전의 범위
+
+            | 이번에 만듭니다 | 하지 않습니다 |
+            | --- | --- |
+            | **밤\\|낮** | 결제 |
             '''),
         "map.md": md('''
             # 도서 대여 기능 지도
@@ -189,7 +189,7 @@ def test_korean_spec_and_owner_keys(spec):
     (lambda s: {**s, LOAN: s[LOAN].replace(b"REQ-1:", b"REQ-30:")}, "inside the REQ band"),
     (lambda s: append(s, LOAN, "## REQ-1: 중복"), "unique ID"),
     (lambda s: append(s, FACTS, "### F-1\n**다른 값.** 선반에 둔다."), "unique ID"),
-    (lambda s: append(s, "index.md", "## 전체 흐름\n두 번째 흐름"), "unique ID"),
+    (lambda s: append(s, "index.md", "## 한눈에 보기\n두 번째 흐름"), "unique ID"),
     (lambda s: append(s, "choices.md", "[범위 밖](../../outside.md)"), "existing file or heading"),
     (lambda s: append(s, "choices.md", "ADR-9에 따릅니다."), "Unknown ADR: ADR-9"),
 ])
@@ -362,7 +362,7 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
         modified[path] = spec[path].replace(before_text.encode(), after_text.encode())
     head = build(modified, adrs={key: data.replace("아침".encode(), "점심".encode()) for key, data in ADR.items()})
     assert changed(before, head) == dict.fromkeys([
-        "ADR-2", "index.md#전체-흐름", "ontology.md#반납", "features/loan/index.md#개요",
+        "ADR-2", "index.md#한눈에-보기", "ontology.md#반납", "features/loan/index.md#개요",
         "features/loan/details/window.md#날짜", "choices.md#시작", "background/library.md#지원", "map.md#기능-지도",
     ], "changed")
     assert neighbours(before, head, ["ADR-2"]) == ["REQ-11"]

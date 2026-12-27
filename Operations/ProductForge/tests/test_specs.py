@@ -24,10 +24,7 @@ INDEX = """# 검색 서비스
 
 ## 기능
 
-| 기능 | 설명 |
-|---|---|
-| [검색](features/search/index.md) | 글을 찾습니다. |
-| [메모 저장](features/save-note/index.md) | 메모를 남깁니다. |
+자세한 내용: [검색](features/search/index.md), [메모 저장](features/save-note/index.md)
 """
 
 MAP = """# 기능 지도

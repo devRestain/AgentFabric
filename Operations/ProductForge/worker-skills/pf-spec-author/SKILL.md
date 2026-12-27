@@ -16,24 +16,33 @@ Use the supplied plan and effective default-branch snapshot, not the integration
 
 ### B. Owner page (`spec/index.md`)
 
-Let the owner judge the product and its decisions without opening another file. Use these H2s exactly once and in this order, omitting only `주고받는 곳` when it is not needed:
+Let the owner judge the product and its decisions without opening another file. Write it to be read once from top to bottom: each chapter follows from the previous one, and the reader never has to look elsewhere to finish a topic.
 
-| Section | What to show |
+| Part, in this order | What to show |
 |---|---|
-| Opening, before the first H2 | Product title, what it does, whom it helps and why. |
-| `## 전체 흐름` | A fenced `mermaid` diagram starting with `flowchart` or `graph`, and numbered steps: who does what, in what order, with what result. Use the same plain names as `기능` and show where the owner decides. |
-| `## 주고받는 곳` (only when the structure needs explaining) | Where inputs and outputs go and who can use each place, with a Mermaid flowchart. |
-| `## 기능` | What each feature does for the user and when it runs. Link each mapped feature once by its readable name to its overview. An unlinked name means `기존 방식 유지`. |
-| `## 소유자가 결정하는 것` | When the owner decides, what they see and what they decide. |
-| `## 이런 상황에서는` | Concrete situations, including failures or exceptions, and what happens. |
-| `## 이번 버전에서 되는 것` | What this version delivers, what needs separate activation and what comes later. Until it is built write `이번에 만듭니다`, not that it works now. |
-| `## 하지 않는 일` | Explicit exclusions. |
-| `## 이 문서의 말` | Everyday word, formal term and a short explanation. |
+| Opening, before the first H2 | Product title, what it does, whom it helps and why. Name the owner's decisions and say how far this version goes. |
+| `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show the main steps in chapter order, where the owner decides and what follows each answer, including no. |
+| `## 1. <장 제목>` ... | One chapter for each stage of the product's work, in the order things happen. Work done only while building or operating goes in a last chapter. |
+| `## 이번 버전의 범위` | One table with the columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item, and rows need not match across. |
+| `## 다른 곳에서 만나는 이름` (optional) | A two-column table from a name used on this page to the name the reader meets in other documents, screens or messages. |
 | `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
 
-**Items.** In `기능`, `소유자가 결정하는 것`, `이런 상황에서는`, `이번 버전에서 되는 것` and `하지 않는 일`, write each item as a `### 1. <이름>` heading with its explanation below. Number the items of a section in reading order. Give every item on the page a distinct readable name; `근거:` lines use it without the number. In `기능`, link the name: `### 1. [대여 접수](features/loan/index.md)`.
+**Chapters.** Finish one stage in one chapter:
 
-**Paragraphs, lists and tables.** Explain in short paragraphs. Use a numbered list for steps and a plain list for parallel points. Use a table only when the reader compares the same few attributes across several entries and every cell is a few words. If a cell needs a sentence, write paragraphs instead. No section requires a table, and a table has at most four columns.
+1. Explain in prose what normally happens, when, and what comes out. Explain a place or a concept where the reader first needs it, not in a section of its own.
+2. End the explanation with `자세한 내용: [<기능 이름>](features/<fid>/index.md), ...`, separating names with commas. Each mapped feature is linked in one such line, in the chapter that explains it. A name without a link means `기존 방식 유지`.
+3. For each owner decision, add `### 소유자가 정하는 것: <이름>`: what the owner sees, every choice including declining, and what changes and does not change.
+4. For failures and exceptions, add `### 문제가 생기면` with one list item each, starting with its name in bold: `- **받는 도중에 끊겼다면,** 다음 실행에서 남은 것부터 받습니다.`
+
+Order 3 and 4 as the reader needs them, and omit them when there is nothing to say. Give every feature, decision, situation and scope item on the page a distinct name.
+
+**Say each thing once.** State a fact in the chapter where it matters and do not restate it in the opening, another chapter or the scope table. If a later chapter shares a rule, say in one sentence that the same applies. The scope table names things; it does not explain them.
+
+**Names.** Use one name for one thing throughout. Use an everyday word only when it explains more than the formal one, as `우편함` does for a mailbox branch; adding or dropping a word (`허브` to `허브 브랜치`) explains nothing. Explain a new word in the sentence where it first appears. List in `다른 곳에서 만나는 이름` only names the page uses and the reader will meet elsewhere.
+
+**Current sources only.** Do not mention retired tools or past designs, even to exclude them, unless the owner asks.
+
+**Paragraphs, lists and tables.** Explain in short paragraphs. Use a numbered list for steps and a plain list for parallel points. Use a table only when the reader compares the same few attributes across several entries and every cell is a few words. If a cell needs a sentence, write paragraphs instead. A table has at most four columns.
 
 **Sentences.** There is no limit on sentences or length.
 
@@ -45,28 +54,36 @@ Let the owner judge the product and its decisions without opening another file. 
 For example:
 
 ```markdown
-### 2. 반납이 늦어졌을 때
+## 2. 책을 돌려받습니다
 
-예정일이 지나면 다음 날 아침에 알림을 보냅니다. 알림은 하루에 한 번만 갑니다.
+반납 예정일 전날 아침에 알림을 보냅니다. 알림은 하루에 한 번만 갑니다.
 
-일주일이 지나도 돌아오지 않으면 새 대여를 막습니다. 책을 반납하면 바로 다시 빌릴 수 있습니다.
+자세한 내용: [반납 알림](features/notice/index.md)
+
+### 소유자가 정하는 것: 대여를 막을지
+
+일주일이 지나도 돌아오지 않은 책을 보여 드립니다. 막기로 하면 새 대여만 멈춥니다. 막지 않으면 알림만 계속 보냅니다.
+
+### 문제가 생기면
+
+- **알림을 보내지 못했다면,** 다음 날 아침에 다시 보냅니다.
 ```
 
 Use everyday words. Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid, except `<br>`. Show no record, requirement or feature IDs, file paths or other machine identifiers.
 
 On the first slice, use the supplied target documents to cover the whole product on the
 page. Keep untouched features unlinked with their existing behavior; do not make map rows
-or stubs for them, and say once at the start of `기능` that a name without a link keeps its
+or stubs for them, and say once before the first chapter that a name without a link keeps its
 existing behavior, not in each item. For a link-only revision, keep all other page text verbatim
 and wrap the confirmed item name in its feature overview link.
 
 Before reporting, check the page as the owner:
 
 1. Can I see what I can actually do with this version?
-2. When I must decide something, does the page say where and how I will learn about it?
+2. When I must decide something, does the page say where and how I will learn about it, and what happens if I say no?
 3. Does it say what changes and what does not change when I approve?
 4. Is every new word explained in plain words where it first appears?
-5. Read aloud, is every sentence understood the first time?
+5. Can I read from top to bottom without going back, and is nothing told twice?
 6. On a revision: is every fact of the earlier page still there with the same meaning, on the page or in the node it links?
 
 ### Feature overviews

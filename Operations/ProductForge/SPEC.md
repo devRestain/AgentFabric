@@ -178,7 +178,7 @@ Outline owns the owner page and mapped feature list (IDs, links and destination 
 
 [`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns node forms, graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the owner-page form, overview style and writing modes.
 
-Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner-decision or situation items; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and names in pinned shared contracts (not in documents under `Operations/`, which describe the product itself); (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner items are review notes. Owner items are numbered `###` headings, or table rows outside them; the number is not part of the name.
+Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner decisions or situations; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and names in pinned shared contracts (not in documents under `Operations/`, which describe the product itself); (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner items are review notes. `pf-spec-author` defines the forms of owner items; chapter numbers are not part of a name.
 
 `v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Only `v2_outline_check` checks the owner-page form against
 `pf-spec-author`, and only when `index.md` differs from the page of the latest Outline approval
@@ -238,7 +238,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
     project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
     a rename) and optional `page_rows` (edited or transferred feature ID → distinct readable name
-    in the page's `기능` section). `spec_scope.edits` and `spec_adds` name what the next Outline
+    in a `자세한 내용:` line of the page). `spec_scope.edits` and `spec_adds` name what the next Outline
     writes and apply only to it; line spans and new paths refer to the tree at the commit that
     confirmed the record. The `verify` map can select mapped neighbors with real criteria for
     read-only review. IDs, paths and entries must be distinct where applicable; verify-only gets no writes.

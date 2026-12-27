@@ -92,7 +92,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     put(repo, page, before_page.replace(" [외부](external.md)", ""))
     unreachable = commit(repo, page, external)
     assert (await outline(unreachable))["failures"] == ["spec/external.md: not reachable from spec/index.md"]
-    put(repo, page, before_page + "\n## 소유자가 결정하는 것\n\n| 결정 | 선택 |\n|---|---|\n| 승인 시간 | 아침 |\n")
+    put(repo, page, before_page + "\n## 승인\n\n### 소유자가 정하는 것: 승인 시간\n\n아침에 승인합니다.\n")
     # Outline leaves rule d in feature files to that feature. The decision row is not yet covered.
     fact = "demo/spec/features/auth/facts.md"
     put(repo, fact, "# 사실\n\n### F-1\n**승인 시간.** 아침에 승인합니다.\n별명: `start_at`\n")
