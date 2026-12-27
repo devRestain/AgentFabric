@@ -21,8 +21,8 @@
 
 - Never adopt agent-generated skills or let an agent grow its own instructions.
 - Let no preference override policy or evidence duties.
-- Read no user material that no Operation owns, such as session folders, until the owner permits it; the Hermes records below are already permitted.
-- Preserve Hermes conversation records unchanged as L0 source copies with a digest manifest, classified confidential, excluding credentials and caches, and reuse them as sources; keep any converted form derived and rebuildable from the copy.
+- Read no user material that no Operation owns, such as session folders, until the owner permits it.
+- Use the preserved Hermes conversation records only as reworked test data, never as an operating source. Keep the original copies unchanged and confidential with their digest manifest, and keep reworked data rebuildable and outside this repository.
 - Treat the preference ladder, Dreaming cycles, store design and stages in the GitHub issue #52 as a pending direction, not as rules, until the owner confirms them.
 
 ## Verify
