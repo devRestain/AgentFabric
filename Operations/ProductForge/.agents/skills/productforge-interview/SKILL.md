@@ -134,7 +134,9 @@ date: 2026-12-04T01:02:03Z
 
 Use the kind/status and heading rules in `SPEC.md` §4 (including `park` and
 `resume` for `productforge-mode` §4). Number directives uniquely within the
-record. Keep prior verbatim lines intact when appending turns to a draft;
+record. Put into `## Directives` only what the writer must do to the specification.
+Your own steps, such as updating the PR, showing the result or stopping, stay in
+`## User words`: a writer reports them as unapplied and the Work returns unfinished. Keep prior verbatim lines intact when appending turns to a draft;
 update the directives, UTC date and status only to reflect the conversation.
 Do not edit confirmed, queued or applied directions. If the owner replaces a
 queued adjustment, confirm which one it replaces and record the new `adjust`
