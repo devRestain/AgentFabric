@@ -206,6 +206,7 @@ class SeedTest(unittest.TestCase):
              patch.object(seed.release, "verified", wraps=seed.release.verified) as verify:
             catalog = seed.verified_catalog()
             load.assert_called_once_with()
+            verify.assert_called_once_with(catalog)
             self.assertIs(catalog, verify.call_args.args[0])
 
             self.catalog["catalog_id"] += ".changed"
