@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from graphlib import CycleError, TopologicalSorter
 from itertools import combinations
 import json
 import re
@@ -17,6 +18,7 @@ PREVIOUS_STATUSES = ("resolved", "partial", "unresolved", "obsolete")
 DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
 PREREQUISITE_FAILED = "prerequisite_failed"
+DEFERRAL_CAUSES = ("dependency", "owner_decision", "limit")
 WRITER_REFERENCE_FILE_BYTES = 128 * 1024
 WRITER_REFERENCE_TOTAL_BYTES = 1024 * 1024
 
@@ -102,11 +104,14 @@ class Assignment(TypedDict):
     directions: list[str]
     adjustments: list[str]
     after: NotRequired[list[str]]
+    after_reason: NotRequired[str]
+    defines: NotRequired[list[str]]  # shared names whose single definition this feature writes
 
 
 class Deferral(TypedDict):
     item: str
     reason: str
+    cause: NotRequired[str]
 
 
 class Plan(TypedDict):
@@ -149,6 +154,14 @@ class RecordedPlan(TypedDict):
     order: list[str]
     predecessors: dict[str, list[str]]
     references: dict[str, list[ReferenceRequest]]
+
+
+class NameUse(TypedDict):
+    at: str  # spec path and line
+    text: str
+
+
+SharedNames = Mapping[str, Mapping[str, NameUse]]  # undefined identifier -> using feature -> first use
 
 
 class ReworkItems(TypedDict):
@@ -437,7 +450,7 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
 
 
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
-                  answered_questions: Iterable[str] = ()) -> list[str]:
+                  answered_questions: Iterable[str] = (), shared_names: SharedNames = {}) -> list[str]:
     """Return deterministic refusal messages to the Manager's one corrective turn; empty means valid."""
     from productforge.schemas import validate_plan_shape
 
@@ -459,21 +472,35 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
         if fid in assigned:
             errors.append(f"{fid}: duplicate assignment")
         assigned.add(fid)
-        if not (row["directions"] or row["adjustments"] or own.get(fid)):
+        if not (row["directions"] or row["adjustments"] or own.get(fid) or row.get("defines")):
             errors.append(f"{fid}: assignment has no open rework items")
         for item in [*row["directions"], *row["adjustments"]]:
             taken[item].add(fid)
             if item not in directions and item not in directives:
                 errors.append(f"{fid}: unknown or closed item {item}")
+    definer: dict[str, str] = {}
+    later = {row["feature"]: set(row.get("after", [])) - {row["feature"]} for row in plan["assignments"]}
     for row in plan["assignments"]:
         fid = row["feature"]
         for predecessor in row.get("after", []):
             if predecessor == fid or predecessor not in assigned:
                 errors.append(f"{fid}: after must name another assigned feature, not {predecessor}")
+        if bool(row.get("after")) != bool(row.get("after_reason")):
+            errors.append(f"{fid}: give after_reason exactly when after names a feature")
+        for name in row.get("defines", []):
+            if name not in shared_names:
+                errors.append(f"{fid}: {name!r} is not a listed shared name")
+            elif name in definer:
+                errors.append(f"{name!r}: only one feature may define it, not {definer[name]} and {fid}")
+            definer.setdefault(name, fid)
+    if _cyclic(later):
+        errors.append("after must not form a cycle")
     for row in plan["deferred"]:
         item = row["item"]
         if item in deferred:
             errors.append(f"{item}: duplicate deferral")
+        if "cause" not in row:
+            errors.append(f"{item}: give the deferral cause, one of {', '.join(DEFERRAL_CAUSES)}")
         if item not in directions and item not in directives and not own.get(item):
             errors.append(f"{item}: no open item to defer")
         if item in taken or item in assigned:
@@ -501,8 +528,20 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
     return errors
 
 
-def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Sequence[str]) -> list[ChainStep]:
+def _cyclic(links: Mapping[str, Iterable[str]]) -> bool:
+    try:
+        TopologicalSorter(links).prepare()
+    except CycleError:
+        return True
+    return False
+
+
+def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Sequence[str],
+                  shared_names: SharedNames = {}) -> list[ChainStep]:
     """Give graph composition ordered rows, direct blockers and reference selectors from a checked plan.
+
+    Features run in parallel unless they share a direction or a reference, both use a name that no fact
+    defines yet, or the Manager ordered them. Sharing an owner adjustment is not a reason to wait.
 
     Earlier feature selectors use verified files on pass, otherwise base files;
     exact spec paths with no earlier owner use the base. Contract paths are ids.
@@ -522,8 +561,6 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
             links[b].add(a)
 
     for fid, assignment in rows.items():
-        for adj in assignment["adjustments"]:
-            users[adj.split("/", 1)[0]].add(fid)
         for did in assignment["directions"]:
             direction = directions[did]
             users[did].update(rows.keys() & set(affected_features(direction)))
@@ -536,14 +573,23 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
                     references[fid].add((kind, path))
                     if owner := _feature_path(path):
                         relate(fid, owner, blocking)
-    for item, fids in users.items():
-        # A shared adjust only orders its features, so later ones see earlier results.
+    for did, fids in users.items():
         for a, b in combinations(fids, 2):
-            relate(a, b, blocking if item in directions else related)
-        if item in directions:
-            authority = directions[item]["authority"]
-            if authority["kind"] == "feature" and (owner := _feature_path(authority["path"])):
-                votes[owner] += 1
+            relate(a, b, blocking)
+        authority = directions[did]["authority"]
+        if authority["kind"] == "feature" and (owner := _feature_path(authority["path"])):
+            votes[owner] += 1
+    definer = {name: fid for fid, row in rows.items() for name in row.get("defines", [])}
+    # These two only order features, so a later one sees the earlier result without being blocked by it.
+    for name, uses in shared_names.items():
+        together = rows.keys() & {*uses, definer.get(name)}
+        for a, b in combinations(sorted(together), 2):
+            relate(a, b, related)
+        if len(together) > 1 and name in definer:
+            votes[definer[name]] += 1
+    for fid, row in rows.items():
+        for other in row.get("after", []):
+            relate(fid, other, related)
 
     for fid, peers in blocking.items():
         related[fid] |= peers
@@ -562,8 +608,7 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
         remaining.difference_update(component)
         ranked = sorted(component, key=lambda f: (-votes[f], index[f]))
         hints: dict[str, set[str]] = {fid: set() for fid in ranked}
-        # A hint cannot connect otherwise unrelated chains. Drop the edge that
-        # would close a hint cycle, deterministically in feature-map order.
+        # Drop the edge that would close a hint cycle, deterministically in feature-map order.
         for fid in sorted(component, key=index.__getitem__):
             for other in sorted(component.intersection(rows[fid].get("after", [])), key=index.__getitem__):
                 seen = set()

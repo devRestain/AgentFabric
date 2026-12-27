@@ -116,7 +116,7 @@ def _executable(path, script):
 
 def test_documented_worker_launch_uses_interactive_account_shell(tmp_path):
     skill = config.operation_root() / ".agents/skills/productforge-runtime/SKILL.md"
-    launch = skill.read_text().split("```bash\n", 1)[1].split("\nhc get pf-worker", 1)[0]
+    launch = skill.read_text().split("```bash\n", 1)[1].split("\nhc get ", 1)[0]
     root, tools = tmp_path / "live root with spaces", tmp_path / "tools"
     account_shell = tmp_path / "account-shell"
     _executable(tools / "getent", 'test "$1" = passwd && test "$2" = "$(id -un)" || exit 19\n'
@@ -126,9 +126,9 @@ def test_documented_worker_launch_uses_interactive_account_shell(tmp_path):
                 f'export PATH={shlex.quote(str(tmp_path / "interactive tools"))}:"$PATH"\nexec /bin/bash -c "$2"')
     _executable(tmp_path / "interactive tools/pf-test-tool", 'printf "worker found tool"')
     _executable(root / "Runtimes/productforge/.venv/bin/python",
-                'test "$*" = "-m productforge.worker" || exit 22\nexec pf-test-tool')
+                'test "$*" = "-m productforge.worker --project demo" || exit 22\nexec pf-test-tool')
     # Run the documented snippet without herdr-core or account dotfiles.
-    run = subprocess.run(["/bin/bash", "-c", launch], env={"R": str(root), "PATH": f"{tools}:/usr/bin:/bin"},
+    run = subprocess.run(["/bin/bash", "-c", launch], env={"R": str(root), "PROJECT": "demo", "PATH": f"{tools}:/usr/bin:/bin"},
                          capture_output=True, text=True, timeout=5, check=True)
     assert run.stdout == "worker found tool"
 

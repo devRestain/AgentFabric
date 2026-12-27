@@ -8,7 +8,7 @@ import shutil
 import pytest
 from temporalio import activity
 
-from productforge import config, schemas, spec_manager
+from productforge import config, schemas, spec_graph, spec_manager
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, ComposeSpecCycleOutput
 
 REF = "pi:gpt-6.2-sol:high"
@@ -70,3 +70,19 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     if correction_succeeds:
         assert await spec_manager.run_compose_spec_cycle(params, root=tmp_path, hc=hc) == result
         assert len(hc.launched) == 1
+
+
+def test_manager_reads_each_undefined_name_once_with_its_uses(params):
+    use = {fid: {"at": f"spec/features/{fid}/requirements.md:3", "text": f"- AC: `state`를 {fid}에서 읽는다."}
+           for fid in ("reader", "writer")}
+    named = [{"feature": fid, "kind": "gate", "text": f"{row['at']}: {spec_graph.undefined_name('state')}"}
+             for fid, row in use.items()]
+    other = {"feature": "reader", "text": "빈 값의 처리를 정하지 않았습니다."}
+    params.rework["own_items"] = {"reader": [named[0], other], "writer": [named[1]]}
+    params.shared_names, params.feature_links = {"state": use}, {"reader": ["writer"]}
+    data = json.loads(spec_manager._prompt(params).split("Input data JSON:\n", 1)[1])
+    assert data["shared_names"] == {"state": use} and data["feature_links"] == {"reader": ["writer"]}
+    note = "Define or link 1 names from shared_names."
+    assert data["rework"]["own_items"] == {"reader": [other, {"feature": "reader", "text": note}],
+                                           "writer": [{"feature": "writer", "text": note}]}
+    assert params.rework["own_items"]["writer"] == [named[1]]  # the full items stay in the plan

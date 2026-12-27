@@ -102,30 +102,34 @@ role briefs and registered file/link destinations, and uses npm with the committ
 to install the checker in `Runtimes/productforge/mermaid/`, never globally. Have
 Node.js 20 or later and npm on the operator's PATH, and Node.js on the Worker's PATH.
 After install, repeat `check` before dispatching Outline. Existing panes retain their sessions. For a slot hold, inspect the
-pane and lease under `States/Operations/productforge/provider-slots/` per
-`SPEC.md` §8. Do not hand-edit leases, kill panes to free slots or add workers.
+pane and lease under `States/Operations/productforge/provider-slots/$PROJECT/` per
+`SPEC.md` §8. Do not hand-edit leases, kill panes to free slots or add furnaces.
 
-## 3. Reconcile and start exactly one worker
+## 3. Reconcile and start this project's furnace
+
+A furnace is the Temporal Worker process of one project: a program, not an AI
+worker. `$PROJECT.furnace` serves only the queue `productforge.$PROJECT`, with
+its own provider slots and log (`States/Operations/productforge/furnace/`).
+Other projects' furnaces are normal; never use, stop or replace one of them.
 
 Use absolute paths for executables not on the `hc` core PATH (see `hc --skill`).
 
-Inspect `hc ls --json`, then `hc get pf-worker --json` and `hc read pf-worker
---lines 60` if the name exists. Inspect other apparent ProductForge workers
-as well, including the observed command, cwd and foreground process. The
-shared name is machine-wide, not per project; provider panes are not workers.
+Inspect `hc ls --json`, then `hc get "$PROJECT.furnace" --json` and
+`hc read "$PROJECT.furnace" --lines 60` if the name exists, including the
+observed command, cwd and foreground process. Provider panes are not furnaces.
 
-- A live matching worker is reused. Observe Temporal task-queue pollers below;
+- A live matching furnace is reused. Observe Temporal task-queue pollers below;
   do not launch another because a provider is idle or a result wait times out.
-- A live shell or unrelated process named `pf-worker` is a conflict, not a
-  working worker. Do not send a command into it or kill it to acquire the name.
-- A finished worker is read for its exit/error first; report it. The Director
-  is authorized to remove that finished record and start the worker below as
+- A live shell or unrelated process under that name is a conflict, not a
+  working furnace. Do not send a command into it or kill it to acquire the name.
+- A finished furnace is read for its exit/error first; report it. The Director
+  is authorized to remove that finished record and start the furnace below as
   part of its dispatch preflight; it does not wait for a separate approval.
-- Ambiguous ownership, another worker under a different name, a detached
-  worker or a start timeout requires reconciliation before launch. Never
+- Ambiguous ownership, another process polling this project's queue, a detached
+  furnace or a start timeout requires reconciliation before launch. Never
   conclude absence solely from one failed `hc get` or stale poller record.
 
-Only after confirming no live ProductForge worker remains, start it from
+Only after confirming that this project has no live furnace, start it from
 blacksmith's own shell so blacksmith is its `hc` parent (`--outlive-parent`
 keeps running workflows served when blacksmith restarts). Do not start it with
 `--no-parent` or from another session:
@@ -133,18 +137,18 @@ keeps running workflows served when blacksmith restarts). Do not start it with
 ```bash
 shell=$(getent passwd "$(id -un)" | cut -d: -f7)
 shell=${shell:-/bin/bash}
-printf -v start '%q ' exec "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker
-hc run --bg --no-notify --outlive-parent --name pf-worker --cwd "$R" -- \
+printf -v start '%q ' exec "$R/Runtimes/productforge/.venv/bin/python" -m productforge.worker --project "$PROJECT"
+hc run --bg --no-notify --outlive-parent --name "$PROJECT.furnace" --cwd "$R" -- \
   "$shell" -ic "$start"
-hc get pf-worker --json
+hc get "$PROJECT.furnace" --json
 temporal task-queue describe --address 127.0.0.1:7233 \
-  --namespace productforge --task-queue productforge
+  --namespace productforge --task-queue "productforge.$PROJECT"
 ```
 
-Use `hc read` for diagnostics, not screen-scraping to infer health. The worker
+Use `hc read` for diagnostics, not screen-scraping to infer health. The furnace
 is a plain long-running program; lack of provider OSC status is expected.
 Report hc process state and observed pollers separately. Reconcile missing
-pollers/registration failures; never resolve them with a second worker.
+pollers/registration failures; never resolve them with a second furnace.
 
 ## 4. Inspect a workflow
 
@@ -182,19 +186,19 @@ Activity-owned provider panes as Director wait panes.
 
 ## 5. Stop only the requested process
 
-For an authorized worker stop, inspect the matching terminal and active
+For an authorized stop of this project's furnace, inspect the matching terminal and active
 workflows, stop new dispatch, and report any in-flight activities/panes. Then:
 
 ```sh
-hc kill pf-worker
-hc get pf-worker --json
-hc read pf-worker --lines 60
-hc rm pf-worker
+hc kill "$PROJECT.furnace"
+hc get "$PROJECT.furnace" --json
+hc read "$PROJECT.furnace" --lines 60
+hc rm "$PROJECT.furnace"
 ```
 
-Confirm the worker is finished before removing its record; don't remove it
+Confirm the furnace is finished before removing its record; don't remove it
 on a kill timeout. Preserve surviving provider panes and their results for Activity reconciliation.
-Worker stop does not cancel a workflow, reset history or stop shared Temporal.
+Stopping it does not cancel a workflow, reset history or stop shared Temporal.
 
 Only if the owner separately requested shared Temporal stop, coordinate other
 Operations' use and call `python3 Runtimes/Temporal-runtime/service.py stop`,

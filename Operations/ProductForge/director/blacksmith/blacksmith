@@ -1,36 +1,59 @@
 #!/usr/bin/env bash
-# blacksmith — start or enter the ProductForge Director session on pi
-# in the herdr-core terminal named `blacksmith`.
+# blacksmith — start or enter one project's ProductForge Director session on pi
+# in the herdr-core terminal named `<project>.blacksmith`.
 #
-#   blacksmith            start it if needed, then attach (Ctrl+\ detaches)
-#   blacksmith up         start it if needed; do not attach
-#   blacksmith status     show the terminal, its project and session
+#   blacksmith                    list the projects' blacksmiths and furnaces
+#   blacksmith <project>          start it if needed, then attach (Ctrl+\ detaches)
+#   blacksmith <project> up       start it if needed; do not attach
+#   blacksmith <project> status   show the terminal and its checkout
 #
-# Entering only: `hc attach blacksmith` (watch only: add --observe).
+# Entering only: `hc attach <project>.blacksmith` (watch only: add --observe).
 #
 # The terminal execs pi from the account's interactive shell, so PATH is
 # available without keeping a shell around. A restart gets a new terminal
 # address; ProductForge collects child panes by name, never by parent address.
 #
-# One blacksmith per machine; pi continues the latest session for the project
-# root. Run this from the project's checkout.
+# One blacksmith per project; pi continues that project's latest session for
+# the checkout. Run this from the target checkout.
 set -euo pipefail
 
 # Filled by python -m productforge.blacksmith apply.
 af_root=''
 agent_dir=''
-name=blacksmith
-action=${1:-attach}
-case "$action" in attach | up | status) ;; *)
-  echo "usage: blacksmith [attach|up|status]" >&2
+
+if [ $# -eq 0 ]; then
+  hc ls --json | python3 -c '
+import json, sys
+rows = [r for r in json.load(sys.stdin)["terminals"] if (r.get("name") or "").endswith((".blacksmith", ".furnace"))]
+print("\n".join(sorted("{name}: {state}".format(**r) for r in rows)) or "no blacksmith is running (start: blacksmith <project>)")
+'
+  exit 0
+fi
+
+project=$1
+action=${2:-attach}
+# hc allows 32 characters, and `<project>.blacksmith` must fit.
+case "$project" in attach | up | status | main | wt)
+  echo "blacksmith: name the project first: blacksmith <project> [attach|up|status]" >&2
   exit 2
   ;;
 esac
+if ! [[ "$project" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || [ ${#project} -gt 21 ]; then
+  echo "blacksmith: $project is not a project ID of at most 21 characters" >&2
+  exit 2
+fi
+[ $# -le 2 ] || action=invalid
+case "$action" in attach | up | status) ;; *)
+  echo "usage: blacksmith [<project> [attach|up|status]]" >&2
+  exit 2
+  ;;
+esac
+name=$project.blacksmith
 
-project=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
-project=$(cd "$project" && pwd -P)
+checkout=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+checkout=$(cd "$checkout" && pwd -P)
 
-# One JSON field of `hc get blacksmith` ("" when the terminal is absent).
+# One JSON field of `hc get <name>` ("" when the terminal is absent).
 field() {
   { hc get "$name" --json 2>/dev/null || true; } | python3 -c '
 import json, sys
@@ -48,19 +71,19 @@ state=$(field state)
 
 if [ "$action" = status ]; then
   if [ -z "$state" ]; then
-    echo "blacksmith: not running (start: blacksmith up)"
+    echo "$name: not running (start: blacksmith $project)"
   else
-    echo "blacksmith: $state at $(field address), project $(field cwd)"
-    echo "session selection here: latest for $project"
+    echo "$name: $state at $(field address), checkout $(field cwd)"
+    echo "session selection here: latest $project session for $checkout"
   fi
   exit 0
 fi
 
 if [ "$state" = live ]; then
   running=$(field cwd)
-  if [ "$running" != "$project" ]; then
-    echo "blacksmith is running for $running." >&2
-    echo "To switch projects, end that session first (Ctrl+D on an empty editor), then run blacksmith here." >&2
+  if [ "$running" != "$checkout" ]; then
+    echo "$name is running in $running." >&2
+    echo "To switch checkouts, end that session first (Ctrl+D on an empty editor), then run blacksmith here." >&2
     [ "$action" = up ] && exit 1
   fi
 else
@@ -70,7 +93,7 @@ else
   fi
   director="$af_root/Operations/ProductForge/director/blacksmith"
   skills="$af_root/Operations/ProductForge/.agents/skills"
-  sessions="$af_root/States/Operations/productforge/blacksmith/sessions"
+  sessions="$af_root/States/Operations/productforge/blacksmith/sessions/$project"
   manual="$agent_dir/hc-skill.md"
 
   # Pi interprets a missing prompt filename as prompt text. Refuse a partial setup.
@@ -98,7 +121,8 @@ else
   args+=(-e "$director/guard.ts"
          --append-system-prompt "$director/SOUL.md"
          --append-system-prompt "$skills/productforge-mode/SKILL.md"
-         --append-system-prompt "$manual")
+         --append-system-prompt "$manual"
+         --append-system-prompt "Your project (\`PROJECT\`) is \`$project\`. This session never works on another project.")
 
   # Finished or lost: remove the record so the name is free, then start pi.
   [ -n "$state" ] && hc rm "$name" >/dev/null
@@ -106,7 +130,7 @@ else
   shell=${shell:-/bin/bash}
   printf -v start '%q ' exec env TZ=Asia/Seoul pi "${args[@]}"
   # --no-parent: it must outlive whatever terminal ran this launcher.
-  hc run --bg --no-parent --no-notify --name "$name" --cwd "$project" \
+  hc run --bg --no-parent --no-notify --name "$name" --cwd "$checkout" \
     -- "$shell" -ic "$start" >/dev/null
   hc wait "$name" --timeout 60 >/dev/null || true
   if [ "$(field state)" != live ]; then

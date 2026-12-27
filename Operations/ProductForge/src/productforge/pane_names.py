@@ -1,6 +1,6 @@
 """Terminal names that say which feature or project a worker serves and what it does.
 
-`<target>.<step>.r<round>.<tag>`, for example `mailbox-intake.review.r2.k3f9`. The tag separates runs
+`<target>.<step>.r<round>.<tag>`, for example `mailbox-intake.review.r2.k3f92a`. The tag separates runs
 and nodes that would otherwise read the same. Names are deterministic: reconciliation, workspaces and
 lock reclaim derive them again from the same identity.
 """
@@ -46,7 +46,7 @@ def _clean(text: str) -> str:
 def _name(target: str, tail: str, *identity: object) -> str:
     number = int.from_bytes(hashlib.sha256(":".join(map(str, identity)).encode()).digest()[:8], "big")
     tag = ""
-    for _ in range(4):
+    for _ in range(6):
         number, digit = divmod(number, len(_TAG_CHARS))
         tag += _TAG_CHARS[digit]
     end = f".{tail}.{tag}"
@@ -72,6 +72,6 @@ def make_pane_name(workflow_id: str, node: str, round_num: int) -> str:
 
 
 def wait_pane_name(workflow_id: str) -> str:
-    """Name the terminal that waits for a top-level Work, for example `lemnosisland.b30.wait.k3f9`."""
+    """Name the terminal that waits for a top-level Work, for example `lemnosisland.b30.wait.k3f92a`."""
     match = _WORK.match(workflow_id)
     return _name(match[1] if match else _clean(workflow_id) or "work", "wait", workflow_id)
