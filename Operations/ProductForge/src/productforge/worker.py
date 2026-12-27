@@ -1,4 +1,4 @@
-"""Temporal Worker entrypoint for ProductForge (`python -m productforge.worker`)."""
+"""One project's furnace: the Temporal Worker process (`python -m productforge.worker --project <id>`)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from temporalio.client import Client
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
+from productforge import provider_slots
 from productforge.activities import compute_spec_snapshot_activity
-from productforge.config import RuntimeBinding, load_runtime_binding, state_root
+from productforge.config import RuntimeBinding, load_runtime_binding, project_task_queue, state_root, validate_project_id
 from productforge.models import SPEC_FEATURE_GRAPH_NAME
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
@@ -73,15 +74,12 @@ def parse_args(
         default=resolved.namespace,
         help="Temporal namespace (default from config/runtime-binding.json)",
     )
-    parser.add_argument(
-        "--task-queue",
-        default=resolved.task_queue,
-        help="Temporal task queue (default from config/runtime-binding.json)",
-    )
+    parser.add_argument("--project", required=True, type=validate_project_id,
+                        help="The Specs project this furnace serves; it names the task queue, log and slots")
     parser.add_argument(
         "--log-file",
         default=None,
-        help="Optional log file path (default: States/Operations/productforge/worker.log)",
+        help="Optional log file path (default: States/Operations/productforge/furnace/<project>.log)",
     )
     return parser.parse_args(argv)
 
@@ -168,24 +166,26 @@ async def main(argv: list[str] | None = None) -> None:
     log_path = (
         Path(args.log_file)
         if args.log_file
-        else state_root() / "worker.log"
+        else state_root() / "furnace" / f"{args.project}.log"
     )
     log = _configure_logging(log_path)
+    provider_slots.use_project(args.project)
+    task_queue = project_task_queue(binding, args.project)
     log.info(
         "Connecting to Temporal at %s namespace=%s task_queue=%s compile_rules=%s feature_checkpointer=%s",
         args.address,
         args.namespace,
-        args.task_queue,
+        task_queue,
         binding.compile_rules_version,
         binding.checkpointer,
     )
     client = await Client.connect(args.address, namespace=args.namespace)
-    worker = create_worker(client, task_queue=args.task_queue)
+    worker = create_worker(client, task_queue=task_queue)
     log.info(
         "ProductForge Worker ready on address=%s namespace=%s task_queue=%s",
         args.address,
         args.namespace,
-        args.task_queue,
+        task_queue,
     )
     try:
         await worker.run()

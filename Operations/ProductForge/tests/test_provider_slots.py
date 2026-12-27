@@ -37,6 +37,18 @@ class _Hc:
 
 
 @pytest.mark.asyncio
+async def test_projects_count_their_slots_separately(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(slots, "_project", "")
+    hc = _Hc(live={"alpha-pane", "beta-pane"})
+    slots.use_project("alpha")
+    assert await slots.try_acquire_slot(hc, "claude", 1, "alpha-pane", root=tmp_path)
+    assert not await slots.try_acquire_slot(hc, "claude", 1, "other-pane", root=tmp_path)
+    slots.use_project("beta")
+    assert await slots.try_acquire_slot(hc, "claude", 1, "beta-pane", root=tmp_path)
+    assert slots.slot_usage("claude", tmp_path) == ["beta-pane"]
+
+
+@pytest.mark.asyncio
 async def test_slots_enforce_max_panes_and_are_idempotent_per_pane(tmp_path: Path) -> None:
     hc = _Hc(live={"p1", "p2"})
     assert await slots.try_acquire_slot(hc, "pi", 2, "p1", root=tmp_path)

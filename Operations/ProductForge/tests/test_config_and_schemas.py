@@ -26,6 +26,7 @@ from productforge.config import (
 )
 from productforge.schemas import NODE_SCHEMAS, load_and_validate_result, schema_json, validate_node_result
 from productforge.worker import parse_args
+from productforge.config import project_task_queue
 from spec_tree import spec_tree, write_spec
 
 
@@ -60,15 +61,17 @@ def test_runtime_binding_and_worker_defaults(tmp_path: Path) -> None:
         "langchain-core": "1.8.5",
     }
 
-    args = parse_args([], binding=binding)
+    args = parse_args(["--project", "demo"], binding=binding)
     assert args.address == "127.0.0.1:7233"
     assert args.namespace == "productforge"
-    assert args.task_queue == "productforge"
+    assert project_task_queue(binding, args.project) == "productforge.demo"
+    for bad in ([], ["--project", "Not/an id"]):
+        with pytest.raises(SystemExit):
+            parse_args(bad, binding=binding)
 
-    override = parse_args(["--address", "127.0.0.1:17233", "--namespace", "test-ns", "--task-queue", "tq-1"])
+    override = parse_args(["--address", "127.0.0.1:17233", "--namespace", "test-ns", "--project", "demo"])
     assert override.address == "127.0.0.1:17233"
     assert override.namespace == "test-ns"
-    assert override.task_queue == "tq-1"
 
     bad_binding = tmp_path / "bad-binding.json"
     bad_binding.write_text(

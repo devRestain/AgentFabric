@@ -72,7 +72,7 @@ boundary rules are default; owner may change):
 
 | Priority | Mode | Derivation condition | Activity / next action |
 |---:|---|---|---|
-| 1 | `PARKED` | Latest confirmed `park`/`resume` direction is `park` (no newer `resume`, cycle or PR merge). | Inactive; owner switches project or opens a fresh session. `resume` records a `resume` direction and re-derives mode. |
+| 1 | `PARKED` | Latest confirmed `park`/`resume` direction is `park` (no newer `resume`, cycle or PR merge). | Inactive. `resume` records a `resume` direction and re-derives mode. |
 | 2 | `INTERVIEW` | Any `questions/Q-<n>.md` has `blocking: true` and `status: open`. | `blacksmith` interviews the owner directly, records answers in `Q-<n>.md` and promotes them to `decisions/ADR-<n>.md`. |
 | 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for the owner to merge on GitHub; costs no model call. |
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
@@ -106,7 +106,7 @@ and its restored intent reviewed (§7). A plan amendment routes to an Outline wh
 | Status / explanation | Information request | Read records/STATUS and answer; run nothing |
 | Change on approved spec | Request after spec PR merge | Three-level classification with System 1 assist below |
 | BUILD | Approved `Specs@<sha>` + explicit request | BUILD Work (§5) |
-| Park / resume | Owner reprioritizes projects | Project switching (§11) |
+| Park / resume | Owner pauses or returns to the project | Park and resume (§11) |
 
 State the class and basis in one line. For an Outline or Cycle run, `blacksmith` uses the latest
 recorded findings, the owner request and exact spec state to show a **tiny
@@ -945,7 +945,9 @@ pin is drift, not a return to local authority.
 - **Temporal:** use the Host service and [runtime binding](config/runtime-binding.json).
 - **Experience:** Work CLI hooks use the common sender and local activation fence (§13).
   See the [operator runbook](docs/experience-mailbox.md) for configuration and activation.
-- **Worker & provider panes:** ProductForge Worker runs in its own `hc` terminal. Registered
+- **Furnace & provider panes:** each project has one furnace, the Temporal Worker process in the `hc`
+  terminal `<project>.furnace`. It serves only the queue `<task_queue>.<project>`, so projects run side by
+  side without taking each other's work. Registered
   Activities run provider nodes in fresh interactive panes, never one-shot print modes, with
   commands resolved from the executor registry. Provider panes run with `hc run --bg --no-notify --outlive-parent --name <name> -- <cmd>`
   (deterministic name `<feature, BUILD task or project>.<step>.r<round>.<tag>`, ≤32 chars; the target is
@@ -958,7 +960,7 @@ pin is drift, not a return to local authority.
   infer status from the screen). Added result fields are optional; reconciliation still requires
   the matching review pin (§5).
 - **Provider slots:** Outline, feature nodes, integrated review and BUILD provider panes take a
-  host-local per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
+  per-project, per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
   from the executor registry. Reconcile leases by deterministic pane name; a live pane counts
   until cleanup. Slot waiting heartbeats and costs no review. Work usage gating is in §5.
 - **Activity limits:** feature child provider Activities and the integrated spec review allow 3h
@@ -970,7 +972,8 @@ pin is drift, not a return to local authority.
   first adopts the surviving pane or its existing valid result.
   Deterministic input errors are not retried; an unreconciled effect may still stop the run.
   Activity retry does not grant additional graph attempts.
-- **Deployment:** before swapping the Worker, stop new dispatch and let active workflows finish
+- **Deployment:** all furnaces share one source checkout, environment and set of role briefs. Before
+  swapping them, stop new dispatch in every project and let active workflows finish
   or reconcile them under the old Worker. Check the ProductForge namespace with
   `temporal workflow list --address 127.0.0.1:7233 --namespace productforge --query 'ExecutionStatus="Running"'`;
   proceed only on a successful empty result. Any bump to the compile-rules version, LangGraph or
@@ -1039,10 +1042,10 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   conversation or Temporal history. Effects (panes, Git ops, PRs, notices/threads) carry stable
   IDs and reconcile before retry. On Worker restart, Temporal replays Workflow history; pane
   recovery follows the Activity reconciliation limits in §8. Temporal restart uses PostgreSQL.
-- **Safe boundary:** let running work reach a boundary before entering `INTERVIEW`. Park or
-  switch only with no workflow running; otherwise propose waiting or ask for an explicit owner
+- **Safe boundary:** let running work reach a boundary before entering `INTERVIEW`. Park only
+  with no workflow of the project running; otherwise propose waiting or ask for an explicit owner
   stop. Park and resume require confirmed direction records. See `productforge-mode` §4 for the
-  session switch and record procedure.
+  record procedure. Projects are independent: each has its own blacksmith session and furnace.
 - **S-D20 rollout hold:** readers can land first; slice authoring, admission and publication wait
   for both the ProductForge release and the separate owner-reviewed SpecHub `_contract` merge.
   Admission requires `<!-- productforge-slice-contract:v2 -->` in the committed root `AGENTS.md`
@@ -1053,7 +1056,7 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
 
 ## 12. Not in scope
 
-A Web console and recovery from operator-error restarts. See the Director SOUL for the single-project
+A Web console and recovery from operator-error restarts. See the Director SOUL for the one-project-per-session
 conduct boundary, §7 for PR authority and §10 for notice authority. External slice admission is
 blocked by #50 before any source staging or command execution until enforceable worker and Verify
 read/write, process, credential and network isolation is verified. An external BUILD adapter,

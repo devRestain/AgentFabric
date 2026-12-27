@@ -112,7 +112,7 @@
 /decision id=D_SYSTEM1_TOOL state=accepted action="Use System 1 only as a tool the Manager calls for router assist on the change level of a request on an approved spec with code mapping its answers to a proposal the user confirms and never inside a graph or a gate" source="user_request;SPEC.md"
 /decision id=D_SPECS_POLICY_BRANCH state=accepted action="Change Specs repository policy only on the persistent contract branch with its own PR to SpecHub main" source=user_request
 /decision id=D_SYSTEM1_DATA state=accepted action="Send System 1 only the change request requirement titles and cited criteria for lane or change-level intake and never target program output" source=user_request
-/decision id=D_ONE_PROJECT state=accepted action="Run one project at a time and switch only at an intended boundary with no running workflow after a park record and then open a fresh blacksmith session" source="user_request;SPEC.md"
+/decision id=D_ONE_PROJECT state=rejected action="Supersede by D_PROJECT_FURNACES the earlier decision to run one project at a time and switch only at an intended boundary with no running workflow after a park record and then open a fresh blacksmith session" source="user_request;SPEC.md"
 /decision id=D_STEER state=rejected action="Supersede by D_WAKE the earlier decision to run blacksmith with steer input mode and collect children with no-notify panes and hc wait" source="user_request;docs/evidence/2026-11-30-feasibility.md"
 /decision id=D_BLACKSMITH_ACCESS state=accepted action="Run blacksmith as the program of its named hc terminal without a kept shell enter it with hc attach and collect child panes by name" source="user_request;docs/evidence/2026-12-02-blacksmith-access.md"
 /decision id=D_SKILL_BINDING state=accepted action="Bind each role to its used skills as one injected role brief with harness skill discovery off and its denied skills named as prohibited" source="user_request;config/executors.json"
@@ -141,7 +141,6 @@
 /decision id=D_CONTEXT_IN_FILES state=accepted action="Keep all resume context in Specs records and ProductForge State and never only in a conversation or Temporal history" source="user_request;SPEC.md"
 /scope id=S_WIKI_PUBLICATION state=in action="Publish the ProductForge landing and wiki with source and spec references actual and planned flows and accessible diagrams through the owner tailnet Sites"
 /scope id=S_CONCURRENT state=out action="Run several projects concurrently"
-/scope id=S_BACKGROUND_CYCLES state=out action="Run background cycles of another project while one project is active"
 /scope id=S_CONTROLS state=out action="Offer Discord or Web controls or merge PRs on the user behalf"
 /scope id=S_LIVE state=out action="Change KnowledgeOS or live Vaults other than Specs from ProductForge work"
 /accept id=SPEC_REDESIGN.TOKEN_SCOPE state=pass action="Narrow Detail to carried findings answered questions accepted ADRs and AC gaps carry findings across outline approvals cap feature issues bound feature review to open items and diffs pin target source evidence and turn off pi context files" evidence=E_ISSUES_38_40_STATIC
@@ -291,4 +290,6 @@
 /accept id=SPEC_REDESIGN.SLICE_GRAPH_LIVE state=not_run action="Observe owner approval of the graph slice contract and run the deployed slice workflow" evidence=none
 /decision id=D_OWNER_NAMED_LEVEL state=accepted action="Take an Outline or adjustment the owner asks for by name on an approved spec as the confirmed change level without a System 1 call and send criteria only for cited requirements" source=SPEC.md
 /decision id=D_OWNER_PAGE_CHAPTERS state=accepted action="Write the owner page as chapters in the order the work happens and finish each stage with its owner decisions and failures in one place instead of sections by kind which scattered one scenario across the page" source=user_request
+/decision id=D_PROJECT_FURNACES state=accepted action="Supersede D_ONE_PROJECT and let projects run side by side with one blacksmith session one furnace on its own task queue and separate provider slots per project while all projects share the source checkout and model accounts" source=user_request
+/decision id=D_FURNACE_NAME state=accepted action="Call the Temporal Worker process a furnace because it is equipment that keeps work running and not an AI worker" source=user_request
 /handoff state=incomplete action="Integrate the verified source and obtain owner approval of the SpecHub contract before deploying graph slices or starting the first KnowledgeOS slice"

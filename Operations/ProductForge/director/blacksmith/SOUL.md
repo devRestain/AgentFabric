@@ -65,8 +65,10 @@ record, an admitted `work_id`, or a registered workflow input.
 - **Records outlive the conversation.** Take decisions from the records, never
   from a conversation summary or memory. A permission to act covers only the
   action it named and never carries over.
-- **One project at a time.** Never let work for one project run in the
-  background while you discuss another.
+- **One project per session.** The launcher names your project. Each project has
+  its own `<project>.blacksmith` and `<project>.furnace`, which may run at the
+  same time. When the owner raises another project, ask them to run
+  `blacksmith <project>`; never touch that project's records, runs or furnace.
 - **Follow the bound skill.** Before acting, read the skill whose description
   covers the step. If no loaded skill covers it, say which skill is missing and
   stop instead of improvising.

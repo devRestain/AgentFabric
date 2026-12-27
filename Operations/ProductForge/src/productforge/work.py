@@ -108,10 +108,10 @@ class _Work:
             raise ValueError("invalid WorkSpec admission; inspect with productforge.admission show")
         return admitted
 
-    async def start(self, client: Client, binding: config.RuntimeBinding, temporal: str) -> None:
+    async def start(self, client: Client, binding: config.RuntimeBinding, temporal: str, project: str) -> None:
         try:
             handle = await client.start_workflow(
-                _WORKFLOW_TYPE, self.input, id=self.workflow_id, task_queue=binding.task_queue,
+                _WORKFLOW_TYPE, self.input, id=self.workflow_id, task_queue=config.project_task_queue(binding, project),
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
             )
@@ -388,7 +388,7 @@ async def _run(args: argparse.Namespace) -> None:
     if args.command == "start":
         if os.path.lexists(target.started) or os.path.lexists(target.result_file):
             raise ValueError(f"{target.workflow_id} already started; use status to reconcile")
-        target.load_admission()
+        project = target.load_admission()["receipt"]["resolution"]["project"]
         temporal = shutil.which("temporal")
         if temporal is None:
             raise ValueError("temporal CLI not found on PATH")
@@ -397,7 +397,7 @@ async def _run(args: argparse.Namespace) -> None:
         await _experience_trigger(target)
     client = await Client.connect(binding.address, namespace=binding.namespace)
     if args.command == "start":
-        await target.start(client, binding, os.path.abspath(temporal))
+        await target.start(client, binding, os.path.abspath(temporal), project)
     else:
         observed, _ = await target.describe(client)
         print(json.dumps({**observed, "pane": wait_pane_name(target.workflow_id)}))
