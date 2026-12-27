@@ -6,6 +6,7 @@ TAILNET_HOST ?=
 export PYTHONPATH := $(CURDIR)/../OperationKit/src
 
 check:
+	"$(PYTHON)" -B -m unittest test_check_sites
 	"$(PYTHON)" -B check_sites.py
 
 serve:
