@@ -16,8 +16,10 @@ core:
 operations:
 	$(PYTHON) Core/tools/seed.py check
 
+# Run all host Kit tests for check, including when TESTS is inherited.
 operationkit:
-	$(MAKE) -C OperationKit test PYTHON=$(PYTHON)
+	$(MAKE) -C OperationKit test PYTHON=$(PYTHON) \
+		$(if $(filter check,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),TESTS=tests)
 
 host:
 	$(MAKE) -C Host test PYTHON=$(PYTHON)
