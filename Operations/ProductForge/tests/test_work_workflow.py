@@ -29,6 +29,7 @@ from productforge import admission, build_method, config, evaluation, experience
 from productforge import work as work_cli, work_activities as actions, work_records as records
 from productforge.git_ops import ensure_task_worktree, has_merge_in_progress, is_worktree_clean
 from productforge.hc_client import PaneOutputError, ProviderLimitError, make_pane_name
+from productforge.pane_names import wait_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
 from productforge import work_workflow
@@ -974,13 +975,14 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
     assert sequence == ["flush", "connect"]
     identity = json.loads(metadata)
     run_id = identity["run_id"]
-    pane = "w-" + sha256(workflow_id.encode()).hexdigest()[:24]
+    pane = wait_pane_name(workflow_id)
     assert identity == {"workflow_id": workflow_id, "run_id": run_id, "pane": pane}
     assert shlex.split(wake) == ["hc", "run", "--bg", "--outlive-parent", "--name", pane,
                                 "--cwd", str(example.root), "--", temporal, "workflow", "result",
                                 "--address", binding.address, "--namespace", binding.namespace,
                                 "--workflow-id", workflow_id, "--run-id", run_id, "--output", "json"]
-    assert json.loads(await command("status")) == {"workflow_id": workflow_id, "run_id": run_id, "status": "RUNNING"}
+    assert json.loads(await command("status")) == {"workflow_id": workflow_id, "run_id": run_id,
+                                                    "status": "RUNNING", "pane": pane}
     with pytest.raises(ValueError, match="RUNNING"):
         await command("collect")
     assert calls["result"] == 0
