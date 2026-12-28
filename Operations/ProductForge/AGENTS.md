@@ -26,6 +26,7 @@ Put each rule in its owner below; link to it instead of restating it.
 | `config/experience-redaction.json` | Exact project allowlist, redaction vocabulary, templates and extraction versions. |
 | `src/productforge/` | Executable behavior; `admission.py` owns Work admission, `spec_admission.py` the SPEC draft checks, `work.py` the Director CLI, `work_workflow.py` the `operationkit.graphrun` consumer and effect adapter, and `work_records.py` Core record persistence. |
 | `src/productforge/work_method.py`, `work_methods.py` | Method interface and closed dispatch table, respectively. |
+| `src/productforge/build_plan.py`, `build_plan_method.py` | BUILD plan checks, go-ahead, advance and progress; and its planning method, respectively. |
 | `src/productforge/build_method.py`, `spec_outline_method.py`, `spec_cycle_method.py` | Method-specific graph instantiation, dispatch handlers, evaluation and post-step. |
 | `src/productforge/spec_manager.py`, `integration_plan.py`, `integrated_review.py` | Cycle allocation invocation, plan and direction invariants, and independent integrated review, respectively. |
 | `AGENTS.md` | Definitions, document ownership and development invariants. |

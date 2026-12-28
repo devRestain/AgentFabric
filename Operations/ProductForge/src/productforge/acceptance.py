@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -32,6 +34,12 @@ class Criterion(TypedDict):
     verify: str
     command: str | None
     expected: str
+
+
+def description(ac: Criterion) -> str:
+    """Bind the exact parsed criterion and its verification in a bounded WorkSpec description."""
+    pair = json.dumps([ac["id"], ac["text"], ac["verify"]], ensure_ascii=False, separators=(",", ":"))
+    return f"{ac['id']}: sha256:{hashlib.sha256(pair.encode('utf-8')).hexdigest()}"
 
 
 def _verification(value: str) -> tuple[str | None, str]:

@@ -42,7 +42,10 @@ Use the returned `mode`, `next_action`, `reasons`, `cycle`, `outline_approval`,
 `pending_directions` and `queued_adjustments` with the priority table in
 `SPEC.md` §3. Report legacy-layout reasons without migrating or deleting
 records. A CLI/parse failure is not a mode. Report an approved-but-unmerged or
-implementation PR hold without dispatching duplicate work.
+implementation PR hold without dispatching duplicate work. In `BUILD`, use
+`build` for planned Work and merged criterion counts, held or moved criteria,
+and the next step or stop reason, including detail planning at a result boundary.
+A stale outline needs a new outline, not another advance.
 
 ## 2. Route an owner input
 
@@ -175,7 +178,11 @@ Verify the actual records, SHAs
 and check evidence with the dispatch skill and reconcile
 which follow-ups already happened before acting. Remove only the finished
 wait pane you own (`hc rm "$WF_PANE"`) once results are retained. Re-derive
-mode and follow the workflow-specific collect and outcome steps. If a Cycle Work returned or failed
+mode and follow the workflow-specific collect and outcome steps. For planned
+BUILD, call `productforge.build_plan advance` as directed by `productforge-build`
+after collection and after an owner-reported result merge and checkout sync.
+A read-only status request, duplicate wake, or a restart that has not yet
+reconciled the execution is not a new go-ahead. If a Cycle Work returned or failed
 unfinished, report why (including any Manager errors) and obtain owner confirmation before a new
 Work, even if the last committed Cycle says `continue`.
 
@@ -193,4 +200,6 @@ project and exact execution. A dead parent's panes cannot wake the new one.
 2. For a completed but unhandled workflow, use the collect procedure above,
    observe the records/PR and finish only the pending follow-ups.
 3. With no active or unhandled run, derive mode from current records and PR
-   state, read `## 재개 지점`, report mode and observed basis, then route.
+   state, read `## 재개 지점`, report mode and observed basis, then route. For
+   a planned BUILD between Works, resume its pending §2 follow-up in
+   `productforge-build` only from verified collection or merge evidence.

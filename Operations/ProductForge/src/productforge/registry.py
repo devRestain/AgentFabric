@@ -105,9 +105,11 @@ def _method_id(method: Any, where: str) -> str:
         elif method.get("method_id") == "spec_cycle":
             fields += " manager_role fallback_evaluator_role"
     method = _object(method, where, fields)
-    if (not isinstance(method["method_id"], str) or type(method["method_version"]) is not int
-            or method["method_version"] != 1):
-        raise RegistryError(f"{where}: only build v1 and spec methods v1 are supported")
+    name = method["method_id"]
+    version = 2 if name == "build_plan" else 1
+    if not isinstance(name, str) or type(method["method_version"]) is not int or method["method_version"] != version:
+        supported = "build_plan v2" if version == 2 else "build v1 and spec methods v1"
+        raise RegistryError(f"{where}: only {supported} are supported")
     return method["method_id"]
 
 
@@ -161,6 +163,10 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
                 or "spec_feature_loop" not in executors.composite_roles or "spec_feature_fixer" not in executors.roles
                 or len(_role_refs(executors, "spec_feature_fixer")) != 1):
             raise RegistryError(f"{where}.candidate_roles: expected spec_draft_full, composite spec_feature_loop and one spec_feature_fixer")
+    elif name == "build_plan":
+        if (_method_id(team["method"], f"{where}.method") != name or manager != "build_manager"
+                or candidates != [manager] or evaluator != "build_eval" or cap != 1):
+            raise RegistryError(f"{where}: expected fixed planning with independent evaluation")
     else:
         if _method_id(team["method"], f"{where}.method") != "build":
             raise RegistryError(f"{where}.method: only build v1 is supported")
@@ -223,7 +229,7 @@ def _load_guide(op: Path, text: str | None = None) -> tuple[models.Guide, str]:
 def _validate_teams(teams: dict, executors: ex.Registry, guide: models.Guide) -> None:
     for name, team in teams.items():
         _validate_team(name, team, executors)
-        if "methods" not in team:
+        if "methods" not in team and name != "build_plan":
             selectable = {ref for role in _GUIDE_ROLES.intersection(team["candidate_roles"])
                           for ref in _role_refs(executors, role)}
             if problems := models.check_against(guide, selectable):
@@ -336,7 +342,7 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
     candidate_roles = team["candidate_roles"]
     candidates = []
     for role in candidate_roles:
-        handler = (_SPEC_HANDLERS if fixed else _BUILD_HANDLERS)[role]
+        handler = "build_plan_draft" if name == "build_plan" else (_SPEC_HANDLERS if fixed else _BUILD_HANDLERS)[role]
         if handler not in capabilities:
             raise RegistryError(f"Team {name!r}: missing capability for handler {handler!r}")
         pins = profile_pins(reg, role, handler, capabilities[handler])
