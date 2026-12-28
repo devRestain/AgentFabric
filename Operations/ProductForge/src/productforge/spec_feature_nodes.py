@@ -1263,8 +1263,9 @@ LIMIT_WAIT_UNKNOWN = timedelta(minutes=75)  # four waits cover a five-hour windo
 
 
 def _limit_failure(error: ProviderLimitError) -> ApplicationError:
-    wait = LIMIT_WAIT_UNKNOWN if error.reset is None else error.reset + timedelta(minutes=1)
-    return ApplicationError(str(error), type=PROVIDER_LIMIT, non_retryable=wait > LIMIT_WAIT_CAP, next_retry_delay=wait)
+    reset = error.reset or LIMIT_WAIT_UNKNOWN
+    return ApplicationError(str(error), type=PROVIDER_LIMIT, non_retryable=reset > LIMIT_WAIT_CAP,
+                            next_retry_delay=reset + timedelta(minutes=1))
 
 
 async def _run_node(

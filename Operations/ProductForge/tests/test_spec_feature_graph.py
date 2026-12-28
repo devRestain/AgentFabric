@@ -390,7 +390,7 @@ async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(tempo
     assert result["result"] == "pass" and attempts == [1, 2]
     # The time-skipping server ignores the requested delay, so check the request itself.
     assert _limit_failure(ProviderLimitError("limit", timedelta(hours=2))).next_retry_delay == timedelta(hours=2, minutes=1)
-    assert _limit_failure(ProviderLimitError("limit")).next_retry_delay == timedelta(minutes=75)
+    assert _limit_failure(ProviderLimitError("limit")).next_retry_delay == timedelta(minutes=76)
     assert _limit_failure(ProviderLimitError("limit", timedelta(days=3))).non_retryable
 
 

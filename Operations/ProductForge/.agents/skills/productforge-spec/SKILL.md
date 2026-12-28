@@ -123,8 +123,9 @@ An `outcome_unknown` allocation or review effect (`*.compose`, `*.eval`) wrote n
 to the specification, and a feature effect (`*.feature.<id>.n<k>`) writes only to its own task branch.
 Either is settled for a redispatch once you observe that the Work is closed in Temporal, no provider
 pane of that Work is live, and the checkout is clean at the last recorded merge or record commit.
-For a feature effect also observe that its task worktree is clean, and report its head and any commit
-of its own; a new Work for the same cycle number continues from that head. Report those observations
+For a feature effect also observe that its task worktree is clean, and stop the project's furnace so
+that no old write can finish later; the next dispatch starts it again. A new Work for the same cycle
+number starts that feature afresh and keeps unmerged commits on a `-kept-<commit>` branch. Report those observations
 and the lost result, leave the old receipt as it is, and start a new Work only on the owner's
 confirmation. An unknown shared repair, merge or record effect stays blocking.
 Require the checkout clean on `$PROJECT` at the reported `integration_head`, with

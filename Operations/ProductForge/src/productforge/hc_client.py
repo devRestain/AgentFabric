@@ -107,7 +107,7 @@ def _limit_status(info: dict, screen: str = "") -> bool:
 def _limit_reset(text: str) -> timedelta | None:
     if match := _LIMIT_RESET.search(text):
         days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
-        return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+        return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds) or None
     return None
 
 
@@ -788,9 +788,10 @@ async def run_interactive_node(
     async def reject_limit(info: dict, *, check_result: bool = False) -> None:
         if not detect_limit:
             return
-        limited = info.get("provider_limit") or _limit_status(info)
+        limited, screen = info.get("provider_limit") or _limit_status(info), ""
         if not limited and (check_result or normalize_status(info).state == "error" or info.get("state") == "finished"):
-            limited = _limit_message(await hc_client.read(pane, lines=0))
+            screen = await hc_client.read(pane, lines=0)
+            limited = _limit_message(screen)
         if not limited and check_result:
             # Some providers report a structured error instead of the requested result.
             try:
@@ -801,7 +802,8 @@ async def run_interactive_node(
             if isinstance(error, dict):
                 limited = _limit_status({"status": {"kind": error.get("type"), "msg": error.get("message")}})
         if limited:
-            await reject("usage", f"Provider reported a usage limit for {pane}", _limit_reset(normalize_status(info).msg))
+            await reject("usage", f"Provider reported a usage limit for {pane}",
+                         _limit_reset(normalize_status(info).msg) or _limit_reset(screen))
 
     # Reconcile step 2: inspect deterministic pane.
     info = await hc_client.get(pane)

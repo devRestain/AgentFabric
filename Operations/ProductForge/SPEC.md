@@ -555,8 +555,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
-   clean one left by an earlier run forward when all its commits are already in the new base; provider panes
-   use per-node working folders. Code groups assigned features linked by a shared direction, a
+   clean one left by an earlier run forward when all its commits are already in the new base. Otherwise they
+   keep its commits on a `-kept-<commit>` branch and start a fresh one. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
    reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
    Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
    group is one chain ordered by `after`, then the count of rules and names the feature owns, then

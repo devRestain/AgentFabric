@@ -142,6 +142,11 @@ async def test_a_limited_turn_can_be_launched_again_after_the_reset(tmp_path, fa
     assert (await attempt(2))["verdict"] == "pass" and len(hc.launched) == 2
 
 
+def test_limit_reset_reads_only_a_complete_duration():
+    assert hc_client._limit_reset("Individual quota reached. Resets in 8h3m9s.") == timedelta(hours=8, minutes=3, seconds=9)
+    assert hc_client._limit_reset("Resets in 7 hours") is hc_client._limit_reset("resets 4pm") is None
+
+
 def test_pane_name_determinism_length_and_collision_safety() -> None:
     samples = [
         "pf-demo-1",
