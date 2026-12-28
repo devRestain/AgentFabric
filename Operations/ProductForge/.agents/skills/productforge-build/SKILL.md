@@ -45,7 +45,8 @@ not code or an implementation PR. Show the output to the owner:
 "$PY" -m productforge.build_plan show "$PROJECT"
 ```
 
-Ask whether to proceed with that exact plan. Save the owner's affirmative
+Tell the owner that merging a change to a Core or OperationKit rule the specification cites
+stops the plan until a new Cycle and a new plan. Ask whether to proceed with that exact plan. Save the owner's affirmative
 words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
 
 ```sh
@@ -65,20 +66,34 @@ with `productforge-mode` §5. If it asks for a PR, check the collected result
 and publish one PR for the entire result using §4, with the exact
 `ProductForge-Build:` line it prints. Report the PR link and wait for the
 owner; do not start a watcher or publish after an intermediate Work. When the
-owner reports merge, follow the target's Git sync procedure so the prepared
-checkout is clean at the verified default tip, then advance. For a changed
+owner reports merge, follow the target's Git sync procedure (`branch-flow` steps
+0–2 for AgentFabric; step 0 alone leaves a checked-out work branch behind) so the
+prepared checkout is clean at the verified default tip, then advance. For a changed
 specification use `show` to report the affected criteria and ask for a fresh
 plan. For any other stop, verify the record and return to the owner.
 
-Only after verifying a stopped Work and its effects, and getting the owner's
-explicit replacement instruction, retain those exact words and run:
+A stopped Work with `unresolved_effect_ids` cannot be replaced, even after you check
+the effect: ask for a new plan. Otherwise, after verifying the stopped Work, get
+the owner's explicit replacement instruction and retain those exact words.
+If the Work left commits, the owner must also approve taking the work branch back.
+Only when the checkout is clean and its HEAD is the collected `integration_head`,
+keep that tip under a named ref and return this one work branch to the recorded
+head that `advance` printed; for any other HEAD stop and ask:
+
+```sh
+git -C "$INTEGRATION_WORKTREE" update-ref "refs/productforge/stopped/$WORK_ID" HEAD ""
+git -C "$INTEGRATION_WORKTREE" reset --keep "$RECORDED_HEAD"
+```
+
+Then run:
 
 ```sh
 "$PY" -m productforge.build_plan advance "$PROJECT" --replace-with-words-file "$WORDS_FILE"
 ```
 
 An uncertain admission/start is not permission for a replacement. Reconcile
-with `work status` first; do not retry an unknown effect. Never reuse stopped
+with `work status` first and start an admitted Work that has no execution with §3;
+do not retry an unknown effect. Never reuse stopped
 Work commits. Held criteria are not completed or authorized by this procedure.
 
 ### Direct BUILD draft (slice or single-task fix)

@@ -12,6 +12,7 @@ import shlex
 import shutil
 from time import monotonic
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -356,6 +357,7 @@ def prepare(example, case):
     git(example.specs, "update-ref", "refs/heads/main", merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     example.gh = FakeGh(pin, merge)
+    direct = admission.constraints(example.draft["constraints"])
     if case in ("parallel", "dependency", "invalid_parallel", "large", *PARALLEL_STOPS):
         example.draft.pop("constraints")
     if case in ("review_exhausted", "profile_budget", "continue", "regression", "repeat"):
@@ -364,7 +366,9 @@ def prepare(example, case):
             "max_repeated_gap_assessments": 2,
             "max_profile_invocations": 2 if case == "profile_budget" else 20,
         }
-    admit(example)
+    # These cases execute multi-task graphs; the plan that such a Work needs is tested elsewhere.
+    with patch.object(admission, "constraints", return_value=direct):
+        admit(example)
 
 
 @pytest.mark.asyncio(loop_scope="module")

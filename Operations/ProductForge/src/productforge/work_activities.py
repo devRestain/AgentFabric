@@ -567,6 +567,8 @@ async def work_integration_head(params: dict) -> str:
         if not await is_ancestor(target["integration_worktree"], pinned, head):
             raise ValueError("Admitted target base is no longer on the integration branch")
         return head
+    except admission.Unobserved:
+        raise  # the workflow retries; only an observed difference is terminal
     except ValueError as error:
         raise _build_error(error) from None
 

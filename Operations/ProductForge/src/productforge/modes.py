@@ -106,7 +106,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
             from productforge import build_plan
 
             base = repo_root() if root is None else root
-            if any(build_plan.directory(base, project).glob("*.json")):
+            if build_plan.latest(base, project):
                 digest, plan = build_plan.load(base, project)
                 progress = build_plan.progress(base, digest, plan)
                 mode = (result("APPROVED", "wait_for_build_request", progress["reason"]) if progress["next_action"] == "done"

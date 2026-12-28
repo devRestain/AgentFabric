@@ -52,65 +52,92 @@ def draft(plan: dict, key: str, head: str, predecessors: dict[str, str]) -> dict
                 **({"after_work_ids": [predecessors[k] for k in group["after"]]} if group["after"] else {}))
 
 
-def partition(plan: dict, criteria: dict, root: Path) -> None:
-    """Use the actual BUILD record limits, including references to earlier Works."""
+def sample_id(project: str, n: int) -> str:
+    """The longest Work ID, so that record sizes hold for any allocated number."""
+    prefix = f"pf.{project}.b"
+    return prefix + str(n).rjust(96 - len(prefix), "9")
+
+
+def _evaluator(root: Path) -> str:
+    reg = admission.registry.load_registry(op_root=root / "Operations/ProductForge")
+    return admission.registry.executor_id(reg.executors.roles[reg.teams["build"]["evaluator_role"]].executors[0].ref)
+
+
+def capacity(root: Path, project: str, spec: dict, criteria: dict) -> int:
+    """How many criteria one planned Work can hold, by Admission's own size check."""
+    rows = [{"criterion_id": cid.lower()} for cid in sorted(criteria, key=len, reverse=True)]
+    sample = {key: value for key, value in spec.items() if key != "continuation_policy"}
+    return work_records.build_assessment_capacity(work_records.load_core(root), dict(
+        sample, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
+
+
+def partition(plan: dict, criteria: dict, root: Path) -> list[str]:
+    """Return every defect, using the actual BUILD record limits and references to earlier Works."""
     target, base, project = plan["target"], plan["base"], plan["project"]
     repo, checkout = Path(target["repo"]), Path(target["integration_worktree"])
     roots = (target["integration_branch"], *admission._page_roots(target, base)) if target["kind"] == "agentfabric" else ()
-    def path(raw: str, *, existing: bool = False) -> None:
+    errors, seen, ancestors, ids = [], set(), {}, {}
+
+    def path(key: str, raw: str, *, existing: bool = False) -> None:
         p = PurePosixPath(raw)
         if (raw != p.as_posix() or raw == "." or raw.startswith(":") or p.is_absolute()
                 or any(part in {"..", ".git"} for part in p.parts) or any(ord(ch) < 32 or ch == "\\" for ch in raw) or (checkout / raw).resolve() != checkout / raw
                 or (roots and not any(raw.startswith(prefix + "/") for prefix in roots))):
-            raise ValueError(f"Path outside ordinary target files: {raw!r}")
+            errors.append(f"{key}: path outside ordinary target files: {raw!r}")
+            return
         entries = admission._tree_entries(repo, base, raw, *(str(p) for p in p.parents if p != PurePosixPath(".")))
         if (any(mode not in {"040000", "100644", "100755"} for mode, _ in entries.values()) or
                 entries.get(raw, (None,))[0] == "040000" or (existing and raw not in entries)):
-            raise ValueError(f"Not an ordinary target file at the pin: {raw}")
+            errors.append(f"{key}: not an ordinary target file at the pin: {raw}")
 
-    seen, ancestors, ids = set(), {}, {}
-    def criterion(row: dict) -> dict:
-        cid = row["criterion"]
+    def criterion(key: str, cid: str) -> list[dict]:
         if cid not in criteria or cid in seen:
-            raise ValueError(f"Duplicate or unknown criterion: {cid}")
+            errors.append(f"{key}: duplicate or unknown criterion: {cid}")
+            return []
         seen.add(cid)
-        return {"criterion_id": cid.lower(), "description": acceptance.description(criteria[cid])}
+        return [{"criterion_id": cid.lower(), "description": acceptance.description(criteria[cid])}]
 
     for row in plan["held"]:
         if not {"live", "owner"}.intersection(row["kinds"]):
-            raise ValueError("Held criteria must require live or owner evidence")
-        criterion(row)
-    contract = work_records.load_core(root)
-    reg = admission.registry.load_registry(op_root=root / "Operations/ProductForge")
-    evaluator = admission.registry.executor_id(reg.executors.roles[reg.teams["build"]["evaluator_role"]].executors[0].ref)
+            errors.append(f"held: {row['criterion']} must require live or owner evidence")
+        criterion("held", row["criterion"])
+    contract, evaluator = work_records.load_core(root), _evaluator(root)
     for result in plan["results"]:
         for group in result["works"]:
             key, parents = group["id"], set(group["after"])
-            if key in ids or not parents <= ids.keys():
-                raise ValueError(f"{key}: duplicate Work or dependency not earlier")
-            ancestors[key] = parents.union(*(ancestors[parent] for parent in parents))
+            if duplicate := key in ids:
+                errors.append(f"{key}: duplicate Work")
+            if later := parents - ids.keys():
+                errors.append(f"{key}: dependency not earlier: " + ", ".join(sorted(later)))
+            earlier = parents & ids.keys()
+            ancestors[key] = earlier.union(*(ancestors[parent] for parent in earlier))
             for file in group["paths"]:
-                path(file)
+                path(key, file)
             rows = []
             for row in group["verify"]:
-                rows.append(criterion(row))
+                rows += criterion(key, row["criterion"])
                 provider = row["provider"]
                 if "file" in provider:
-                    path(provider["file"], existing=True)
+                    path(key, provider["file"], existing=True)
                 elif provider["work"] != key and provider["work"] not in ancestors[key]:
-                    raise ValueError(f"{key}: Verify provider must be this Work or an earlier dependency")
-            content = draft(plan, key, base, ids)
-            content["acceptance_criteria"] = rows
-            content["input_references"][:2] = [admission._artifact_reference(ref, project, rev) for ref, rev in
-                                               zip(content["input_references"], [plan["pin"][6:], base])]
-            prefix = f"pf.{project}.b"
-            sample = prefix + str(len(ids) + 1).rjust(96 - len(prefix), "9")
-            if errors := work.validate_draft(content, work_id=sample):
-                raise ValueError(f"{key}: " + "; ".join(errors))
-            admission._make_workspec(content, sample, contract, evaluator=evaluator)
+                    errors.append(f"{key}: {row['criterion']} provider must be this Work or an earlier dependency")
+            sample = sample_id(project, len(ids) + 1)
+            if rows and not duplicate and not later:
+                content = draft(dict(plan, results=[{"works": [group]}]), key, base, ids)
+                content["acceptance_criteria"] = rows
+                content["input_references"][:2] = [admission._artifact_reference(ref, project, rev) for ref, rev in
+                                                   zip(content["input_references"], [plan["pin"][6:], base])]
+                if invalid := work.validate_draft(content, work_id=sample):
+                    errors.append(f"{key}: " + "; ".join(invalid))
+                else:
+                    try:
+                        admission._make_workspec(content, sample, contract, evaluator=evaluator)
+                    except ValueError as error:
+                        errors.append(f"{key}: {error}")
             ids[key] = sample
     if missing := criteria.keys() - seen:
-        raise ValueError("Missing criteria: " + ", ".join(sorted(missing)))
+        errors.append("Missing criteria: " + ", ".join(sorted(missing)))
+    return errors
 
 
 def github_repo(target: dict) -> str:
@@ -152,13 +179,20 @@ def collected(root: Path, work_id: str) -> dict | None:
     return result
 
 
+def latest(root: Path, project: str) -> str | None:
+    """The newest plan whose independent evaluation was collected as complete."""
+    found = [(admission._read(path), f"sha256:{path.stem}") for path in directory(root, project).glob("*.json")
+             if re.fullmatch(r"[a-f0-9]{64}\.json", path.name)]
+    for plan, digest in sorted(found, key=lambda row: int(row[0]["plan_work"].split(".b")[-1]), reverse=True):
+        if (proof := collected(root, plan["plan_work"])) and proof["outcome"] == "complete":
+            return digest
+    return None
+
+
 def load(root: Path, project: str, digest: str | None = None) -> tuple[str, dict]:
+    digest = digest or latest(root, project)
     if digest is None:
-        candidates = [admission._read(p) for p in directory(root, project).glob("*.json")
-                      if re.fullmatch(r"[a-f0-9]{64}\.json", p.name)]
-        if not candidates:
-            raise ValueError("아직 수집한 BUILD 계획이 없습니다.")
-        digest = core.core_digest(max(candidates, key=lambda plan: int(plan["plan_work"].split(".b")[-1])))
+        raise ValueError("아직 수집한 BUILD 계획이 없습니다.")
     plan = admission._read(plan_path(root, project, digest))
     proof = collected(root, plan["plan_work"])
     if (core.core_digest(plan) != digest or plan["project"] != project or not proof or proof["outcome"] != "complete"
@@ -187,7 +221,10 @@ def project_lock(root: Path, project: str):
     path.mkdir(parents=True, exist_ok=True)
     fd = os.open(path / ".lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("이 프로젝트의 다른 계획 명령이 실행 중입니다. 끝난 뒤 다시 실행해 주세요.") from None
         yield
     finally:
         os.close(fd)
@@ -197,7 +234,7 @@ def current_pin(specs: Path, project: str, gh) -> str:
     api = f"repos/{admission._SPECS_REMOTE}"
     remote = gh(f"{api}/branches/main")
     if remote.get("commit", {}).get("sha") != admission._git_text(specs, "rev-parse", "refs/heads/main"):
-        raise ValueError("확인한 SpecHub main과 로컬 명세가 다릅니다. 먼저 동기화해 주세요.")
+        raise admission.Unobserved("확인한 SpecHub main과 로컬 명세가 다릅니다. 먼저 동기화해 주세요.")
     pulls = admission._pages(gh("--paginate", "--slurp", "-X", "GET", f"{api}/pulls", "-f", "state=closed", "-f", "base=main",
                                "-f", f"head={admission._HUMAN_OWNER}:{project}", "-F", "per_page=100"))
     # The listed merge dates select the most recent merge, but never grant approval.
@@ -255,8 +292,11 @@ def merge_path(root: Path, project: str, digest: str, result: int) -> Path:
     return plan_path(root, project, digest).with_suffix(f".result-{result}.json")
 
 
-def position(root: Path, digest: str, plan: dict) -> dict:
-    """Walk immutable evidence up to the first unmet execution or PR boundary."""
+def position(root: Path, digest: str, plan: dict, *, refresh: bool = False) -> dict:
+    """Walk the evidence up to the first unmet execution or PR boundary.
+
+    ``refresh`` stops again at a recorded merge until the next result's first Work is admitted.
+    """
     current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[])
     saved = attempts(root, plan["project"], digest)
     for n, result in enumerate(plan["results"], 1):
@@ -269,7 +309,8 @@ def position(root: Path, digest: str, plan: dict) -> dict:
             current["met"].extend(v["criterion"] for v in row["verify"])
             current["head"] = proof["integration_head"]
         path = merge_path(root, plan["project"], digest, n)
-        if not path.exists() and not path.is_symlink():
+        waiting = n < len(plan["results"]) and plan["results"][n]["works"][0]["id"] not in saved
+        if (refresh and waiting) or (not path.exists() and not path.is_symlink()):
             return dict(current, result=n, action="pr")
         observed = admission._read(path)
         repo = Path(plan["target"]["repo"])
@@ -297,7 +338,8 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
     if replacement:
         previous, words = replacement
         if not prior or previous != prior[-1] or not replaceable(root, previous, current["proof"]) or not words.strip():
-            raise ValueError("교체하려면 종료와 효과를 확인한 Work 및 소유자의 말이 필요합니다.")
+            raise ValueError("교체하려면 종료와 효과를 확인한 Work 및 소유자의 말이 필요합니다. "
+                             "확인되지 않은 효과가 기록된 Work는 교체할 수 없으므로 새 계획이 필요합니다.")
         for work_id in prior:
             marker = admission.show(work_id, root=root)["receipt"]["resolution"]["planned"]
             if marker.get("replacement", {}).get("owner_words") == words:
@@ -341,7 +383,6 @@ def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | 
                                "-f", f"base={default}", "-F", "per_page=100"))
     matches = [row["number"] for row in pulls if marker in (row.get("body") or "").splitlines()]
     if not matches:
-        exact_head(target, head)
         return f"결과 {n} 완료. 지금 PR 하나를 공개해 주세요. 본문: {marker}", None
     if len(matches) != 1 or type(matches[0]) is not int or matches[0] < 1:
         raise ValueError("같은 결과의 PR을 하나로 확인할 수 없습니다.")
@@ -354,7 +395,6 @@ def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | 
             or not admission._ancestor(repo, head, candidate)):
         raise ValueError("PR의 저장소, 본문 또는 head가 완료한 결과와 일치하지 않습니다.")
     if state == "open" and pr.get("merged") is False:
-        exact_head(target, head)
         return f"PR #{number}의 소유자 병합을 기다립니다.", None
     merger, merge = pr.get("merged_by") or {}, pr.get("merge_commit_sha")
     if (state != "closed" or pr.get("draft") is not False or pr.get("merged") is not True
@@ -366,9 +406,9 @@ def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | 
     if not admission._SHA.fullmatch(synchronized) or branch["name"] != default:
         raise ValueError("GitHub 기본 브랜치의 정확한 SHA를 확인하지 못했습니다.")
     checked = exact_head(target)
-    if checked == head and checked != synchronized:
+    if checked != synchronized:
         return f"PR #{number} 병합 확인. 준비한 체크아웃을 기본 브랜치와 동기화해 주세요.", None
-    if (checked != synchronized or not admission._ancestor(repo, candidate, merge)
+    if (not admission._ancestor(repo, candidate, merge)
             or not admission._ancestor(repo, merge, checked)):
         raise ValueError(f"PR #{number} 병합과 준비한 체크아웃이 일치하지 않습니다.")
     return "", dict(number=number, repository=slug, branch=default, pr_head=candidate, result_head=head,
@@ -390,17 +430,17 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
         if not authorization(root, digest, plan):
             return "소유자 발주를 기다립니다."
         require_pin(root, plan, gh)
-        current = position(root, digest, plan)
+        current = position(root, digest, plan, refresh=True)
         if words is not None and (current["action"] != "work" or not current["attempts"]):
             raise ValueError("교체할 중단 Work가 없습니다.")
         if current["action"] == "pr":
             message, observed = observe_pr(plan, digest, current, gh)
             if observed is None:
                 return message
-            work_records.publish_json(merge_path(root, project, digest, current["result"]), canonical(observed))
+            path = merge_path(root, project, digest, current["result"])
+            path.unlink(missing_ok=True)
+            work_records.publish_json(path, canonical(observed))
             current = position(root, digest, plan)
-        if current["action"] != "work" or current["proof"] or not current["attempts"]:
-            exact_head(dict(plan["target"], plan_remote=plan["github_repo"]), current["head"])
         if current["action"] == "done":
             return "계획한 결과 PR이 모두 병합되었습니다. 보류 기준은 그대로 남습니다."
         previous = current["attempts"][-1] if current["attempts"] else None
@@ -408,7 +448,7 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
         if previous:
             proof = current["proof"]
             if words is None and proof:
-                return f"{previous} 중단 ({proof['outcome']}): {proof['summary']}"
+                return f"{previous} 중단 ({proof['outcome']}): {proof['summary']} (기록 HEAD {current['head']})"
             session, resolved = await connect()
             run = _Work(previous, 1, root=root)
             observed, _ = await run.describe(session)
@@ -417,8 +457,10 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
                 if state in {"RUNNING", "COMPLETED"}:
                     return json.dumps(dict(observed, pane=wait_pane_name(run.workflow_id),
                                            message="실행 종료를 기다립니다." if state == "RUNNING" else "검증된 work collect를 기다립니다."), ensure_ascii=False)
+                if state == "NOT_FOUND":
+                    return f"{previous}는 접수했지만 시작하지 않았습니다. productforge.work start {previous}로 시작해 주세요."
                 return f"{previous} 중단: 실행 상태 {state}. 기존 기록을 확인해 주세요."
-            if state not in {"COMPLETED", "CANCELED", "FAILED"} or not replaceable(root, previous, proof):
+            if state not in {"COMPLETED", "CANCELED", "FAILED"}:
                 raise ValueError("종료나 효과가 불확실한 Work는 교체할 수 없습니다.")
         executable = temporal or shutil.which("temporal")
         if not executable:
@@ -499,6 +541,8 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
                 status, message = "stopped", f"{wid} 중단: {proof['summary'] if proof else run['state']}"
             else:
                 status, message = "wait_work", f"{wid} 실행 확인 또는 검증된 수집을 기다립니다."
+    if status == "done":
+        return dict(data, next_action=status, reason=message)
     try:
         actual = current_pin(root / "Vaults/Specs", plan["project"], admission._gh if gh is None else gh)
         if actual != plan["pin"]:
@@ -508,8 +552,6 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
                 data["impact"] = impact(root, plan, actual)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 message += f" 기준 차이를 읽지 못했습니다: {error}"
-        elif status in {"advance", "stopped"}:
-            exact_head(dict(plan["target"], plan_remote=plan["github_repo"]), state["head"])
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         status, message = "stopped", f"진행 확인 중단: {error}"
     return dict(data, next_action=status, reason=message)

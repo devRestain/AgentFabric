@@ -1,5 +1,6 @@
 """Disposable Temporal, real WorkRun and Git, fake provider panes and GitHub."""
 from dataclasses import replace
+import json
 
 import pytest
 from operationkit.canonical import canonical
@@ -57,6 +58,9 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     root = e.root
     copy_core(root)
     pin = spec_with_works(e)
+    (e.checkout / "provider.txt").write_text("observed\n")
+    git(e.checkout, "add", "--", "provider.txt")
+    git(e.checkout, "commit", "-qm", "Existing provider")
     base = git(e.checkout, "rev-parse", "HEAD")
     git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
     monkeypatch.setattr(config, "repo_root", lambda: root)
@@ -91,11 +95,14 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     @activity.defn(name="build_plan_turn")
     async def plan_turn(params: dict) -> dict:
         node = params["node"]
-        turns.append(node)
+        turns.append((node, params["effect_id"]))
         packet = proposal()
         if node == "build_plan_draft" and len(turns) == 1:
             packet["results"][0]["works"][0]["verify"][0]["provider"] = {"work": "w2"}
-        answer = dict(summary="시험 계획", **packet) if node == "build_plan_draft" else {"summary": "독립 검토", "verdict": "pass"}
+            packet["results"][1]["works"][0]["paths"] = ["../outside"]
+        packet["results"][1]["works"][0]["verify"][0]["provider"] = {"file": "provider.txt"}
+        answer = dict(summary="시험 계획", **packet) if node == "build_plan_draft" else {
+            "summary": "독립 검토", "verdict": "pass", "errors": []}
         result = config.run_dir(params["effect_id"], root) / "answer.json"
         return await build_plan_method.run_turn(params, root=root, hc=scenario.fake_pane(lambda *_: result.write_bytes(canonical(answer))))
 
@@ -118,7 +125,20 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
         await _Work(plan_id, 1, root=root).start(client, binding, "/stub/temporal", PROJECT)
         result = await collect(plan_id)
         assert result["outcome"] == "complete" and result["segments"] == 2, capsys.readouterr().out
-        assert turns == ["build_plan_draft", "build_plan_review"] * 2
+        # Code refuses the first proposal without a review, and the correction sees every defect.
+        assert [node for node, _ in turns] == ["build_plan_draft", "build_plan_draft", "build_plan_review"]
+
+        def supplied(turn):
+            directory = config.run_dir(turns[turn][1], root)
+            index = dict(line.split("\t") for line in (directory / "references/index.tsv").read_text().splitlines())
+            prompt, = (directory / "prompts").glob("*.md")
+            return prompt.read_text(), {name: (directory / "references" / file).read_text() for name, file in index.items()}
+
+        prompt, files = supplied(1)
+        assert "기능 1을 제공한다" not in prompt and "기능 1을 제공한다" in files["requirements/REQ-1.md"]
+        errors = json.loads(files["correction.json"])["errors"]
+        assert [row.partition(":")[0] for row in errors] == ["w1", "w3"]
+        assert supplied(2)[1]["target/provider.txt"] == "observed\n"
         digest, plan = build_plan.load(root, PROJECT)
         assert await advance() == "소유자 발주를 기다립니다."
         build_plan.authorize(root, PROJECT, digest, "그 순서로 만들어 주세요.", gh=github)
@@ -165,8 +185,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     async with furnace():
         moved = await collect("pf.example.b5")
         assert moved["outcome"] == "failed" and moved["segments"] == 0
-        with pytest.raises(ValueError, match="정확한 HEAD"):
-            await advance()
+        assert "b5 중단 (failed)" in await advance()
         assert [row.work_id for row in scenario.compositions] == ["pf.example.b2", "pf.example.b3", "pf.example.b4"]
     # Restore the disposable fixture's exact base, not a behavior provided by ProductForge.
     git(e.checkout, "reset", "--keep", tip)

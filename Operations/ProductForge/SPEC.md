@@ -763,9 +763,12 @@ Adding, removing or replacing a file still changes the basis.
 **Ordinary BUILD plan (`build_plan` v1).** The owner request permits only the planning Work.
 The fixed method gives `build_manager` the committed feature map, REQs, exact criteria and Verify,
 linked rules and sizes, target tree and guidance, and evidence kinds, and sends the proposal to
-independent `build_eval` review. Neither role writes Specs or the target. At most one correction
-is allowed. Results and Works inside them are ordered. Each Work states a goal, exact file paths,
-earlier dependencies and its assigned ACs. Each Verify states what it observes and whether this
+independent `build_eval` review with the content of each cited provider file. Neither role writes Specs
+or the target. Criterion text is supplied as read-only files, with the per-Work criterion limit computed by
+Admission's size check. Code reports every defect of a proposal at once and skips the review of a defective
+one. At most one correction is allowed; it receives the full list. Results and Works inside them are ordered.
+Each Work states a goal, the exact files that are its complete write limit, earlier dependencies and its
+assigned ACs. Each Verify states what it observes and whether this
 Work, an earlier dependency or an existing file first provides it. Each approved criterion must
 appear exactly once; live or owner evidence stays on a separate held list with reasons. Admission's
 same record limits apply to each proposed Work. Reject out-of-scope paths and missing, unknown,
@@ -779,13 +782,16 @@ authorization, verified complete predecessors and prior result merges under the 
 Reject changed drafts and duplicate admissions. Planned Works start only at the exact recorded
 head (again after the branch lock); even clean descendants are refused. Planned file paths bound
 the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
-only after reconciling terminal status and outstanding effects; it records the words and does not
-reuse stopped Work commits.
+only after reconciling terminal status and outstanding effects, with the work branch back at the
+recorded head; it records the words and does not reuse stopped Work commits. A Work that recorded an
+unresolved effect cannot be replaced and needs a new plan. After the lock, an unreadable GitHub
+or a local Specs `main` that is behind is retried for up to 3 hours; a different approved pin is terminal.
 
 Advance takes no ordering input. After verified collection it starts at most one Work or reports a
 wait or stop. When a result is complete it stops for one PR; publication and sync follow §7. Advance
 observes a merge by the owner whose PR head contains the result and whose merge reached the verified
-default branch, then requires the exact synchronized checkout head before continuing. There is no PR
+default branch, then requires the exact synchronized checkout head before continuing. It observes again
+until the next result's first Work is admitted. There is no PR
 watcher or automatic retry. Usage waits follow the existing provider policy. Derived progress reports
 Works and criteria verified complete separately from merged results and criteria, plus held criteria
 and the next action. A new approved Specs pin stops the plan; compare the original AC/Verify and

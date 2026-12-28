@@ -413,7 +413,7 @@ def test_build_rejects_invalid_snapshot_or_criteria(example, case, error, monkey
         git(e.checkout, "update-ref", "refs/heads/main", external_pin["commit"])
         e.draft["input_references"][1:] = [external_pin, dict(external_pin, kind="target_default", branch="main")]
         if case == "external_pure_fix":
-            e.draft["constraints"] = '{"change_level":"none"}'
+            e.draft["constraints"] = '{"change_level":"none","max_tasks":1}'
         e.gh.specs_main = None  # #50 must refuse even before the contract lookup.
     elif case == "missing":
         e.draft["input_references"].pop()

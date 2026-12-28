@@ -102,12 +102,16 @@ def registry_from_resolution(resolution: dict, op_root: Path, team: str) -> regi
     return registry.load_registry(op_root=op_root, bindings=bindings, guide_text=resolution["model_guide"], team=team)
 
 
+class Unobserved(ValueError):
+    """An observation could not be made yet; this says nothing about the observed facts."""
+
+
 def _gh(*args: str) -> Any:
     result = subprocess.run(["gh", "api", "--hostname", "github.com", *args], stdin=subprocess.DEVNULL,
                             capture_output=True, check=False,
                             env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=60)
     if result.returncode:
-        raise ValueError(f"gh could not verify GitHub facts (exit {result.returncode})")
+        raise Unobserved(f"gh could not verify GitHub facts (exit {result.returncode})")
     return json.loads(result.stdout)
 
 
@@ -1029,9 +1033,11 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             raise ValueError("invalid draft: " + "; ".join(errors))
         build_inputs = constraints(draft.get("constraints"))
         refs = [ref for ref in draft["input_references"] if ref.get("artifact_id") == "build-plan"]
-        if refs or (build_inputs.get("change_level") == "new" and "scope_ref" not in build_inputs):
+        if refs or ("scope_ref" not in build_inputs
+                    and (build_inputs.get("change_level"), build_inputs.get("max_tasks")) != ("none", 1)):
             if len(refs) != 1:
-                raise ValueError("Ordinary new BUILD requires one authorized plan reference")
+                raise ValueError("BUILD requires one authorized plan reference, a slice scope_ref, "
+                                 "or change_level none with max_tasks 1")
             planned = refs[0]
         method = team["team"]["method"]
         ref = {"owner_operation_id": _OWNER, "method_id": method["method_id"],
