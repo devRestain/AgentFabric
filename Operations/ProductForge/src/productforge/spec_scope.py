@@ -15,6 +15,11 @@ def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False
     return not (bootstrap or first_failed_final or technical)
 
 
+def usage_limited(features: Mapping[str, dict]) -> bool:
+    """A Cycle whose features ran out of provider usage does not consume the allowance, whatever stopped it."""
+    return any(row["result"] == USAGE_LIMITED for row in features.values())
+
+
 def _final_budget_key(record: dict) -> str:
     return record["inputs"].get("slice", {}).get("slice_id") or record["outline_approval"]
 
@@ -41,7 +46,8 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
             break
         if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False),
                                                      first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"],
-                                                     technical=rec.get("stop_reason") in ("error", USAGE_LIMITED)):
+                                                     technical=rec.get("stop_reason") == "error"
+                                                     or usage_limited(rec.get("features", {}))):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]

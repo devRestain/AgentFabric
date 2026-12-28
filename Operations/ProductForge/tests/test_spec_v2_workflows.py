@@ -761,6 +761,25 @@ async def test_composite_waits_for_all_internal_executors_and_honors_stricter_ca
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_a_distant_reset_leaves_the_decision_to_each_feature_turn(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth"])
+    harness = CycleHarness(temporal_env, repo, "cycle-usage-distant")
+    internal = sorted(next(iter(harness.definition["composite_executors"].values())))
+
+    def usage(index, refs):
+        decisions = dict.fromkeys(refs, {"kind": "allow"})
+        if set(refs) == set(internal):
+            decisions[internal[0]] = {"kind": "wait", "wait_until": (activity.info().scheduled_time + timedelta(days=2)).isoformat()}
+            decisions[internal[1]] = {"kind": "unknown"}
+        return decisions
+
+    harness.usage = usage
+    async with harness.worker():
+        result = await harness.cycle(1)
+    assert result["outcome"] == "complete" and len(harness.child.inputs) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
     harness = CycleHarness(temporal_env, repo, "cycle-child-unknown")
@@ -785,9 +804,8 @@ async def test_a_usage_limit_records_finished_features_and_stops_without_a_charg
     harness.child.result = {"auth": "usage_limited"}
     async with harness.worker():
         result = await harness.cycle(1, segments=3)
-    assert result["segments"] == 1 and not harness.reviews
+    assert result["segments"] == 1 and len(harness.reviews) == 1
     assert (result["decision"], result["stop_reason"], result["merged"]) == ("stop", "usage_limited", ["search"])
-    assert result["integrated"]["verdict"] == "skipped"
     [record] = specs.parse_cycles(repo / "demo")
     assert record["stop_reason"] == "usage_limited" and record["features"]["auth"]["result"] == "usage_limited"
     assert spec_scope.cycle_budget_history([record], outline_approval=record["outline_approval"], adjustments=[]) == (0, [])

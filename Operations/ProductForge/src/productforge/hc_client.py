@@ -381,6 +381,16 @@ async def cleanup_pane(hc: HcClient, pane: str) -> None:
     await hc.rm(pane)
 
 
+async def _with_heartbeat(check: Awaitable[Any], pane: str) -> Any:
+    task = asyncio.ensure_future(check)
+    try:
+        while not (await asyncio.wait({task}, timeout=5))[0]:
+            _heartbeat({"pane": pane, "stage": "usage_check"})
+        return task.result()
+    finally:
+        task.cancel()
+
+
 async def acquire_provider_slot(
     hc: HcClient,
     harness: str,
@@ -851,8 +861,8 @@ async def run_interactive_node(
                 if turn_usage is None:
                     break
                 try:
-                    ahead = await pf_slots.slots_ahead(hc_client, slot_harness, pane, root=slot_root)
-                    usage = await turn_usage(ahead)
+                    ahead = await _with_heartbeat(pf_slots.slots_ahead(hc_client, slot_harness, pane, root=slot_root), pane)
+                    usage = await _with_heartbeat(turn_usage(ahead), pane)
                 except BaseException:
                     _release()
                     raise

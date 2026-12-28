@@ -336,10 +336,10 @@ turn again within its normal attempts. Before each launch the loop also reads cu
 waits while the turns already running, counted across projects, need the remaining Antigravity
 five-hour room, and waits for the reset when nothing runs ahead of it. Usage that cannot be read does
 not hold a turn back. When the reset is more than 6 hours away or the limit outlasts the attempts, that
-feature ends as `usage_limited`: the Cycle merges and records the other verified features, skips the
-integrated review, stops as `usage_limited` without charging the allowance, and the next Cycle continues.
-A reset beyond 6 hours at the integrated or final review stops the same way; elsewhere it returns the Work
-to the Director. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
+feature ends as `usage_limited`: the Cycle merges the other verified features, reviews and records them as
+usual, then stops as `usage_limited` without charging the allowance, and the next Cycle continues.
+Anywhere else, including the integrated review, a reset beyond 6 hours returns the Work to the Director;
+commits already merged stay on the project branch. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
 classifications and limits.
 Definite failures can take failure edges; an unknown outcome stays unresolved, not safe to retry.
 

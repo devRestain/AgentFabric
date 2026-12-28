@@ -491,7 +491,9 @@ class _Segment:
                 return None
             gate.check(nid)
             action, value = _composite_decision(usage, internal) if internal else _decision(usage, executor, allowed)
-            if internal and action == "wait" and value - workflow.now() > _USAGE_CAP:
+            if internal and any(row["kind"] == "wait" and row.get("wait_until")
+                                and datetime.fromisoformat(row["wait_until"]) - workflow.now() > _USAGE_CAP
+                                for row in usage["decisions"].values()):
                 return assignment  # Each turn checks usage itself, so one feature can stop without losing the others.
             if action in ("wait", "unknown"):
                 await _wait_for_reset(gate.defer(nid, value if action == "wait" else None), can_start)

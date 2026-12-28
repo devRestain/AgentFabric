@@ -110,7 +110,7 @@ def _assess(executors: _Executors, *, auth_path: Path | None = None, now: dateti
     ]
     policy = POLICY
     if drafts_ahead:
-        room = max(0, 100 - DRAFT_SHARE * (drafts_ahead + 1))
+        room = max(1, 100 - DRAFT_SHARE * (drafts_ahead + 1))  # a zero ceiling reads as unknown
         policy = replace(policy, max_used_percent={**policy.max_used_percent, "antigravity": {"five_hour": room}})
     if "antigravity" in metered and not any(row.provider == "antigravity" for row in observations):
         # Without a reading, start as before: a limit during the turn is still detected and waited out.
