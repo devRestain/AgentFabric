@@ -4,6 +4,7 @@ from datetime import timedelta
 import json
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
 from temporalio import activity, workflow
 
 from operationkit import core
@@ -32,20 +33,43 @@ schemas.NODE_SCHEMAS.update({_DRAFT: obj({"summary": _TEXT, "results": _array(ob
                                          "held": _array(obj({"criterion": _AC, "reason": _TEXT,
                                                              "kinds": _array(kind(*build_plan.EVIDENCE), 1)}))}),
                              _REVIEW: obj({"verdict": kind("pass", "fail"), "summary": _TEXT, "errors": _array(_TEXT)})})
+_VERIFY_BOUNDARY = (
+    "Read the AC and every Verify clause. Even one required live or owner-only observation means holding the whole AC; "
+    "an isolated substitute does not satisfy it. Include the offline implementation and checks needed by held ACs "
+    "in the goals and paths of related Works without claiming their acceptance. Trace each observation to ALL the "
+    "files and behaviors it needs (including fixtures, entry points and integration tests), and check that this Work "
+    "or an earlier dependency actually provides them. Later Works, mock substitutes not allowed by Verify, and merely "
+    "naming a provider are not evidence. The criterion limit is a ceiling, not a size target; split distinct risky changes. "
+)
 _PROMPT = {
     _DRAFT: "Propose ordered owner-reviewable results (one PR each), split into small ordered Works. "
             "Every AC goes exactly once in verify or in held (only if it needs live or owner evidence). "
             "For each Verify name the actual observation and its first provider: this Work, an earlier dependency, "
             "or an existing target file. Put at most max_criteria_per_work criteria in one Work. "
             "paths is the complete write limit of a Work: list every exact repository-relative file it creates or changes, "
-            "including each new test file. If correction.json is supplied, fix every error it lists. Do not assign implementation tasks.",
-    _REVIEW: "Independently review the proposal against the exact criteria, Verify, linked rules and target. "
+            "including each new test file. " + _VERIFY_BOUNDARY +
+            "If correction.json is supplied, fix every error it lists. Do not assign implementation tasks.",
+    _REVIEW: "Independently review the proposal against the exact criteria, Verify, linked rules and target. " + _VERIFY_BOUNDARY +
              "Fail if ordering, first providers, scope, evidence or held reasons are inadequate, a cited existing file does not provide "
              "the observation, or paths (the complete write limit) omits a file the Work needs. "
              "On fail list every problem with its Work or criterion ID in errors, in Korean. "
              "This judges the plan, not whether any product criterion passed.",
 }
 CAPABILITIES = {_DRAFT: registry.Capability("1.0.0", _PROMPT[_DRAFT] + _PROMPT[_REVIEW], schemas.NODE_SCHEMAS[_DRAFT])}
+
+
+def _response_errors(node: str, path: Path, fallback: str) -> list[str]:
+    # The common pane validator reports one shape error; a planning Work has only one redraft.
+    try:
+        answer = admission._read(path)
+    except (OSError, ValueError, RecursionError):
+        return [fallback]
+    errors = []
+    for error in Draft202012Validator(schemas.NODE_SCHEMAS[node]).iter_errors(answer):
+        location = ".".join(map(str, error.absolute_path)) or "<root>"
+        detail = error.message if len(error.message) <= 512 else f"violates {error.validator}"
+        errors.append(f"{location}: {detail}")
+    return errors or [fallback]
 
 
 async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
@@ -103,9 +127,10 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
                     check_files=False, allow_correction=False, slot=True, slot_root=root,
                     role_bindings=definition["role_bindings"], executor_ref=params["executor_ref"])
     except PaneOutputError as error:
+        errors = _response_errors(node, filename, error.validation_error)
         if node == _DRAFT:
-            return {"summary": error.validation_error[:512], "errors": [error.validation_error[:512]]}
-        return {"verdict": "fail", "summary": "계획 검토 답변을 확인하지 못했습니다.", "errors": []}
+            return {"summary": "; ".join(errors)[:512], "errors": errors}
+        return {"verdict": "fail", "summary": "계획 검토 답변을 확인하지 못했습니다.", "errors": errors}
     build_plan.exact_head(dict(target, plan_remote=resolution["github_repo"]), commit)
     schemas.validate_node_result(node, answer)
     if node == _DRAFT:

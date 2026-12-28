@@ -52,6 +52,28 @@ def approve_tree(e):
     return f"Specs@{pin}"
 
 
+@pytest.mark.asyncio
+async def test_invalid_draft_reports_all_shape_errors(example, fake_hc_cls):
+    e = example
+    copy_core(e.root)
+    pin = spec_with_works(e)
+    git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
+    content = build_plan.request("구현해 주세요", {"kind": "specs", "ref": pin},
+                                 {"kind": "target", "repo": e.target["repo"], "commit": git(e.checkout, "rev-parse", "HEAD")})
+    wid = admission.admit(content, PROJECT, root=e.root, target=e.target, gh=e.gh)["work_id"]
+    definition = admission.show(wid, root=e.root)["receipt"]["resolution"]["definition"]
+    executor = definition["candidate_executors"][0]["executor_id"]
+    params = dict(work_id=wid, work_spec_revision=1, node="build_plan_draft",
+                  effect_id=f"{wid}.r1.schema", executor_ref=definition["executor_refs"][executor])
+    invalid = dict(summary="시험 계획", **proposal())
+    invalid["results"][0]["works"][0]["paths"] = []
+    invalid["results"][1]["works"][0]["goal"] = ""
+    result = config.run_dir(params["effect_id"], e.root) / "answer.json"
+    pane = PlannedBuild(e, "single", fake_hc_cls).fake_pane(lambda *_: result.write_bytes(canonical(invalid)))
+    feedback = await build_plan_method.run_turn(params, root=e.root, hc=pane)
+    assert {row.partition(":")[0] for row in feedback["errors"]} == {"results.0.works.0.paths", "results.1.works.0.goal"}
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch, capsys, record_property):
     e = example
