@@ -15,7 +15,7 @@ from productforge.config import final_run_id, operation_root, repo_root, validat
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.git_ops import head_commit, is_ancestor, resolve_commit
-from productforge.hc_client import HcClient, PaneFinishedWithoutResult, PaneOutputError, run_interactive_node
+from productforge.hc_client import HcClient, PaneFinishedWithoutResult, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.integration_plan import FEATURE_ID, affected_features, obsolete_directions, shared_path
 from productforge.schemas import schema_json, validate_node_result
 from productforge.spec_feature_graph import IntegratedReviewActivityInput, IntegratedReviewOutput
@@ -23,6 +23,7 @@ from productforge.spec_references import _publish_reference, stage_contract_refe
 from productforge.work_records import publish_json
 
 _DIRECTION_REVIEW_CORE = ("summary", "verdict", "digest", "findings")
+PARALLEL_PACKETS = 4
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(\S.*?)\s*$")
 
 
@@ -346,6 +347,35 @@ def _review_prompt(title, data, schema, result_path):
             f"\n## Output: `{result_path}`\n```json\n{schema}\n```\n")
 
 
+class _UnusablePacket(Exception):
+    """A final packet stayed unusable; `result` is the Activity's answer."""
+
+    def __init__(self, result):
+        super().__init__(result["summary"])
+        self.result = result
+
+
+async def _parallel_packets(bundles, review_packet):
+    """Review up to four packets at once and keep their order; after a failure, begin no other packet."""
+    pending = iter(enumerate(bundles))
+    results, failures = [None] * len(bundles), {}
+
+    async def worker():
+        while not failures and (job := next(pending, None)) is not None:
+            i, packet = job
+            try:
+                results[i] = await review_packet(i, packet)
+            except Exception as error:
+                failures[i] = error
+
+    await asyncio.gather(*(worker() for _ in range(min(PARALLEL_PACKETS, len(bundles)))))
+    if failures:
+        # Report an uncertain failure first, and a limit last because the caller then starts a new Activity.
+        raise failures[min(failures, key=lambda i: (isinstance(failures[i], ProviderLimitError),
+                                                    isinstance(failures[i], _UnusablePacket), i))]
+    return results
+
+
 async def run_integrated_review(
     params: IntegratedReviewActivityInput, *, hc: HcClient | None = None, root: Path | None = None,
 ) -> IntegratedReviewOutput:
@@ -429,8 +459,7 @@ async def run_integrated_review(
     def feature_packet(features):
         return next((i for i, packet in enumerate(bundles) if set(features) & set(packet.features)), 0)
 
-    packets = []
-    for i, packet in enumerate(bundles):
+    async def review_packet(i, packet):
         name = node if len(bundles) == 1 else f"{node}-part-{i + 1}"
         cwd = r_dir / f"{name.replace('_', '-')}-{params.cycle}"
         result_path = res_dir / f"{name}_r{params.cycle}.json"
@@ -572,8 +601,9 @@ async def run_integrated_review(
                     result = await review(retry, res_dir / f"{retry}_r{params.cycle}.json")
                 except (PaneOutputError, PaneFinishedWithoutResult) as retry_error:
                     detail = retry_error.validation_error if isinstance(retry_error, PaneOutputError) else str(retry_error)
-                    return {"summary": f"최종 검토 결과를 두 번 모두 확인할 수 없었습니다: {detail.splitlines()[0]}",
-                            "verdict": "fail", "digest": params.digest, "findings": [], "stop_reason": "error"}
+                    raise _UnusablePacket({
+                        "summary": f"최종 검토 결과를 두 번 모두 확인할 수 없었습니다: {detail.splitlines()[0]}",
+                        "verdict": "fail", "digest": params.digest, "findings": [], "stop_reason": "error"}) from retry_error
             elif isinstance(error, PaneFinishedWithoutResult) or not core_path.is_file():
                 raise
             else:
@@ -597,7 +627,12 @@ async def run_integrated_review(
             await asyncio.to_thread(stage_contract_references, root, params.contract_references, cwd / "contracts")
         if sliced:
             await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, evidence_dir)
-        packets.append(result)
+        return result
+
+    try:
+        packets = await _parallel_packets(bundles, review_packet)
+    except _UnusablePacket as error:
+        return error.result
     await _assert_review_snapshot(worktree, project, params)
     if answers:
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))

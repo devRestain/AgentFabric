@@ -271,6 +271,12 @@ def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
             for match in re.finditer(rf"(?<![\w-])({DIRECTION_ID}) 대신(?!\w)", text)}
 
 
+def applied_replacements(cycles: Iterable[dict], adjustments: Iterable[dict]) -> set[str]:
+    """Directions replaced by an adjust that a Cycle really applied; a D superseded before that also ends as `applied`."""
+    applied = {did for record in cycles for did, row in record.get("adjustments_status", {}).items() if row["status"] == "applied"}
+    return replaced_choices(row for row in adjustments if row["id"] in applied)
+
+
 def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
     pending = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):
