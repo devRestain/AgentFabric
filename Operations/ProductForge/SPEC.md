@@ -764,10 +764,14 @@ write assignments, graph data or control records. Single-task changes still use 
 not an Officer. `productforge-build` supplies the Director procedure.
 
 1. **Admission:** verify the draft names `team/build`, contains one exact approved Specs PR
-   head (§7) and one target base commit still on the prepared integration branch, and maps each
-   criterion `ac-<n>-<m>` to the exact `AC-<n>-<m>: <text>` at that pin. `constraints` is bounded
-   data: `change_level` is `none`, `detail`, `outline` or `new` (first build of a new spec);
-   `max_tasks` may lower the method's implement-node limit.
+   head (§7) and one target base commit still on the prepared integration branch. Each draft
+   criterion contains only `criterion_id` (`ac-<n>-<m>`); reject supplied descriptions. Admission
+   looks up the parsed AC and Verify at that pin, preserves the draft, and sets the WorkSpec
+   description to `AC-<n>-<m>: sha256:<hex>` over compact UTF-8 JSON `[id,text,verify]`.
+   Experience verifies that digest from retained Verify evidence without reading Specs. Older
+   records remain readable by status and collection but their prose descriptions are not accepted
+   for dispatch. `constraints` is bounded data: `change_level` is `none`, `detail`, `outline` or
+   `new` (first build of a new spec); `max_tasks` may lower the method's implement-node limit.
    Before publication, size `CompletionAssessment`, the first evaluation record to reach its live
    Core limit, including the last admitted segment, both evidence references and retry IDs. If it
    cannot fit, report how many trailing criteria to split off.
@@ -811,8 +815,9 @@ not an Officer. `productforge-build` supplies the Director procedure.
    direct facts. With an external row, include its contract's `위임:` line. Whole-document links never
    expand inline. Supply all other reachable material, including contract excerpts and the remaining
    sections of each linked detail file, once in read-only files indexed by item, file and referring item.
-   Each Activity builds its recipient's text from the pins; workflow inputs carry only criteria and IDs.
-   Open them when a rule depends on them. An external row's user links are backlinks.
+   Open those files when a rule depends on them. An external row's user links are backlinks.
+   Each Activity builds its recipient's text from the pins and checks the AC/Verify digest before
+   dispatch. Workflow payloads carry IDs and bounded record data, not the full criterion text.
    References never add assignments or write
    scope. An unresolved rule fails preparation. The Manager emits graph data only, or returns questions
    when the admitted work is blocked. At run binding and composition, BUILD rechecks the Team
@@ -827,8 +832,10 @@ not an Officer. `productforge-build` supplies the Director procedure.
    scopes and criteria must cover the segment's admitted work without widening it.
    A read-only review limitation is neither a product defect nor a passing test. A single
    integrate handler joins all review paths and merges only the reviewed commits; its fixed
-   executor handles conflicts only. For an unresolved merge, returned spec questions, a provider
-   limit or invalid integrator output, abort an unfinished merge only while the WorkRun holds the
+   executor handles conflicts only. It receives the pinned AC/Verify for its own citations, the
+   incoming task and already merged tasks that touched the conflicted paths. For an unresolved
+   merge, returned spec questions, a provider limit or invalid integrator output, abort an unfinished
+   merge only while the WorkRun holds the
    lock, the checkout is on the admitted branch at the recorded pre-merge head, `MERGE_HEAD` is the
    reviewed commit, and no path outside that merge has changed. Save and record the merge files in
    the run directory first. An abort does not move the branch. If cleanup is refused, record why,

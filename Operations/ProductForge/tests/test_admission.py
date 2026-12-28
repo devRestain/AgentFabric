@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ from operationkit import core, models, work
 from operationkit.canonical import canonical
 import pytest
 
-from productforge import admission, config, registry
+from productforge import admission, config, registry, work_activities
 from spec_tree import spec_tree, write_spec
 
 
@@ -87,7 +88,7 @@ def example(tmp_path):
               "worktree_root": str(worktrees)}
     draft = {"objective": "Preserve behavior.", "target_kind": "team", "target_name": "build",
              "constraints": '{"change_level":"none","max_tasks":1}',
-             "acceptance_criteria": [{"criterion_id": "ac-1-1", "description": "AC-1-1: Keep 한글."}],
+             "acceptance_criteria": [{"criterion_id": "ac-1-1"}],
              "input_references": [{"kind": "specs", "ref": f"Specs@{pin}"},
                                   {"kind": "target", "repo": str(checkout), "commit": base}]}
     return SimpleNamespace(root=root, op=op, specs=specs, main=main, pin=pin, merge=merge,
@@ -272,8 +273,10 @@ def test_failed_state_write_does_not_publish_a_partial_revision(example, monkeyp
      "Team limits"),
     ("continuation_policy", {"max_segments": 1, "max_repeated_gap_assessments": 3, "max_profile_invocations": 5},
      "Team limits"),
-    ("acceptance_criteria", [{"criterion_id": "ac-1-2", "description": "AC-1-2: Does not exist"}], "distinct AC"),
-    ("acceptance_criteria", [{"criterion_id": "ac-1-1", "description": "Keep 한글."}], "exact pinned AC text"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-2"}], "distinct AC"),
+    ("acceptance_criteria", [{"criterion_id": 1}], "distinct AC"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-1"}] * 2, "duplicate records"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-1", "description": "AC-1-1: Keep 한글."}], "criterion_id only"),
     ("input_references", [], "exactly one"),
 ])
 def test_draft_refusals(example, field, value, match):
@@ -414,9 +417,9 @@ def test_schema_refusal_does_not_write_work(example):
     assert_no_work(example)
 
 
-@pytest.mark.parametrize("count,text,error", [(14, "가" * 490, "size limit"),
-                                              (22, "short", r"CompletionAssessment.*split off the last \d+ of 22")])
-def test_live_size_limit_measured_in_serialized_bytes(example, count, text, error):
+@pytest.mark.parametrize("count", [14, 22])
+def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(example, count):
+    text = "가" * 1223
     spec_file = example.specs / PROJECT / REQUIREMENTS
     lines = ["# Large", "", "## REQ-1: Large"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
@@ -428,11 +431,30 @@ def test_live_size_limit_measured_in_serialized_bytes(example, count, text, erro
     git(example.specs, "update-ref", "refs/heads/main", merge, example.merge)
     example.gh = FakeGh(pin, merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
-    example.draft["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}", "description": f"AC-1-{i}: {text}"}
-                                            for i in range(1, count + 1)]
-    with pytest.raises(ValueError, match=error):
-        admit(example)
-    assert_no_work(example)
+    ids = [f"ac-1-{i}" for i in range(1, count + 1)]
+    example.draft["acceptance_criteria"] = [{"criterion_id": cid} for cid in ids]
+    if count == 22:
+        with pytest.raises(ValueError, match=r"CompletionAssessment.*split off the last \d+ of 22"):
+            admit(example)
+        assert_no_work(example)
+        return
+
+    shown = admission.show(admit(example)["work_id"], root=example.root)
+    assert shown["draft"] == example.draft and not shown["verification_errors"]
+    spec, resolution = shown["workspec"], shown["receipt"]["resolution"]
+    for row in spec["acceptance_criteria"]:
+        ac = row["criterion_id"].upper()
+        digest = hashlib.sha256(f'["{ac}","{text}","Inspect."]'.encode()).hexdigest()
+        assert row["description"] == f"{ac}: sha256:{digest}"
+    restored = work_activities._spec_context(resolution, spec, ids)
+    assert all(ac["text"] == text and ac["verify"] == "Inspect." for ac in restored["criteria"].values())
+
+    spec_file.write_text(spec_file.read_text().replace("Verify: Inspect.", "Verify: Inspect again.", 1))
+    git(example.specs, "add", "--", str(spec_file.relative_to(example.specs)))
+    changed = git(example.specs, "commit-tree", git(example.specs, "write-tree"), "-p", pin, "-m", "Change only Verify")
+    resolution["input_pins"]["specs"]["ref"] = f"Specs@{changed}"
+    with pytest.raises(ValueError, match="ac-1-1: pinned AC/Verify"):
+        work_activities._spec_context(resolution, spec, ["ac-1-1"])
 
 
 def test_after_work_requires_earlier_verified_local_admission(example):

@@ -272,10 +272,10 @@ class Scenario:
             gap = exhausted or self.case in ("repeat", "no_continuation", "verify_timeout") or (
                 self.case in ("continue", "regression") and params["segment"] == 1)
             regression = self.case == "regression" and params["segment"] == 2
-            judgments = [{"ac": row["id"],
+            judgments = [{"ac": ac,
                           "status": ("not_run" if exhausted else "unmet")
-                          if (gap and row["id"] == "AC-1-1") or (regression and row["id"] == "AC-1-2") else "met",
-                          "reason": f"Observed run {params['segment']}"} for row in params["criteria"]]
+                          if (gap and ac == "AC-1-1") or (regression and ac == "AC-1-2") else "met",
+                          "reason": f"Observed run {params['segment']}"} for ac in (row["ac"] for row in bundle["command_evidence"])]
             if self.case == "repeat":
                 judgments[0]["reason"] += '미실행"\n' * 512
             if regression or self.case == "verify_timeout":
@@ -291,8 +291,7 @@ class Scenario:
         if self.case == "evaluator_restart":
             hc = self.lose_response(hc) if activity.info().attempt == 1 else self.resume_pane
         try:
-            result = await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
-                                                       root=root, hc=hc)
+            result = await actions.run_work_evaluation(params, root=root, hc=hc)
             if self.case == "missing_verify":
                 result.pop("passed_verifies")
             return result
@@ -328,13 +327,13 @@ def prepare(example, case):
     if case in ("continue", "regression"):
         verify = "grep -q 'VERSION = 1' src/1.py" if case == "regression" else "test -r src/1.py"
         acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `$ {verify}` exits zero.\n"
-        example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2", "description": "AC-1-2: Keep the checkout readable."})
+        example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2"})
     spec = example.specs / PROJECT / REQUIREMENTS
     if case == "large":  # The size of a real LemnosIsland requirement: every linked rule is about 498,000 characters.
         for i in range(2, 13):
             text = f"AC-1-{i}: " + " ".join(["요구"] * 160)
             acceptance += f"- {text}\n  - Verify: {'확인 ' * 400}\n"
-            example.draft["acceptance_criteria"].append({"criterion_id": f"ac-1-{i}", "description": text})
+            example.draft["acceptance_criteria"].append({"criterion_id": f"ac-1-{i}"})
         acceptance += "\n[rules](details/rules.md)\n"
         (spec.parent / "details").mkdir()
         (spec.parent / "details/rules.md").write_text(
@@ -513,7 +512,9 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert continuation["target_criterion_ids"] == ["ac-1-1"]
         assert scenario.compositions[1].remaining_work == remaining
         assert [row["criterion_id"] for row in assessment["criterion_outcomes"]] == ["ac-1-1", "ac-1-2"]
-        assert [row["id"] for row in scenario.evaluations[1]["criteria"]] == ["AC-1-1", "AC-1-2"]
+        eval_dir = config.run_dir(scenario.evaluations[1]["effect_id"], example.root)
+        evidence = json.loads((eval_dir / "evidence.json").read_bytes())
+        assert [row["ac"] for row in evidence["command_evidence"]] == ["AC-1-1", "AC-1-2"]
         current = max(written("RunEvaluation"), key=lambda row: row["evaluation_id"])
         assert all(row["evaluation_ids"] == [current["evaluation_id"]] for row in assessment["criterion_outcomes"])
         if case == "regression":
@@ -762,7 +763,8 @@ async def test_integrator_conflict_preserves_director_questions_or_relaunches(te
         impl = {**params["approved"][0]["implementation"], "task_id": "conflict-probe", "branch": branch,
                 "branch_head": reviewed}
         params = {**params, "approved": [*params["approved"], {"implementation": impl,
-                  "review": {"verdict": "pass", "needs_spec": False, "reviewed_head": reviewed}}]}
+                  "review": {"verdict": "pass", "needs_spec": False, "reviewed_head": reviewed},
+                  "criterion_ids": ["ac-1-1"]}]}
         result = config.results_dir(params["effect_id"], example.root) / "integrate_r2.json"
 
         def answer(hc, *_):
@@ -796,6 +798,8 @@ async def test_integrator_conflict_preserves_director_questions_or_relaunches(te
                                                            id=queue, task_queue=queue)
         result = await asyncio.wait_for(handle.result(), timeout=25)
     locks = config.work_root(example.root) / "branch-locks"
+    prompt, = config.state_root(example.root).glob("runs/*/prompts/integrate_r2.md")
+    assert "Keep 한글." in prompt.read_text() and "`$ test -f src/1.py` exits zero." in prompt.read_text()
     if case == "spec_dirty":
         assert result["outcome"] == "return_to_director" and result["summary"] == SUMMARY
         assert result["questions"] == [dict(QUESTION, raised_by="build_integrate")]

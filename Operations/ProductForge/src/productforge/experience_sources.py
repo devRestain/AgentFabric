@@ -18,7 +18,7 @@ from time import monotonic
 from operationkit import core, experience as kit, work
 from operationkit.canonical import canonical, sha256
 
-from productforge import config, work_records
+from productforge import acceptance, config, work_records
 from productforge.models import OPERATION_ID
 
 _DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
@@ -448,7 +448,8 @@ def _verify_timeout(source: _Source, spec: dict, final: dict, collected: dict, c
                 _require(tail == "" and observation["exit_code"] is None)
         criterion = raw["criterion"]
         _joined(criterion, id=ac, command=command)
-        _require(type(criterion["text"]) is str and descriptions[ac.lower()] == f"{ac}: {criterion['text']}")
+        _require(type(criterion["text"]) is str and type(criterion.get("verify")) is str and
+                 descriptions[ac.lower()] == acceptance.description(criterion))
         if command is None:
             _require(observation["status"] == "observable" and "timed_out" not in observation and "timed_out" not in raw)
             continue

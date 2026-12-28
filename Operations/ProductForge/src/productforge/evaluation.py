@@ -214,9 +214,6 @@ claims alone are not proof. Worktree `{checkout}` is read-only. Do not change it
 ## Criteria to judge (admitted descriptions and pinned Verify entries)
 {json.dumps(list(zip(params['admitted_criteria'], criteria, strict=True)), ensure_ascii=False, indent=2)}
 
-## Previously satisfied criteria (regression context)
-{json.dumps(params.get('previously_satisfied', []), ensure_ascii=False, indent=2)}
-
 Judge every AC listed for judgment exactly once: met, unmet, or not_run. Missing evidence
 is not_run. An earlier pass is not evidence of a pass on this head. Review cross-task coherence
 across the full diff. Tie findings to the affected criteria and mark regressions as unmet.

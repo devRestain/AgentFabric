@@ -19,7 +19,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_methods, work_records
 from productforge import spec_admission, spec_graph, spec_graph_inputs, spec_references
-from productforge.acceptance import load_spec_files, parse_acceptance, requirement_material, select_requirements
+from productforge.acceptance import description, load_spec_files, parse_acceptance, requirement_material, select_requirements
 from productforge.evaluation import judge_segment, run_segment_evaluation
 from productforge.git_ops import is_ancestor
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, make_pane_name, run_interactive_node
@@ -108,19 +108,19 @@ def _requirement_packet(resolution: dict, criteria: Iterable[dict]) -> tuple[dic
 def _spec_context(resolution: dict, spec: dict, criteria: list[str]) -> dict:
     all_acs = parse_acceptance(_pinned_spec(resolution)[-1])
     descriptions = {row["criterion_id"]: row["description"] for row in spec["acceptance_criteria"]}
-    selected = {}
-    for cid in criteria:
+    handoff = _slice_context(resolution, spec)
+    verified = {}
+    for cid in dict.fromkeys([*criteria, *(descriptions if handoff else ())]):
         ac = all_acs.get(cid.upper())
-        if ac is None or descriptions[cid] != f"{cid.upper()}: {ac['text']}":
-            raise ValueError(f"{cid}: pinned Specs text does not match the admitted description")
-        selected[cid] = ac
-    result = {"pin": resolution["input_pins"]["specs"]["ref"], "criteria": selected}
-    if handoff := _slice_context(resolution, spec):
-        exact = {cid.upper(): all_acs.get(cid.upper()) for cid in descriptions}
-        approved = exact if handoff["pure_fix"] else resolution["method_inputs"]["slice"]["criteria"]
-        if approved != exact or None in approved.values():
+        if ac is None or descriptions.get(cid) != description(ac):
+            raise ValueError(f"{cid}: pinned AC/Verify does not match the admitted description")
+        verified[cid] = ac
+    result = {"pin": resolution["input_pins"]["specs"]["ref"], "criteria": {cid: verified[cid] for cid in criteria}}
+    if handoff is not None:
+        exact = {ac["id"]: ac for ac in verified.values()}
+        if not handoff["pure_fix"] and resolution["method_inputs"]["slice"]["criteria"] != exact:
             raise ValueError("Slice BUILD criteria differ from the admitted AC/Verify set")
-        result.update(slice=handoff, slice_criteria=approved)
+        result.update(slice=handoff, slice_criteria=exact)
     return result
 
 
@@ -368,9 +368,11 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
         chosen = models.select(reg.model_guide, candidates=ordered, traits=(), decisions=decisions).executor
         reroute_order.append(refs[chosen])
         ordered.remove(chosen)
-    context = await asyncio.to_thread(_spec_context, resolution, spec, [row["criterion_id"] for row in spec["acceptance_criteria"]])
+    pinned = await asyncio.to_thread(_spec_context, resolution, spec, [row["criterion_id"] for row in spec["acceptance_criteria"]])
+    context = {"command_criteria": [ac["id"] for ac in pinned["criteria"].values() if ac["command"] is not None]}
     target = resolution["target"]
-    if "slice" in context:
+    if "slice" in pinned:
+        context["slice"] = True
         target = dict(target, slice_require_exact_base=True)
     return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
             "project": resolution["project"], "target": target,
@@ -628,46 +630,58 @@ def _worker_slice(handoff: dict) -> dict:
 
 
 async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
-    node, context = params["node"], params["context"]
+    node, target = params["node"], params["target"]
     handler = node["handler_id"].removeprefix("productforge.")
-    target = params["target"]
-    handoff = context.get("slice")
     if handler == "slice_check":
-        if handoff is None or params["assignment"] is not None or node.get("task_reference") is not None:
+        if params["assignment"] is not None or node.get("task_reference") is not None:
             raise ValueError("Slice aggregate check is a fixed mechanical decision with no task or assignment")
+        spec, resolution = await _read_admission(params["work_id"], params["work_spec_revision"], root)
+        context = await asyncio.to_thread(_spec_context, resolution, spec, [])
+        if "slice" not in context:
+            raise ValueError("Slice aggregate check requires an admitted slice or authoritative pure fix")
         return await build_activities.run_slice_check(target, params["integration_head"], project=params["project"], context=context)
     task = _read_task(params, node, root)
-    slice_kwargs = {} if handoff is None else {"slice_context": _worker_slice(handoff)}
-    executor_ref = params.get("executor_ref")
-    role_bindings = None
-    if assignment := params["assignment"]:
-        resolution, reg = await _admitted_registry(params["work_id"], params["work_spec_revision"], root)
-        role = assignment["role_id"]
-        pins = registry.profile_pins(reg, role, handler, build_method.CAPABILITIES[handler])
-        if (executor_ref not in models.resolve(reg.bindings, role)
-                or registry.executor_id(executor_ref) != assignment["executor_id"]
-                or any(assignment[key] != value for key, value in pins.items())):
-            raise ValueError("Executor or profile no longer matches its assignment")
-        role_bindings = reg.bindings.roles
-    directive = (build_method.CAPABILITIES[handler].prompt_template.format(**task)
-                 if handler in build_method.CAPABILITIES else "")
-    common = dict(workflow_id=params["effect_id"], project=params["project"], segment=params["segment"])
-    if handler == "integrate":
-        return await build_activities.run_integrate(**common, target=target, base_commit=params["base_commit"],
-                                                   approved=params["approved"], executor_ref=executor_ref, role_bindings=role_bindings,
-                                                   directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
     if handler == "check":
         tasks = [(row["node_id"], _read_task(params, row, root)) for row in params["implement_nodes"]]
         commands = [*((node_id, each["check"]) for node_id, each in tasks), (node["node_id"], task["check"])]
         if any(path.startswith("Sites/") for _, each in tasks for path in each["scope"]):
             commands.append((node["node_id"], "make -C Sites check"))
         return await build_activities.run_checks(target, params["integration_head"], commands)
+    executor_ref = params.get("executor_ref")
+    assignment = params["assignment"]
+    if assignment is None or handler not in build_method.CAPABILITIES:
+        raise ValueError(f"Unsupported or unassigned build handler {handler!r}")
+    spec, resolution = await _read_admission(params["work_id"], params["work_spec_revision"], root)
+    reg = _admitted_registry(spec, resolution, root)
+    role = assignment["role_id"]
+    pins = registry.profile_pins(reg, role, handler, build_method.CAPABILITIES[handler])
+    if (executor_ref not in models.resolve(reg.bindings, role)
+            or registry.executor_id(executor_ref) != assignment["executor_id"]
+            or any(assignment[key] != value for key, value in pins.items())):
+        raise ValueError("Executor or profile no longer matches its assignment")
+    role_bindings = reg.bindings.roles
+    directive = build_method.CAPABILITIES[handler].prompt_template.format(**task)
+    common = dict(workflow_id=params["effect_id"], project=params["project"], segment=params["segment"])
+    ids = task["criterion_ids"]
+    if handler == "integrate":
+        approved = params["approved"]
+        cited = list(dict.fromkeys([*ids, *(cid for entry in approved for cid in entry["criterion_ids"])]))
+        context = await asyncio.to_thread(_spec_context, resolution, spec, cited)
+        return await build_activities.run_integrate(**common, target=target, base_commit=params["base_commit"],
+                                                   approved=approved, criteria=context["criteria"], criterion_ids=ids,
+                                                   executor_ref=executor_ref, role_bindings=role_bindings,
+                                                   directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
     if handler == "review":
         impl = params["reviewed_node"]
         if task["reviews"] != impl["node_id"]:
             raise ValueError("Review does not match the compiled implementation node")
         impl_task = _read_task(params, impl, root)
-        criteria = [context["criteria"][key] for key in dict.fromkeys(impl_task["criterion_ids"] + task["criterion_ids"])]
+        ids = list(dict.fromkeys(impl_task["criterion_ids"] + ids))
+    context = await asyncio.to_thread(_spec_context, resolution, spec, ids)
+    criteria = list(context["criteria"].values())
+    handoff = context.get("slice")
+    slice_kwargs = {} if handoff is None else {"slice_context": _worker_slice(handoff)}
+    if handler == "review":
         metadata = dict(impl_task, id=impl["node_id"], req=list(dict.fromkeys(row["req"] for row in criteria)))
         sections, files = await asyncio.to_thread(_requirement_packet, resolution, criteria)
         return await build_activities.run_task_review(RunTaskReviewInput(
@@ -682,7 +696,6 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             paths = build_activities.slice_paths(handoff["plan"], target["integration_branch"])
             if not set(task["scope"]) <= paths:
                 raise ValueError("Compiled task scope is outside the admitted slice paths")
-        criteria = [context["criteria"][key] for key in task["criterion_ids"]]
         metadata = dict(task, id=params["effect_id"], node_id=node["node_id"], executor=params["assignment"]["role_id"],
                         req=list(dict.fromkeys(row["req"] for row in criteria)))
         previous = params.get("rework")
@@ -714,12 +727,23 @@ async def execute_work_node(params: dict) -> dict:
 async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
     # Reconcile the prepared invocation before running Verify again. Verify may
     # have time-dependent output; an old pane must judge its original evidence.
+    spec, resolution = await _read_admission(params["work_id"], params["work_spec_revision"], root)
+    reg = _admitted_registry(spec, resolution, root)
+    current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
+    if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
+        params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],
+    ):
+        raise ValueError("Evaluator no longer matches the admitted Team")
+    admitted = spec["acceptance_criteria"]
+    context = await asyncio.to_thread(_spec_context, resolution, spec, [row["criterion_id"] for row in admitted])
+    criteria = list(context["criteria"].values())
+    params = dict(params, role_bindings=reg.bindings.roles, criteria=criteria, admitted_criteria=admitted,
+                  spec_sha=context["pin"].removeprefix("Specs@"))
     eid, segment = params["effect_id"], params["segment"]
     directory = config.run_dir(eid, root)
     prompt = directory / "prompts" / f"eval_review_r{segment}.md"
     if not prompt.is_file():
-        resolution, _ = await _admitted_registry(params["work_id"], params["work_spec_revision"], root)
-        packet = await asyncio.to_thread(_requirement_packet, resolution, params["criteria"])
+        packet = await asyncio.to_thread(_requirement_packet, resolution, criteria)
         return await run_segment_evaluation(params, *packet, root=root, hc=hc)
     head, target = params["integration_head"], params["target"]
     await build_activities.assert_integration(target, head)
@@ -738,32 +762,29 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
         pins.append((work_records.artifact_path(params["work_id"], ref, root), ref["content_digest"]))
     if any(path.resolve() != path or core.prefixed(sha256(path.read_bytes())) != digest for path, digest in pins):
         raise ValueError("Prepared evaluation evidence changed")
-    for ac, observation in zip(ids, bundle["command_evidence"], strict=True):
+    for ac, criterion, observation in zip(ids, criteria, bundle["command_evidence"], strict=True):
         raw = json.loads((directory / "evidence" / f"{ac}.json").read_bytes())
-        if observation["ac"] != ac or any(raw.get(key) != value for key, value in observation.items()):
+        if (raw.get("criterion") != criterion or observation["ac"] != ac
+                or any(raw.get(key) != value for key, value in observation.items())):
             raise ValueError("Prepared Verify observation changed")
     return await judge_segment(params, prompt.read_text(), bundle, root=root, hc=hc)
 
 
-async def _admitted_registry(work_id: str, revision: int, root: Path | None = None) -> tuple[dict, registry.Registry]:
-    base = config.repo_root() if root is None else root
-    admitted = await asyncio.to_thread(admission.show, work_id, root=base, revision=revision)
+async def _read_admission(work_id: str, revision: int, root: Path | None) -> tuple[dict, dict]:
+    admitted = await asyncio.to_thread(admission.show, work_id, root=root, revision=revision)
     if admitted["verification_errors"]:
         raise ValueError("Invalid admission: " + "; ".join(admitted["verification_errors"]))
-    resolution = admitted["receipt"]["resolution"]
-    return resolution, admission.registry_from_resolution(resolution, base / "Operations/ProductForge",
-                                                          admitted["workspec"]["target_name"])
+    return admitted["workspec"], admitted["receipt"]["resolution"]
+
+
+def _admitted_registry(spec: dict, resolution: dict, root: Path | None) -> registry.Registry:
+    base = config.repo_root() if root is None else root
+    return admission.registry_from_resolution(resolution, base / "Operations/ProductForge", spec["target_name"])
 
 
 @activity.defn
 async def evaluate(params: dict) -> dict:
     try:
-        _, reg = await _admitted_registry(params["work_id"], params["work_spec_revision"])
-        current = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
-        if (current["evaluator_role"], current["evaluator_role_digest"], current["executor_refs"][current["evaluator_executor_id"]]) != (
-            params["evaluator_role"], params["evaluator_role_digest"], params["executor_ref"],
-        ):
-            raise ValueError("Evaluator no longer matches the admitted Team")
-        return await run_work_evaluation(dict(params, role_bindings=reg.bindings.roles))
+        return await run_work_evaluation(params)
     except (ValueError, PaneOutputError, ProviderLimitError) as error:
         raise _build_error(error) from None

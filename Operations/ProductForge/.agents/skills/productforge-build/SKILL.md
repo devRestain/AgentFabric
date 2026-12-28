@@ -26,8 +26,8 @@ external target use the branch/worktree layout in [SPEC.md §7](../../../SPEC.md
 ## 2. Draft and admit
 
 Save a JSON draft in ProductForge State with content fields only. Use the
-confirmed objective and change level, and cite the exact AC text from the
-approved pin. See [SPEC.md §5](../../../SPEC.md#build-workrunworkflow) for
+confirmed objective and change level, and cite ACs from the approved pin by
+`criterion_id` only. Do not supply descriptions. See [SPEC.md §5](../../../SPEC.md#build-workrunworkflow) for
 admission requirements. For example, a no-spec-change fix:
 
 ```json
@@ -36,7 +36,7 @@ admission requirements. For example, a no-spec-change fix:
   "target_kind": "team",
   "target_name": "build",
   "constraints": "{\"change_level\":\"none\",\"max_tasks\":1}",
-  "acceptance_criteria": [{"criterion_id": "ac-3-1", "description": "AC-3-1: <exact pinned AC text>"}],
+  "acceptance_criteria": [{"criterion_id": "ac-3-1"}],
   "input_references": [
     {"kind": "specs", "ref": "Specs@<40-hex Specs SHA>"},
     {"kind": "target", "repo": "<absolute target repo root>", "commit": "<40-hex target HEAD>"}
