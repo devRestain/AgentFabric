@@ -45,6 +45,27 @@ SUMMARY = "작업 결과를 확인했습니다."
 PARALLEL_STOPS = ("needs_spec_then_unknown", "needs_spec_then_technical")
 
 
+@pytest.mark.asyncio
+async def test_failed_assessment_write_keeps_previous_pin(monkeypatch):
+    async def evaluate(*args):
+        return SimpleNamespace(outcomes={"ac-1-1": "satisfied"}, evaluation_id="eval", evaluator_id="officer",
+                               evidence=[], assessment_evidence=None)
+
+    async def fail_write(*rows):
+        assert rows[1][0] == "CompletionAssessment"
+        raise ValueError("cannot persist assessment")
+
+    monkeypatch.setattr(work_workflow.workflow, "now", lambda: datetime.now(timezone.utc))
+    previous = {"assessment_id": "previous"}
+    run = SimpleNamespace(spec={"work_id": WORK_ID, "work_spec_revision": 1, "spec_digest": "digest",
+                                "acceptance_criteria": [{"criterion_id": "ac-1-1"}]},
+                          method=SimpleNamespace(evaluate=evaluate), write=fail_write, pins={}, run_id="run",
+                          graph_ids=["first", "second"], assessment=previous, assessment_ref="previous.json")
+    with pytest.raises(ValueError, match="cannot persist assessment"):
+        await work_workflow._Run.evaluate(run, SimpleNamespace(graph_id="second"), {"checkpoint_digest": "digest"})
+    assert run.assessment is previous and run.assessment_ref == "previous.json"
+
+
 def work_worker(client, *, task_queue, activities, **options):
     return Worker(client, task_queue=task_queue, workflows=[WorkRunWorkflow], activities=activities,
                   plugins=[LangGraphPlugin(graphs={})], **options)
