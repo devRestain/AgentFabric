@@ -59,7 +59,8 @@ def example(tmp_path):
     op = root / "Operations/ProductForge"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, op / directory)
-    for filename in ("release/manifest.json", "contracts/catalog.json", "schemas/WorkSpec.schema.json"):
+    for filename in ("release/manifest.json", "contracts/catalog.json", "schemas/WorkSpec.schema.json",
+                     "schemas/WorkRun.schema.json", "schemas/CompletionAssessment.schema.json"):
         dest = root / "Core" / filename
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "Core" / filename, dest)

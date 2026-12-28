@@ -82,6 +82,17 @@ def example_records(contract):
     }
 
 
+def test_build_capacity_accounts_for_both_evidence_references(tmp_path):
+    copy_core(tmp_path)
+    contract = records.load_core(tmp_path)
+    spec = sample_spec(records.live_pins(contract))
+    spec["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}"} for i in range(1, 65)]
+    with pytest.raises(ValueError, match="BUILD.*CompletionAssessment.*split"):
+        records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["acceptance_criteria"] = spec["acceptance_criteria"][:18]
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+
+
 def test_every_record_validates_and_writes_to_owner_state(tmp_path):
     copy_core(tmp_path)
     contract = records.load_core(tmp_path)

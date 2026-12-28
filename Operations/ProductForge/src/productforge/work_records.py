@@ -150,6 +150,28 @@ def completion_assessment(pins: dict, spec: dict, *, criterion_outcomes: list[di
                    completion_state="complete" if complete else "incomplete", criterion_outcomes=criterion_outcomes, **fields)
 
 
+def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, assessor: str) -> None:
+    """Reject a BUILD that cannot fit even a first-segment, all-satisfied assessment.
+
+    Both BUILD citations must match RunEvaluation. Empty payloads give a lower
+    bound; actual byte counts, limit retries and continuations can cost more.
+    """
+    run = core.core_id(f"{spec['work_id']}.r{spec['work_spec_revision']}", "pf-run")
+    graph = core.core_id(f"{run}.s1", "pf-run")
+    evaluation = core.core_id(f"{graph}.eval", "pf-run")
+    refs = [artifact_reference(core.core_id(f"{evaluation}.result", "pf-artifact"), "r1", b""),
+            artifact_reference(core.core_id(f"{evaluation}.evidence", "pf-evidence"), "0" * 40, b"")]
+    rows = [{"criterion_id": row["criterion_id"], "outcome": "satisfied", "evaluation_ids": [evaluation],
+             "evidence_references": refs} for row in spec["acceptance_criteria"]]
+    record = completion_assessment(live_pins(contract), spec, criterion_outcomes=rows, work_run_id=run,
+                                   graph_run_ids=[graph], assessment_id=core.core_id(f"{graph}.assessment", "pf-run"),
+                                   assessor_id=assessor, assessed_at="2000-01-01T00:00:00+00:00")
+    limit = min(contract.schema("CompletionAssessment")["x-agentfabric-contract"]["max_bytes"],
+                contract.limits["max_state_record_bytes"])
+    if len(canonical(record)) > limit:
+        raise ValueError(f"BUILD criteria cannot fit a CompletionAssessment within the Core {limit}-byte limit; split the Work")
+
+
 def require_cycle_assessment_capacity(contract: core.AdoptedCore, criteria: list[dict], revision: int, segments: int) -> None:
     """Refuse a Cycle whose all-satisfied assessment could exceed the Core byte limit."""
     # Reserve the full identifier lengths and size_bytes width allowed by Core;
