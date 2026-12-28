@@ -13,6 +13,7 @@
       "check_failed": "형식 점검 실패",
       "scope_violation": "범위 위반",
       "outline_proposal": "개요 수정 제안",
+      "usage_limited": "사용량 한도",
       "conflict": "병합 충돌",
       "continue": "다음 사이클 진행",
       "converged": "명세 수렴",
@@ -31,7 +32,8 @@
       "cycle_budget": "사이클 한도 도달",
       "invalid_directions": "통합 검토 방향을 검증하지 못함",
       "final_review": "최종 검토 미통과",
-      "error": "실행 오류"
+      "error": "실행 오류",
+      "usage_limited": "사용량 한도"
     }
   },
   "templates": {
@@ -119,6 +121,7 @@
     "feature_done.end.needs_human": "❓ ${project}/${feature} 사용자 답변 필요 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? 지적 ${findings}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
     "feature_done.end.scope_violation": "🚫 ${project}/${feature} 범위 위반 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
     "feature_done.end.outline_proposal": "📝 ${project}/${feature} 개요 수정 제안 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
+    "feature_done.end.usage_limited": "⏳ ${project}/${feature} 사용량 한도로 중단 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
     "feature_done.end.conflict": "⚠️ ${project}/${feature} 병합 충돌 · 병합하지 않음\n? 검토 ${review}/${review_budget}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
     "pr.end": "🔗 ${project} 병합 요청 알림\n└ ${summary}\n? ${link}",
     "pr.end.draft": "📝 ${project} 명세 초안 병합 요청 생성·갱신\n└ ${summary}\n? ${link}",

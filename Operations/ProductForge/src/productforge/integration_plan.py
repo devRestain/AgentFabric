@@ -18,6 +18,7 @@ PREVIOUS_STATUSES = ("resolved", "partial", "unresolved", "obsolete")
 DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
 PREREQUISITE_FAILED = "prerequisite_failed"
+USAGE_LIMITED = "usage_limited"  # also the matching Cycle stop reason
 DEFERRAL_CAUSES = ("dependency", "owner_decision", "limit")
 WRITER_REFERENCE_FILE_BYTES = 128 * 1024
 WRITER_REFERENCE_TOTAL_BYTES = 1024 * 1024
