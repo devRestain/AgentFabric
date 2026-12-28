@@ -54,6 +54,7 @@ def test_command_split_and_observable_criterion():
     ("`$ ! false`", "! false", "exit 0"),
     ("  `$ make test`  exits 0.  ", "make test", "exits 0."),
     ("``$ echo `date` `` yields a date with `digits`.", "echo `date` ", "yields a date with `digits`."),
+    ("`` $ echo `date` `` passes.", "echo `date`", "passes."),
     ("The `Saved` label appears.", None, "The `Saved` label appears."),
     ("`make test", None, "`make test"),
 ])
@@ -295,7 +296,7 @@ def test_shared_rules_are_unique_per_prompt_and_reference_only_outside_assignmen
         assert ("One limit:" in prompt) == ("REQ-100" in ids)
         assert "External norm" not in prompt and "Pinned excerpt." not in prompt
         assert ("A decision." in prompt) == ("REQ-200" in ids)
-        assert "Extra detail." not in prompt and ("Extra detail." in full) == ("REQ-101" in ids)
+        assert "Extra detail." not in prompt and full.count("Extra detail.") == 1
         assert ("Reference only" in prompt) == (ids == ["REQ-100"])
         assert prompt.count("## REQ-200: Save") == int("REQ-100" in ids)
 
@@ -308,7 +309,7 @@ def test_unresolved_rule_is_refused(citation):
         requirement_sections(files, ["REQ-100"])
 
 
-def test_named_details_include_descendants_but_not_siblings_and_keep_transitive_rules_on_disk():
+def test_named_details_include_descendants_and_index_siblings_and_transitive_rules():
     files = mapped("## REQ-100: Search\n[rule](details/limits.md#max) [repeat](details/limits.md#units)\n"
                    "[row](../../external.md#x-1) ADR-1\n",
                    limits="# Limits\n## Parent\nNot cited.\n### Max\n25 items. [order](order.md)\n"
@@ -322,9 +323,23 @@ def test_named_details_include_descendants_but_not_siblings_and_keep_transitive_
     prompt, disk = sections["REQ-100"], "\n".join(refs.values())
     for text in ("25 items.", "Per page.", "A decision.", "More text.", "External norm"):
         assert prompt.count(text) == 1 and text not in disk
-    for text in ("Newest first.", "Pinned excerpt.", "Longer wait.", "Owner record."):
+    for text in ("Newest first.", "Pinned excerpt.", "Longer wait.", "Owner record.", "Not cited.", "Unrelated."):
         assert text not in prompt and disk.count(text) == 1
-    assert "Not cited." not in prompt + disk and "Unrelated." not in prompt + disk
+
+
+def test_an_external_row_brings_its_contract_delegation_once():
+    files = mapped("## REQ-100: Search\n[a](../../external.md#x-1) [b](../../external.md#x-2)\n"
+                   "## REQ-101: Filter\n[rule](details/rule.md)\n", rule="# Rule\n[a](../../../external.md#x-1)\n")
+    files.append(("external.md", "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
+                  "| X-1 | guide/a | Norm A | [user](features/search/requirements.md#req-100) |\n"
+                  "| X-2 | guide/b | Norm B | [user](features/search/requirements.md#req-100) |\n\n"
+                  "위임: guide — 나머지는 계약을 따른다.\n위임: guide-two — 다른 계약이다.\n".encode()))
+    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={"guide/a": b"A.", "guide/b": b"B."})
+    for req, inline in (("REQ-100", True), ("REQ-101", False)):
+        sections, refs = select_requirements(material, [req])
+        prompt, disk = sections[req], "\n".join(refs.values())
+        assert (prompt.count("나머지는 계약을 따른다."), disk.count("나머지는 계약을 따른다.")) == ((1, 0) if inline else (0, 1))
+        assert "다른 계약이다" not in prompt + disk
 
 
 def test_sections_append_transitively_linked_details_once():

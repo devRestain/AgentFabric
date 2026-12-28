@@ -169,7 +169,10 @@ def _record_limit(contract: core.AdoptedCore, schema: dict) -> int:
 
 
 def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, assessor: str) -> None:
-    """Size all three final records at the last admitted segment, before publishing the Work."""
+    """Size the final assessment at the last admitted segment, before publishing the Work.
+
+    It outgrows RemainingWork (whose gap text is bounded) and RunEvaluation for any criteria.
+    """
     pins = live_pins(contract)
     run = core.core_id(f"{spec['work_id']}.r{spec['work_spec_revision']}", "pf-run")
     segments = spec.get("continuation_policy", {}).get("max_segments", 1)
@@ -184,41 +187,24 @@ def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, as
             artifact_reference(core.core_id(f"{evaluation}.evidence", "pf-evidence"), "0" * 40, b"")]
     for ref in refs:
         ref["size_bytes"] = 4294967295
-    limits = {kind: _record_limit(contract, contract.schema(kind))
-              for kind in ("CompletionAssessment", "RemainingWork", "RunEvaluation")}
+    limit = _record_limit(contract, contract.schema("CompletionAssessment"))
 
-    def oversized(criteria: list[dict]) -> str | None:
-        ids = [row["criterion_id"] for row in criteria]
-        # 'satisfied' is longest; one 'not_run' costs two fewer bytes, exactly
-        # offset by 'incomplete'. All gaps maximize RemainingWork separately.
-        rows = [dict(criterion_id=cid, outcome="satisfied", evaluation_ids=[evaluation], evidence_references=refs)
-                for cid in ids]
+    def oversized(criteria: list[dict]) -> bool:
+        # 'satisfied' is longest; one 'not_run' costs two fewer bytes, exactly offset by 'incomplete'.
+        rows = [dict(criterion_id=row["criterion_id"], outcome="satisfied", evaluation_ids=[evaluation], evidence_references=refs)
+                for row in criteria]
         assessment = completion_assessment(
             pins, dict(spec, acceptance_criteria=criteria), criterion_outcomes=rows, work_run_id=run,
             graph_run_ids=graphs, assessment_id=core.core_id(f"{graph}.assessment", "pf-run"),
             assessor_id=assessor, assessed_at="2000-01-01T00:00:00.000000+00:00")
-        if len(canonical(assessment)) > limits["CompletionAssessment"]:
-            return "CompletionAssessment"
-        for row in assessment["criterion_outcomes"]:
-            row["outcome"] = "not_run"
-        assessment["completion_state"] = "incomplete"
-        gaps = remaining_work(pins, assessment, remaining_work_id=core.core_id(f"{graph}.remaining", "pf-run"),
-                              summaries=dict.fromkeys(ids, "x" * _BUILD_GAP_BYTES))
-        if len(canonical(gaps)) > limits["RemainingWork"]:
-            return "RemainingWork"
-        record = run_evaluation(spec, run_id=graph, work_run_id=run, evaluation_id=evaluation, evaluator_id=assessor,
-                                checkpoint_digest=spec["spec_digest"], evidence_references=refs,
-                                outcomes=dict.fromkeys(ids, "not_run"))
-        if len(canonical(record)) > limits["RunEvaluation"]:
-            return "RunEvaluation"
-        return None
+        return len(canonical(assessment)) > limit
 
     criteria = spec["acceptance_criteria"]
-    if kind := oversized(criteria):
+    if oversized(criteria):
         keep = len(criteria) - 1
         while keep and oversized(criteria[:keep]):
             keep -= 1
-        raise ValueError(f"BUILD {kind} exceeds the Core {limits[kind]}-byte limit; "
+        raise ValueError(f"BUILD CompletionAssessment exceeds the Core {limit}-byte limit; "
                          f"split off the last {len(criteria) - keep} of {len(criteria)} criteria")
 
 

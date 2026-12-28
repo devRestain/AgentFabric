@@ -36,8 +36,11 @@ class Criterion(TypedDict):
 
 def _verification(value: str) -> tuple[str | None, str]:
     span = _INLINE_CODE.match(value)
-    if span and span[2].startswith("$ "):
-        command = span[2][2:]
+    text = span[2] if span else ""
+    if text[0:1] == text[-1:] == " ":  # Markdown's padding for a span that starts or ends with a backtick
+        text = text[1:-1]
+    if text.startswith("$ "):
+        command = text[2:]
         if not command.strip():
             raise ValueError("Verify: empty marked command")
         return command, value[span.end():].strip() or "exit 0"
@@ -410,9 +413,8 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                 if path not in spans:
                     spans[path] = spec_graph.markdown_spans(contents[path].decode().splitlines())
                 start, end = spans[path][anchor]
-                for key in by_path[path]:
-                    if start < graph.nodes[key].line <= end:
-                        yield key, True
+                for key in by_path[path]:  # The rest of the file is indexed, so no neighbouring rule goes missing.
+                    yield key, start < graph.nodes[key].line <= end
             else:
                 yield linked, True
         # Includes plain ADR citations. Coverage edges from 근거 to the owner
@@ -421,6 +423,11 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
             kind = graph.nodes[key].kind
             if kind != "page":
                 yield key, kind == "adr"
+
+    delegations: dict[str, list[str]] = {}  # The contract's remaining rules, which no X row states.
+    for _, line in specs._markdown(contents.get("external.md", b"").decode().splitlines())[0]:
+        if match := re.match(r"\s*위임:\s*([a-z][a-z0-9-]*)", line):
+            delegations.setdefault(match[1], []).append(line)
 
     texts, links = {}, {}
     pending = list(sections)
@@ -443,6 +450,13 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
             texts[excerpt] = f"### {pointer}\n\n{contracts[pointer].decode()}"
             links[excerpt] = []
             links[key].append(excerpt)
+            contract = pointer.partition("/")[0]
+            if contract in delegations:
+                rest = f"delegation:{contract}"
+                texts[rest] = f"### {path} ({contract})\n\n" + "\n".join(delegations[contract])
+                links[rest] = []
+                links[key].append(rest)
+                direct[key].append(rest)
         elif "/details/" in path:
             texts[key] = f"### spec/{key.rstrip('#')}\n\n{node.text}"
         elif node.kind == "adr":
@@ -487,6 +501,9 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
         for key in direct[req]:
             if graph.nodes[key].kind == "req":
                 rules.update(dict.fromkeys(dep for dep in direct[key] if graph.nodes[dep].kind == "fact"))
+        for key in list(rules):
+            if graph.nodes[key].kind == "external":
+                rules.update(dict.fromkeys(direct[key]))
         inline[req] = list(rules)
     return {"texts": texts, "links": links, "inline": inline}
 

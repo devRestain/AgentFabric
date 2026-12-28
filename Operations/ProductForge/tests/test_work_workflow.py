@@ -126,7 +126,7 @@ class Scenario:
     @activity.defn(name="compose_graph")
     async def compose(self, params: actions.ComposeGraphInput) -> dict:
         self.compositions.append(params)
-        count = {"parallel": 2, "dependency": 2, "invalid_parallel": 3}.get(self.case, 1)
+        count = {"parallel": 2, "dependency": 2, "invalid_parallel": 3, "large": 12}.get(self.case, 1)
         if self.case in PARALLEL_STOPS:
             count = 2
         graph = graph_output(self.definition, count=count, sequential=self.case == "dependency")
@@ -135,7 +135,7 @@ class Scenario:
         for row in graph["nodes"]:
             task = row["task"]
             if row["handler"] == "implement":
-                task["criterion_ids"] = selected
+                task["criterion_ids"] = [f"ac-1-{row['node_id'].removeprefix('task')}"] if self.case == "large" else selected
                 task["check"] = f"test -f {task['scope'][0]}"
             elif row["handler"] == "check":
                 task["check"] = "test -f src/1.py" + (" && test -f src/2.py" if count == 2 else "")
@@ -258,6 +258,8 @@ class Scenario:
             assert ("+VERSION" in patch) != exhausted
             assert bundle["graph_state"] == ("failed" if exhausted else "completed")
             for entry in bundle["command_evidence"]:
+                if entry["command"] is None:
+                    continue
                 if self.case == "verify_timeout":
                     assert entry["timed_out"] is True and entry["runner_error"] is None
                 else:
@@ -328,6 +330,15 @@ def prepare(example, case):
         acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `$ {verify}` exits zero.\n"
         example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2", "description": "AC-1-2: Keep the checkout readable."})
     spec = example.specs / PROJECT / REQUIREMENTS
+    if case == "large":  # The size of a real LemnosIsland requirement: every linked rule is about 498,000 characters.
+        for i in range(2, 13):
+            text = f"AC-1-{i}: " + " ".join(["요구"] * 160)
+            acceptance += f"- {text}\n  - Verify: {'확인 ' * 400}\n"
+            example.draft["acceptance_criteria"].append({"criterion_id": f"ac-1-{i}", "description": text})
+        acceptance += "\n[rules](details/rules.md)\n"
+        (spec.parent / "details").mkdir()
+        (spec.parent / "details/rules.md").write_text(
+            "# Rules\n" + "".join(f"## Rule {i}\n{'규칙 ' * 4150}\n" for i in range(40)))
     if case == "single":
         acceptance += "\n[Rule](facts.md#f-1) ADR-1 [detail](details/limit.md#limit)\n"
         (spec.parent / "facts.md").write_text("# Facts\n### F-1\n**Limit.** Exactly seventeen. ADR-1\n")
@@ -345,7 +356,7 @@ def prepare(example, case):
     git(example.specs, "update-ref", "refs/heads/main", merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     example.gh = FakeGh(pin, merge)
-    if case in ("parallel", "dependency", "invalid_parallel", *PARALLEL_STOPS):
+    if case in ("parallel", "dependency", "invalid_parallel", "large", *PARALLEL_STOPS):
         example.draft.pop("constraints")
     if case in ("review_exhausted", "profile_budget", "continue", "regression", "repeat"):
         example.draft["continuation_policy"] = {
@@ -358,7 +369,7 @@ def prepare(example, case):
 
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("case,expected,segments", [
-    ("single", "complete", 1), ("parallel", "complete", 1), ("dependency", "complete", 1), ("rework", "complete", 1),
+    ("single", "complete", 1), ("large", "complete", 1), ("parallel", "complete", 1), ("dependency", "complete", 1), ("rework", "complete", 1),
     ("needs_spec", "return_to_director", 1), *((case, "failed", 1) for case in PARALLEL_STOPS),
     ("invalid", "return_to_director", 0), ("continue", "complete", 2),
     ("invalid_parallel", "return_to_director", 0), ("unregistered_handler", "failed", 0),
@@ -396,7 +407,7 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     async with work_worker(temporal_env.client, task_queue=queue, activities=scenario.activities, **options):
         handle = await temporal_env.client.start_workflow("WorkRunWorkflow", {"work_id": WORK_ID, "work_spec_revision": 1},
                                                           id=workflow_id, task_queue=queue)
-        outcome = await asyncio.wait_for(handle.result(), timeout=25)
+        outcome = await asyncio.wait_for(handle.result(), timeout=100 if case == "large" else 25)
         history = await handle.fetch_history()
     assert outcome["outcome"] == expected, outcome
     assert outcome["segments"] == segments
@@ -456,6 +467,16 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
             assert sum("Owner record." in path.read_text() for path in refs.glob("*.md")) == 1
         review = next(path for path in prompts if path.name.startswith("task_review-"))
         assert "not itself a product defect" in review.read_text()
+    if case == "large":
+        # Temporal refuses a 2 MiB payload or 4 MiB request and terminates a 50 MiB history.
+        inputs = [sum(len(payload.data) for payload in event.activity_task_scheduled_event_attributes.input.payloads)
+                  for event in history.events]
+        total = sum(event.ByteSize() for event in history.events)
+        assert len(scenario.nodes) == 26 and len(scenario.evaluations) == 1
+        assert max(inputs) < 256 * 1024 and total < 10 * 1024 * 1024, (max(inputs), total)
+        for prompt in config.state_root(example.root).rglob("prompts/*.md"):  # Every role still has every rule.
+            rules = [path.read_text() for path in (prompt.parent.parent / "references").glob("*.md")]
+            assert len(rules) == 41 and sum(map(len, rules)) > 490_000
     if case in ("single", "parallel", "pane_limit", "usage_recovers"):
         await replay(history)
     if case == "parallel":

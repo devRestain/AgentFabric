@@ -178,17 +178,17 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
         config.run_dir(eval_id, example.root) / "eval-officer.json").write_bytes(canonical(answer)))
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
     monkeypatch.setattr(evaluation, "run_interactive_node", _bind_fake(evaluation.run_interactive_node, judge))
-    sections, files = work_activities.select_requirements(loaded["context"]["requirements"], [c["req"] for c in criteria])
     assessed = await work_activities.evaluate(dict(
         work_id=WORK_ID, work_spec_revision=1, target=loaded["target"], project=PROJECT, segment=1, effect_id=eval_id,
         executor_ref=old_evaluator, evaluator_role="build_eval", evaluator_role_digest=loaded["definition"]["evaluator_role_digest"],
         integration_head=loaded["target_base"], initial_head=loaded["target_base"], checkpoint_digest="sha256:" + "a" * 64,
         graph_state="failed", graph_evidence=[], criteria=criteria, admitted_criteria=loaded["spec"]["acceptance_criteria"],
         spec_sha=example.draft["input_references"][0]["ref"].removeprefix("Specs@"),
-        requirement_sections=sections, reference_files=files,
     ))
     assert assessed["judgments"] == answer["judgments"]
     assert judge.prepared[0].executor == old_evaluator
+    refs = config.run_dir(eval_id, example.root) / "references"
+    assert any("최신부터 정렬한다" in path.read_text() for path in refs.glob("*.md"))
 
 
 @pytest.mark.asyncio
@@ -352,17 +352,17 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
                                                                    "criterion_ids": []})
     monkeypatch.setattr(work_activities, "_worker_slice", lambda handoff: handoff)
     async def admitted(*_):
-        return SimpleNamespace(bindings=SimpleNamespace(roles={}))
+        return {}, SimpleNamespace(bindings=SimpleNamespace(roles={}))
 
     monkeypatch.setattr(work_activities, "_admitted_registry", admitted)
+    monkeypatch.setattr(work_activities, "_requirement_packet", lambda *_: ({}, {}))
     monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
     monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
     monkeypatch.setattr(work_activities.models, "resolve", lambda *_: ["worker"])
     monkeypatch.setattr(work_activities.build_activities, "run_worker_task", worker)
     result = await work_activities.run_work_node(dict(
         work_id="w", work_spec_revision=1, executor_ref="worker",
-        node={"node_id": "task1", "handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x",
-        "requirements": {"texts": {}, "links": {}, "inline": {}}}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
+        node={"node_id": "task1", "handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
         dependencies={}, rework_findings=[]))
     assert result["scope_violations"] == ["other.py"]
 

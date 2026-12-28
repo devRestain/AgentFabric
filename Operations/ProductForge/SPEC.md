@@ -768,9 +768,9 @@ not an Officer. `productforge-build` supplies the Director procedure.
    criterion `ac-<n>-<m>` to the exact `AC-<n>-<m>: <text>` at that pin. `constraints` is bounded
    data: `change_level` is `none`, `detail`, `outline` or `new` (first build of a new spec);
    `max_tasks` may lower the method's implement-node limit.
-   Before publication, size `CompletionAssessment`, `RemainingWork` and `RunEvaluation` against
-   the live Core limits, including the last admitted segment, both evidence references, retry IDs
-   and the full gap budget. If they cannot fit, report how many trailing criteria to split off.
+   Before publication, size `CompletionAssessment`, the first evaluation record to reach its live
+   Core limit, including the last admitted segment, both evidence references and retry IDs. If it
+   cannot fit, report how many trailing criteria to split off.
    Admission resolves the Team and target locally, pins the live Core contract, and publishes the
    immutable draft, validated WorkSpec and resolution receipt together. Changed acceptance or
    authorization must go through Admission again. Slice BUILD additionally names the confirmed
@@ -808,8 +808,10 @@ not an Officer. `productforge-build` supplies the Director procedure.
    Manager, implementers, reviewers and evaluator receive their cited REQ sections, ACs and Verify
    text from the Specs pin. Include directly linked detail sections, facts (and their fact dependencies),
    external rows and accepted ADR decisions, plus directly linked REQs of other features and their
-   direct facts. Whole-document links never expand inline. Supply all other reachable material,
-   including contract excerpts, once in read-only files indexed by item, file and referring item.
+   direct facts. With an external row, include its contract's `위임:` line. Whole-document links never
+   expand inline. Supply all other reachable material, including contract excerpts and the remaining
+   sections of each linked detail file, once in read-only files indexed by item, file and referring item.
+   Each Activity builds its recipient's text from the pins; workflow inputs carry only criteria and IDs.
    Open them when a rule depends on them. An external row's user links are backlinks.
    References never add assignments or write
    scope. An unresolved rule fails preparation. The Manager emits graph data only, or returns questions

@@ -158,7 +158,8 @@ async def run_evaluation(
     }
 
 
-async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
+async def run_segment_evaluation(params: dict, sections: dict[str, str], references: dict[str, str], *,
+                                 root: Path | None = None, hc: HcClient | None = None) -> dict:
     """Collect Verify evidence and have the independent EvalOfficer judge the closed segment."""
     from productforge.build_activities import assert_integration, _requirement_context
 
@@ -198,9 +199,9 @@ async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: 
     }
     result = directory / "eval-officer.json"
     bundle_path = directory / "evidence.json"
-    requirements = _requirement_context(params["requirement_sections"], [row["req"] for row in criteria],
+    requirements = _requirement_context(sections, [row["req"] for row in criteria],
                                         params["spec_sha"], directory, "eval_review", segment,
-                                        references=params.get("reference_files"))
+                                        references=references)
     prompt = f"""# Evaluate closed build segment {segment}
 
 Checkpoint digest: `{params['checkpoint_digest']}`. Exact integration head: `{head}`.
@@ -250,7 +251,6 @@ async def judge_segment(params: dict, prompt: str, bundle: dict, *, root: Path |
             result_path=result, workflow_id=workflow_id, round_num=segment, cwd=checkout, run_dir=directory,
             project=project, hc=hc, slot=True, slot_root=root,
         )
-        schemas.validate_node_result("eval_review", evaluated)
     finally:
         schemas.eval_target_criteria.reset(token)
     await assert_integration(target, head)

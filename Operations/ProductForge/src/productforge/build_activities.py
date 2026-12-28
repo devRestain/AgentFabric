@@ -565,8 +565,6 @@ def _feature_acceptance(files: list[tuple[str, bytes]], fid: str) -> dict:
     low, high = feature["band"]
     if any(not low <= int(row["req"].removeprefix("REQ-")) <= high for row in criteria.values()):
         raise ValueError(f"{fid}: pinned requirements outside the mapped REQ band")
-    if any(not row["expected"] for row in criteria.values()):
-        raise ValueError(f"{fid}: each approved Verify needs an expected outcome")
     mapped_sections(files, [row["req"] for row in criteria.values()], check_details=True)
     return criteria
 
