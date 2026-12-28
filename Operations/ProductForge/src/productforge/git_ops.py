@@ -172,11 +172,14 @@ async def set_aside_task_branch(repo: str | Path, branch: str, worktree: str | P
     Call this only before the current run's writers start. Return the kept branch name, or "" if nothing moved.
     """
     repo_p, wt = Path(repo), Path(worktree)
-    if not await branch_exists(repo_p, branch) or await is_ancestor(repo_p, f"refs/heads/{branch}", base):
+    if not await branch_exists(repo_p, branch):
+        return ""
+    # Reusing a branch at base must not turn an earlier Work's dirty files into this Work's draft.
+    if wt.exists() and (await current_branch(wt) != branch or not await is_worktree_clean(wt)):
+        raise RuntimeError(f"Task worktree {wt} is not a clean checkout of {branch!r}; its work cannot be set aside")
+    if await is_ancestor(repo_p, f"refs/heads/{branch}", base):
         return ""
     if wt.exists():
-        if await current_branch(wt) != branch or not await is_worktree_clean(wt):
-            raise RuntimeError(f"Task worktree {wt} is not a clean checkout of {branch!r}; its work cannot be set aside")
         code, out, err = await _run_git(repo_p, "worktree", "remove", str(wt))
         if code != 0:
             raise RuntimeError(f"git worktree remove {wt} failed: {_decode(err) or _decode(out)}")

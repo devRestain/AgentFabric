@@ -786,3 +786,7 @@ async def test_unmerged_work_of_a_stopped_run_is_kept_aside(tmp_path: Path) -> N
     assert _git(repo, "rev-parse", kept) == own
     assert (await ensure_task_worktree(repo, branch, wt, base))["head"] == base
     assert await git_ops.set_aside_task_branch(repo, branch, wt, base) == ""
+    (wt / "draft.txt").write_text("unfinished\n")
+    with pytest.raises(RuntimeError, match="not a clean checkout"):
+        await git_ops.set_aside_task_branch(repo, branch, wt, base)
+    assert (wt / "draft.txt").read_text() == "unfinished\n"
