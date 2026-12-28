@@ -107,7 +107,10 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
                 assert assignment["selection_evidence_reference"]["content_digest"] == "sha256:" + sha256(usage.read_bytes())
         assert list((directory / "tasks").glob("*.json"))
     prompt = (directory / "compose/prompts/build_graph_v1_r1.md").read_text()
-    for text in ("REQ-100", "AC-100-1", "최신부터 정렬한다", "Pinned target guidance", "src", "build_review", '"explain"',
+    refs = directory / "compose/references"
+    assert str(refs / "index.tsv") in prompt and "최신부터 정렬한다" not in prompt
+    assert any("최신부터 정렬한다" in path.read_text() for path in refs.glob("*.md"))
+    for text in ("REQ-100", "AC-100-1", "Pinned target guidance", "src", "build_review", '"explain"',
                  '"kind": "allow"', "Use 1–1 implement nodes"):
         assert text in prompt
     assert "mutable target text" not in prompt and "mutable Specs text" not in prompt
@@ -156,13 +159,14 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
     assert not config.run_dir(node_params["effect_id"], example.root).exists()
 
     def worker_answer(*_):
-        path = config.results_dir(node_params["effect_id"], example.root) / "worker-pf.example.impl_r1.json"
+        path = config.results_dir(node_params["effect_id"], example.root) / "worker-task1_r1.json"
         path.write_bytes(canonical(dict(summary="명세 확인이 필요합니다.", commits=[], checks=[], needs_spec=True,
                                         questions=[{"text": "Which limit?", "requirement": "REQ-100", "blocking": True}])))
 
     worker = fake_hc_cls(boot_status={"state": "idle"}, on_send=worker_answer)
     node_result = await work_activities.run_work_node(node_params, root=example.root, hc=worker)
     assert node_result["needs_spec"] and worker.prepared[0].executor == old_worker
+    assert worker.launched[0][0].startswith("task1.build.")
 
     # Exercise the real evaluate Activity, including its admitted evaluator guard and launch.
     write(example.checkout, "AGENTS.md", "Pinned target guidance")
@@ -180,10 +184,11 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
         integration_head=loaded["target_base"], initial_head=loaded["target_base"], checkpoint_digest="sha256:" + "a" * 64,
         graph_state="failed", graph_evidence=[], criteria=criteria, admitted_criteria=loaded["spec"]["acceptance_criteria"],
         spec_sha=example.draft["input_references"][0]["ref"].removeprefix("Specs@"),
-        requirement_sections=loaded["context"]["requirements"],
     ))
     assert assessed["judgments"] == answer["judgments"]
     assert judge.prepared[0].executor == old_evaluator
+    refs = config.run_dir(eval_id, example.root) / "references"
+    assert any("최신부터 정렬한다" in path.read_text() for path in refs.glob("*.md"))
 
 
 @pytest.mark.asyncio
@@ -347,17 +352,17 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
                                                                    "criterion_ids": []})
     monkeypatch.setattr(work_activities, "_worker_slice", lambda handoff: handoff)
     async def admitted(*_):
-        return SimpleNamespace(bindings=SimpleNamespace(roles={}))
+        return {}, SimpleNamespace(bindings=SimpleNamespace(roles={}))
 
     monkeypatch.setattr(work_activities, "_admitted_registry", admitted)
+    monkeypatch.setattr(work_activities, "_requirement_packet", lambda *_: ({}, {}))
     monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
     monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
     monkeypatch.setattr(work_activities.models, "resolve", lambda *_: ["worker"])
     monkeypatch.setattr(work_activities.build_activities, "run_worker_task", worker)
     result = await work_activities.run_work_node(dict(
         work_id="w", work_spec_revision=1, executor_ref="worker",
-        node={"handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x",
-        "requirements": []}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
+        node={"node_id": "task1", "handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
         dependencies={}, rework_findings=[]))
     assert result["scope_violations"] == ["other.py"]
 

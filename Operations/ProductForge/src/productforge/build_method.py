@@ -69,6 +69,7 @@ def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> st
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Start each implement `node_id` with the feature it serves, then what it adds, in at most 24 characters (`mailbox-intake-api`). It names the worker's terminal.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
+- Every implement `check` runs again on the integrated tree before the final check. Make it valid both in the task checkout and after all merges, including planned moves. Put assertions specific to the final layout in the final check.
 - When a scope includes pages under `Sites/`, name the API paths, page states and phone and desktop widths to verify in the goals. The final check also runs `make -C Sites check`.
 {slice_rule}- Use a Team candidate for the node's handler. Pick from those whose usage is `allow` if any; otherwise leave limit handling to the interpreter. Never choose an evaluator.
 - If the admitted work is blocked, return `summary` and `questions` with at least one blocking question, instead of a graph.
@@ -495,7 +496,7 @@ class BuildMethod:
                       graph_evidence=segment.evidence, criteria=criteria, admitted_criteria=admitted,
                       previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],
                       evaluator_role_digest=run.definition["evaluator_role_digest"],
-                      executor_ref=run.definition["executor_refs"][executor], requirement_sections=context["requirements"],
+                      executor_ref=run.definition["executor_refs"][executor],
                       spec_sha=context["pin"].removeprefix("Specs@"))
         effect = await run.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True)
         outcome, _, ref = await run.resume_limited(effect, "evaluate", params, eid, gate, executor, lambda _: True,
@@ -505,6 +506,11 @@ class BuildMethod:
         judgments = {row["ac"].lower(): row for row in outcome["judgments"]}
         if sorted(judgments) != sorted(ids) or len(judgments) != len(outcome["judgments"]):
             raise TechnicalStop("Evaluation did not judge exactly the admitted criteria")
+        for row in criteria:
+            ac = row["id"]
+            if (row["command"] is not None and judgments[ac.lower()]["status"] == "met"
+                    and ac not in outcome.get("passed_verifies", [])):
+                raise TechnicalStop(f"{ac} cannot be met without a successful Verify command")
         terms = {"met": "satisfied", "unmet": "unmet", "not_run": "not_run"}
         return Evaluation(eid, executor, {cid: terms[row["status"]] for cid, row in judgments.items()},
                           [ref, *outcome["evidence_references"]], outcome["summary"], outcome,
@@ -521,4 +527,5 @@ class BuildMethod:
             raise DirectorStop("인수 기준은 충족했지만 빌드 그래프의 실행 조건을 충족하지 못했습니다.")
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
-        return {row["ac"].lower(): row["reason"] for row in evaluation.domain["judgments"] if row["status"] != "met"}
+        return {row["ac"].lower(): records.build_gap_summary(row["reason"])
+                for row in evaluation.domain["judgments"] if row["status"] != "met"}

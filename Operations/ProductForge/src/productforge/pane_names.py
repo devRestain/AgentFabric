@@ -49,7 +49,7 @@ def _name(target: str, tail: str, *identity: object) -> str:
     for _ in range(6):
         number, digit = divmod(number, len(_TAG_CHARS))
         tag += _TAG_CHARS[digit]
-    end = f".{tail}.{tag}"
+    end = f".{tail}.{tag}" if tail else f".{tag}"
     return target[: MAX_LENGTH - len(end)].rstrip("-_.") + end
 
 
@@ -68,7 +68,13 @@ def make_pane_name(workflow_id: str, node: str, round_num: int) -> str:
     """Name a provider terminal after its feature, else its BUILD task, else its project."""
     match = _FEATURE.search(workflow_id) or _TASK.match(node) or _PROJECT.match(workflow_id)
     target = _clean(match[1] if match else workflow_id) or "work"
-    return _name(target, f"{_step(node)}.r{round_num}", workflow_id, node, round_num)
+    tail = f"{_step(node)}.r{round_num}"
+    # Preserve the graph ID, including its distinguishing suffix, inside hc's limit.
+    if node.startswith("worker-"):
+        target = re.sub(r"[^a-z0-9_.-]", "-", node.removeprefix("worker-").lower())
+        if len(target) + len(tail) + 8 > MAX_LENGTH:
+            tail = ""
+    return _name(target, tail, workflow_id, node, round_num)
 
 
 def wait_pane_name(workflow_id: str) -> str:

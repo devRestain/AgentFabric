@@ -33,7 +33,7 @@ def forbid_network(monkeypatch):
 def criterion(ac="AC-1-1", command="true", expected="exits 0"):
     return {
         "id": ac, "req": "REQ-1", "text": "The command meets its acceptance criterion.",
-        "verify": expected if command is None else f"`{command}` {expected}",
+        "verify": expected if command is None else f"`$ {command}` {expected}",
         "command": command, "expected": expected,
     }
 
@@ -63,7 +63,7 @@ async def test_runner_uses_nonlogin_bash_cwd_closed_stdin_and_records_nonzero_ex
     assert result["exit_code"] == 7
     assert result["stdout_tail"] == f"bash array|{worktree}|"
     assert result["stderr_tail"] == "error"
-    # Both success and expected nonzero exits must wait for the reviewer.
+    # The runner records the failure; the evaluation gate bars a met judgment.
     assert result["status"] == "pending_review"
     assert output["summary_counts"] == {"pending_review": 1, "observable": 0}
     record = evidence(result)

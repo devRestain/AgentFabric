@@ -401,13 +401,14 @@ class _Run:
         assessment_evidence = assessed.evidence if assessed.assessment_evidence is None else assessed.assessment_evidence
         rows = [{"criterion_id": cid, "outcome": outcomes[cid], "evaluation_ids": [assessed.evaluation_id],
                  "evidence_references": assessment_evidence} for cid in ids]
-        self.assessment = records.completion_assessment(
+        assessment = records.completion_assessment(
             self.pins, self.spec, criterion_outcomes=rows, work_run_id=self.run_id,
             graph_run_ids=self.graph_ids, assessment_id=_id(f"{graph_id}.assessment"),
             assessor_id=assessed.evaluator_id, assessed_at=workflow.now().isoformat(),
         )
-        refs = await self.write(("RunEvaluation", evaluation), ("CompletionAssessment", self.assessment))
-        self.assessment_ref = refs["CompletionAssessment"]
+        refs = await self.write(("RunEvaluation", evaluation), ("CompletionAssessment", assessment))
+        # A failure still saves a terminal WorkRun. Never pin an unwritten assessment there.
+        self.assessment, self.assessment_ref = assessment, refs["CompletionAssessment"]
         remaining, repeats = None, self.repeats
         if not assessed.director_stop and self.assessment["completion_state"] == "incomplete":
             gaps = self.method.continuation_gaps(assessed)
@@ -435,8 +436,8 @@ class _Run:
             disposition = Disposition("continue", "remaining_work", summary)
         await self.method.post_step(self, segment, checkpoint, assessed, disposition)
         if remaining is not None:
-            self.remaining, self.repeats = remaining, repeats
             await self.write(("RemainingWork", remaining))
+            self.remaining, self.repeats = remaining, repeats
         return disposition
 
     async def end_notice(self, outcome: str, summary: str) -> None:
