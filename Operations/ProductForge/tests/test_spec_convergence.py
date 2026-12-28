@@ -804,9 +804,9 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
         assert result["outcome"] == "complete", run.cycles()[-1]["gate"]
         return
     assert result["outcome"] == "return_to_director"
-    # The finding is still checked, but the replaced instruction is never handed out again.
+    # The replaced instruction is never handed out again, and only a review closes it.
     run.allocations[3] = lambda data: allocation(*((fid, []) for fid in data["rework"]["own_items"]))
-    run.reviews[3] = review
+    run.reviews[3] = lambda: review(previous=[judged("I-1-1", "obsolete")])
     assert (await run.execute(3))["outcome"] == "complete", run.cycles()[-1]["gate"]
     assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
-    assert run.cycles()[-1]["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": "D-3 반영으로 대체"}]
+    assert review_data(run.review_prompts[3])["owner_can_supersede"] == ["I-1-1"]

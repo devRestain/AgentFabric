@@ -1946,14 +1946,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
                                                    prefix=f"{project}/")
             opened = integration_plan.open_directions(cycles)
-            obsolete = integration_plan.replaced_directions(opened, directions)
-            replaced = {row["id"] for row in obsolete}
-            obsolete += integration_plan.obsolete_directions(
-                {did: row for did, row in opened.items() if did not in replaced}, inventory)
+            obsolete = integration_plan.obsolete_directions(opened, inventory)
             obsolete_ids = {row["id"] for row in obsolete}
             for did in obsolete_ids:
                 opened.pop(did)
             integration_plan.attach_direction_answers(opened, questions, decisions)
+            # The next review closes these; until then they are not work to assign.
+            replaced = integration_plan.applied_replacements(cycles, directions)
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
             rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
@@ -1961,15 +1960,15 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 opened=opened,
             ) if managed else {"directions": opened})
             if managed:
-                dispatchable = ({did: row for did, row in opened.items() if slices.allows_direction(row, writable)}
-                                if slice_plan else opened)
+                dispatchable = {did: row for did, row in opened.items() if did not in replaced
+                                and (not slice_plan or slices.allows_direction(row, writable))}
                 shared, feature = integration_plan.split_directions(dispatchable, answered_questions=answered_questions)
                 rework["directions"] = feature
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
                     cycles, carried_findings, opened=opened,
                 ) if not item.get("feature") or item["feature"] in all_features]
             owner_can_supersede = [did for did, row in opened.items()
-                                   if row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
+                                   if did in replaced or row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
                                        cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
             management = {"rework": rework, "open_directions": opened, "obsolete_directions": obsolete,
                           "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}

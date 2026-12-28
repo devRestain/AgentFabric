@@ -615,11 +615,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    a blocking Q. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
-   can supersede it, an `adjust` applied in this Cycle names it as `<I-ID> 대신`, or all assigned
-   participants merged. At the next prepare, code closes any open direction that an applied `adjust`
-   replaces that way. When code closes a direction for this reason or because a path disappeared,
-   its findings remain eligible for allocation and review. A newer approval or owner answer can
-   supersede an earlier direction. If an answer keeps the approved page, the
+   can supersede it, an applied `adjust` names it as `<I-ID> 대신`, or all assigned
+   participants merged. If a review keeps such a replaced direction open, later Cycles do not assign
+   it, and a later review can still close it. When code closes a direction because a path
+   disappeared, its findings remain eligible for allocation and review. A newer approval or owner
+   answer can supersede an earlier direction. If an answer keeps the approved page, the
    next integrated review rejudges the page direction and issues a new direction for any edits still
    needed before they can be dispatched. Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at

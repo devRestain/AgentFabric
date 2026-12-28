@@ -111,6 +111,20 @@ async def test_a_failed_packet_lets_started_ones_finish_and_a_limit_never_hides_
     assert started == [0, 1, 2, 3] and drained == [1, 2]
 
 
+@pytest.mark.asyncio
+async def test_an_unusable_final_packet_stops_the_batch_and_is_not_hidden_by_a_limit():
+    started = []
+
+    async def packet(i, _):
+        started.append(i)
+        await asyncio.sleep(0)
+        raise ProviderLimitError("limit") if i == 0 else integrated_review._UnusablePacket({"summary": "확인 불가"})
+
+    with pytest.raises(integrated_review._UnusablePacket):
+        await integrated_review._parallel_packets(range(8), packet)
+    assert started == [0, 1, 2, 3]
+
+
 def _run(review, fake_hc_cls, *replies):
     root, _, params, _ = review
     result_path = results_dir(params.workflow_id, root=root) / f"integrated_review_r{params.cycle}.json"
