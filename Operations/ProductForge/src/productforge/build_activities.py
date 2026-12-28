@@ -211,7 +211,8 @@ Write only JSON to {result} and stop.
 
 
 async def run_integrate(*, workflow_id: str, project: str, segment: int, target: dict, base_commit: str,
-                        approved: list[dict], executor_ref: str, directive: str, lock_owner: dict,
+                        approved: list[dict], criteria: dict[str, dict], criterion_ids: list[str],
+                        executor_ref: str, directive: str, lock_owner: dict,
                         role_bindings: RoleBindings | None = None, hc: HcClient | None = None,
                         root: Path | None = None) -> dict:
     """Merge only exact reviewed commits; reconcile each merge before retrying it."""
@@ -319,6 +320,12 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
                 conflicts += 1
                 work_records.publish_json(conflict, canonical(files))
         if files is not None:
+            # Include the incoming task and already merged tasks touching these paths.
+            cited = dict.fromkeys([*criterion_ids, *entry["criterion_ids"]])
+            for earlier in approved[:index - 1]:
+                if set(files).intersection(earlier["implementation"]["changed_paths"]):
+                    cited.update(dict.fromkeys(earlier["criterion_ids"]))
+            pinned = json.dumps([criteria[cid] for cid in cited], ensure_ascii=False, indent=2)
             result = config.results_dir(workflow_id, root) / f"integrate_r{index}.json"
             prompt = f"""# Resolve the in-progress merge ({project}, segment {segment})
 
@@ -326,6 +333,10 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
 
 Integration worktree: `{integration}`. Merging reviewed commit `{exact}` from `{branch}`.
 Resolve only these files: {json.dumps(files, ensure_ascii=False)}.
+
+## Pinned acceptance criteria and Verify
+{pinned}
+
 Preserve the behavior of both sides. Stage explicit paths and finish the existing merge commit.
 Do not push, rebase, launch agents, switch branches, or change any other files.
 If resolution is not possible, report it without committing; report a blocking question for

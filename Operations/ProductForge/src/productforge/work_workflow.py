@@ -28,6 +28,9 @@ _READ_WRITE = {"start_to_close_timeout": timedelta(seconds=30), "retry_policy": 
 _EFFECT_TIMEOUT = timedelta(hours=3)
 _EFFECT_OPTIONS = {"schedule_to_close_timeout": _EFFECT_TIMEOUT, "heartbeat_timeout": timedelta(seconds=45)}
 _EFFECT_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), backoff_coefficient=2, maximum_attempts=3)
+# GitHub may be unreachable, or local Specs main may wait for its sync.
+_OBSERVE_PIN = {**_READ_WRITE, "schedule_to_close_timeout": _EFFECT_TIMEOUT,
+                "retry_policy": RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=5))}
 _ADMISSION_FIRST_DELAY = timedelta(minutes=1)
 _ADMISSION_MAX_DELAY = timedelta(minutes=30)
 _USAGE_CAP = timedelta(hours=6)
@@ -704,7 +707,7 @@ class WorkRunWorkflow:
                 backoff = min(backoff * 2, _ADMISSION_MAX_DELAY)
             run.initial_head = run.head = await workflow.execute_activity("work_integration_head", {
                 "target": admitted["target"], "target_base": admitted["target_base"],
-            }, **_READ_WRITE)
+            }, **(_OBSERVE_PIN if "plan_pin" in admitted["target"] else _READ_WRITE))
             await run.save_run("running")
             if waiting:
                 await run.notice("work_wait", task=params.work_id)
@@ -715,6 +718,9 @@ class WorkRunWorkflow:
             workflow.logger.warning("WorkRun stopped: %s", error)
             failure = ("실행 오류로 빌드를 완료하지 못했습니다." if not run.fixed_method
                        else "실행 오류로 작업을 완료하지 못했습니다.")
+            if (admitted["target"].get("require_exact_base") and isinstance(error, ActivityError)
+                    and error.activity_type == "work_integration_head" and isinstance(error.cause, ApplicationError)):
+                failure = f"잠금 뒤 기준점을 확인하지 못했습니다: {error.cause.message}"
             outcome, summary = "failed", failure
         except ApplicationError as error:
             method_error = error
@@ -731,7 +737,9 @@ class WorkRunWorkflow:
         result.update(run.result_fields)
         result.update(outcome=outcome, segments=len(run.graph_ids), integration_head=run.head,
                       assessment_ref=run.assessment_ref, questions=run.questions, summary=summary)
-        work_result = _artifact(f"{run.run_id}.result", run.head, {"integration_head": run.head}) if outcome == "complete" else None
+        work_result = _artifact(f"{run.run_id}.result", run.head, {"integration_head": run.head, **(
+            {"build_plan_digest": result["build_plan_digest"]} if "build_plan_digest" in result else {})}
+        ) if outcome == "complete" or "build_plan_digest" in result else None
         try:
             await run.save_run({"complete": "completed", "return_to_director": "blocked", "failed": "failed"}[outcome],
                                result=work_result)

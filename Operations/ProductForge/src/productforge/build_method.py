@@ -372,7 +372,7 @@ def _inputs(segment, nid: str, assignment: dict | None, eid: str) -> dict:
     state, run, node = _build_state(segment), segment.run, segment.nodes[nid]
     handler = node["handler_id"].removeprefix("productforge.")
     inputs = dict(work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision, segment=run.segment,
-                  project=run.admitted["project"], target=run.admitted["target"], context=run.admitted["context"],
+                  project=run.admitted["project"], target=run.admitted["target"],
                   node=node, assignment=assignment, effect_id=eid, base_commit=segment.base, integration_head=run.head)
     if assignment:
         inputs["executor_ref"] = run.definition["executor_refs"][assignment["executor_id"]]
@@ -413,7 +413,9 @@ async def _settled(segment, nid: str, eid: str, result: dict, success: bool) -> 
         iid = state["reviewed"][nid]
         state["reviews"][iid] = result
         if success:
-            state["approved"][iid] = {"implementation": state["implementations"][iid], "review": result}
+            ids = dict.fromkeys(segment.nodes[iid]["criterion_ids"] + segment.nodes[nid]["criterion_ids"])
+            state["approved"][iid] = {"implementation": state["implementations"][iid], "review": result,
+                                      "criterion_ids": list(ids)}
     elif handler == "integrate":
         run.head = result.get("integration_head", "")
     elif handler == "slice_check":
@@ -483,21 +485,16 @@ class BuildMethod:
         run.require_profile_budget()
         executor, gate = run.definition["evaluator_executor_id"], run.usage_gate()
         await run.gate_fixed(executor, gate)
-        admitted = run.spec["acceptance_criteria"]
-        ids = [row["criterion_id"] for row in admitted]
-        context = run.admitted["context"]
-        criteria = [context["criteria"][cid] for cid in ids]
+        ids = [row["criterion_id"] for row in run.spec["acceptance_criteria"]]
         graph_id = segment.graph_id
         eid = effect_id(f"{graph_id}.eval")
         params = dict(effect_id=eid, project=run.admitted["project"], target=run.admitted["target"],
                       work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision,
                       integration_head=run.head, initial_head=run.initial_head,
                       checkpoint_digest=checkpoint["checkpoint_digest"], graph_state=checkpoint["state"],
-                      graph_evidence=segment.evidence, criteria=criteria, admitted_criteria=admitted,
-                      previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],
+                      graph_evidence=segment.evidence, segment=run.segment, evaluator_role=run.definition["evaluator_role"],
                       evaluator_role_digest=run.definition["evaluator_role_digest"],
-                      executor_ref=run.definition["executor_refs"][executor],
-                      spec_sha=context["pin"].removeprefix("Specs@"))
+                      executor_ref=run.definition["executor_refs"][executor])
         effect = await run.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True)
         outcome, _, ref = await run.resume_limited(effect, "evaluate", params, eid, gate, executor, lambda _: True,
                                                   graph_id=graph_id)
@@ -506,10 +503,8 @@ class BuildMethod:
         judgments = {row["ac"].lower(): row for row in outcome["judgments"]}
         if sorted(judgments) != sorted(ids) or len(judgments) != len(outcome["judgments"]):
             raise TechnicalStop("Evaluation did not judge exactly the admitted criteria")
-        for row in criteria:
-            ac = row["id"]
-            if (row["command"] is not None and judgments[ac.lower()]["status"] == "met"
-                    and ac not in outcome.get("passed_verifies", [])):
+        for ac in run.admitted["context"]["command_criteria"]:
+            if judgments[ac.lower()]["status"] == "met" and ac not in outcome.get("passed_verifies", []):
                 raise TechnicalStop(f"{ac} cannot be met without a successful Verify command")
         terms = {"met": "satisfied", "unmet": "unmet", "not_run": "not_run"}
         return Evaluation(eid, executor, {cid: terms[row["status"]] for cid, row in judgments.items()},

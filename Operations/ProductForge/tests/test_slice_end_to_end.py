@@ -307,8 +307,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
                      input_references=[{"kind": "specs", "ref": f"Specs@{pin}"},
                                        {"kind": "target", "repo": str(e.root), "commit": gh.tip},
                                        {"kind": "target_default", "repo": str(e.root), "branch": "main", "commit": gh.tip}],
-                     acceptance_criteria=[{"criterion_id": cid.lower(), "description": f"{cid}: {row['text']}"}
-                                          for cid, row in acs.items()])
+                     acceptance_criteria=[{"criterion_id": cid.lower()} for cid in acs])
         if stale:
             owner = facts.pr["merged_by"]
             facts.pr["merged_by"] = {"login": "IridiumScape", "type": "User"}
@@ -317,9 +316,11 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             facts.pr["merged_by"] = owner
         admitted = admission.admit(draft, PROJECT, root=e.root, target=e.target, gh=gh)
         loaded = await work_activities.run_load_admission(WorkRunInput(admitted["work_id"], 1), root=e.root)
-        snapshot = loaded["context"]["slice"]["authority_snapshot"]
+        assert loaded["context"]["slice"] is True
+        resolution = admission.show(admitted["work_id"], root=e.root)["receipt"]["resolution"]
+        snapshot = resolution["authority_snapshot"]
         assert snapshot["features"]["search"]["authority"] == authority
-        assert loaded["context"]["slice"]["plan"]["transfers"] == plan["transfers"]
+        assert resolution["method_inputs"]["slice"]["plan"]["transfers"] == plan["transfers"]
         dest = plan["transfers"].get("search", authority)
         content = (block("specs-reference", repo="devRestain/SpecHub", project=PROJECT, feature="search",
                          ref=f"Specs@{pin}", path=f"{PROJECT}/{REQS}") if dest == "specs"
@@ -330,7 +331,8 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         git(target_wt, "commit", "-qm", "Implementation candidate")
         head = git(target_wt, "rev-parse", "HEAD")
         checked = await work_activities.run_work_node({"node": {"handler_id": "productforge.slice_check"}, "assignment": None,
-                    "target": loaded["target"], "context": loaded["context"], "integration_head": head, "project": PROJECT})
+                    "target": loaded["target"], "integration_head": head, "project": PROJECT,
+                    "work_id": admitted["work_id"], "work_spec_revision": 1}, root=e.root)
         assert checked["checks_passed"], checked
         refs, traces = build_activities.target_handoffs(e.root, head, COMPONENT)
         assert ("search" in refs) == (dest == "specs") and "search" in traces

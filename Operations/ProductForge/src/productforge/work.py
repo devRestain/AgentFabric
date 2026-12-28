@@ -91,8 +91,8 @@ def _remove_task(target: dict, integration_head: str, branch: str, task_head: st
 
 
 class _Work:
-    def __init__(self, work_id: str, revision: int):
-        self.root = config.repo_root()
+    def __init__(self, work_id: str, revision: int, *, root: Path | None = None):
+        self.root = config.repo_root() if root is None else root
         self.work_id = work_id
         self.revision = revision
         self.directory = config.work_revision_dir(work_id, revision, self.root)
@@ -170,7 +170,8 @@ class _Work:
         result = await client.get_workflow_handle(self.workflow_id, run_id=run_id).result(follow_runs=False)
         return self.retain_result(result, run_id)
 
-    def retain_result(self, result: dict, run_id: str | None) -> bytes:
+    def verify_result(self, result: dict, run_id: str | None) -> tuple:
+        """Validate terminal evidence without collecting, cleaning up or printing."""
         if not isinstance(result, dict) or result.get("work_id") != self.work_id:
             raise ValueError("Temporal result does not match the Work ID")
         outcome, segments, head, questions = (result.get(key) for key in ("outcome", "segments", "integration_head", "questions"))
@@ -193,9 +194,7 @@ class _Work:
             if (outcome != "failed" or segments or head or questions or result.get("assessment_ref") is not None
                     or not result["summary"].strip() or run_id is None):
                 raise ValueError("no WorkRun record for the admitted revision")
-            retained = self.publish_result(result, run_id)
-            self.print_result(result, run_id, work_run_record=False, unresolved_effect_ids=None)
-            return retained
+            return run_id, None, None, None
 
         admitted = self.load_admission()
         contract = work_records.load_core(self.root)
@@ -251,15 +250,30 @@ class _Work:
                 raise ValueError("CompletionAssessment does not match the final WorkRun")
         elif assessment_ref is not None:
             raise ValueError("Temporal returned an assessment not pinned by the WorkRun")
+        expected = {"integration_head": head}
+        if spec["target_name"] == "build_plan" and (outcome == "complete" or "build_plan_digest" in result):
+            expected["build_plan_digest"] = result.get("build_plan_digest")
+            if not isinstance(expected["build_plan_digest"], str):
+                raise ValueError("planning WorkRun has no plan digest")
+        if outcome == "complete" or "build_plan_digest" in expected or "result_reference" in final:
+            if "result_reference" not in final or artifact(final["result_reference"]) != expected:
+                raise ValueError("WorkRun result reference does not match its integration or planning evidence")
         if outcome == "complete" and (assessment is None or assessment["completion_state"] != "complete"
                 or assessment["graph_run_ids"] != final["graph_run_ids"]
                 or sorted(r["criterion_id"] for r in assessment["criterion_outcomes"] if r["outcome"] == "satisfied")
                 != sorted(r["criterion_id"] for r in spec["acceptance_criteria"])
-                or questions or final["unresolved_effect_ids"] or not head
-                or artifact(final["result_reference"]) != {"integration_head": head}):
+                or questions or final["unresolved_effect_ids"] or not head):
             raise ValueError("completed WorkRun has inconsistent acceptance, effects or integration evidence")
 
-        resolution = admitted["receipt"]["resolution"]
+        return binding["temporal_run_id"], final, contract, admitted["receipt"]["resolution"]
+
+    def retain_result(self, result: dict, run_id: str | None) -> bytes:
+        run_id, final, contract, resolution = self.verify_result(result, run_id)
+        if final is None:
+            retained = self.publish_result(result, run_id)
+            self.print_result(result, run_id, work_run_record=False, unresolved_effect_ids=None)
+            return retained
+        questions = result["questions"]
         report = {"work_run_record": True, "unresolved_effect_ids": final["unresolved_effect_ids"]}
         if questions:
             try:
@@ -267,13 +281,13 @@ class _Work:
             except (OSError, ValueError) as error:
                 report["question_map_error"] = str(error)
         # Retain the verified result before any cleanup. Collect can resume an interrupted cleanup.
-        retained = self.publish_result(result, binding["temporal_run_id"])
-        if outcome == "complete" and spec["target_name"] == "build":
+        retained = self.publish_result(result, run_id)
+        if result["outcome"] == "complete" and resolution["definition"]["target_name"] == "build":
             try:
-                report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], head)
+                report["task_cleanup"] = self.cleanup_tasks(final, contract, resolution["target"], result["integration_head"])
             except (OSError, ValueError) as error:
                 report["task_cleanup_error"] = str(error)
-        self.print_result(result, binding["temporal_run_id"], **report)
+        self.print_result(result, run_id, **report)
         return retained
 
     def publish_result(self, result: dict, run_id: str) -> bytes:
@@ -284,7 +298,7 @@ class _Work:
 
     def print_result(self, result: dict, run_id: str, **report) -> None:
         keys = ("outcome", "segments", "integration_head", "assessment_ref", "summary", "questions")
-        outline = {key: result[key] for key in ("status", "commit", "failures", "question_ids", "proposals")
+        outline = {key: result[key] for key in ("status", "commit", "failures", "question_ids", "proposals", "build_plan_digest")
                    if key in result}
         print(json.dumps({"work_id": self.work_id, "revision": self.revision, "workflow_id": self.workflow_id,
                           "run_id": run_id, **{key: result.get(key) for key in keys}, **outline, **report,

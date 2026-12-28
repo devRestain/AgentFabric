@@ -420,8 +420,10 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         _git(checkout, "commit", "-qm", "Task change")
         head = await head_commit(checkout)
         approved.append({"implementation": {"task_id": f"task{index}", "branch": branch, "branch_head": head,
-                                              "failed": False, "scope_violations": [], "commit_violations": []},
-                         "review": {"verdict": "pass", "reviewed_head": head, "needs_spec": False}})
+                                              "changed_paths": ["src/app.py"], "failed": False,
+                                              "scope_violations": [], "commit_violations": []},
+                         "review": {"verdict": "pass", "reviewed_head": head, "needs_spec": False},
+                         "criterion_ids": [f"ac-1-{index + 1}"]})
     attempts = approved if mode not in ("unreviewed", "wrong_head") else approved[:1]
     if mode == "unreviewed":
         attempts[0]["review"]["verdict"] = "fail"
@@ -476,8 +478,10 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         observed = _git(integration, "rev-parse", "HEAD")
 
     hc = fake_hc_cls(boot_status={"state": "idle", "app": "pi"}, on_send=answer)
+    criteria = {f"ac-1-{i}": dict(id=f"AC-1-{i}", text=f"Behavior {i}.", verify=f"Inspect case {i}.") for i in range(1, 4)}
     kwargs = dict(workflow_id="pf.demo.conflict", project="demo", segment=1, target=target, base_commit=base,
-                  approved=attempts, executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.",
+                  approved=attempts, criteria=criteria, criterion_ids=[],
+                  executor_ref="pi:gpt-6.2-sol:high", directive="Resolve only the conflict.",
                   role_bindings={"build_integrate": ["pi:gpt-6.2-sol:high"]}, lock_owner=owner, hc=hc)
     directory = config.run_dir(kwargs["workflow_id"], root)
     if mode in retry_modes:
@@ -566,6 +570,9 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert result["integrate_ok"] and result["integration_head"] == recorded
         assert json.loads((directory / "merge-2.output.json").read_bytes())["commit"] == recorded
         assert hc.prepared[0].role == "build_integrate"
+        prompt = (directory / "prompts/integrate_r2.md").read_text()
+        assert all(text in prompt for text in ("Behavior 1.", "Inspect case 1.", "Behavior 2.", "Inspect case 2."))
+        assert "Behavior 3." not in prompt
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
         assert await run_integrate(**kwargs, root=root) == result
         assert len(hc.launched) == 1

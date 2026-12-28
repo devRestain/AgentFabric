@@ -219,12 +219,17 @@ def test_reject_bad_aggregate_candidate(slice_case, fault, match):
 
 
 @pytest.mark.asyncio
-async def test_mechanical_node_and_exact_head(slice_case):
+async def test_mechanical_node_and_exact_head(slice_case, monkeypatch):
     repo, _, target, context = slice_case
     base = context["slice"]["base_commit"]
     head = commit(repo, {DOC: candidate_doc(reference(context["pin"])), TRACE: trace()})
+    async def admitted(*_):
+        return {}, {}
+
+    monkeypatch.setattr(work_activities, "_read_admission", admitted)
+    monkeypatch.setattr(work_activities, "_spec_context", lambda *_: context)
     inputs = {"node": {"handler_id": "productforge.slice_check"}, "assignment": None, "target": target,
-              "context": context, "integration_head": head, "project": "demo"}
+              "integration_head": head, "project": "demo", "work_id": "pf.demo.b1", "work_spec_revision": 1}
     result = await work_activities.run_work_node(inputs)
     assert result["checks_passed"] and result["slice_evidence"]["base_commit"] == base
     result = await work_activities.run_work_node(dict(inputs, integration_head=base))
@@ -243,7 +248,7 @@ def test_receipt_binds_slice_to_original_base_and_full_ac_verify(slice_case):
                   "specs_approval": handoff["specs_approval"], "input_pins": {
                       "specs": {"ref": context["pin"]}, "target": {"commit": handoff["base_commit"]}}}
     spec = {"constraints": '{"scope_ref":"D-1","change_level":"detail"}', "acceptance_criteria": [
-        {"criterion_id": "ac-10-1", "description": "AC-10-1: Search is case insensitive."}]}
+        {"criterion_id": "ac-10-1", "description": acceptance.description(context["criteria"]["ac-10-1"])}]}
     actual = work_activities._spec_context(resolution, spec, ["ac-10-1"])
     assert actual["slice"] == handoff
     assert actual["criteria"] == context["criteria"]
