@@ -786,8 +786,8 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     commit(run.checkout, "demo/directions")
 
     def assign(data):
-        assert list(data["rework"]["directions"]) == ["I-1-1"]
-        plan = allocation(("alpha", []), deferred=["I-1-1"])
+        assert data["rework"]["directions"] == {}  # the queued adjust already replaces I-1-1
+        plan = allocation(("alpha", []))
         plan["assignments"][0]["adjustments"] = ["D-3/D1"]
         return plan
 
