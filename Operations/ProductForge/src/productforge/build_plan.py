@@ -521,7 +521,9 @@ def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str
     target = plan["target"]
     lines = [f"BUILD 계획 {digest}", f"명세 {plan['pin']}",
              f"대상 {plan['github_repo']} · {target['integration_branch']} @ {plan['base']}"]
-    lines.extend(f"{n}. {row['title']} — Work {len(row['works'])}건" for n, row in enumerate(plan["results"], 1))
+    for n, row in enumerate(plan["results"], 1):
+        lines.append(f"{n}. {row['title']} — Work {len(row['works'])}건")
+        lines.extend(f"   - {group['goal']} (기준 {len(group['verify'])}개)" for group in row["works"])
     held = plan["held"]
     lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합 · Work {data['works_done']}/{data['works_total']} 완료")
     lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 충족 · {len(data['criteria_merged'])} 병합 · {len(held)} 보류")
