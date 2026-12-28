@@ -69,6 +69,7 @@ def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> st
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
 - Start each implement `node_id` with the feature it serves, then what it adds, in at most 24 characters (`mailbox-intake-api`). It names the worker's terminal.
 - Give implements non-empty edit scopes relative to the target checkout (trailing `/` for directories). Keep overlapping scopes in dependency order. Use only segment criterion ids; the implement tasks must collectively cover all of them.
+- Every implement `check` runs again on the integrated tree before the final check. Make it valid both in the task checkout and after all merges, including planned moves. Put assertions specific to the final layout in the final check.
 - When a scope includes pages under `Sites/`, name the API paths, page states and phone and desktop widths to verify in the goals. The final check also runs `make -C Sites check`.
 {slice_rule}- Use a Team candidate for the node's handler. Pick from those whose usage is `allow` if any; otherwise leave limit handling to the interpreter. Never choose an evaluator.
 - If the admitted work is blocked, return `summary` and `questions` with at least one blocking question, instead of a graph.
