@@ -56,8 +56,11 @@ class _UsageWait:
         return min(self.deadline, reset)
 
 
-def _error_type(error: ActivityError) -> str | None:
-    return error.cause.type if isinstance(error.cause, ApplicationError) else None
+def _error_type(error: ActivityError | ChildWorkflowError) -> str | None:
+    cause = error.cause
+    while isinstance(error, ChildWorkflowError) and isinstance(cause, ActivityError):
+        cause = cause.cause
+    return cause.type if isinstance(cause, ApplicationError) else None
 
 
 def _artifact(artifact_id: str, revision: str, content) -> dict:
@@ -270,7 +273,7 @@ class _Run:
         try:
             result = await asyncio.shield(handle)
         except (ActivityError, ChildWorkflowError, WorkflowAlreadyStartedError) as error:
-            error_type = _error_type(error) if isinstance(error, ActivityError) else None
+            error_type = None if isinstance(error, WorkflowAlreadyStartedError) else _error_type(error)
             if error_type == DEFINITE_FAILURE:
                 result = {"failed": True, "summary": error.cause.message}
             elif error_type in (PROVIDER_LIMIT, "ProviderLimitError"):
@@ -552,7 +555,8 @@ class _Segment:
         try:
             # start_effect issues the Activity/child handle before settlement;
             # settle shields that handle while reconciling its receipt.
-            if profile and not handler.child_workflow:
+            resumable = profile and not handler.child_workflow
+            if resumable:
                 result, receipt, ref = await run.resume_limited(
                     effect, handler.activity, inputs, effect_id, gate, assignment["executor_id"], handler.success,
                     graph_id=self.graph_id, generation=generation, can_resume=can_start, on_limit=evidence,
@@ -574,7 +578,7 @@ class _Segment:
                 run.unresolved.append(effect_id)
             stop = error if isinstance(error, _TechnicalStop) else _TechnicalStop(f"Could not settle {nid}: {error}")
             return graphrun.NodeOutcome("unknown", generation, stop)
-        if not (result and result.get("provider_limit")):  # already journaled by on_limit
+        if not (resumable and result and result.get("provider_limit")):  # already journaled by on_limit
             evidence(receipt, ref)
         if result is None:
             if handler.uncertain:

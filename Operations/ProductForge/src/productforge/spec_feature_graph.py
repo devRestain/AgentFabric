@@ -671,12 +671,17 @@ async def commit_fix_node(state: SpecFeatureState) -> dict[str, Any]:
     return await _commit_feature_after_writer(state, "fix", max(1, int(state["reviews"])))
 
 
+def _proposal_stops(state: SpecFeatureState) -> bool:
+    """A managed Cycle passes proposals to the integrated review; the feature's own files still get theirs."""
+    return bool(state.get("outline_proposals")) and not state.get("goal")
+
+
 def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -> str:
     if state.get("status") == "scope_violation":
         return "scope_violation"
     if state.get("needs_human"):
         return "needs_human"
-    if proposals and state.get("outline_proposals"):
+    if proposals and _proposal_stops(state):
         return "outline_proposal"
     return "running"
 
@@ -806,7 +811,7 @@ async def route_finalize(state: SpecFeatureState) -> dict[str, Any]:
         status = "scope_violation"
     elif state.get("needs_human"):
         status = "needs_human"
-    elif state.get("outline_proposals"):
+    elif _proposal_stops(state):
         status = "outline_proposal"
     elif state.get("verdict") == "pass":
         status = "ready"

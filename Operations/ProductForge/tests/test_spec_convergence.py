@@ -764,7 +764,8 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     run.allocations.update({2: assign, 3: assign, 4: assign})
     result = await run.execute(2, adjustments=["D-3"])
     first = run.cycles()[1]
-    assert first["features"]["alpha"]["result"] == "outline_proposal" and first["merged"] == ["bravo", "charlie"]
+    assert first["features"]["alpha"]["result"] == "budget_exhausted" and first["merged"] == ["bravo", "charlie"]
+    assert [row["text"] for row in first["inbox"]] == ["기록 방식을 확인해 주세요."]
     assert result["outcome"] == "complete", [(c["stop_reason"], c["gate"]["failures"]) for c in run.cycles()]
     assert [path.parent.name for path in run.directory.glob("spec/features/*/facts.md")] == ["bravo"]
     assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before

@@ -330,7 +330,10 @@ not-yet-started assignment within the same admitted role in model-guide order, r
 assignment generation and its evidence. Unknown usage or a provider-limit error is not
 availability: provider calls wait and re-observe with backoff from 5 to 30 minutes, up to 6 hours
 per decision point, then return work to the Director if still blocked. A node waiting on usage
-occupies a parallel slot. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
+occupies a parallel slot. A feature loop that hits a limit during a turn waits inside its child
+workflow until the reset the provider named, or 75 minutes when it named none, and then launches that
+turn again within its normal attempts. A reset more than 6 hours away, or a limit that outlasts the
+attempts, is a definite failure of that feature run. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
 classifications and limits.
 Definite failures can take failure edges; an unknown outcome stays unresolved, not safe to retry.
 
@@ -552,8 +555,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
-   clean one left by an earlier run forward when all its commits are already in the new base; provider panes
-   use per-node working folders. Code groups assigned features linked by a shared direction, a
+   clean one left by an earlier run forward when all its commits are already in the new base. Otherwise they
+   keep its commits on a `-kept-<commit>` branch and start a fresh one. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
    reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
    Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
    group is one chain ordered by `after`, then the count of rules and names the feature owns, then
@@ -689,7 +692,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
 A passing review returns `verified_commit`. Full and writable focused runs may route a failure to
 `fix → commit_fix → review` within `review_budget` (`5` by default). Micro and review-only runs do
 not route to `fix`.
-`needs_human`, scope violations and Detail outline proposals go to `finalize` without a pass.
+`needs_human` and scope violations go to `finalize` without a pass. So do Detail outline proposals,
+except in a managed Cycle: there the feature's own files still get their review and can merge, while
+the proposals reach the integrated review through the `inbox`.
 Never widen scope on failure.
 
 - **Detail:** first project Detail writes behavior, AC and Verify for every REQ in scope. Later

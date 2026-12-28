@@ -49,6 +49,7 @@ from productforge.spec_v2_activities import (
     write_cycle_record_activity,
     write_spec_questions_activity,
 )
+from productforge.work_method import PROVIDER_LIMIT
 from productforge.work_methods import SPEC_CAPABILITIES
 from productforge.work_workflow import WorkRunWorkflow
 from spec_tree import spec_tree, write_spec
@@ -103,6 +104,7 @@ class StubFeatures:
         self.result: dict[str, str] = {}
         self.result_by_cycle: dict[int, dict[str, str]] = {}
         self.crash: set[str] = set()
+        self.limited: set[str] = set()
         self.skip_edits: set[str] = set()
         self.move_tip: set[str] = set()
         self.required_overlap = 0
@@ -125,6 +127,8 @@ class StubFeatures:
                     self.release.set()
                 await asyncio.wait_for(self.release.wait(), timeout=5)
             fid = params.feature
+            if fid in self.limited:
+                raise ApplicationError("limit", type=PROVIDER_LIMIT, non_retryable=True)
             if fid in self.crash:
                 raise ApplicationError("fixture child failed", non_retryable=True)
             worktree = Path(params.worktree)
@@ -776,6 +780,19 @@ async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(t
     assert checkpoint["state"] == "unknown" and "feature.auth" in checkpoint["active_node_ids"]
     [unknown] = [r for r in records["ExecutionReceipt"] if r["outcome"] == "outcome_unknown"]
     assert records["WorkRun"][-1]["unresolved_effect_ids"] == [unknown["effect_id"]]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_feature_stopped_by_a_usage_limit_is_a_known_failure(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"])
+    harness = CycleHarness(temporal_env, repo, "cycle-child-limit")
+    harness.child.limited.add("auth")
+    async with harness.worker():
+        result = await harness.cycle(1)
+    records = harness.records[result["work_id"]]
+    [receipt] = [r for r in records["ExecutionReceipt"] if r["effect_id"].endswith("feature.auth.n2")]
+    assert result["outcome"] == "failed" and receipt["outcome"] == "failed"
+    assert not records["WorkRun"][-1].get("unresolved_effect_ids")
 
 
 @pytest.mark.asyncio(loop_scope="module")

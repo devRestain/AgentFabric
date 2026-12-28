@@ -23,6 +23,7 @@ from productforge.config import validate_project_id
 from productforge.git_ops import (
     abort_merge,
     ensure_task_worktree,
+    set_aside_task_branch,
     head_commit,
     is_ancestor,
     merge_head,
@@ -2078,6 +2079,9 @@ async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -
     worktrees = {}
     for fid in params.features:
         _heartbeat({"stage": "prepare", "feature": fid})
+        # No writer of this Work has started, so commits outside the candidate belong to an earlier, stopped Work.
+        await set_aside_task_branch(params.specs_repo, *feature_worktree_path(
+            params.specs_repo, params.project, fid, params.cycle), candidate)
         worktrees[fid] = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(
             params.specs_repo, params.project, fid, params.cycle, candidate,
         ))
