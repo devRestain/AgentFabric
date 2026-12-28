@@ -618,11 +618,13 @@ def read_results(additions: Iterable[Addition], intents: Iterable[Addition], *, 
             continue
         original = inspect_submission(intent, tuples=source.tuples if source else tuples,
                                       limits=source.limits if source else limits)
-        if shared:
-            original = decode_frame(intent.raw, origin=intent.entry.origin, path=intent.path, codecs=codecs,
-                                    tuples=source.tuples, limits=source.limits)
-        results[publication.path] = _correlate(publication, intent, original, codecs=codecs, tuples=tuples,
-                                               limits=limits, scanner=scanner, binding=source)
+        result = _correlate(publication, intent, original, codecs=codecs, tuples=tuples,
+                            limits=limits, scanner=scanner, binding=source)
+        if shared and result.frame.payload["disposition"] == "admitted":
+            # A refusal is bound by path and submission digest; its source may be refused for failing this decode.
+            decode_frame(intent.raw, origin=intent.entry.origin, path=intent.path, codecs=codecs,
+                         tuples=source.tuples, limits=source.limits)
+        results[publication.path] = result
     return tuple(results.values())
 
 
