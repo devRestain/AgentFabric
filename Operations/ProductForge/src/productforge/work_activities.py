@@ -17,8 +17,9 @@ from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
 from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_methods, work_records
-from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
-from productforge.evaluation import run_segment_evaluation
+from productforge import spec_admission, spec_graph, spec_graph_inputs, spec_references
+from productforge.acceptance import load_spec_files, parse_acceptance, requirement_material, select_requirements
+from productforge.evaluation import judge_segment, run_segment_evaluation
 from productforge.git_ops import is_ancestor
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, make_pane_name, run_interactive_node
 from productforge.models import OPERATION_ID, ComposeGraphInput, RunTaskReviewInput, RunWorkerTaskInput, WorkRunInput
@@ -82,7 +83,8 @@ def _spec_context(resolution: dict, spec: dict, criteria: list[str]) -> dict:
     pin = resolution["input_pins"]["specs"]["ref"]
     if _git(repo, "--no-replace-objects", "for-each-ref", "refs/replace", check=True).stdout:
         raise ValueError("Specs checkout must not use Git replacement objects")
-    files = load_spec_files(repo, pin.removeprefix("Specs@"), resolution["project"])
+    sha, project = pin.removeprefix("Specs@"), resolution["project"]
+    files = load_spec_files(repo, sha, project)
     all_acs = parse_acceptance(files)
     descriptions = {row["criterion_id"]: row["description"] for row in spec["acceptance_criteria"]}
     selected = {}
@@ -92,7 +94,19 @@ def _spec_context(resolution: dict, spec: dict, criteria: list[str]) -> dict:
             raise ValueError(f"{cid}: pinned Specs text does not match the admitted description")
         selected[cid] = ac
     reqs = list(dict.fromkeys(row["req"] for row in selected.values()))
-    result = {"pin": pin, "criteria": selected, "requirements": requirement_sections(files, reqs)}
+    adrs = spec_graph_inputs.committed_adrs(repo, project, sha)
+    contracts = {}
+    if pointers := spec_graph.external_pointers(dict(files)):
+        target = resolution["target"]
+        if target["kind"] == "agentfabric":
+            source, commit = Path(target["repo"]), resolution["input_pins"]["target"]["commit"]
+        else:
+            cycles = spec_admission.project_cycles(spec_admission._ProjectTree(repo, project, sha))
+            source = config.repo_root()
+            commit = cycles[-1]["inputs"].get("contract_commit", "") if cycles else ""
+        contracts = spec_references.cited_excerpts(source, project, commit, pointers)
+    result = {"pin": pin, "criteria": selected,
+              "requirements": requirement_material(files, reqs, adrs=adrs, contracts=contracts)}
     if handoff := _slice_context(resolution, spec):
         exact = {cid.upper(): all_acs.get(cid.upper()) for cid in descriptions}
         approved = exact if handoff["pure_fix"] else resolution["method_inputs"]["slice"]["criteria"]
@@ -152,6 +166,8 @@ def _render_prompt(spec: dict, criteria: list[str], spec_context: dict, target_c
          "cost": profile.cost, "note": profile.note}
         for profile in reg.model_guide.executors if profile.executor in refs.values()
     ]
+    reqs = [spec_context["criteria"][cid]["req"] for cid in criteria]
+    spec_context = {**spec_context, "requirements": select_requirements(spec_context["requirements"], reqs)}
     handoff = spec_context.get("slice")
     if handoff is not None:
         spec_context = {**spec_context, "slice": _worker_slice(handoff)}
@@ -646,8 +662,8 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             **common, task=metadata, task_result=params["implementation"], criteria=criteria,
             checks=params["implementation"]["checks"], spec_sha=context["pin"].removeprefix("Specs@"),
             integration_worktree=target["integration_worktree"], base_commit=params["base_commit"],
-            requirement_sections=context["requirements"], directive=directive, executor_ref=executor_ref,
-            role_bindings=role_bindings,
+            requirement_sections=select_requirements(context["requirements"], metadata["req"]),
+            directive=directive, executor_ref=executor_ref, role_bindings=role_bindings,
         ), root=root, hc=hc, **slice_kwargs)
     if handler == "implement":
         if handoff is not None and not handoff["pure_fix"]:
@@ -655,7 +671,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             if not set(task["scope"]) <= paths:
                 raise ValueError("Compiled task scope is outside the admitted slice paths")
         criteria = [context["criteria"][key] for key in task["criterion_ids"]]
-        metadata = dict(task, id=params["effect_id"], executor=params["assignment"]["role_id"],
+        metadata = dict(task, id=params["effect_id"], node_id=node["node_id"], executor=params["assignment"]["role_id"],
                         req=list(dict.fromkeys(row["req"] for row in criteria)))
         previous = params.get("rework")
         base_commit = previous["branch_head"] if previous else params["base_commit"]
@@ -663,8 +679,8 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
         result = await build_activities.run_worker_task(RunWorkerTaskInput(
             **common, task=metadata, criteria=criteria, spec_sha=context["pin"].removeprefix("Specs@"), target=target,
             base_commit=base_commit, dependency_branches=list(dependencies), dependency_heads=dependencies,
-            requirement_sections=context["requirements"], directive=directive, executor_ref=executor_ref,
-            role_bindings=role_bindings, rework_findings=params["rework_findings"],
+            requirement_sections=select_requirements(context["requirements"], metadata["req"]),
+            directive=directive, executor_ref=executor_ref, role_bindings=role_bindings, rework_findings=params["rework_findings"],
         ), root=root, hc=hc, **slice_kwargs)
         if handoff is not None and not handoff["pure_fix"] and "changed_paths" in result:
             result["scope_violations"] = sorted(set(result["scope_violations"]) | (set(result["changed_paths"]) - paths))
@@ -707,20 +723,11 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
         pins.append((work_records.artifact_path(params["work_id"], ref, root), ref["content_digest"]))
     if any(path.resolve() != path or core.prefixed(sha256(path.read_bytes())) != digest for path, digest in pins):
         raise ValueError("Prepared evaluation evidence changed")
-    token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in params["criteria"]))
-    try:
-        evaluated = await run_interactive_node(
-            role=params["evaluator_role"], executor_ref=params["executor_ref"], role_bindings=params["role_bindings"],
-            node="eval_review",
-            prompt=prompt.read_text(), result_path=directory / "eval-officer.json", workflow_id=eid,
-            round_num=segment, cwd=target["integration_worktree"], run_dir=directory, hc=hc, slot=True, slot_root=root,
-        )
-    finally:
-        schemas.eval_target_criteria.reset(token)
-    await build_activities.assert_integration(target, head)
-    ref = work_records.artifact_reference(core.core_id(f"{eid}.evidence", "pf-evidence"), head, data)
-    questions = build_activities._normalize_questions(evaluated.get("questions", []), params["evaluator_role"])
-    return {**evaluated, "questions": questions, "evidence_references": [ref]}
+    for ac, observation in zip(ids, bundle["command_evidence"], strict=True):
+        raw = json.loads((directory / "evidence" / f"{ac}.json").read_bytes())
+        if observation["ac"] != ac or any(raw.get(key) != value for key, value in observation.items()):
+            raise ValueError("Prepared Verify observation changed")
+    return await judge_segment(params, prompt.read_text(), bundle, root=root, hc=hc)
 
 
 async def _admitted_registry(work_id: str, revision: int, root: Path | None = None) -> registry.Registry:

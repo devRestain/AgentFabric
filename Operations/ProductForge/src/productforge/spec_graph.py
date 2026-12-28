@@ -95,6 +95,8 @@ class Graph:
     _page: tuple[PageItem, ...]
     _incoming: Mapping[str, tuple[str, ...]]
     defined_names: frozenset[str] = frozenset()  # titles and aliases claimed by facts
+    anchors: Mapping[tuple[str, str], str | None] = field(default_factory=dict)
+    pointers: Mapping[str, str] = field(default_factory=dict)
 
     def users(self, id: str) -> list[str]:
         return list(self._incoming.get(id, ()))
@@ -803,7 +805,7 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                 notes.append(Note("c", id, node.path, node.line,
                                   "Keep this fact in its requirement unless it has two users or a cross-feature hand-off."))
     graph = Graph(dict(sorted(nodes.items())), dict(sorted(files.items())), content, tuple(page),
-                  {id: tuple(users) for id, users in sorted(incoming.items())}, frozenset(names))
+                  {id: tuple(users) for id, users in sorted(incoming.items())}, frozenset(names), anchors, pointers)
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)
 

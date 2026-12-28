@@ -1,7 +1,7 @@
 """Pinned Specs links in the WorkRun requirement context."""
 
 from productforge import specs
-from productforge.acceptance import load_spec_files, parse_acceptance
+from productforge.acceptance import load_spec_files, parse_acceptance, select_requirements
 from productforge.work_activities import _spec_context
 from test_build_git_ops import _git
 from test_specs import make_project, write
@@ -45,7 +45,7 @@ def test_work_context_handles_inline_code_reference_labels_and_inline_link_colli
                                     for cid in ids]}
     context = _spec_context({"project": "demo", "specs_repo": str(specs_repo),
                              "input_pins": {"specs": {"ref": f"Specs@{sha}"}}}, spec, ids)
-    sections = context["requirements"]
+    sections = select_requirements(context["requirements"], ["REQ-100", "REQ-101"])
     assert "### spec/features/search/details/limits.md" in sections["REQ-100"]
     assert "25개" in sections["REQ-100"]
     assert "### spec/features/search/details/order.md" in sections["REQ-100"]

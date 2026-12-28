@@ -768,6 +768,9 @@ not an Officer. `productforge-build` supplies the Director procedure.
    criterion `ac-<n>-<m>` to the exact `AC-<n>-<m>: <text>` at that pin. `constraints` is bounded
    data: `change_level` is `none`, `detail`, `outline` or `new` (first build of a new spec);
    `max_tasks` may lower the method's implement-node limit.
+   Before publication, size `CompletionAssessment`, `RemainingWork` and `RunEvaluation` against
+   the live Core limits, including the last admitted segment, both evidence references, retry IDs
+   and the full gap budget. If they cannot fit, report how many trailing criteria to split off.
    Admission resolves the Team and target locally, pins the live Core contract, and publishes the
    immutable draft, validated WorkSpec and resolution receipt together. Changed acceptance or
    authorization must go through Admission again. Slice BUILD additionally names the confirmed
@@ -802,9 +805,11 @@ not an Officer. `productforge-build` supplies the Director procedure.
    the exact admitted base for its first segment; continuations use the recorded accepted head.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
    eligible executors, usage decisions and any carried gaps/findings.
-   The cited REQ sections, ACs and Verify text come from the Specs pin; this includes
-   the linked `details/` files for each cited REQ (including links through another detail file).
-   Missing detail fails preparation. The Manager emits graph data only, or returns questions
+   Manager, implementers, reviewers and evaluator receive their cited REQ sections, ACs and Verify
+   text from the Specs pin. Include linked detail sections (whole files for file links), transitive
+   facts, external rows with their pinned excerpts, cited accepted ADRs and linked REQs, once per
+   prompt. An external row's user links are backlinks. References never add assignments or write
+   scope. An unresolved rule fails preparation. The Manager emits graph data only, or returns questions
    when the admitted work is blocked. At run binding and composition, BUILD rechecks the Team
    digest and compares only executor selections with the admitted definition (§2). SOUL text,
    skill text and capability prompt or schema edits alone do not invalidate Admission; BUILD
@@ -814,7 +819,8 @@ not an Officer. `productforge-build` supplies the Director procedure.
    independent review of its exact output. A review node has one graph attempt; rework is only
    via a failure edge back to its implementation, with at most two traversals. Review success
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
-   scopes and criteria must cover the segment's admitted work without widening it. A single
+   scopes and criteria must cover the segment's admitted work without widening it.
+   A read-only review limitation is neither a product defect nor a passing test. A single
    integrate handler joins all review paths and merges only the reviewed commits; its fixed
    executor handles conflicts only. For an unresolved merge, returned spec questions, a provider
    limit or invalid integrator output, abort an unfinished merge only while the WorkRun holds the
@@ -826,7 +832,8 @@ not an Officer. `productforge-build` supplies the Director procedure.
    exact recorded output. Save and record that commit under `refs/productforge/rollback/<work_id>/<n>`,
    then compare-and-swap the branch to the pre-merge head and update the checkout without resetting
    the branch again. If the branch has moved, refuse and record the observed head. A single
-   mechanical check follows integration. The evaluator is never a
+   mechanical check follows integration, rerunning all implement checks before the final check.
+   The evaluator is never a
    graph executor. ProductForge compiles the
    bounded graph into Core `GraphSpec`, nodes, edges and assignments, and validates the method
    and OperationKit graph before execution. One corrective prompt is allowed; a still invalid
@@ -837,14 +844,21 @@ not an Officer. `productforge-build` supplies the Director procedure.
    handoff (§7). On a pure fix against the active pin, the same decision guards against repinning.
    A mechanical failure blocks acceptance and publication.
 4. **Evaluation and continuation:** after each segment closes, code runs the command Verifies
-   for all admitted criteria on the current integration head. Each check and command Verify runs
+   for all admitted criteria on the current integration head. Verify is prose unless its **leading**
+   code span starts with `$ `, as in ``Verify: `$ python3 -m unittest tests.test_x` passes.``
+   Run only the span's text after `$ `. Success requires exit 0; express expected failure in the
+   command itself (`` `$ ! cmd` ``). An unmarked span is prose, never a command.
+   A failed, timed-out or unexecuted command bars `met` for its AC, both at evaluator correction
+   and before recording the assessment. Each check and command Verify runs
    in the target worktree with plain `bash -c`, resolving tools from the environment the Worker
    inherits from the account's interactive shell (see [`productforge-runtime`](.agents/skills/productforge-runtime/SKILL.md)).
    Commands are not sandboxed and have a 15-minute timeout each. The independent EvalOfficer judges every admitted criterion
    with current evidence and reviews the full integrated diff for cross-task conflicts. A
    criterion passing in an earlier segment must still pass now. `complete` requires a completed
    graph and all admitted criteria `satisfied` in the current assessment. `RemainingWork` records
-   the `unmet` or `not_run` gaps. Without a WorkSpec `continuation_policy`, return to the Director
+   the `unmet` or `not_run` gaps. Each BUILD gap summary uses at most 512 canonical JSON payload
+   bytes, including escapes; the evaluation artifact retains the complete reason. A failed write
+   leaves the last stored assessment pinned for collection. Without a WorkSpec `continuation_policy`, return to the Director
    after the first incomplete segment. With a policy, continuation targets only the gaps with
    the same Manager, within admitted bounds and the ceilings in the [Team registry](config/registry.json).
    Reaching a bound, a spec question or an exhausted admitted budget

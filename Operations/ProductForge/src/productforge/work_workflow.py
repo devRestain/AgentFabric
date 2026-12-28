@@ -436,8 +436,8 @@ class _Run:
             disposition = Disposition("continue", "remaining_work", summary)
         await self.method.post_step(self, segment, checkpoint, assessed, disposition)
         if remaining is not None:
-            self.remaining, self.repeats = remaining, repeats
             await self.write(("RemainingWork", remaining))
+            self.remaining, self.repeats = remaining, repeats
         return disposition
 
     async def end_notice(self, outcome: str, summary: str) -> None:

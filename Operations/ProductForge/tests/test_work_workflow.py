@@ -45,27 +45,6 @@ SUMMARY = "작업 결과를 확인했습니다."
 PARALLEL_STOPS = ("needs_spec_then_unknown", "needs_spec_then_technical")
 
 
-@pytest.mark.asyncio
-async def test_failed_assessment_write_keeps_previous_pin(monkeypatch):
-    async def evaluate(*args):
-        return SimpleNamespace(outcomes={"ac-1-1": "satisfied"}, evaluation_id="eval", evaluator_id="officer",
-                               evidence=[], assessment_evidence=None)
-
-    async def fail_write(*rows):
-        assert rows[1][0] == "CompletionAssessment"
-        raise ValueError("cannot persist assessment")
-
-    monkeypatch.setattr(work_workflow.workflow, "now", lambda: datetime.now(timezone.utc))
-    previous = {"assessment_id": "previous"}
-    run = SimpleNamespace(spec={"work_id": WORK_ID, "work_spec_revision": 1, "spec_digest": "digest",
-                                "acceptance_criteria": [{"criterion_id": "ac-1-1"}]},
-                          method=SimpleNamespace(evaluate=evaluate), write=fail_write, pins={}, run_id="run",
-                          graph_ids=["first", "second"], assessment=previous, assessment_ref="previous.json")
-    with pytest.raises(ValueError, match="cannot persist assessment"):
-        await work_workflow._Run.evaluate(run, SimpleNamespace(graph_id="second"), {"checkpoint_digest": "digest"})
-    assert run.assessment is previous and run.assessment_ref == "previous.json"
-
-
 def work_worker(client, *, task_queue, activities, **options):
     return Worker(client, task_queue=task_queue, workflows=[WorkRunWorkflow], activities=activities,
                   plugins=[LangGraphPlugin(graphs={})], **options)
@@ -224,7 +203,7 @@ class Scenario:
                     payload = {"bad_output": True}
             else:
                 task = actions._read_task(p, p["node"], root)
-                path = output / f"worker-{p['effect_id']}_r{p['segment']}.json"
+                path = output / f"worker-{node}_r{p['segment']}.json"
                 payload = dict(common, commits=[], checks=[])
                 if self.case in ("pane_limit", "pane_limit_cap") and (call == 1 or self.case == "pane_limit_cap"):
                     path.write_bytes(canonical({"error": {"type": "rate_limit_error"}}))
@@ -295,6 +274,13 @@ class Scenario:
                           "status": ("not_run" if exhausted else "unmet")
                           if (gap and row["id"] == "AC-1-1") or (regression and row["id"] == "AC-1-2") else "met",
                           "reason": f"Observed run {params['segment']}"} for row in params["criteria"]]
+            if self.case == "repeat":
+                judgments[0]["reason"] += '미실행"\n' * 512
+            if regression or self.case == "verify_timeout":
+                if len(hc.sent) == 1:
+                    judgments[-1]["status"] = "met"  # Deliberately contradict the recorded command failure.
+                else:
+                    assert "Verify did not succeed" in hc.sent[-1]
             findings = [{"ac": row["ac"], "severity": "high", "text": "Current gap."}
                         for row in judgments if row["status"] != "met"]
             (directory / "eval-officer.json").write_bytes(canonical(dict(summary=SUMMARY, judgments=judgments, findings=findings)))
@@ -303,8 +289,11 @@ class Scenario:
         if self.case == "evaluator_restart":
             hc = self.lose_response(hc) if activity.info().attempt == 1 else self.resume_pane
         try:
-            return await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
-                                                     root=root, hc=hc)
+            result = await actions.run_work_evaluation(dict(params, role_bindings=self.definition["role_bindings"]),
+                                                       root=root, hc=hc)
+            if self.case == "missing_verify":
+                result.pop("passed_verifies")
+            return result
         except (ValueError, PaneOutputError, ProviderLimitError) as error:
             raise actions._build_error(error) from None
 
@@ -333,12 +322,21 @@ def prepare(example, case):
         lines[i], lines[i + 1] = lines[i + 1], lines[i]
         path.write_text("".join(lines))
     verify = "sleep 30" if case == "verify_timeout" else "test -f src/1.py"
-    acceptance = f"- AC-1-1: Keep 한글.\n  - Verify: `{verify}` exits zero.\n"
+    acceptance = f"- AC-1-1: Keep 한글.\n  - Verify: `$ {verify}` exits zero.\n"
     if case in ("continue", "regression"):
         verify = "grep -q 'VERSION = 1' src/1.py" if case == "regression" else "test -r src/1.py"
-        acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `{verify}` exits zero.\n"
+        acceptance += f"- AC-1-2: Keep the checkout readable.\n  - Verify: `$ {verify}` exits zero.\n"
         example.draft["acceptance_criteria"].append({"criterion_id": "ac-1-2", "description": "AC-1-2: Keep the checkout readable."})
     spec = example.specs / PROJECT / REQUIREMENTS
+    if case == "single":
+        acceptance += "\n[Rule](facts.md#f-1) ADR-1 [detail](details/limit.md#limit)\n"
+        (spec.parent / "facts.md").write_text("# Facts\n### F-1\n**Limit.** Exactly seventeen. ADR-1\n")
+        details = spec.parent / "details"
+        details.mkdir(exist_ok=True)
+        (details / "limit.md").write_text("# Details\n## Limit\nUse inclusive bounds. [limit](../facts.md#f-1)\n")
+        decisions = example.specs / PROJECT / "decisions"
+        decisions.mkdir(exist_ok=True)
+        (decisions / "ADR-1.md").write_text("---\nstatus: accepted\n---\nOwner chose this limit.\n")
     spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
@@ -446,6 +444,14 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert json.loads(result.read_bytes())["integration_head"] == outcome["integration_head"]
         launched_evaluators = sum(pane.prepared[0].role == "build_eval" for pane in scenario.panes if pane.prepared)
         assert launched_evaluators == segments + (case == "evaluator_limit")
+    if case == "single":
+        prompts = list(config.state_root(example.root).rglob("prompts/*.md"))
+        assert len(prompts) == 4  # Manager, implementer, reviewer and evaluator
+        for prompt in prompts:
+            for rule in ("Exactly seventeen.", "Use inclusive bounds.", "Owner chose this limit."):
+                assert prompt.read_text().count(rule) == 1
+        review = next(path for path in prompts if path.name.startswith("task_review-"))
+        assert "not itself a product defect" in review.read_text()
     if case in ("single", "parallel", "pane_limit", "usage_recovers"):
         await replay(history)
     if case == "parallel":
@@ -499,6 +505,10 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         assert not scenario.evaluations
     if case == "repeat":
         assert final["repeated_gap_count"] == 2
+        gap = written("RemainingWork")[0]["gaps"][0]["summary"]
+        proof = written("RunEvaluation")[0]["evidence_references"][0]
+        full = json.loads(records.artifact_path(WORK_ID, proof, example.root).read_bytes())["judgments"][0]["reason"]
+        assert len(canonical(gap)) - 2 <= 512 and full.startswith(gap) and full.count("미실행") == 512
         assert len({row["gap_signature"] for row in written("RemainingWork")}) == 1
     if case == "wait":
         timers = [event for event in history.events if event.event_type == EventType.EVENT_TYPE_TIMER_FIRED]
@@ -923,11 +933,21 @@ async def test_admission_failure_records_and_notifies(failure, temporal_env, exa
 
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("case,number", [("single", 2), ("needs_spec", 3), ("invalid", 4),
-                                         ("evaluation_failed", 5), ("verify_timeout", 6)])
+                                         ("evaluation_failed", 5), ("verify_timeout", 6),
+                                         ("continue", 7), ("missing_verify", 8)])
 async def test_director_commands(case, number, temporal_env, example, fake_hc_cls, monkeypatch, capsys):
     prepare(example, case)
     if case == "verify_timeout":
         monkeypatch.setattr(evaluation, "COMMAND_TIMEOUT_SECONDS", 1)
+    if case == "continue":
+        write = records.write_record
+
+        def fail_second(work_id, kind, row, **kwargs):
+            if kind == "CompletionAssessment" and len(row["graph_run_ids"]) == 2:
+                raise ValueError("failed to store second assessment")
+            return write(work_id, kind, row, **kwargs)
+
+        monkeypatch.setattr(records, "write_record", fail_second)
     queue = f"director-{case}"
     # Distinct workflow IDs within the same disposable Temporal namespace.
     work_id = f"{WORK_ID[:-1]}{number}"
@@ -1059,6 +1079,12 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
 
     summary = json.loads(await command("collect"))
     assert sequence == ["connect", "stdout", "record"] and len(events) == 1
+    if case == "continue":
+        assert expected["outcome"] == "failed" and expected["segments"] == 2
+        assert expected["assessment_ref"].endswith(".s1.assessment.json")
+    if case == "missing_verify":
+        assert expected["outcome"] == "failed" and expected["assessment_ref"] is None
+        assert not (run_dir.parent / "records/CompletionAssessment").exists()
     if case == "single":
         assert summary["task_cleanup"] == [{"branch": task_branch, "status": "cleaned"}]
         assert not task_path.exists()

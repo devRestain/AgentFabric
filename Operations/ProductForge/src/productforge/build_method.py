@@ -12,6 +12,7 @@ from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
 
 from productforge import admission, config, registry, schemas, work_records as records
+from productforge.acceptance import select_requirements
 from productforge.models import ComposeGraphInput
 from productforge.work_method import DirectorStop, Disposition, Evaluation, NodeHandler, TechnicalStop, effect_id
 
@@ -496,7 +497,8 @@ class BuildMethod:
                       graph_evidence=segment.evidence, criteria=criteria, admitted_criteria=admitted,
                       previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],
                       evaluator_role_digest=run.definition["evaluator_role_digest"],
-                      executor_ref=run.definition["executor_refs"][executor], requirement_sections=context["requirements"],
+                      executor_ref=run.definition["executor_refs"][executor],
+                      requirement_sections=select_requirements(context["requirements"], [row["req"] for row in criteria]),
                       spec_sha=context["pin"].removeprefix("Specs@"))
         effect = await run.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True)
         outcome, _, ref = await run.resume_limited(effect, "evaluate", params, eid, gate, executor, lambda _: True,
@@ -506,6 +508,11 @@ class BuildMethod:
         judgments = {row["ac"].lower(): row for row in outcome["judgments"]}
         if sorted(judgments) != sorted(ids) or len(judgments) != len(outcome["judgments"]):
             raise TechnicalStop("Evaluation did not judge exactly the admitted criteria")
+        for row in criteria:
+            ac = row["id"]
+            if (row["command"] is not None and judgments[ac.lower()]["status"] == "met"
+                    and ac not in outcome.get("passed_verifies", [])):
+                raise TechnicalStop(f"{ac} cannot be met without a successful Verify command")
         terms = {"met": "satisfied", "unmet": "unmet", "not_run": "not_run"}
         return Evaluation(eid, executor, {cid: terms[row["status"]] for cid, row in judgments.items()},
                           [ref, *outcome["evidence_references"]], outcome["summary"], outcome,
@@ -522,4 +529,5 @@ class BuildMethod:
             raise DirectorStop("인수 기준은 충족했지만 빌드 그래프의 실행 조건을 충족하지 못했습니다.")
 
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
-        return {row["ac"].lower(): row["reason"] for row in evaluation.domain["judgments"] if row["status"] != "met"}
+        return {row["ac"].lower(): records.build_gap_summary(row["reason"])
+                for row in evaluation.domain["judgments"] if row["status"] != "met"}

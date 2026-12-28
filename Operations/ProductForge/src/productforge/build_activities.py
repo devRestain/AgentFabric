@@ -13,7 +13,7 @@ from operationkit.canonical import canonical
 from temporalio import activity
 
 from productforge import branch_locks, config, specs, work_records
-from productforge.acceptance import authority_map, load_spec_files, parse_acceptance, requirement_sections
+from productforge.acceptance import authority_map, load_spec_files, mapped_sections, parse_acceptance
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
@@ -86,7 +86,7 @@ async def run_worker_task(params: RunWorkerTaskInput, *, hc: HcClient | None = N
                 "summary": "선행 작업의 변경 사항이 충돌해 구현을 시작하지 못했습니다."}
     start = prepared["start_commit"]
     directory = config.run_dir(params.workflow_id, root)
-    node = f"worker-{task_id}"
+    node = f"worker-{task.get('node_id', task_id)}"
     result = config.results_dir(params.workflow_id, root) / f"{node}_r{params.segment}.json"
     requirements = _requirement_context(params.requirement_sections, task["req"], params.spec_sha,
                                         directory, node, params.segment, slice_build=slice_context is not None)
@@ -545,7 +545,7 @@ def _feature_acceptance(files: list[tuple[str, bytes]], fid: str) -> dict:
         raise ValueError(f"{fid}: pinned requirements outside the mapped REQ band")
     if any(not row["expected"] for row in criteria.values()):
         raise ValueError(f"{fid}: each approved Verify needs an expected outcome")
-    requirement_sections(files, list(dict.fromkeys(row["req"] for row in criteria.values())))
+    mapped_sections(files, [row["req"] for row in criteria.values()], check_details=True)
     return criteria
 
 

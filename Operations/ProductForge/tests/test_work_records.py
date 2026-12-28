@@ -93,6 +93,36 @@ def test_build_capacity_accounts_for_both_evidence_references(tmp_path):
     records.require_build_assessment_capacity(contract, spec, "pf.eval")
 
 
+def test_later_segment_and_retry_width_change_the_build_split_point():
+    contract = records.load_core()
+    spec = sample_spec(records.live_pins(contract))
+    spec["work_id"] = "pf.examplexxxxxxxxxx.b1"
+    spec["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}"} for i in range(1, 20)]
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["continuation_policy"] = {"max_segments": 3}
+    with pytest.raises(ValueError, match="split off the last 1 of 19"):
+        records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["acceptance_criteria"].pop()
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+
+
+@pytest.mark.parametrize("kind", ["RemainingWork", "RunEvaluation"])
+def test_capacity_uses_each_record_limit(monkeypatch, kind):
+    contract = records.load_core()
+    spec = sample_spec(records.live_pins(contract))
+    schema = core.AdoptedCore.schema
+
+    def limited(self, name):
+        result = schema(self, name)
+        if name == kind:
+            result["x-agentfabric-contract"]["max_bytes"] = 1000
+        return result
+
+    monkeypatch.setattr(core.AdoptedCore, "schema", limited)
+    with pytest.raises(ValueError, match=kind):
+        records.require_build_assessment_capacity(contract, spec, "pf.eval")
+
+
 def test_every_record_validates_and_writes_to_owner_state(tmp_path):
     copy_core(tmp_path)
     contract = records.load_core(tmp_path)
