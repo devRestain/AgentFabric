@@ -1850,16 +1850,17 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             for did in obsolete_ids:
                 opened.pop(did)
             integration_plan.attach_direction_answers(opened, questions, decisions)
-            # The next review closes these; until then they are not work to assign.
+            # Replaced directions stay open until a review closes them, but are never work to assign.
             replaced = integration_plan.applied_replacements(cycles, directions)
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
+            withheld = replaced | integration_plan.replaced_choices(admitted_adjusts)
             rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
                 ac_gaps=ac_gap_features, answers=answered,
                 opened=opened,
             ) if managed else {"directions": opened})
             if managed:
-                dispatchable = {did: row for did, row in opened.items() if did not in replaced
+                dispatchable = {did: row for did, row in opened.items() if did not in withheld
                                 and (not slice_plan or slices.allows_direction(row, writable))}
                 shared, feature = integration_plan.split_directions(dispatchable, answered_questions=answered_questions)
                 rework["directions"] = feature

@@ -616,8 +616,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
    can supersede it, an applied `adjust` names it as `<I-ID> 대신`, or all assigned
-   participants merged. If a review keeps such a replaced direction open, later Cycles do not assign
-   it, and a later review can still close it. When code closes a direction because a path
+   participants merged. From the Cycle that admits such an `adjust`, the replaced direction is not
+   assigned; it stays open until a review closes it. When code closes a direction because a path
    disappeared, its findings remain eligible for allocation and review. A newer approval or owner
    answer can supersede an earlier direction. If an answer keeps the approved page, the
    next integrated review rejudges the page direction and issues a new direction for any edits still
