@@ -72,8 +72,9 @@ _PROMPT = {
              "do not reopen unchanged, previously reviewed areas. If no previously reviewed proposal is supplied, review in full. ",
 }
 _CORRECTION = ("If correction.json is present, answer every numbered blocker with the fix (or evidence it was wrong); "
-               "no unanswered or duplicate numbers. If absent, return answers: []. Write the entire corrected proposal, "
-               "preserving unchanged parts. ")
+               "no unanswered or duplicate numbers. If absent, return answers: []. Write the entire corrected proposal. "
+               "Recheck other criteria whose whole Verify is enabled by a correction to behavior, providers or test "
+               "fixtures; in the outline reassign them to the first result that now proves them. Preserve unrelated parts. ")
 CAPABILITIES = {_DRAFT: registry.Capability("2.0.0", _BOUNDARY + _DETAIL_RULES + _CORRECTION + "".join(_PROMPT.values()),
                                             {"oneOf": [schemas.NODE_SCHEMAS[node] for node in (_DRAFT, _DETAIL)]})}
 

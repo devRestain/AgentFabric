@@ -184,6 +184,8 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
         assert detail["outcome"] == "complete" and detail["segments"] == 3
         assert [node for _, node, _ in turns[2:]] == ["build_plan_draft", "build_plan_review", "build_plan_draft",
                                                      "build_plan_draft", "build_plan_review"]
+        redraft, _ = supplied(4)
+        assert "Recheck other criteria whose whole Verify is enabled by a correction" in redraft
         corrected, packet = supplied(6)
         feedback = json.loads(packet["correction.json"])
         assert feedback["baseline"]["blocking"] == [blocker] and len(feedback["answers"]) == 2
