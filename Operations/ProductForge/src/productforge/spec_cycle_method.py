@@ -706,7 +706,8 @@ class CycleMethod:
         else:
             adjustments = _adjustment_status(plan, features, merged)
         pending = [did for did, status in adjustments.items() if status["status"] != "applied"]
-        replaced = {id for did in adjustments.keys() - set(pending) for id in plan.get("decided_replacements", {}).get(did, ())}
+        replaced = {*plan.get("replaced_directions", ()), *(
+            id for did in adjustments.keys() - set(pending) for id in plan.get("decided_replacements", {}).get(did, ()))}
         if inbox_mode:
             # The review may retire a direction that an adjust applied in this Cycle replaces.
             plan = {**plan, "owner_can_supersede": sorted({*plan["owner_can_supersede"], *(replaced & plan["open_directions"].keys())})}

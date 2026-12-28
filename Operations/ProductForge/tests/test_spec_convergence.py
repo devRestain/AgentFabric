@@ -142,6 +142,7 @@ class Run:
                 reply = lambda: dict(self.reviews[number](), digest=kwargs["expected_digest"], summary=SUMMARY)
                 key = (node, number)
             elif node.removesuffix("-retry") == "final_review":
+                self.review_prompts["final"] = prompt
                 from stub_spec_review import final_pass, review_data
 
                 reply = lambda: {**final_pass(kwargs["expected_digest"], data=review_data(prompt), cwd=cwd),
@@ -771,13 +772,13 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before
 
 
-@pytest.mark.parametrize("status", ["obsolete", "unresolved"])
-async def test_an_applied_owner_replacement_closes_the_direction_it_names(example, monkeypatch, fake_hc_cls, temporal_env, status):
+@pytest.mark.parametrize("status, later", [("obsolete", ""), ("unresolved", "obsolete"), ("unresolved", "resolved")])
+async def test_an_applied_owner_replacement_closes_the_direction_it_names(example, monkeypatch, fake_hc_cls, temporal_env, status, later):
     from stub_spec_review import review_data
 
-    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"replaced-{status}")
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"replaced-{status}-{later}")
     path = "spec/features/bravo/requirements.md"
-    run.reviews[1] = lambda: review([finding("bravo")], [row(1, "bravo", path)])
+    run.reviews[1] = lambda: review([finding("bravo")], [{**row(1, "bravo", path), "decided": "옛 선택입니다."}])
     assert (await run.execute(1, limit=1))["outcome"] == "return_to_director"
     direction(run.checkout, "D-3", "adjust", "queued")
     record = run.directory / "directions/D-3.md"
@@ -806,7 +807,8 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     assert result["outcome"] == "return_to_director"
     # The replaced instruction is never handed out again, and only a review closes it.
     run.allocations[3] = lambda data: allocation(*((fid, []) for fid in data["rework"]["own_items"]))
-    run.reviews[3] = lambda: review(previous=[judged("I-1-1", "obsolete")])
+    run.reviews[3] = lambda: review(previous=[judged("I-1-1", later)])
     assert (await run.execute(3))["outcome"] == "complete", run.cycles()[-1]["gate"]
     assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
     assert review_data(run.review_prompts[3])["owner_can_supersede"] == ["I-1-1"]
+    assert review_data(run.review_prompts["final"])["decided"] == {}

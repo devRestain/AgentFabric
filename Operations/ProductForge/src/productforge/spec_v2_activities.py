@@ -1971,7 +1971,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                                    if did in replaced or row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
                                        cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
             management = {"rework": rework, "open_directions": opened, "obsolete_directions": obsolete,
-                          "owner_can_supersede": owner_can_supersede, "answered_questions": sorted(answered_questions)}
+                          "owner_can_supersede": owner_can_supersede, "replaced_directions": sorted(replaced), "answered_questions": sorted(answered_questions)}
             if earlier := integration_plan.earlier_review_findings(cycles, obsolete_ids=obsolete_ids):
                 management["earlier_findings"] = earlier
             if managed:
