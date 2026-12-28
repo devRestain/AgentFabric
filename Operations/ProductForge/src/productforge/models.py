@@ -103,6 +103,7 @@ class RunWorkerTaskInput:
     rework_findings: list[dict[str, Any]] = field(default_factory=list)
     dependency_heads: dict[str, str] = field(default_factory=dict)
     role_bindings: RoleBindings | None = None
+    reference_files: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -123,6 +124,7 @@ class RunTaskReviewInput:
     executor_ref: str | None = None
     directive: str = ""
     role_bindings: RoleBindings | None = None
+    reference_files: dict[str, str] = field(default_factory=dict)
 
 
 # --- Revision 2 spec workflows (SPEC.md sections 3-5) ---

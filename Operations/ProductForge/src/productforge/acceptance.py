@@ -7,8 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 from typing import TypedDict
+from urllib.parse import unquote
 
-from productforge import specs
+from productforge import spec_graph, specs
 from productforge.config import validate_project_id
 from productforge.specs import (
     _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
@@ -34,10 +35,15 @@ class Criterion(TypedDict):
 
 
 def _verification(value: str) -> tuple[str | None, str]:
-    # Match only the leading code span: subsequent spans belong to expected.
-    span = re.match(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)", value)
-    if span:
-        return span[2], value[span.end():].strip()
+    span = _INLINE_CODE.match(value)
+    text = span[2] if span else ""
+    if text[0:1] == text[-1:] == " ":  # Markdown's padding for a span that starts or ends with a backtick
+        text = text[1:-1]
+    if text.startswith("$ "):
+        command = text[2:]
+        if not command.strip():
+            raise ValueError("Verify: empty marked command")
+        return command, value[span.end():].strip() or "exit 0"
     return None, value
 
 
@@ -280,16 +286,26 @@ def _section_targets(section: str, document: list[str]) -> list[str]:
     return [target for _, target in _link_targets(visible + definitions)]
 
 
-def _with_details(contents: dict[str, bytes], source: str, fid: str, section: str,
-                  problems: list[str]) -> str:
-    """Append the feature's details/ documents the section reaches by links."""
+def _linked_path(source: str, target: str) -> str | None:
+    # Relative ADR links land beside spec/, not inside it.
+    path = _resolve_link(f"spec/{source}", target)
+    if path is None:
+        return source if target.strip("<>").startswith("#") else None
+    if not path.startswith("spec/") and not re.fullmatch(rf"decisions/ADR-{_ID}\.md", path):
+        raise ValueError(f"spec/{source}: link leaves spec/: {target}")
+    return path.removeprefix("spec/")
+
+
+def _check_details(contents: dict[str, bytes], source: str, fid: str, section: str,
+                   problems: list[str]) -> None:
+    """Validate local files at a historical authority pin, without loading a BUILD context."""
     prefix = f"features/{fid}/details/"
     pending = [(source, section)]
     details: dict[str, str] = {}
     for name, text in pending:  # grows while details link further details
         for target in _section_targets(text, contents[name].decode("utf-8").splitlines()):
             try:
-                linked = _resolve_link(name, target)
+                linked = _linked_path(name, target)
             except ValueError as error:
                 problems.append(f"spec/{name}: {error}: {target}")
                 continue
@@ -306,20 +322,10 @@ def _with_details(contents: dict[str, bytes], source: str, fid: str, section: st
             if _markdown(details[linked].splitlines())[1]:
                 problems.append(f"spec/{linked}: unclosed code fence")
             pending.append((linked, details[linked]))
-    for name, text in details.items():
-        section = section.rstrip("\r\n") + f"\n\n### spec/{name}\n\n{text}"
-    return section
 
 
-def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> dict[str, str]:
-    """Select exact REQ Markdown, including line endings, in citation order.
-
-    Like parse_acceptance, fenced examples do not define headings. A section
-    ends at the next level-one/two heading outside a fence, or the file's end.
-
-    Only the mapped features' requirements.md files define sections, and each section is followed by the details/ documents of its
-    feature that it links, directly or through other details, under a path header.
-    """
+def mapped_sections(files: list[tuple[str, bytes]], req_ids: list[str], *, check_details: bool = False) -> dict[str, str]:
+    """Exact mapped REQ Markdown, including original line endings and fenced examples."""
     contents = dict(files)
     if FEATURE_MAP_PATH not in contents:
         raise ValueError(f"spec/{FEATURE_MAP_PATH}: missing feature map")
@@ -339,18 +345,9 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
             continue
         requirement = None
         start = 0
-        fence = None
-        for index, raw_line in enumerate(lines):
-            line = raw_line.rstrip("\r\n")
-            marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
-            if fence is not None:
-                if (marker and marker[1][0] == fence[0]
-                        and len(marker[1]) >= len(fence) and not marker[2].strip()):
-                    fence = None
-                continue
-            if marker:
-                fence = marker[1]
-                continue
+        visible, unclosed = _markdown([line.rstrip("\r\n") for line in lines])
+        for number, line in visible:
+            index = number - 1
             if re.match(r"#{1,2}\s", line):
                 if requirement is not None:
                     sections[requirement] = "".join(lines[start:index])
@@ -363,16 +360,190 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
                         problems.append(f"spec/{name}:{index + 1}: duplicate {requirement}")
         if requirement is not None:
             sections[requirement] = "".join(lines[start:])
-        if fence is not None:
+        if unclosed:
             problems.append(f"spec/{name}: unclosed code fence")
     missing = [req for req in requested if req not in sections]
     if missing:
         problems.append("Missing cited requirements: " + ", ".join(missing))
-    for req, section in sections.items():
-        sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
+    if check_details:
+        for req, section in sections.items():
+            _check_details(contents, sources[req], features[sources[req]], section, problems)
     if problems:
         raise ValueError("\n".join(problems))
     return {req: sections[req] for req in requested}
+
+
+def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
+                         adrs: dict[str, bytes], contracts: dict[str, bytes]) -> dict:
+    """Keep one copy of each reachable rule and the edges needed by individual tasks."""
+    contents = dict(files)
+    sections = mapped_sections(files, req_ids)
+    graph, problems, _ = spec_graph._analyse(contents, adrs, contracts, detail_headings=True)
+    by_path: dict[str, list[str]] = {}
+    for node in sorted(graph.nodes.values(), key=lambda node: node.line):
+        by_path.setdefault(node.path, []).append(node.id)
+
+    # Keep named edges separate from whole-file edges, even if they lead
+    # to the same graph node. Only named edges can bring rules inline.
+    direct: dict[str, list[str]] = {}
+    spans = {}
+
+    def dependencies(node: spec_graph.Node):
+        if node.kind == "adr":
+            return
+        # An X row's user links point back to its consumers, not to rules it needs.
+        if node.kind == "external":
+            for key in sorted(node.links):
+                if graph.nodes[key].kind == "adr":
+                    yield key, False
+            return
+        for target in _section_targets(node.text, contents[node.path].decode().splitlines()):
+            path = _linked_path(node.path, target)
+            if path is None:
+                continue
+            _, mark, fragment = target.strip("<>").partition("#")
+            anchor = unquote(fragment)
+            linked = graph.anchors.get((path, anchor))
+            if path not in by_path or (mark and not linked):
+                raise ValueError(f"spec/{node.path}: broken link: {target}")
+            if not mark:
+                for key in by_path[path]:
+                    yield key, False
+            elif "/details/" in path:
+                if path not in spans:
+                    spans[path] = spec_graph.markdown_spans(contents[path].decode().splitlines())
+                start, end = spans[path][anchor]
+                for key in by_path[path]:  # The rest of the file is indexed, so no neighbouring rule goes missing.
+                    yield key, start < graph.nodes[key].line <= end
+            else:
+                yield linked, True
+        # Includes plain ADR citations. Coverage edges from 근거 to the owner
+        # page are not rule links, and file landings are not named sections.
+        for key in sorted(node.links):
+            kind = graph.nodes[key].kind
+            if kind != "page":
+                yield key, kind == "adr"
+
+    delegations: dict[str, list[str]] = {}  # The contract's remaining rules, which no X row states.
+    for _, line in specs._markdown(contents.get("external.md", b"").decode().splitlines())[0]:
+        if match := re.match(r"\s*위임:\s*([a-z][a-z0-9-]*)", line):
+            delegations.setdefault(match[1], []).append(line)
+
+    texts, links = {}, {}
+    pending = list(sections)
+    for key in pending:
+        if key in texts:
+            continue
+        node = graph.nodes[key]
+        path = node.path if node.kind == "adr" else f"spec/{node.path}"
+        links[key] = []
+        direct[key] = []
+        if node.kind == "req":
+            texts[key] = sections.get(key, node.text)
+        elif node.kind == "external":
+            pointer = graph.pointers[key]
+            if pointer not in contracts:
+                raise ValueError(f"{path}: {key} has no pinned excerpt for {pointer}")
+            row = contents[node.path].decode().splitlines()[node.line - 1]
+            texts[key] = f"### {path} ({key})\n\n{row}"
+            excerpt = f"contract:{pointer}"
+            texts[excerpt] = f"### {pointer}\n\n{contracts[pointer].decode()}"
+            links[excerpt] = []
+            links[key].append(excerpt)
+            contract = pointer.partition("/")[0]
+            if contract in delegations:
+                rest = f"delegation:{contract}"
+                texts[rest] = f"### {path} ({contract})\n\n" + "\n".join(delegations[contract])
+                links[rest] = []
+                links[key].append(rest)
+                direct[key].append(rest)
+        elif "/details/" in path:
+            texts[key] = f"### spec/{key.rstrip('#')}\n\n{node.text}"
+        elif node.kind == "adr":
+            # Only the decision is needed up front. Retain its provenance and
+            # consequences alongside the other on-demand material.
+            lines, end, fields, _ = specs._decision_frontmatter(f"{key}.md", node.text.encode())
+            if "decision" in fields:
+                start = next(i for i, line in enumerate(lines) if line.startswith("decision:"))
+                stop = next(i for i in range(start + 1, end + 1) if lines[i] and not lines[i][0].isspace())
+                texts[key] = f"### {key}\n\n" + "\n".join(lines[start:stop])
+                record = f"{key}:record"
+                texts[record] = "\n".join(lines[:start] + lines[stop:])
+                links[record] = []
+                links[key].append(record)
+            else:
+                texts[key] = f"### {key}\n\n{node.text}"
+        else:
+            texts[key] = f"### {path} ({key})\n\n{node.text}"
+        for dep, named in dependencies(node):
+            if dep not in links[key]:
+                links[key].append(dep)
+                pending.append(dep)
+            other = graph.nodes[dep]
+            neighbour = other.kind == "req" and other.feature != node.feature
+            rule = neighbour or other.kind in ("external", "adr") or "/details/" in other.path
+            if named and (other.kind == "fact" or (node.kind == "req" and rule)):
+                direct[key].append(dep)
+    paths = {graph.nodes[key].path for key in pending}
+    for problem in problems:
+        if problem.rule in ("a", "f") and (problem.node in texts or (not problem.node and problem.path in paths)):
+            raise ValueError(f"spec/{problem.path}: {problem.message}")
+    inline = {}
+    for req in sections:
+        rules = dict.fromkeys(direct[req])
+        # Only the target's facts carry their transitive fact dependencies.
+        facts = [key for key in rules if graph.nodes[key].kind == "fact"]
+        for fact in facts:
+            for dep in direct[fact]:
+                if dep not in rules:
+                    rules[dep] = None
+                    facts.append(dep)
+        for key in direct[req]:
+            if graph.nodes[key].kind == "req":
+                rules.update(dict.fromkeys(dep for dep in direct[key] if graph.nodes[dep].kind == "fact"))
+        for key in list(rules):
+            if graph.nodes[key].kind == "external":
+                rules.update(dict.fromkeys(direct[key]))
+        inline[req] = list(rules)
+    return {"texts": texts, "links": links, "inline": inline}
+
+
+def select_requirements(material: dict, req_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Partition the reachable rules into inline sections and an indexed reference packet."""
+    texts = material["texts"]
+    selected = {req: texts[req] for req in req_ids}
+    via = dict.fromkeys(selected)
+    pending = list(selected)
+    for source in pending:
+        for key in material["links"][source]:
+            if key not in via:
+                via[key] = source
+                pending.append(key)
+
+    seen = set(selected)
+    for req in selected:
+        parts = [selected[req]]
+        for key in material["inline"][req]:
+            if key in seen:
+                continue
+            seen.add(key)
+            text = texts[key]
+            if key.startswith("REQ-"):
+                text = "### Reference only; does not expand the assignment or write scope\n\n" + text
+            parts[-1] = parts[-1].rstrip("\r\n")
+            parts.append(text)
+        selected[req] = "\n\n".join(parts)
+
+    files, index = {}, []
+    for key, source in via.items():
+        if key in seen:
+            continue
+        name = f"{len(files) + 1:03}.md"
+        files[name] = texts[key]
+        index.append(f"{key}\t{name}\t{source}\n")
+    if index:
+        files["index.tsv"] = "item\tfile\tvia\n" + "".join(index)
+    return selected, files
 
 
 def load_spec_files(specs_repo: Path, sha: str, project: str) -> list[tuple[str, bytes]]:

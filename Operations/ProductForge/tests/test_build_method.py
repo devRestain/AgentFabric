@@ -85,6 +85,7 @@ def test_review_has_one_attempt_and_method_explains_all_join(method):
     text = build_method.rules_text(method["spec"], method["definition"])
     assert "max_attempts: 1" in text and "all parallel branches must converge" in text
     assert "each implement has at most one prerequisite review" in text.lower()
+    assert "Every implement `check` runs again on the integrated tree" in text
 
 
 def test_sequential_dependency_compiles_at_cap_one(method):

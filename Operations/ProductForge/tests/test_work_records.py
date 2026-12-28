@@ -82,6 +82,57 @@ def example_records(contract):
     }
 
 
+def test_build_capacity_accounts_for_both_evidence_references(tmp_path):
+    copy_core(tmp_path)
+    contract = records.load_core(tmp_path)
+    spec = sample_spec(records.live_pins(contract))
+    spec["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}"} for i in range(1, 65)]
+    with pytest.raises(ValueError, match="BUILD.*CompletionAssessment.*split"):
+        records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["acceptance_criteria"] = spec["acceptance_criteria"][:18]
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+
+
+def test_later_segment_and_retry_width_change_the_build_split_point():
+    contract = records.load_core()
+    spec = sample_spec(records.live_pins(contract))
+    spec["work_id"] = "pf.examplexxxxxxxxxx.b1"
+    spec["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}"} for i in range(1, 20)]
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["continuation_policy"] = {"max_segments": 3}
+    with pytest.raises(ValueError, match="split off the last 1 of 19"):
+        records.require_build_assessment_capacity(contract, spec, "pf.eval")
+    spec["acceptance_criteria"].pop()
+    records.require_build_assessment_capacity(contract, spec, "pf.eval")
+
+
+def test_other_final_records_fit_wherever_the_assessment_fits():
+    contract = records.load_core()
+    pins = records.live_pins(contract)
+    spec = sample_spec(pins)
+    spec["work_id"] = "pf.x.b1"  # Shorter IDs admit more criteria, and so more gap text.
+    ids = [f"ac-1-{i}" for i in range(1, 65)]
+    while ids:
+        spec["acceptance_criteria"] = [{"criterion_id": cid} for cid in ids]
+        try:
+            records.require_build_assessment_capacity(contract, spec, "pf.eval")
+            break
+        except ValueError:
+            ids.pop()
+    assert len(ids) > 18
+    long_id = "pf." + "x" * 90
+    refs = [records.artifact_reference(long_id, revision * 40, b"") for revision in "01"]
+    rows = [dict(criterion_id=cid, outcome="not_run", evaluation_ids=[long_id], evidence_references=refs) for cid in ids]
+    assessment = records.completion_assessment(pins, spec, criterion_outcomes=rows, work_run_id=long_id, graph_run_ids=[long_id],
+                                               assessment_id=long_id, assessor_id="pf.eval", assessed_at=NOW)
+    summaries = dict.fromkeys(ids, records.build_gap_summary('"' * 1000))
+    records.validate_record("RemainingWork", records.remaining_work(pins, assessment, remaining_work_id=long_id,
+                                                                    summaries=summaries), contract)
+    records.validate_record("RunEvaluation", records.run_evaluation(
+        spec, run_id=long_id, work_run_id=long_id, evaluation_id=long_id, evaluator_id="pf.eval", evidence_references=refs,
+        checkpoint_digest=spec["spec_digest"], outcomes=dict.fromkeys(ids, "not_run")), contract)
+
+
 def test_every_record_validates_and_writes_to_owner_state(tmp_path):
     copy_core(tmp_path)
     contract = records.load_core(tmp_path)

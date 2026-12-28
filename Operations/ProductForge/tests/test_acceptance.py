@@ -5,13 +5,13 @@ import subprocess
 
 import pytest
 
-from productforge.acceptance import load_spec_files, parse_acceptance, requirement_sections
+from productforge.acceptance import load_spec_files, mapped_sections, parse_acceptance, requirement_material, select_requirements
 from spec_tree import feature_map
 
 SPEC = """# Example
 ## REQ-3: Save work
 - AC-3-1: Save the document.
-  - Verify: `save document` exits 0 and shows `Saved` in the `list` view.
+  - Verify: `$ save document` exits 0 and shows `Saved` in the `list` view.
 - AC-3-2: Show the saved title.
   - Verify: The title appears in the list.
 """
@@ -21,9 +21,15 @@ def parse(text=SPEC):
     return parse_acceptance([("behavior.md", text.encode())])
 
 
+def requirement_sections(files, req_ids, *, adrs=None, contracts=None):
+    material = requirement_material(files, req_ids, adrs=adrs or {}, contracts=contracts or {})
+    return select_requirements(material, req_ids)[0]
+
+
 def mapped(requirements, *, save="# Save\n## REQ-200: Save\nBody\n", **details):
     """Files of a two-feature spec whose `search` feature holds the given requirements and details."""
     files = {"map.md": feature_map({"search": (100, 199), "save": (200, 299)}),
+             "features/search/index.md": "# Search\n",
              "features/search/requirements.md": requirements,
              "features/save/requirements.md": save,
              "features/save/details/other.md": "# Other feature\n"}
@@ -35,7 +41,7 @@ def test_command_split_and_observable_criterion():
     criteria = parse()
     assert criteria["AC-3-1"] == {
         "id": "AC-3-1", "req": "REQ-3", "text": "Save the document.",
-        "verify": "`save document` exits 0 and shows `Saved` in the `list` view.",
+        "verify": "`$ save document` exits 0 and shows `Saved` in the `list` view.",
         "command": "save document", "expected": "exits 0 and shows `Saved` in the `list` view.",
     }
     assert criteria["AC-3-2"]["command"] is None
@@ -43,9 +49,12 @@ def test_command_split_and_observable_criterion():
 
 
 @pytest.mark.parametrize("verify,command,expected", [
-    ("`make test`", "make test", ""),
-    ("  `make test`  exits 0.  ", "make test", "exits 0."),
-    ("``echo `date` `` yields a date with `digits`.", "echo `date` ", "yields a date with `digits`."),
+    ("`make test`", None, "`make test`"),
+    ("`stderr` shows `$ false`", None, "`stderr` shows `$ false`"),
+    ("`$ ! false`", "! false", "exit 0"),
+    ("  `$ make test`  exits 0.  ", "make test", "exits 0."),
+    ("``$ echo `date` `` yields a date with `digits`.", "echo `date` ", "yields a date with `digits`."),
+    ("`` $ echo `date` `` passes.", "echo `date`", "passes."),
     ("The `Saved` label appears.", None, "The `Saved` label appears."),
     ("`make test", None, "`make test"),
 ])
@@ -90,7 +99,8 @@ def test_verify_in_fence_cannot_satisfy_ac():
     (SPEC.replace("## REQ-3", "### REQ-3"), "malformed REQ"),
     (SPEC.replace("- AC-3-1", "  - AC-3-1"), "malformed AC"),
     (SPEC.replace("  - Verify:", "- Verify:"), "malformed Verify"),
-    (SPEC.replace("`save document` exits 0 and shows `Saved` in the `list` view.", "``"), "empty Verify"),
+    (SPEC.replace("`$ save document` exits 0 and shows `Saved` in the `list` view.", "``"), "empty Verify"),
+    (SPEC.replace("$ save document", "$ "), "empty marked command"),
     (SPEC + "```\n", "unclosed code fence"),
     (SPEC + "\n# Other\n  - Verify: Stray.\n", "Verify has no matching AC"),
 ])
@@ -195,16 +205,16 @@ def test_requirement_sections_preserve_exact_markdown_and_respect_fences(newline
     other = "## REQ-2: Other\nBody without final newline"
     files = [*mapped("# Before" + newline + section + "## Notes" + newline + "Excluded", save=other),
              ("ignored.bin", b"\xff")]
-    assert requirement_sections(files, ["REQ-2", "REQ-1", "REQ-2"]) == {
+    assert mapped_sections(files, ["REQ-2", "REQ-1", "REQ-2"]) == {
         "REQ-2": other, "REQ-1": section,
     }
-    assert list(requirement_sections(files, ["REQ-2", "REQ-1"])) == ["REQ-2", "REQ-1"]
+    assert list(mapped_sections(files, ["REQ-2", "REQ-1"])) == ["REQ-2", "REQ-1"]
 
 
 @pytest.mark.parametrize("heading", ["# Boundary", "## Boundary", "## REQ-2: Next"])
 def test_requirement_section_ends_at_next_top_level_heading(heading):
     section = "## REQ-1: Title\nBody\n### Nested\nMore\n"
-    assert requirement_sections(mapped(section + heading + "\nExcluded"), ["REQ-1"]) == {"REQ-1": section}
+    assert mapped_sections(mapped(section + heading + "\nExcluded"), ["REQ-1"]) == {"REQ-1": section}
 
 
 def test_requirement_sections_reject_missing_duplicate_or_invalid_sources():
@@ -222,19 +232,125 @@ def test_requirement_sections_reject_missing_duplicate_or_invalid_sources():
         requirement_sections(mapped(SPEC.replace("## REQ-3", "### REQ-3")), ["REQ-3"])
 
 
-def detail(name, text):
-    return f"\n\n### spec/features/search/details/{name}.md\n\n{text}"
+def packet(files, *ids):
+    return select_requirements(requirement_material(files, list(ids), adrs={}, contracts={}), list(ids))
+
+
+def test_sections_include_a_referenced_interface_and_its_limit_not_the_entire_feature():
+    files = mapped("## REQ-100: Client\n[calculate](../save/requirements.md#req-200)\n",
+                   save="## REQ-200: API\nSee [limit](facts.md#f-1)\n## REQ-201: Unrelated\n")
+    files.append(("features/save/facts.md", b"# Rules\n### F-1\n**Limit.** 17 items. [units](#f-2)\n"
+                  b"### F-2\n**Units.** Count individually.\n"))
+    context, refs = packet(files, "REQ-100")
+    assert "Count individually" not in context["REQ-100"]
+    assert "save/F-2\t001.md\tsave/F-1" in refs["index.tsv"] and "Count individually" in refs["001.md"]
+    assert list(context) == ["REQ-100"]
+    assert "REQ-200: API" in context["REQ-100"] and "17 items" in context["REQ-100"]
+    assert "REQ-201" not in context["REQ-100"]
+
+
+def test_whole_neighbour_document_is_indexed_even_when_it_opens_with_a_req():
+    files = mapped("## REQ-100: Client\n[all](../save/requirements.md)\n",
+                   save="## REQ-200: API\nSee [limit](facts.md#f-1)\n## REQ-201: Other\n")
+    files.append(("features/save/facts.md", b"# Rules\n### F-1\n**Limit.** 17 items.\n"))
+    sections, refs = packet(files, "REQ-100")
+    assert "REQ-200" not in sections["REQ-100"] and "17 items" not in sections["REQ-100"]
+    assert refs["index.tsv"].splitlines()[1:] == ["REQ-200\t001.md\tREQ-100", "REQ-201\t002.md\tREQ-100",
+                                                 "save/F-1\t003.md\tREQ-200"]
+    assert "17 items" in refs["003.md"]
+
+
+def test_sections_carry_only_reachable_pinned_facts_to_each_user():
+    files = mapped("## REQ-100: Find\n[limit](../save/facts.md#f-1)\n"
+                   "## REQ-101: More\n[details](details/rule.md)\n",
+                   rule="# Rule\n[limit](../../save/facts.md#f-1)\n")
+    files.append(("features/save/facts.md", b"# Facts\n### F-1\n**Limit.** 17 [units](facts.md#f-2)\n"
+                  b"### F-2\n**Unit.** Items. [limit](facts.md#f-1)\n### F-3\n**Unrelated.** Nothing.\n"))
+    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={})
+    for reqs in (["REQ-100"], ["REQ-101"], ["REQ-100", "REQ-101"]):
+        sections, refs = select_requirements(material, reqs)
+        text = "\n".join(sections.values())
+        full = text + "\n".join(refs.values())
+        assert text.count("**Limit.** 17") == text.count("**Unit.** Items.") == int("REQ-100" in reqs)
+        assert full.count("**Limit.** 17") == full.count("**Unit.** Items.") == 1
+        assert "Unrelated" not in full
+
+
+def test_shared_rules_are_unique_per_prompt_and_reference_only_outside_assignment():
+    files = mapped("## REQ-100: Search\n[API](../save/requirements.md#req-200) [rule](details/common.md#rule)\n"
+                   "## REQ-101: Filter\n[rule](details/common.md)\n",
+                   save="## REQ-200: Save\n[rule](../search/details/common.md#rule) ADR-1\n",
+                   common="# Common\n## Rule\nOne limit: [X](../../../external.md#x-1). ADR-1\n## Other\nExtra detail.\n")
+    files.append(("external.md", b"| ID | Source | Rule | Users |\n|---|---|---|---|\n"
+                  b"| X-1 | guide/rule | External norm | [user](features/search/requirements.md#req-101) |\n"))
+    material = requirement_material(files, ["REQ-100", "REQ-101", "REQ-200"],
+                                    adrs={"ADR-1.md": b"---\nstatus: accepted\n---\nA decision.\n"},
+                                    contracts={"guide/rule": b"Pinned excerpt."})
+    for ids in (["REQ-100"], ["REQ-101"], ["REQ-100", "REQ-101", "REQ-200"]):
+        sections, refs = select_requirements(material, ids)
+        assert list(sections) == ids
+        prompt = "\n".join(sections.values())
+        full = prompt + "\n".join(refs.values())
+        for text in ("One limit:", "External norm", "Pinned excerpt.", "A decision."):
+            assert full.count(text) == 1
+        assert ("One limit:" in prompt) == ("REQ-100" in ids)
+        assert "External norm" not in prompt and "Pinned excerpt." not in prompt
+        assert ("A decision." in prompt) == ("REQ-200" in ids)
+        assert "Extra detail." not in prompt and full.count("Extra detail.") == 1
+        assert ("Reference only" in prompt) == (ids == ["REQ-100"])
+        assert prompt.count("## REQ-200: Save") == int("REQ-100" in ids)
+
+
+@pytest.mark.parametrize("citation", ["ADR-9", "[fact](facts.md#f-9)", "[row](../../external.md#x-2)",
+                                      "[section](details/rule.md#no)", "[api](../save/requirements.md#req-201)"])
+def test_unresolved_rule_is_refused(citation):
+    files = mapped(f"## REQ-100: Search\n{citation}\n", rule="# Rule\n")
+    with pytest.raises(ValueError, match="broken link|Unknown ADR"):
+        requirement_sections(files, ["REQ-100"])
+
+
+def test_named_details_include_descendants_and_index_siblings_and_transitive_rules():
+    files = mapped("## REQ-100: Search\n[rule](details/limits.md#max) [repeat](details/limits.md#units)\n"
+                   "[row](../../external.md#x-1) ADR-1\n",
+                   limits="# Limits\n## Parent\nNot cited.\n### Max\n25 items. [order](order.md)\n"
+                          "#### Units\nPer page.\n### Other\nUnrelated.\n", order="# Order\nNewest first.\n")
+    files.append(("external.md", b"| ID | Source | Rule | Users |\n|---|---|---|---|\n"
+                  b"| X-1 | guide/rule | External norm | [user](features/search/requirements.md#req-100) |\n"))
+    material = requirement_material(files, ["REQ-100"], contracts={"guide/rule": b"Pinned excerpt."},
+                                    adrs={"ADR-1.md": b"---\nstatus: accepted\ndecision: |\n  A decision.\n"
+                                                      b"  More text.\nconsequences: Longer wait.\n---\nOwner record.\n"})
+    sections, refs = select_requirements(material, ["REQ-100"])
+    prompt, disk = sections["REQ-100"], "\n".join(refs.values())
+    for text in ("25 items.", "Per page.", "A decision.", "More text.", "External norm"):
+        assert prompt.count(text) == 1 and text not in disk
+    for text in ("Newest first.", "Pinned excerpt.", "Longer wait.", "Owner record.", "Not cited.", "Unrelated."):
+        assert text not in prompt and disk.count(text) == 1
+
+
+def test_an_external_row_brings_its_contract_delegation_once():
+    files = mapped("## REQ-100: Search\n[a](../../external.md#x-1) [b](../../external.md#x-2)\n"
+                   "## REQ-101: Filter\n[rule](details/rule.md)\n", rule="# Rule\n[a](../../../external.md#x-1)\n")
+    files.append(("external.md", "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
+                  "| X-1 | guide/a | Norm A | [user](features/search/requirements.md#req-100) |\n"
+                  "| X-2 | guide/b | Norm B | [user](features/search/requirements.md#req-100) |\n\n"
+                  "위임: guide — 나머지는 계약을 따른다.\n위임: guide-two — 다른 계약이다.\n".encode()))
+    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={"guide/a": b"A.", "guide/b": b"B."})
+    for req, inline in (("REQ-100", True), ("REQ-101", False)):
+        sections, refs = select_requirements(material, [req])
+        prompt, disk = sections[req], "\n".join(refs.values())
+        assert (prompt.count("나머지는 계약을 따른다."), disk.count("나머지는 계약을 따른다.")) == ((1, 0) if inline else (0, 1))
+        assert "다른 계약이다" not in prompt + disk
 
 
 def test_sections_append_transitively_linked_details_once():
     section = ("## REQ-100: Search\n- AC-100-1: Obey [limits](details/limits.md#max) and "
                "[again](./details/limits.md).\n")
-    limits = "# Limits\n25개. [order](order.md) [back](../requirements.md)\n"
+    limits = "# Max\n25개. [order](order.md) [back](../requirements.md)\n"
     order = "# Order\nNewest first. [limits](limits.md)\n"
     files = mapped("# Search\n" + section, limits=limits, order=order, unused="# Unused\n")
-    assert requirement_sections(files, ["REQ-100"]) == {
-        "REQ-100": section.rstrip("\n") + detail("limits", limits.rstrip("\n")) + detail("order", order),
-    }
+    sections, refs = packet(files, "REQ-100")
+    assert sections["REQ-100"] == section.rstrip("\n") + "\n\n### spec/features/search/details/limits.md#max\n\n" + limits
+    assert "Newest first." in refs["001.md"] and "25개" not in "".join(refs.values())
 
 
 def test_sections_follow_only_their_own_links():
@@ -248,18 +364,17 @@ def test_sections_follow_only_their_own_links():
         "[a]: details/first.md\n[b]: details/second.md\n"
     )
     files = mapped(requirements, first="# First\n", second="# Second\n", code="# C\n", fenced="# F\n")
-    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102", "REQ-200"])
-    assert [line for line in sections["REQ-100"].splitlines() if line.startswith("### ")] == [
-        "### spec/features/search/details/first.md"]
-    assert sections["REQ-101"].endswith(detail("second", "# Second\n"))
-    assert "details/first.md\n\n#" not in sections["REQ-101"]
+    sections, refs = packet(files, "REQ-100", "REQ-101", "REQ-102", "REQ-200")
+    assert "### spec/" not in "".join(sections.values())
+    assert detail_headers(refs) == ["### spec/features/save/details/other.md",
+                                    "### spec/features/search/details/first.md", "### spec/features/search/details/second.md"]
     assert sections["REQ-102"] == "## REQ-102: Last\nNo links.\n\n[a]: details/first.md\n[b]: details/second.md\n"
     assert sections["REQ-200"] == "## REQ-200: Save\nBody\n"
 
 
 def test_sections_come_only_from_mapped_requirements_files():
     files = mapped("# Search\n## REQ-100: Search\n", example="# E\n## REQ-100: Copy\n## REQ-103: Stray\n")
-    assert requirement_sections(files, ["REQ-100"]) == {"REQ-100": "## REQ-100: Search\n"}
+    assert mapped_sections(files, ["REQ-100"]) == {"REQ-100": "## REQ-100: Search\n"}
     with pytest.raises(ValueError, match="Missing cited requirements: REQ-103"):
         requirement_sections(files, ["REQ-103"])
 
@@ -281,8 +396,15 @@ def test_requirement_sections_need_a_feature_map():
         requirement_sections(files, ["REQ-100"])
 
 
-def detail_headers(text):
-    return [line for line in text.splitlines() if line.startswith("### ")]
+def detail_headers(refs):
+    return [
+        refs[path].splitlines()[0].rsplit("#", 1)[0] for item, path, _ in
+        (line.split("\t") for line in refs.get("index.tsv", "").splitlines()[1:]) if "/details/" in item
+    ]
+
+
+def indexed(files, req):
+    return packet(files, req)[1]
 
 
 def test_sections_match_inline_code_reference_labels():
@@ -302,12 +424,12 @@ def test_sections_match_inline_code_reference_labels():
     )
     limits = "# Limits\n25개. [`extra`] 참고.\n\n[`extra`]: extra.md\n"
     files = mapped(requirements, limits=limits, order="# Order\n", plain="# Plain\n", extra="# Extra\n")
-    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102", "REQ-103"])
+    sections = {req: indexed(files, req) for req in ("REQ-100", "REQ-101", "REQ-102", "REQ-103")}
     assert detail_headers(sections["REQ-100"]) == [
         "### spec/features/search/details/limits.md",
         "### spec/features/search/details/extra.md",
     ]
-    assert "25개" in sections["REQ-100"]
+    assert "25개" in packet(files, "REQ-100")[1]["001.md"]
     assert detail_headers(sections["REQ-101"]) == ["### spec/features/search/details/order.md"]
     assert detail_headers(sections["REQ-102"]) == [
         "### spec/features/search/details/limits.md",
@@ -337,7 +459,7 @@ def test_sections_ignore_inline_link_text_and_full_ref_text_as_labels():
         order="# Order\n",
         img="# Img\n",
     )
-    sections = requirement_sections(files, ["REQ-100", "REQ-101", "REQ-102"])
+    sections = {req: indexed(files, req) for req in ("REQ-100", "REQ-101", "REQ-102")}
     assert detail_headers(sections["REQ-100"]) == ["### spec/features/search/details/limits.md"]
     assert detail_headers(sections["REQ-101"]) == [
         "### spec/features/search/details/rate.md",
@@ -366,8 +488,7 @@ def test_sections_normalize_reference_labels_like_markdown():
     )
     files = mapped(requirements, limit="# Limit\n", order="# Order\n", street="# Street\n",
                     wrapped="# Wrapped\n", shadowed="# Shadowed\n")
-    sections = requirement_sections(files, ["REQ-100"])
-    assert detail_headers(sections["REQ-100"]) == [
+    assert detail_headers(indexed(files, "REQ-100")) == [
         f"### spec/features/search/details/{name}.md"
         for name in ("limit", "order", "street", "wrapped")
     ]
@@ -391,6 +512,5 @@ def test_sections_honor_backslash_escapes(body, linked):
         "[unrelated]: details/unrelated.md\n"
     )
     files = mapped(requirements, unrelated="# Unrelated\n")
-    sections = requirement_sections(files, ["REQ-100"])
     expected = ["### spec/features/search/details/unrelated.md"] if linked else []
-    assert detail_headers(sections["REQ-100"]) == expected
+    assert detail_headers(indexed(files, "REQ-100")) == expected

@@ -59,7 +59,9 @@ def example(tmp_path):
     op = root / "Operations/ProductForge"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, op / directory)
-    for filename in ("release/manifest.json", "contracts/catalog.json", "schemas/WorkSpec.schema.json"):
+    for filename in ("release/manifest.json", "contracts/catalog.json", "schemas/WorkSpec.schema.json",
+                     "schemas/WorkRun.schema.json", "schemas/CompletionAssessment.schema.json",
+                     "schemas/RemainingWork.schema.json", "schemas/RunEvaluation.schema.json"):
         dest = root / "Core" / filename
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "Core" / filename, dest)
@@ -412,11 +414,12 @@ def test_schema_refusal_does_not_write_work(example):
     assert_no_work(example)
 
 
-def test_live_size_limit_measured_in_serialized_bytes(example):
+@pytest.mark.parametrize("count,text,error", [(14, "가" * 490, "size limit"),
+                                              (22, "short", r"CompletionAssessment.*split off the last \d+ of 22")])
+def test_live_size_limit_measured_in_serialized_bytes(example, count, text, error):
     spec_file = example.specs / PROJECT / REQUIREMENTS
-    text = "가" * 490
     lines = ["# Large", "", "## REQ-1: Large"]
-    lines.extend(line for i in range(1, 15) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
+    lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     git(example.specs, "add", "--", str(spec_file.relative_to(example.specs)))
     tree = git(example.specs, "write-tree")
@@ -426,8 +429,8 @@ def test_live_size_limit_measured_in_serialized_bytes(example):
     example.gh = FakeGh(pin, merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     example.draft["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}", "description": f"AC-1-{i}: {text}"}
-                                            for i in range(1, 15)]
-    with pytest.raises(ValueError, match="size limit"):
+                                            for i in range(1, count + 1)]
+    with pytest.raises(ValueError, match=error):
         admit(example)
     assert_no_work(example)
 

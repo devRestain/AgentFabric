@@ -590,7 +590,7 @@ build_graph_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("b
 # Per-invocation check of the parsed object, before the node schema, at reconcile and after both
 # turns. A ValueError becomes the one corrective prompt; it must not modify the object.
 result_validator: ContextVar[Callable[[dict], None] | None] = ContextVar("result_validator", default=None)
-eval_target_criteria: ContextVar[frozenset[str] | None] = ContextVar("eval_target_criteria", default=None)
+eval_target_criteria: ContextVar[dict[str, bool] | None] = ContextVar("eval_target_criteria", default=None)
 
 
 def resolve_schema_name(node: str) -> str:
@@ -699,8 +699,12 @@ def validate_node_result(
         if len(judgments) != len(data["judgments"]):
             raise ValueError(f"{node}: duplicate criterion judgment")
         expected = eval_target_criteria.get()
-        if expected is not None and expected != judgments.keys():
-            raise ValueError(f"{node}: judge exactly these criteria: {', '.join(sorted(expected))}")
+        if expected is not None:
+            if expected.keys() != judgments.keys():
+                raise ValueError(f"{node}: judge exactly these criteria: {', '.join(sorted(expected))}")
+            for ac, eligible in expected.items():
+                if not eligible and judgments[ac] == "met":
+                    raise ValueError(f"{node}: {ac} Verify did not succeed; use unmet or not_run, not met")
         for finding in data["findings"]:
             ac = finding["ac"]
             if ac not in judgments or (finding["severity"] in ("high", "medium") and judgments[ac] == "met"):

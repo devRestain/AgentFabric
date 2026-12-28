@@ -173,7 +173,7 @@ def test_pane_name_determinism_length_and_collision_safety() -> None:
     ("pf-pf.lemnosisland.b30-r1", "outline", 14, "lemnosisland.outline.r14."),
     ("pf-pf.lemnosisland.b30-r1", "spec_cycle_plan", 18, "lemnosisland.plan.r18."),
     ("pf-pf.lemnosisland.b30-r1", "final_review-part-2", 18, "lemnosisland.final-p2.r18."),
-    ("pf.lemnosisland.b31.r1.s1.graph.mailbox-intake-api.n3", "worker-mailbox-intake-api", 1, "mailbox-intake-a.build.r1."),
+    ("pf.lemnosisland.b31.r1.s1.graph.mailbox-intake-api.n3", "worker-mailbox-intake-api", 1, "mailbox-intake-api."),
     ("pf.lemnosisland.b31.r1.s1.graph.x.n4", "task_review-mailbox-intake-api", 1, "mailbox-intake.review.r1."),
 ])
 def test_pane_name_shows_who_works_on_what(workflow_id, node, round_num, readable):
