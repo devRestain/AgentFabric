@@ -32,6 +32,8 @@ _STEPS = {
     "integrated_review": "all-review",
     "final_review": "final",
     "build_graph_v1": "plan",
+    "build_plan_draft": "plan",
+    "build_plan_review": "plan-review",
     "worker": "build",
     "build_review": "review",
     "integrate": "merge",

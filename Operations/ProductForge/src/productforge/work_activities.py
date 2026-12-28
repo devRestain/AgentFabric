@@ -367,7 +367,8 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
         if definition != resolution["definition"]:
             raise ValueError("Admitted planning profiles differ from the current Team definition")
         return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
-                "project": resolution["project"], "target": dict(resolution["target"], require_exact_base=True),
+                "project": resolution["project"], "target": dict(resolution["target"], require_exact_base=True,
+                                                               plan_remote=resolution["github_repo"]),
                 "target_base": resolution["input_pins"]["target"]["commit"], "reroute_order": [],
                 "receipt_digest": core.core_digest(receipt), "admitted_at": receipt["admitted_at"], "context": {}}
     # Rank ties in guide order, not in executor-id or registry order. Removing an
@@ -387,7 +388,7 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     target = resolution["target"]
     if "planned" in resolution:
         target = dict(target, require_exact_base=True, plan_pin=resolution["input_pins"]["specs"]["ref"],
-                      plan_project=resolution["project"])
+                      plan_project=resolution["project"], plan_remote=resolution["planned"]["github_repo"])
     if "slice" in pinned:
         context["slice"] = True
         target = dict(target, slice_require_exact_base=True)

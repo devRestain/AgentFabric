@@ -1103,6 +1103,11 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         capabilities = build_plan_method.CAPABILITIES if name == "build_plan" else build_method.CAPABILITIES
         resolution["definition"] = registry.resolve_team(name, capabilities, registry=reg)
         resolution["target"] = _target(target, target_pin, project, base, _git_root(specs))
+        if name == "build_plan":
+            from productforge.build_plan import exact_head, github_repo
+
+            exact_head(resolution["target"], target_pin["commit"].lower())
+            resolution["github_repo"] = github_repo(resolution["target"])
         if default_pin is not None and resolution["target"]["kind"] != "agentfabric":
             raise ValueError("#50 blocks external slice Admission")
         resolution["input_pins"]["target"] = target_pin

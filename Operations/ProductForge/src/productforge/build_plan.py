@@ -25,7 +25,8 @@ EVIDENCE = {"repository": "local automated check", "isolated": "isolated browser
 
 def request(goal: str, spec: dict, target: dict) -> dict:
     return dict(target_kind="team", target_name="build_plan", objective=goal, acceptance_criteria=[CRITERION],
-                continuation_policy=POLICY, input_references=[spec, target])
+                continuation_policy=POLICY, input_references=[spec, target], method_contract_ref={
+                    "owner_operation_id": admission._OWNER, "method_id": "build_plan", "method_version": "1.0.0"})
 
 
 def directory(root: Path, project: str) -> Path:
@@ -58,8 +59,8 @@ def partition(plan: dict, criteria: dict, root: Path) -> None:
     roots = (target["integration_branch"], *admission._page_roots(target, base)) if target["kind"] == "agentfabric" else ()
     def path(raw: str, *, existing: bool = False) -> None:
         p = PurePosixPath(raw)
-        if (raw != p.as_posix() or raw == "." or p.is_absolute() or any(part in {"..", ".git"} for part in p.parts)
-                or any(ord(ch) < 32 or ch == "\\" for ch in raw) or (checkout / raw).resolve() != checkout / raw
+        if (raw != p.as_posix() or raw == "." or raw.startswith(":") or p.is_absolute()
+                or any(part in {"..", ".git"} for part in p.parts) or any(ord(ch) < 32 or ch == "\\" for ch in raw) or (checkout / raw).resolve() != checkout / raw
                 or (roots and not any(raw.startswith(prefix + "/") for prefix in roots))):
             raise ValueError(f"Path outside ordinary target files: {raw!r}")
         entries = admission._tree_entries(repo, base, raw, *(str(p) for p in p.parents if p != PurePosixPath(".")))
@@ -112,7 +113,20 @@ def partition(plan: dict, criteria: dict, root: Path) -> None:
         raise ValueError("Missing criteria: " + ", ".join(sorted(missing)))
 
 
+def github_repo(target: dict) -> str:
+    origin = admission._git_text(Path(target["repo"]), "config", "--local", "--get", "remote.origin.url")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)", origin)
+    if not match:
+        raise ValueError("대상 origin이 확인할 수 있는 GitHub 저장소가 아닙니다.")
+    slug = match[1].removesuffix(".git").casefold()
+    if target["kind"] == "agentfabric" and slug != admission._TARGET_REMOTE.casefold():
+        raise ValueError("AgentFabric origin이 지정 저장소와 다릅니다.")
+    return slug
+
+
 def exact_head(target: dict, expected: str | None = None) -> str:
+    if target.get("plan_remote") and github_repo(target) != target["plan_remote"]:
+        raise ValueError("발주한 GitHub 대상 저장소가 바뀌었습니다.")
     checkout = Path(target["integration_worktree"])
     head = admission._git_text(checkout, "rev-parse", "HEAD")
     if (admission._git_root(checkout) != admission._git_root(Path(target["repo"]))
@@ -159,7 +173,8 @@ def authorization(root: Path, digest: str, plan: dict) -> dict | None:
         return None
     record = admission._read(path)
     target = plan["target"]
-    fields = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], branch=target["integration_branch"], base=plan["base"])
+    fields = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], github_repo=plan["github_repo"],
+                  branch=target["integration_branch"], base=plan["base"])
     if record != dict(fields, owner_words=record["owner_words"], authorized_at=record["authorized_at"]) or not record["owner_words"].strip():
         raise ValueError("계획과 발주 기록이 일치하지 않습니다.")
     datetime.fromisoformat(record["authorized_at"])
@@ -197,26 +212,28 @@ def current_pin(specs: Path, project: str, gh) -> str:
     return f"Specs@{pin}"
 
 
+STALE = "새 명세가 승인되었습니다. 이 계획을 멈추고 새 계획을 만들어 주세요."
+
+
 def require_pin(root: Path, plan: dict, gh) -> None:
     if current_pin(root / "Vaults/Specs", plan["project"], gh) != plan["pin"]:
-        raise ValueError("새 명세가 승인되었습니다. 이 계획을 멈추고 새 계획을 만들어 주세요.")
+        raise ValueError(STALE)
 
 
 def authorize(root: Path, project: str, digest: str, words: str, *, gh=None) -> dict:
     gh = admission._gh if gh is None else gh
     with project_lock(root, project):
-        digest, plan = load(root, project, digest)
+        latest, plan = load(root, project)
+        if latest != digest:
+            raise ValueError("가장 최근 수집한 계획만 발주할 수 있습니다.")
         if not words.strip():
             raise ValueError("소유자의 발주 원문이 필요합니다.")
         require_pin(root, plan, gh)
-        exact_head(plan["target"], plan["base"])
         target = plan["target"]
-        record = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], branch=target["integration_branch"], base=plan["base"],
+        exact_head(dict(target, plan_remote=plan["github_repo"]), plan["base"])
+        record = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], github_repo=plan["github_repo"],
+                      branch=target["integration_branch"], base=plan["base"],
                       owner_words=words, authorized_at=datetime.now(UTC).isoformat())
-        for path in directory(root, project).glob("*.authorization.json"):
-            prior = admission._read(path)
-            if prior["pin"] == plan["pin"] and prior["plan_digest"] != digest:
-                raise ValueError("이미 같은 명세의 다른 계획을 발주했습니다.")
         work_records.publish_json(plan_path(root, project, digest).with_suffix(".authorization.json"), canonical(record))
         return record
 
@@ -264,7 +281,9 @@ def position(root: Path, digest: str, plan: dict) -> dict:
 
 
 def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: dict, gh, replacement=None) -> dict:
-    digest, plan = load(root, project, ref["content_digest"])
+    digest, plan = load(root, project)
+    if ref.get("content_digest") != digest:
+        raise ValueError("Work 초안이 현재 계획을 가리키지 않습니다.")
     if not authorization(root, digest, plan):
         raise ValueError("계획 발주 전에는 Work를 접수할 수 없습니다.")
     key = ref["source_revision"]
@@ -286,8 +305,8 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
     if target != plan["target"] or canonical(submitted) != canonical(draft(plan, key, head, current["done"])):
         raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
     require_pin(root, plan, gh)
-    exact_head(target, head)
-    return {"digest": digest, "id": key, "paths": row["paths"], **({"replacement": {
+    exact_head(dict(target, plan_remote=plan["github_repo"]), head)
+    return {"digest": digest, "id": key, "paths": row["paths"], "github_repo": plan["github_repo"], **({"replacement": {
         "prior_work": previous, "owner_words": words, "authorized_at": datetime.now(UTC).isoformat()}} if replacement else {})}
 
 
@@ -307,13 +326,9 @@ def pr_marker(digest: str, n: int) -> str:
 def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | None]:
     target, head, n = plan["target"], current["head"], current["result"]
     repo = Path(target["repo"])
-    origin = admission._git_text(repo, "config", "--get", "remote.origin.url")
-    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)", origin)
-    if not match:
-        raise ValueError("대상 origin이 확인할 수 있는 GitHub 저장소가 아닙니다.")
-    slug = match[1].removesuffix(".git")
-    if target["kind"] == "agentfabric" and slug.casefold() != admission._TARGET_REMOTE.casefold():
-        raise ValueError("AgentFabric origin이 지정 저장소와 다릅니다.")
+    slug = plan["github_repo"]
+    if github_repo(target) != slug:
+        raise ValueError("발주한 GitHub 대상 저장소가 바뀌었습니다.")
     api = f"repos/{slug}"
     info = gh(api)
     if info["full_name"].casefold() != slug.casefold():
@@ -385,7 +400,7 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
             work_records.publish_json(merge_path(root, project, digest, current["result"]), canonical(observed))
             current = position(root, digest, plan)
         if current["action"] != "work" or current["proof"] or not current["attempts"]:
-            exact_head(plan["target"], current["head"])
+            exact_head(dict(plan["target"], plan_remote=plan["github_repo"]), current["head"])
         if current["action"] == "done":
             return "계획한 결과 PR이 모두 병합되었습니다. 보류 기준은 그대로 남습니다."
         previous = current["attempts"][-1] if current["attempts"] else None
@@ -418,15 +433,108 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
         return f"{result['work_id']} 시작: {current['row']['id']}"
 
 
-def show(root: Path, project: str, digest: str | None = None) -> str:
+def impact(root: Path, plan: dict, new_pin: str) -> dict:
+    """Compare direct AC/Verify and the rules reachable from each governing REQ."""
+    from productforge import spec_admission, spec_graph, spec_graph_inputs, spec_references
+
+    specs, project = root / "Vaults/Specs", plan["project"]
+    old, new = (acceptance.load_spec_files(specs, pin[6:], project) for pin in (plan["pin"], new_pin))
+    before, after = map(acceptance.parse_acceptance, (old, new))
+    shared = before.keys() & after.keys()
+    result = dict(added=sorted(after.keys() - before.keys()), removed=sorted(before.keys() - after.keys()),
+                  changed=sorted(cid for cid in shared if before[cid] != after[cid]), linked_rules_changed=[])
+    def rules(pin, files, rows):
+        commit = pin[6:]
+        adrs = spec_graph_inputs.committed_adrs(specs, project, commit)
+        pointers = spec_graph.external_pointers(dict(files))
+        excerpts = {}
+        if pointers:
+            cycle = spec_admission.project_cycles(spec_admission._ProjectTree(specs, project, commit))[-1]
+            excerpts = spec_references.cited_excerpts(root, project, cycle["inputs"]["contract_commit"], pointers)
+        reqs = {row["req"] for row in rows.values()}
+        material = acceptance.requirement_material(files, sorted(reqs), adrs=adrs, contracts=excerpts)
+        def basis(req):
+            seen, pending = {}, [req]
+            for key in pending:
+                if key not in seen:
+                    links = sorted(material["links"][key])
+                    text = material["texts"][key]
+                    if key == req:
+                        text = "\n".join(line for line in text.splitlines() if not (
+                            acceptance._AC.fullmatch(line) or acceptance._VERIFY.fullmatch(line)))
+                    seen[key] = [text, links]
+                    pending.extend(links)
+            return core.core_digest(seen)
+        return {req: basis(req) for req in reqs}
+    try:
+        earlier, later = rules(plan["pin"], old, before), rules(new_pin, new, after)
+        result["linked_rules_changed"] = sorted(cid for cid in shared if earlier[before[cid]["req"]] != later[after[cid]["req"]])
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
+        result["rules_unverified"] = str(error)
+    return result
+
+
+def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
+    from productforge.work_activities import _latest_run
+
+    state = position(root, digest, plan)
+    data = dict(digest=digest, pin=plan["pin"], results_merged=state["merged"], results_total=len(plan["results"]),
+                works_done=len(state["done"]), works_total=sum(len(row["works"]) for row in plan["results"]),
+                criteria_met=sorted(state["met"]), criteria_merged=sorted(state["merged_criteria"]), held=plan["held"],
+                criteria_total=sum(len(row["verify"]) for result in plan["results"] for row in result["works"]) + len(plan["held"]))
+    status, message = "await_authorization", "아직 발주하지 않았습니다. 소유자 확인을 기다립니다."
+    step = state["action"]
+    if authorization(root, digest, plan):
+        if step == "done":
+            status, message = "done", "계획한 결과 PR이 모두 병합되었습니다."
+        elif step == "pr":
+            status, message = "result_pr", f"결과 {state['result']}의 PR 공개·소유자 병합·동기화 확인을 기다립니다."
+        elif not state["attempts"]:
+            status, message = "advance", f"다음 Work: {state['row']['id']} — {state['row']['goal']}"
+        else:
+            wid = state["attempts"][-1]
+            proof = state["proof"]
+            run = _latest_run(wid, root, revision=1)
+            if proof or (run and run["state"] in {"failed", "blocked", "cancelled"}):
+                status, message = "stopped", f"{wid} 중단: {proof['summary'] if proof else run['state']}"
+            else:
+                status, message = "wait_work", f"{wid} 실행 확인 또는 검증된 수집을 기다립니다."
+    try:
+        actual = current_pin(root / "Vaults/Specs", plan["project"], admission._gh if gh is None else gh)
+        if actual != plan["pin"]:
+            status, message = "stale", STALE
+            data["new_pin"] = actual
+            try:
+                data["impact"] = impact(root, plan, actual)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                message += f" 기준 차이를 읽지 못했습니다: {error}"
+        elif status in {"advance", "stopped"}:
+            exact_head(dict(plan["target"], plan_remote=plan["github_repo"]), state["head"])
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+        status, message = "stopped", f"진행 확인 중단: {error}"
+    return dict(data, next_action=status, reason=message)
+
+
+def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str:
     digest, plan = load(root, project, digest)
-    lines = [f"BUILD 계획 {digest}"]
+    data = progress(root, digest, plan, gh=gh)
+    target = plan["target"]
+    lines = [f"BUILD 계획 {digest}", f"명세 {plan['pin']}",
+             f"대상 {plan['github_repo']} · {target['integration_branch']} @ {plan['base']}"]
     lines.extend(f"{n}. {row['title']} — Work {len(row['works'])}건" for n, row in enumerate(plan["results"], 1))
     held = plan["held"]
-    lines.append(f"전체 Work {sum(len(row['works']) for row in plan['results'])}건 · 보류 기준 {len(held)}건")
+    lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합 · Work {data['works_done']}/{data['works_total']} 완료")
+    lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 충족 · {len(data['criteria_merged'])} 병합 · {len(held)} 보류")
     lines.extend(f"- {row['criterion']}: {row['reason']}" for row in held)
     lines.append("배포하거나 실제 운영 환경을 변경하지 않습니다. 보류 기준은 확인하지 않습니다.")
-    lines.append("발주 확인됨." if authorization(root, digest, plan) else "아직 제품을 만들지 않았습니다. 발주를 기다립니다.")
+    lines.append(data["reason"])
+    if changes := data.get("impact"):
+        for key, label in (("changed", "기준 문구·Verify 변경"), ("linked_rules_changed", "연결 규칙 변경"),
+                           ("added", "추가"), ("removed", "삭제")):
+            if changes[key]:
+                lines.append(f"{label}: " + ", ".join(changes[key]))
+        if "rules_unverified" in changes:
+            lines.append("연결 규칙을 모두 비교하지 못했습니다: " + changes["rules_unverified"])
     return "\n".join(lines)
 
 

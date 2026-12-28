@@ -51,7 +51,9 @@ def test_partition(example, defect):
 @pytest.mark.asyncio
 async def test_registered_plan_admission(example):
     e = example
-    draft = build_plan.request("만들어 주세요", *e.draft["input_references"])
+    git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
+    specs, target = e.draft["input_references"]
+    draft = build_plan.request("만들어 주세요", specs, dict(target, commit=git(e.checkout, "rev-parse", "HEAD")))
     result = admission.admit(draft, PROJECT, target=e.target, root=e.root, gh=e.gh)
     loaded = await work_activities.run_load_admission(WorkRunInput(result["work_id"], 1), root=e.root)
     assert loaded["target"]["require_exact_base"]
@@ -78,7 +80,8 @@ def test_pre_final_review_approval_is_not_a_build_pin(example):
 @pytest.fixture
 def saved_plan(example, monkeypatch):
     e = example
-    plan = dict(proposal(), project=PROJECT, pin=f"Specs@{e.pin}", target=e.target,
+    git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
+    plan = dict(proposal(), project=PROJECT, pin=f"Specs@{e.pin}", target=e.target, github_repo="devrestain/example",
                 base=git(e.checkout, "rev-parse", "HEAD"), plan_work="pf.example.b98", version=1)
     plan["results"] = [{"title": "첫 결과", "works": plan["results"][0]["works"][:1]}]
     plan["held"] = []
@@ -98,7 +101,7 @@ def test_owner_go_ahead_and_exact_draft(example, saved_plan):
 
     with pytest.raises(ValueError, match="발주 전"):
         submit(draft)
-    assert "발주를 기다립니다" in build_plan.show(e.root, PROJECT)
+    assert "소유자 확인을 기다립니다" in build_plan.show(e.root, PROJECT, gh=e.gh)
     record = build_plan.authorize(e.root, PROJECT, digest, "  이대로 만들어 주세요.\n", gh=e.gh)
     assert record["owner_words"] == "  이대로 만들어 주세요.\n"
     assert record["pin"] == plan["pin"] and record["base"] == plan["base"]
@@ -106,6 +109,10 @@ def test_owner_go_ahead_and_exact_draft(example, saved_plan):
         build_plan.authorize(e.root, PROJECT, digest, "다시", gh=e.gh)
     with pytest.raises(ValueError, match="초안"):
         submit(dict(draft, objective="다른 목표"))
+    git(e.checkout, "remote", "set-url", "origin", "https://github.com/devRestain/other.git")
+    with pytest.raises(ValueError, match="대상 저장소가 바뀌었습니다"):
+        submit(draft)
+    git(e.checkout, "remote", "set-url", "origin", "https://github.com/devRestain/example.git")
     wid = submit(draft)["work_id"]
     assert admission.show(wid, root=e.root)["receipt"]["resolution"]["planned"]["digest"] == digest
     with pytest.raises(ValueError, match="이미 접수"):

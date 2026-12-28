@@ -33,7 +33,14 @@ def spec_with_works(e):
     req = e.specs / PROJECT / REQUIREMENTS
     req.write_text("# Example\n\n## REQ-1: A feature\n" + "".join(
         f"- AC-1-{n}: 기능 {n}을 제공한다.\n  - Verify: {'실제 환경 확인.' if n == 4 else f'`$ test -f src/{n}.py`'}\n"
-        for n in range(1, 5)))
+        for n in range(1, 5)) + "\n[공유 규칙](details/rules.md#rules)\n")
+    details = req.parent / "details"
+    details.mkdir()
+    (details / "rules.md").write_text("# Rules\n\n기능은 읽기 전용입니다.\n")
+    return approve_tree(e)
+
+
+def approve_tree(e):
     reviewed(e.specs / PROJECT)
     git(e.specs, "add", "--", PROJECT)
     tree = git(e.specs, "write-tree")
@@ -45,7 +52,7 @@ def spec_with_works(e):
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch, capsys):
+async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch, capsys, record_property):
     e = example
     root = e.root
     copy_core(root)
@@ -65,7 +72,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     queue = config.project_task_queue(binding, PROJECT)
     turns = []
     scenario = PlannedBuild(e, "review_exhausted", fake_hc_cls)
-    api = "repos/devRestain/example"
+    api = "repos/devrestain/example"
     pulls, tip = [], None
 
     def github(*args):
@@ -168,4 +175,24 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
         assert (await collect("pf.example.b6"))["outcome"] == "complete"
         assert "결과 2 완료" in await advance()
         assert "결과 2 완료" in await advance()
-    assert build_plan.position(root, digest, plan)["merged"] == 1
+    capsys.readouterr()
+    assert build_plan.main(["show", PROJECT]) == 0
+    shown = capsys.readouterr().out.strip()
+    assert "결과 PR 1/2 병합 · Work 3/3 완료" in shown
+    assert "기준 3/4 충족 · 2 병합 · 1 보류" in shown
+    record_property("show", shown)
+
+    req = e.specs / PROJECT / REQUIREMENTS
+    req.write_text(req.read_text().replace("`$ test -f src/1.py`", "`$ test -r src/1.py`"))
+    (req.parent / "details/rules.md").write_text("# Rules\n\n기능은 작업 기록을 남깁니다.\n")
+    latest = approve_tree(e)
+    with pytest.raises(ValueError, match="새 명세"):
+        await advance()
+    stale = build_plan.show(root, PROJECT, gh=github)
+    assert "기준 문구·Verify 변경: AC-1-1" in stale
+    assert "연결 규칙 변경: AC-1-1, AC-1-2, AC-1-3, AC-1-4" in stale
+    from productforge import modes
+
+    status = modes.derive_mode(e.specs, PROJECT, spec_pr={"state": "merged", "draft": False, "approved": True}, root=root)
+    assert status["mode"] == "BUILD" and status["next_action"] == "stale"
+    assert status["build"]["new_pin"] == latest

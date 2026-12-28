@@ -1,6 +1,6 @@
 """Derive the revision 2 mode from read-only Specs records and supplied PR state.
 
-BUILD is never derived: implementation needs an explicit owner request.
+BUILD progress is derived from a plan made after an explicit owner request.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def _after(later: str, earlier: str) -> bool:
     return datetime.fromisoformat(later) > datetime.fromisoformat(earlier)
 
 
-def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) -> dict:
+def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, root: Path | None = None) -> dict:
     """Apply the SPEC section 3 priority table to records and the current spec PR.
 
     specs_root is a Specs checkout holding <project>/. spec_pr describes the
@@ -103,6 +103,15 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         if pr["state"] == "open" and not pr["draft"]:
             return result("PENDING", "wait_for_approval", "Spec PR is ready for review and not merged")
         if pr["state"] == "merged":
+            from productforge import build_plan
+
+            base = repo_root() if root is None else root
+            if any(build_plan.directory(base, project).glob("*.json")):
+                digest, plan = build_plan.load(base, project)
+                progress = build_plan.progress(base, digest, plan)
+                mode = (result("APPROVED", "wait_for_build_request", progress["reason"]) if progress["next_action"] == "done"
+                        else result("BUILD", progress["next_action"], progress["reason"]))
+                return dict(mode, build=progress)
             return result("APPROVED", "wait_for_build_request",
                           "Spec PR is merged; BUILD requires an explicit owner request")
 

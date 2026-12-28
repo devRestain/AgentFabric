@@ -59,7 +59,8 @@ executor operations and `blacksmith-profile` for Director setup.
    and verification (§5). Owner adjustments queue for the next admitted Work.
 5. **Converged, PENDING & BUILD:** on convergence (§6), `blacksmith` marks the draft PR ready for
    review and waits in `PENDING` until the owner merges (`APPROVED`). An explicit owner
-   build request enters BUILD against the approved `Specs@<sha>` (§5). A spec defect returns to
+   build request enters BUILD against the approved `Specs@<sha>` (§5); ordinary BUILD starts
+   with a read-only plan and needs one owner go-ahead for its implementation. A spec defect returns to
    the Director for `INTERVIEW` and spec revision (requiring a new owner merge).
 
 ### Derived modes
@@ -75,7 +76,7 @@ boundary rules are default; owner may change):
 | 1 | `PARKED` | Latest confirmed `park`/`resume` direction is `park` (no newer `resume`, cycle or PR merge). | Inactive. `resume` records a `resume` direction and re-derives mode. |
 | 2 | `INTERVIEW` | Any `questions/Q-<n>.md` has `blocking: true` and `status: open`. | `blacksmith` interviews the owner directly, records answers in `Q-<n>.md` and promotes them to `decisions/ADR-<n>.md`. |
 | 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for the owner to merge on GitHub; costs no model call. |
-| 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or active BUILD Work for that `Specs@<sha>`. | Admit and run BUILD Work (§5), or reconcile the existing Work. |
+| 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or an active BUILD plan or Work. | Report plan progress (§5), request a new plan if stale, or reconcile the next Work or result PR. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
 | 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`, unless the owner answered the open page questions and the current page matches the approved page blob. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
 | 7 | `READY` | Latest cycle ended `converged` and its review still meets §6, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
@@ -759,6 +760,37 @@ Adding, removing or replacing a file still changes the basis.
 
 ### BUILD (`WorkRunWorkflow`)
 
+**Ordinary BUILD plan (`build_plan` v1).** The owner request permits only the planning Work.
+The fixed method gives `build_manager` the committed feature map, REQs, exact criteria and Verify,
+linked rules and sizes, target tree and guidance, and evidence kinds, and sends the proposal to
+independent `build_eval` review. Neither role writes Specs or the target. At most one correction
+is allowed. Results and Works inside them are ordered. Each Work states a goal, exact file paths,
+earlier dependencies and its assigned ACs. Each Verify states what it observes and whether this
+Work, an earlier dependency or an existing file first provides it. Each approved criterion must
+appear exactly once; live or owner evidence stays on a separate held list with reasons. Admission's
+same record limits apply to each proposed Work. Reject out-of-scope paths and missing, unknown,
+duplicate or forward assignments. Store the accepted plan once under `build-plans/<project>/<digest>.json`.
+A slice and a confirmed single-task no-spec-change fix keep their direct path.
+
+The Director shows the collected plan before recording one immutable owner go-ahead binding the
+digest, approved Specs pin, target repository, branch, starting SHA, verbatim words and time. A
+planned WorkSpec references the plan and its Work ID. Admission recreates the draft and checks the
+authorization, verified complete predecessors and prior result merges under the allocation lock.
+Reject changed drafts and duplicate admissions. Planned Works start only at the exact recorded
+head (again after the branch lock); even clean descendants are refused. Planned file paths bound
+the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
+only after reconciling terminal status and outstanding effects; it records the words and does not
+reuse stopped Work commits.
+
+Advance takes no ordering input. After verified collection it starts at most one Work or reports a
+wait or stop. When a result is complete it stops for one PR; publication and sync follow §7. Advance
+observes a merge by the owner whose PR head contains the result and whose merge reached the verified
+default branch, then requires the exact synchronized checkout head before continuing. There is no PR
+watcher or automatic retry. Usage waits follow the existing provider policy. Derived progress reports
+Works and criteria verified complete separately from merged results and criteria, plus held criteria
+and the next action. A new approved Specs pin stops the plan; compare the original AC/Verify and
+reachable REQ rules (including linked documents, ADRs and contract excerpts), and ask for a new plan.
+
 The Director translates the confirmed request into a content-only WorkSpec draft; it does not
 write assignments, graph data or control records. Single-task changes still use the `build` Team,
 not an Officer. `productforge-build` supplies the Director procedure.
@@ -781,8 +813,8 @@ not an Officer. `productforge-build` supplies the Director procedure.
    `scope_ref` and a `{kind:"target_default",repo,branch:"main",commit}` pin. Verify the current
    remote default tip and local ancestry to the clean integration base; resync and re-pin if needed.
    Recheck the approved head's final review evidence and blocking questions on the approved pin and
-   current Specs `main` (§6). Historical owner merges without final-review records still supply their
-   approved criteria. A slice additionally requires exact scoped convergence, the same latest plan and
+   current Specs `main` (§6). Require a converged Cycle and a passed final review for the pinned
+   specification; an owner merge alone cannot substitute for this proof. A slice additionally requires exact scoped convergence, the same latest plan and
    `spec/` tree on verified Specs `main`, and no merged target PR for that slice. Take all final AC/Verify for each
    transfer or target change contract; otherwise join the explicitly named final REQs to their ACs.
    Preserve-only BUILD checks must join ACs owned by a touched feature without granting neighbor
@@ -944,6 +976,10 @@ the project, and independent integrated review and exact digest/approval equalit
 - **External target** (unchanged): branches `pf/<project>` and `wt/pf/<project>/<task>`, worktrees
   at `Tmp/worktrees/External/<repo>/<branch>`, PRs under that repository's rules. Implementation
   PRs cite `Specs@<sha>` and requirement IDs; implemented status uses a separate Specs PR.
+- **Planned BUILD result PRs:** publish only at the result boundary. Cite the pin and ACs and
+  use the exact `ProductForge-Build: <plan-digest>/<result-number>` line printed by advance. The
+  owner merges; synchronize the prepared checkout to the verified default tip before advance
+  can start a Work for the next result. A closed unmerged or mismatched PR stops the plan.
 - **BUILD task cleanup:** collecting a verified `complete` WorkRun removes its recorded clean
   task worktrees and corresponding task branches only when their exact recorded tips remain
   merged in the integration branch. Unmerged, dirty, locked, changed or unrelated checkouts and

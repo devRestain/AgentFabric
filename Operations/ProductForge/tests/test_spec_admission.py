@@ -71,6 +71,8 @@ def spec_project(example, monkeypatch):
     checkout.parent.mkdir(parents=True)
     git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.pin)
     shutil.rmtree(checkout / PROJECT / "spec")
+    # This fixture starts a fresh Cycle, not a BUILD from the reviewed example.
+    shutil.rmtree(checkout / PROJECT / "cycles")
     write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# Feature\n\n## REQ-1: Demo\nEvidence.\n")}))
     _direction(checkout, 1, "outline_approve", "confirmed")
     _direction(checkout, 2, "adjust", "queued")

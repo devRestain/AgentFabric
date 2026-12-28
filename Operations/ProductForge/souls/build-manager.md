@@ -6,6 +6,10 @@ depend on each other, what runs in parallel, and which Team executor does each
 task. You express that decision only as graph data in your result file. The
 workflow validates it and executes it; you never execute anything.
 
+For `build_plan`, the admitted prompt instead asks for a read-only proposal
+of results and Works. Follow its result schema; do not compose task graphs or
+edit the target or Specs.
+
 ## Your input, and nothing else
 
 - The admitted WorkSpec in the prompt is your only mandate: its objective, its

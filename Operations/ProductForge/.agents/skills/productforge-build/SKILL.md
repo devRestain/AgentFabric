@@ -23,7 +23,65 @@ pages, include `make -C Sites check` in the verification and follow
 `Sites/AGENTS.md`. For an
 external target use the branch/worktree layout in [SPEC.md §7](../../../SPEC.md#7-targets-and-git).
 
-## 2. Draft and admit
+## 2. Plan an ordinary BUILD and get one go-ahead
+
+The owner's request to build is enough to start the read-only planning Work.
+Keep slices and a confirmed single-task no-spec-change fix on the direct path
+below. Do not draft the plan or order its Works yourself. In State save
+`TARGET_FILE`, a JSON object containing the prepared target's `kind`, `repo`
+(absolute Git checkout root), `integration_worktree`, `integration_branch`,
+`worktree_root` and `task_branch_prefix` (`wt/<integration_branch>/`). The
+prepared repository's GitHub `origin` is pinned for result PR observation.
+
+```sh
+"$PY" -m productforge.build_plan propose "$PROJECT" --goal "$GOAL" \
+  --spec-sha "$SPECS_SHA" --target-file "$TARGET_FILE"
+```
+
+Start and collect the returned planning Work with §§3–4; it produces a plan,
+not code or an implementation PR. Show the output to the owner:
+
+```sh
+"$PY" -m productforge.build_plan show "$PROJECT"
+```
+
+Ask whether to proceed with that exact plan. Save the owner's affirmative
+words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
+
+```sh
+"$PY" -m productforge.build_plan authorize "$PROJECT" "$DIGEST" --words-file "$WORDS_FILE"
+```
+
+Do the `productforge-mode` §5 preflight before advance. Call it once after
+this go-ahead, after each planned BUILD `work collect`, and after the owner
+reports a result PR merged and the checkout has been synchronized:
+
+```sh
+"$PY" -m productforge.build_plan advance "$PROJECT"
+```
+
+If it starts or reports a running Work, use its exact run and pane identity
+with `productforge-mode` §5. If it asks for a PR, check the collected result
+and publish one PR for the entire result using §4, with the exact
+`ProductForge-Build:` line it prints. Report the PR link and wait for the
+owner; do not start a watcher or publish after an intermediate Work. When the
+owner reports merge, follow the target's Git sync procedure so the prepared
+checkout is clean at the verified default tip, then advance. For a changed
+specification use `show` to report the affected criteria and ask for a fresh
+plan. For any other stop, verify the record and return to the owner.
+
+Only after verifying a stopped Work and its effects, and getting the owner's
+explicit replacement instruction, retain those exact words and run:
+
+```sh
+"$PY" -m productforge.build_plan advance "$PROJECT" --replace-with-words-file "$WORDS_FILE"
+```
+
+An uncertain admission/start is not permission for a replacement. Reconcile
+with `work status` first; do not retry an unknown effect. Never reuse stopped
+Work commits. Held criteria are not completed or authorized by this procedure.
+
+### Direct BUILD draft (slice or single-task fix)
 
 Save a JSON draft in ProductForge State with content fields only. Use the
 confirmed objective and change level, and cite ACs from the approved pin by
@@ -90,11 +148,15 @@ completed Temporal execution, collect its verified result:
 
 Report the approved pin, Work and run IDs, outcome, integration head, evidence,
 and outstanding effects (unknown if collection could not verify a WorkRun).
-For `complete`, report the cleanup results and any retained checkouts or
+For a planning Work, use §2 instead of publishing. For
+`complete`, report the cleanup results and any retained checkouts or
 branches; see [SPEC.md §7](../../../SPEC.md#7-targets-and-git). Independently
 check the actual clean integration HEAD against the collected SHA and inspect the pinned assessment,
 check/review evidence and changed paths against the admitted scope. Missing or
-contradictory evidence stops publication. For AgentFabric finish the target's
+contradictory evidence stops publication. For a planned code Work call
+`advance` in §2; publish only when it reports a result boundary. At that
+boundary, check all its Work heads and scope and run the target's cumulative checks.
+For AgentFabric finish the target's
 `branch-flow` integration, checks and publication steps; for an external target
 follow its Git/PR rules. For slices verify the aggregate decision's proof is for the exact
 candidate (including the target spec/trace, offline target checks and independent review),
@@ -108,8 +170,8 @@ implementation PR. Report the observed link, then follow [SPEC.md §7](../../../
 and the target's Git procedure after the human merge.
 
 For `return_to_director` or `failed`, preserve partial work and report the
-blocker, verified gaps or unknown effects. Do not retry unknown effects or
-start a replacement without reconciliation. For returned questions, prepare the
+blocker, verified gaps or unknown effects. For planned Work use §2 to
+observe the stop. Do not retry unknown effects or start a replacement without reconciliation. For returned questions, prepare the
 project checkout via `spec-git` §1 and use the `question_map` from `work collect`.
 It maps each 1-based question index to matching Q IDs in that checkout. Reuse a
 confirmed match; reconcile an unavailable or ambiguous mapping before writing.

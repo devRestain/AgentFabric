@@ -52,7 +52,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     spec, resolution = await actions._read_admission(wid, revision, root)
     target = resolution["target"]
     commit = resolution["input_pins"]["target"]["commit"]
-    await build_activities.assert_integration(target, commit)
+    build_plan.exact_head(dict(target, plan_remote=resolution["github_repo"]), commit)
     definition = resolution["definition"]
     directory = config.run_dir(params["effect_id"], root)
     if directory.resolve() != directory:
@@ -63,6 +63,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     criteria = acceptance.parse_acceptance(files)
     sections, references = actions._requirement_packet(resolution, criteria.values())
     packet = {f"spec/{path}": text.decode() for path, text in files}
+    packet.update({f"requirements/{req}.md": text for req, text in sections.items()})
     context = actions._target_context(resolution, actions._target_prefixes(resolution))
     repo = Path(target["repo"])
     for name in context.pop("agents_excerpts"):
@@ -75,7 +76,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     proposal, errors = params.get("proposal"), []
     if node == _REVIEW:
         plan = dict(proposal, version=1, project=resolution["project"], pin=resolution["input_pins"]["specs"]["ref"],
-                    target=target, base=commit, plan_work=wid)
+                    target=target, github_repo=resolution["github_repo"], base=commit, plan_work=wid)
         try:
             build_plan.partition(plan, criteria, root)
         except ValueError as error:
@@ -95,7 +96,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
         if node == _DRAFT:
             return {"invalid": error.validation_error[:512]}
         return {"verdict": "fail", "summary": "계획 검토 답변을 확인하지 못했습니다."}
-    await build_activities.assert_integration(target, commit)
+    build_plan.exact_head(dict(target, plan_remote=resolution["github_repo"]), commit)
     schemas.validate_node_result(node, answer)
     if node == _DRAFT:
         return {"proposal": {key: answer[key] for key in ("results", "held")}}
