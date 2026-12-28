@@ -68,12 +68,6 @@ class InboxItem(TypedDict):
     text: str
 
 
-class InboxRuling(TypedDict):
-    id: str
-    direction: str
-    reason: str
-
-
 class Previous(TypedDict):
     id: str
     status: Literal["resolved", "partial", "unresolved", "obsolete"]
