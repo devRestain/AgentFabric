@@ -6,6 +6,7 @@ description: Independently review one feature specification in full or diff mode
 
 Follow `pf-spec-graph`. Read only your feature under `work/` and the staged context in `ctx/`, including linked facts, external rules and pinned references. This is a read-only review; do not run Git. Follow the mode named by the prompt:
 
+- For each Verify under review, only a leading `` `$ command` `` runs and success is exit 0. Check that expected failures use `` `$ ! cmd` `` or an explicit assertion in the command; treat unmarked code spans as prose. Do not run the commands.
 - **Full:** judge the whole feature against the staged inputs and intended
   behavior. Confirm every listed issue at its cited location.
 - **Diff:** confirm the enumerated items at their cited locations, look for

@@ -158,9 +158,10 @@ async def run_evaluation(
     }
 
 
-async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: HcClient | None = None) -> dict:
+async def run_segment_evaluation(params: dict, sections: dict[str, str], references: dict[str, str], *,
+                                 root: Path | None = None, hc: HcClient | None = None) -> dict:
     """Collect Verify evidence and have the independent EvalOfficer judge the closed segment."""
-    from productforge.build_activities import assert_integration, _requirement_context, _normalize_questions
+    from productforge.build_activities import assert_integration, _requirement_context
 
     workflow_id, project, segment = params["effect_id"], params["project"], params["segment"]
     target, head = params["target"], params["integration_head"]
@@ -198,8 +199,9 @@ async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: 
     }
     result = directory / "eval-officer.json"
     bundle_path = directory / "evidence.json"
-    requirements = _requirement_context(params["requirement_sections"], [row["req"] for row in criteria],
-                                        params["spec_sha"], directory, "eval_review", segment)
+    requirements = _requirement_context(sections, [row["req"] for row in criteria],
+                                        params["spec_sha"], directory, "eval_review", segment,
+                                        references=references)
     prompt = f"""# Evaluate closed build segment {segment}
 
 Checkpoint digest: `{params['checkpoint_digest']}`. Exact integration head: `{head}`.
@@ -219,12 +221,29 @@ Judge every AC listed for judgment exactly once: met, unmet, or not_run. Missing
 is not_run. An earlier pass is not evidence of a pass on this head. Review cross-task coherence
 across the full diff. Tie findings to the affected criteria and mark regressions as unmet.
 A blocking technical finding must have an unmet criterion. Only genuine specification gaps are needs_spec.
-If re-running Verify read-only, give the command and observed result in your reason.
+Only a leading `$ ` code span marks a Verify command. Unmarked spans are prose.
+A failed, timed-out or unexecuted command precludes met for its AC, even after a manual rerun.
 Write only JSON to {result}, with a short Korean summary, and stop.
 {schemas.schema_json('eval_review')}
 """
     work_records.publish_json(bundle_path, canonical(bundle))
-    token = schemas.eval_target_criteria.set(frozenset(row["id"] for row in criteria))
+    return await judge_segment(params, prompt, bundle, root=root, hc=hc)
+
+
+async def judge_segment(params: dict, prompt: str, bundle: dict, *, root: Path | None, hc: HcClient | None) -> dict:
+    """Use the same evidence gate on first launch, correction and reconciliation."""
+    from productforge.build_activities import assert_integration, _normalize_questions
+
+    workflow_id, project, segment = params["effect_id"], params["project"], params["segment"]
+    target, head = params["target"], params["integration_head"]
+    checkout = Path(target["integration_worktree"])
+    directory = run_dir(workflow_id, root)
+    result = directory / "eval-officer.json"
+    commands = {row["id"]: row["command"] for row in params["criteria"]}
+    passed = [row["ac"] for row in bundle["command_evidence"]
+              if row["command"] is not None and row["command"] == commands[row["ac"]]
+              and row["exit_code"] == 0 and not row["timed_out"] and row["runner_error"] is None]
+    token = schemas.eval_target_criteria.set({ac: cmd is None or ac in passed for ac, cmd in commands.items()})
     try:
         evaluated = await run_interactive_node(
             role=params["evaluator_role"], executor_ref=params["executor_ref"], role_bindings=params["role_bindings"],
@@ -232,10 +251,9 @@ Write only JSON to {result}, with a short Korean summary, and stop.
             result_path=result, workflow_id=workflow_id, round_num=segment, cwd=checkout, run_dir=directory,
             project=project, hc=hc, slot=True, slot_root=root,
         )
-        schemas.validate_node_result("eval_review", evaluated)
     finally:
         schemas.eval_target_criteria.reset(token)
     await assert_integration(target, head)
     bundle_ref = work_records.artifact_reference(core.core_id(f"{workflow_id}.evidence", "pf-evidence"), head, canonical(bundle))
     return {**evaluated, "questions": _normalize_questions(evaluated.get("questions", []), params["evaluator_role"]),
-            "evidence_references": [bundle_ref]}
+            "passed_verifies": passed, "evidence_references": [bundle_ref]}

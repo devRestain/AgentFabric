@@ -231,7 +231,7 @@ def test_build_node_schemas_and_korean_summary_enforcement() -> None:
         },
     )["judgments"][0]["status"] == "met"
 
-    token = eval_target_criteria.set(frozenset({"AC-1-1"}))
+    token = eval_target_criteria.set({"AC-1-1": False})
     try:
         with pytest.raises(ValueError, match="judge exactly"):
             validate_node_result("eval_review", {"summary": "판정 누락입니다.", "judgments": [], "findings": []})
@@ -309,7 +309,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
         project="demo",
         segment=1,
         task=task,
-        criteria=[{"id": "AC-1-1", "req": "REQ-1", "text": "Works", "verify": "`true`", "command": "true", "expected": ""}],
+        criteria=[{"id": "AC-1-1", "req": "REQ-1", "text": "Works", "verify": "`$ true`", "command": "true", "expected": "exit 0"}],
         spec_sha="a" * 40,
         requirement_sections={"REQ-1": "## REQ-1: Core\n" + "Exact whitespace. " * (4000 if long else 1)},
         target=target,

@@ -1139,6 +1139,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             raise ValueError(f"WorkSpec schema violation at {error.json_path}: {error.message}") from error
         if len(canonical(spec)) > schema["x-agentfabric-contract"]["max_bytes"]:
             raise ValueError("WorkSpec exceeds the live Core size limit")
+        if name == "build":
+            work_records.require_build_assessment_capacity(contract, spec, resolution["definition"]["evaluator_executor_id"])
         for predecessor in spec.get("after_work_ids", ()):
             if show(predecessor, root=base)["verification_errors"]:
                 raise ValueError(f"after_work_ids predecessor {predecessor!r} has an invalid admission")
