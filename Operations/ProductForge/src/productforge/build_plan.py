@@ -542,18 +542,18 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     summary = commands.add_parser("show")
-    summary.add_argument("--digest")
     approve = commands.add_parser("authorize")
+    propose = commands.add_parser("propose")
+    step = commands.add_parser("advance")
+    for command in (summary, approve, propose, step):
+        command.add_argument("project")
+    summary.add_argument("--digest")
     approve.add_argument("digest")
     approve.add_argument("--words-file", type=Path, required=True)
-    propose = commands.add_parser("propose")
     propose.add_argument("--goal", required=True)
     propose.add_argument("--spec-sha", required=True)
     propose.add_argument("--target-file", type=Path, required=True)
-    step = commands.add_parser("advance")
     step.add_argument("--replace-with-words-file", type=Path)
-    for command in (summary, approve, propose, step):
-        command.add_argument("project")
     args = parser.parse_args(argv)
     root = config.repo_root()
     try:

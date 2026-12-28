@@ -92,6 +92,19 @@ def saved_plan(example, monkeypatch):
     return digest, plan
 
 
+def test_authorize_cli_takes_project_then_digest(example, saved_plan, monkeypatch, capsys):
+    digest, _ = saved_plan
+    words = "이 계획대로 만들어 주세요.\n"
+    path = example.root / "owner-words.txt"
+    path.write_text(words, encoding="utf-8")
+    monkeypatch.setattr(build_plan.config, "repo_root", lambda: example.root)
+    monkeypatch.setattr(admission, "_gh", example.gh)
+
+    assert build_plan.main(["authorize", PROJECT, digest, "--words-file", str(path)]) == 0
+    assert words.strip() in capsys.readouterr().out
+    assert build_plan.authorization(example.root, digest, saved_plan[1])["owner_words"] == words
+
+
 def test_owner_go_ahead_and_exact_draft(example, saved_plan):
     e = example
     digest, plan = saved_plan
