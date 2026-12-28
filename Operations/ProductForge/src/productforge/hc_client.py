@@ -51,7 +51,7 @@ class PaneOutputError(RuntimeError):
 
 _LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded"}
 _LIMIT_PREFIX = re.compile(r"^(?:✗\s*|(?:api )?error:\s*)+", re.IGNORECASE)
-_CLAUDE_LIMIT = re.compile(r"you've hit your (?:(?:session|usage|monthly spend) )?limit\b", re.IGNORECASE)
+_CLAUDE_LIMIT = re.compile(r"you've hit your (?:(?:session|usage|monthly spend|5-hour) )?limit\b", re.IGNORECASE)
 _LIMIT_MESSAGE = re.compile(r"(?:you have hit your chatgpt usage limit|(?:usage|rate) limit reached"
                             r"|individual quota reached)\b", re.IGNORECASE)
 _LIMIT_RESET = re.compile(r"\bresets in (?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", re.IGNORECASE)

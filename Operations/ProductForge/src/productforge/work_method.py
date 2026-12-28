@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Protocol, TYPE_CHECKING
 
 from operationkit import core
-from temporalio.exceptions import ApplicationError
 
 if TYPE_CHECKING:
     from productforge.work_workflow import _Run, _Segment
@@ -73,29 +72,3 @@ class Method(Protocol):
     async def post_step(self, run: _Run, segment: _Segment, checkpoint: dict, evaluation: Evaluation,
                         disposition: Disposition) -> None: ...
     def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]: ...
-
-
-class PendingMethod:
-    """A registered method that must fail before dispatch until implemented."""
-
-    handlers: Mapping[str, NodeHandler] = {}
-
-    def __init__(self, method_id: str):
-        self.method_id = method_id
-
-    def _unsupported(self) -> ApplicationError:
-        return ApplicationError(f"ProductForge method {self.method_id} v1 is not implemented",
-                                type="WorkMethodNotImplemented", non_retryable=True)
-
-    async def instantiate(self, run: _Run) -> dict:
-        raise self._unsupported()
-
-    async def evaluate(self, run: _Run, segment: _Segment, checkpoint: dict) -> Evaluation:
-        raise self._unsupported()
-
-    async def post_step(self, run: _Run, segment: _Segment, checkpoint: dict, evaluation: Evaluation,
-                        disposition: Disposition) -> None:
-        raise self._unsupported()
-
-    def continuation_gaps(self, evaluation: Evaluation) -> dict[str, str]:
-        raise self._unsupported()

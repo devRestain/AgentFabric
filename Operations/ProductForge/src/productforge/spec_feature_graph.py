@@ -193,22 +193,6 @@ class PrepareCycleInput:
 
 
 @dataclass
-class DetailActivityInput:
-    """Activity input for running one sequential batch of the Detail writer (`spec_draft_full`)."""
-
-    workflow_id: str
-    project: str
-    worktree: str
-    cycle: int
-    outline_approval: str
-    batch_features: list[str]
-    batch_index: int = 1
-    total_batches: int = 1
-    carried_findings: list[dict[str, Any]] = field(default_factory=list)
-    adjustments: list[str] = field(default_factory=list)
-
-
-@dataclass
 class EnsureFeatureWorktreeInput:
     """Activity input for creating or reconciling a feature Specs task worktree."""
 

@@ -21,6 +21,9 @@ from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import (
+    _decode,
+    _parse_porcelain_z,
+    _run_git,
     abort_merge,
     ensure_task_worktree,
     set_aside_task_branch,
@@ -110,44 +113,6 @@ def _load_gate_module() -> Any:
     return gate_mod
 
 
-async def _run_git(worktree: Path, *args: str) -> tuple[int, bytes, bytes]:
-    proc = await asyncio.create_subprocess_exec(
-        "git",
-        "-C",
-        str(worktree),
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout_b, stderr_b = await proc.communicate()
-    return proc.returncode or 0, stdout_b, stderr_b
-
-
-def _decode(data: bytes) -> str:
-    return data.decode("utf-8", errors="replace").strip()
-
-
-def _parse_porcelain_z(raw: bytes) -> list[str]:
-    """Parse `git status --porcelain=v1 -z -uall` output into affected repo-relative paths."""
-    if not raw:
-        return []
-    tokens = raw.split(b"\x00")
-    paths: list[str] = []
-    idx = 0
-    while idx < len(tokens):
-        entry = tokens[idx]
-        idx += 1
-        if not entry or len(entry) < 4:
-            continue
-        status_xy = entry[:2].decode("ascii", errors="replace")
-        paths.append(entry[3:].decode("utf-8", errors="surrogateescape"))
-        if "R" in status_xy or "C" in status_xy:
-            if idx < len(tokens) and tokens[idx]:
-                paths.append(tokens[idx].decode("utf-8", errors="surrogateescape"))
-            idx += 1
-    return paths
-
-
 def _normalize_questions(
     raw_questions: list[dict[str, Any]],
     default_role: str,
@@ -163,12 +128,6 @@ def _normalize_questions(
             }
         )
     return normalized
-
-
-def _read_optional_file(path: Path) -> str:
-    if path.is_file():
-        return path.read_text(encoding="utf-8")
-    return ""
 
 
 def _resolve_brief_text(worktree: Path, project: str, brief: str) -> str:
@@ -772,66 +731,6 @@ async def commit_v2_record_changes(
 
 
 # --- Cycle history & question helpers ---
-
-
-def _open_blocking_questions_on_disk(project_dir: Path) -> list[str]:
-    """Return sorted Q-ids of open blocking questions currently in `<project>/questions/`."""
-    q_dir = project_dir / "questions"
-    if not q_dir.is_dir():
-        return []
-    open_ids: list[str] = []
-    for path in sorted(q_dir.glob("Q-*.md")):
-        if not re.fullmatch(r"Q-[1-9][0-9]*\.md", path.name):
-            continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines or lines[0] != "---":
-            continue
-        try:
-            end = lines.index("---", 1)
-        except ValueError:
-            continue
-        fields: dict[str, str] = {}
-        for line in lines[1:end]:
-            if ":" in line:
-                key, val = line.split(":", 1)
-                fields[key.strip()] = val.strip()
-        if fields.get("blocking") == "true" and fields.get("status") == "open":
-            open_ids.append(path.stem)
-    return open_ids
-
-
-def _existing_open_question_signatures(project_dir: Path) -> dict[tuple[str, str, bool, str], str]:
-    """Map (requirement, raised_by, blocking, body_text) -> Q-id for idempotent question writes."""
-    q_dir = project_dir / "questions"
-    if not q_dir.is_dir():
-        return {}
-    found: dict[tuple[str, str, bool, str], str] = {}
-    for path in sorted(q_dir.glob("Q-*.md")):
-        if not re.fullmatch(r"Q-[1-9][0-9]*\.md", path.name):
-            continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines or lines[0] != "---":
-            continue
-        try:
-            end = lines.index("---", 1)
-        except ValueError:
-            continue
-        fields: dict[str, str] = {}
-        for line in lines[1:end]:
-            if ":" in line:
-                key, val = line.split(":", 1)
-                fields[key.strip()] = val.strip().strip('"').strip("'")
-        if fields.get("status") != "open":
-            continue
-        body = "\n".join(lines[end + 1 :]).strip()
-        sig = (
-            fields.get("requirement", ""),
-            fields.get("raised_by", ""),
-            fields.get("blocking") == "true",
-            body,
-        )
-        found[sig] = path.stem
-    return found
 
 
 async def _pinned_source(
@@ -1951,16 +1850,17 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             for did in obsolete_ids:
                 opened.pop(did)
             integration_plan.attach_direction_answers(opened, questions, decisions)
-            # The next review closes these; until then they are not work to assign.
+            # Replaced directions stay open until a review closes them, but are never work to assign.
             replaced = integration_plan.applied_replacements(cycles, directions)
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
+            withheld = replaced | integration_plan.replaced_choices(admitted_adjusts)
             rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
                 ac_gaps=ac_gap_features, answers=answered,
                 opened=opened,
             ) if managed else {"directions": opened})
             if managed:
-                dispatchable = {did: row for did, row in opened.items() if did not in replaced
+                dispatchable = {did: row for did, row in opened.items() if did not in withheld
                                 and (not slice_plan or slices.allows_direction(row, writable))}
                 shared, feature = integration_plan.split_directions(dispatchable, answered_questions=answered_questions)
                 rework["directions"] = feature
@@ -1991,7 +1891,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     new_adjustments = []
                 else:
                     management.update(shared_directions=shared, graph_repairs=graph_repairs)
-        blocking = _open_blocking_questions_on_disk(project_dir)
+        blocking = sorted(q["id"] for q in questions if q["blocking"] and q["status"] == "open")
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
             known = {q["id"]: q for q in questions}
@@ -2213,7 +2113,8 @@ async def write_spec_questions_activity(params: WriteQuestionsInput) -> dict[str
     project = validate_project_id(params.project)
     project_dir = Path(params.worktree) / project
     specs = _load_specs_module()
-    existing = _existing_open_question_signatures(project_dir)
+    existing = {(q["requirement"], q["raised_by"], q["blocking"], q["text"]): q["id"]
+                for q in specs.parse_questions(project_dir) if q["status"] == "open"}
 
     written_ids: list[str] = []
     has_blocking = False
