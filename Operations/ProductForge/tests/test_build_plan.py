@@ -99,11 +99,11 @@ def test_owner_go_ahead_and_exact_draft(example, saved_plan):
     with pytest.raises(ValueError, match="발주 전"):
         submit(draft)
     assert "발주를 기다립니다" in build_plan.show(e.root, PROJECT)
-    record = build_plan.authorize(e.root, PROJECT, digest, "  이대로 만들어 주세요.\n")
+    record = build_plan.authorize(e.root, PROJECT, digest, "  이대로 만들어 주세요.\n", gh=e.gh)
     assert record["owner_words"] == "  이대로 만들어 주세요.\n"
     assert record["pin"] == plan["pin"] and record["base"] == plan["base"]
     with pytest.raises(ValueError, match="overwrite"):
-        build_plan.authorize(e.root, PROJECT, digest, "다시")
+        build_plan.authorize(e.root, PROJECT, digest, "다시", gh=e.gh)
     with pytest.raises(ValueError, match="초안"):
         submit(dict(draft, objective="다른 목표"))
     wid = submit(draft)["work_id"]

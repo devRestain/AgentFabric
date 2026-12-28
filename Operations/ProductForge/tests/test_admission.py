@@ -49,8 +49,10 @@ class FakeGh:
         api = "repos/devRestain/SpecHub/pulls"
         if args[-1] == f"{api}/7":
             return deepcopy(self.pr)
+        if args[-1] == "repos/devRestain/SpecHub/branches/main":
+            return {"name": "main", "commit": {"sha": self.pr["merge_commit_sha"]}}
         assert api in args and f"head=devRestain:{PROJECT}" in args and "base=main" in args
-        return [[{"number": 7, "head": deepcopy(self.pr["head"])}]]
+        return [[{"number": 7, "head": deepcopy(self.pr["head"]), "merged_at": self.pr["merged_at"]}]]
 
 
 def reviewed(project):
@@ -68,7 +70,7 @@ def reviewed(project):
     if not any(record["integrated"]["pins"].values()):
         del record["integrated"]["pins"]
     else:
-        record["integrated"]["pins"].update(outline_approval="D-1", outline_commit="a" * 40,
+        record["integrated"]["pins"].update(outline_approval="D-1", outline_commit="a" * 40, outline_digest=digest,
                                                 directions={}, brief=record["integrated"]["pins"].get("brief", ""))
     write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
 

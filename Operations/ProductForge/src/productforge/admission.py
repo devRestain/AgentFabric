@@ -994,7 +994,7 @@ def _make_workspec(content: dict, work_id: str, contract: core.AdoptedCore, *, e
 
 
 def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str | None = None,
-          root: Path | None = None, gh: Gh = _gh) -> dict:
+          root: Path | None = None, gh: Gh = _gh, replacement: tuple[str, str] | None = None) -> dict:
     """Validate a Director draft and publish revision 1; no Git mutations.
 
     Inject ``gh`` as an adapter receiving ``gh api`` arguments and returning
@@ -1042,7 +1042,7 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         from productforge.build_plan import request
 
         if (draft != request(draft.get("objective"), spec_pin, target_pin)
-                or (errors := work.validate_draft(draft, work_id=work_id))):
+                or work.validate_draft(draft, work_id=work_id)):
             raise ValueError("invalid fixed BUILD planning draft")
         if _opted_map(specs, project, sha):
             raise ValueError("build_plan is not available for slice projects")
@@ -1157,7 +1157,9 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if planned is not None:
             from productforge.build_plan import check_draft
 
-            resolution["planned"] = check_draft(base, project, draft, resolution["target"], planned)
+            resolution["planned"] = check_draft(base, project, draft, resolution["target"], planned, gh, replacement)
+        elif replacement is not None:
+            raise ValueError("Replacement is only for a stopped planned Work")
         spec = _make_workspec(content, work_id, contract, evaluator=(resolution["definition"]["evaluator_executor_id"]
                                                                     if name == "build" else None))
         for predecessor in spec.get("after_work_ids", ()):

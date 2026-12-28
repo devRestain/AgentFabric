@@ -386,7 +386,8 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     context = {"command_criteria": [ac["id"] for ac in pinned["criteria"].values() if ac["command"] is not None]}
     target = resolution["target"]
     if "planned" in resolution:
-        target = dict(target, require_exact_base=True)
+        target = dict(target, require_exact_base=True, plan_pin=resolution["input_pins"]["specs"]["ref"],
+                      plan_project=resolution["project"])
     if "slice" in pinned:
         context["slice"] = True
         target = dict(target, slice_require_exact_base=True)
@@ -552,7 +553,14 @@ async def work_integration_head(params: dict) -> str:
                 branch_locks._require_clean(Path(target["integration_worktree"]))
                 return head
             return await asyncio.to_thread(spec_head)
-        if target.get("slice_require_exact_base") or target.get("require_exact_base"):
+        if target.get("require_exact_base"):
+            from productforge import build_plan
+
+            if "plan_pin" in target:
+                await asyncio.to_thread(build_plan.require_pin, config.repo_root(),
+                                        {"project": target["plan_project"], "pin": target["plan_pin"]}, admission._gh)
+            return await asyncio.to_thread(build_plan.exact_head, target, pinned)
+        if target.get("slice_require_exact_base"):
             return await build_activities.assert_integration(target, pinned)
         head = await build_activities.assert_integration(target)
         if not await is_ancestor(target["integration_worktree"], pinned, head):

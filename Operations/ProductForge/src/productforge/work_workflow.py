@@ -715,6 +715,9 @@ class WorkRunWorkflow:
             workflow.logger.warning("WorkRun stopped: %s", error)
             failure = ("실행 오류로 빌드를 완료하지 못했습니다." if not run.fixed_method
                        else "실행 오류로 작업을 완료하지 못했습니다.")
+            if (admitted["target"].get("require_exact_base") and isinstance(error, ActivityError)
+                    and error.activity_type == "work_integration_head" and isinstance(error.cause, ApplicationError)):
+                failure = f"잠금 뒤 기준점을 확인하지 못했습니다: {error.cause.message}"
             outcome, summary = "failed", failure
         except ApplicationError as error:
             method_error = error

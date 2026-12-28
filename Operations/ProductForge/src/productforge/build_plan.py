@@ -1,10 +1,15 @@
 """Immutable ordinary BUILD plans and their deterministic Work drafts."""
 
 import argparse
+import asyncio
+from contextlib import contextmanager
 from datetime import UTC, datetime
+import fcntl
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
 
@@ -161,16 +166,59 @@ def authorization(root: Path, digest: str, plan: dict) -> dict | None:
     return record
 
 
-def authorize(root: Path, project: str, digest: str, words: str) -> dict:
-    digest, plan = load(root, project, digest)
-    if not words.strip():
-        raise ValueError("소유자의 발주 원문이 필요합니다.")
-    exact_head(plan["target"], plan["base"])
-    target = plan["target"]
-    record = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], branch=target["integration_branch"], base=plan["base"],
-                  owner_words=words, authorized_at=datetime.now(UTC).isoformat())
-    work_records.publish_json(plan_path(root, project, digest).with_suffix(".authorization.json"), canonical(record))
-    return record
+@contextmanager
+def project_lock(root: Path, project: str):
+    path = directory(root, project)
+    path.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path / ".lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def current_pin(specs: Path, project: str, gh) -> str:
+    api = f"repos/{admission._SPECS_REMOTE}"
+    remote = gh(f"{api}/branches/main")
+    if remote.get("commit", {}).get("sha") != admission._git_text(specs, "rev-parse", "refs/heads/main"):
+        raise ValueError("확인한 SpecHub main과 로컬 명세가 다릅니다. 먼저 동기화해 주세요.")
+    pulls = admission._pages(gh("--paginate", "--slurp", "-X", "GET", f"{api}/pulls", "-f", "state=closed", "-f", "base=main",
+                               "-f", f"head={admission._HUMAN_OWNER}:{project}", "-F", "per_page=100"))
+    # The listed merge dates select the most recent merge, but never grant approval.
+    merged = [item for item in pulls if item.get("merged_at")]
+    if not merged:
+        raise ValueError("승인한 최신 명세 PR을 확인하지 못했습니다.")
+    row = max(merged, key=lambda entry: (datetime.fromisoformat(entry["merged_at"]), entry["number"]))
+    pin = row["head"]["sha"]
+    if not admission._SHA.fullmatch(pin):
+        raise ValueError("Invalid GitHub Specs head")
+    admission.merged_approval(specs, project, pin, gh)
+    return f"Specs@{pin}"
+
+
+def require_pin(root: Path, plan: dict, gh) -> None:
+    if current_pin(root / "Vaults/Specs", plan["project"], gh) != plan["pin"]:
+        raise ValueError("새 명세가 승인되었습니다. 이 계획을 멈추고 새 계획을 만들어 주세요.")
+
+
+def authorize(root: Path, project: str, digest: str, words: str, *, gh=None) -> dict:
+    gh = admission._gh if gh is None else gh
+    with project_lock(root, project):
+        digest, plan = load(root, project, digest)
+        if not words.strip():
+            raise ValueError("소유자의 발주 원문이 필요합니다.")
+        require_pin(root, plan, gh)
+        exact_head(plan["target"], plan["base"])
+        target = plan["target"]
+        record = dict(plan_digest=digest, pin=plan["pin"], repo=target["repo"], branch=target["integration_branch"], base=plan["base"],
+                      owner_words=words, authorized_at=datetime.now(UTC).isoformat())
+        for path in directory(root, project).glob("*.authorization.json"):
+            prior = admission._read(path)
+            if prior["pin"] == plan["pin"] and prior["plan_digest"] != digest:
+                raise ValueError("이미 같은 명세의 다른 계획을 발주했습니다.")
+        work_records.publish_json(plan_path(root, project, digest).with_suffix(".authorization.json"), canonical(record))
+        return record
 
 
 def attempts(root: Path, project: str, digest: str) -> dict[str, list[str]]:
@@ -186,36 +234,188 @@ def attempts(root: Path, project: str, digest: str) -> dict[str, list[str]]:
     return found
 
 
-def next_work(root: Path, digest: str, plan: dict) -> tuple[dict | None, str, dict]:
-    """Read verified predecessors in order; callers separately confirm publication boundaries."""
-    prior, head = {}, plan["base"]
+def merge_path(root: Path, project: str, digest: str, result: int) -> Path:
+    return plan_path(root, project, digest).with_suffix(f".result-{result}.json")
+
+
+def position(root: Path, digest: str, plan: dict) -> dict:
+    """Walk immutable evidence up to the first unmet execution or PR boundary."""
+    current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[])
     saved = attempts(root, plan["project"], digest)
-    for result in plan["results"]:
+    for n, result in enumerate(plan["results"], 1):
         for row in result["works"]:
             ids = saved.get(row["id"], [])
-            if not ids:
-                return row, head, prior
-            proof = collected(root, ids[-1])
+            proof = collected(root, ids[-1]) if ids else None
             if not proof or proof["outcome"] != "complete":
-                raise ValueError(f"{ids[-1]} 선행 Work가 검증된 완료 상태가 아닙니다.")
-            prior[row["id"]], head = ids[-1], proof["integration_head"]
-    return None, head, prior
+                return dict(current, result=n, row=row, attempts=ids, proof=proof, action="work")
+            current["done"][row["id"]] = ids[-1]
+            current["met"].extend(v["criterion"] for v in row["verify"])
+            current["head"] = proof["integration_head"]
+        path = merge_path(root, plan["project"], digest, n)
+        if not path.exists() and not path.is_symlink():
+            return dict(current, result=n, action="pr")
+        observed = admission._read(path)
+        repo = Path(plan["target"]["repo"])
+        if (observed["result_head"] != current["head"] or not admission._SHA.fullmatch(observed["synchronized_head"])
+                or not admission._ancestor(repo, current["head"], observed["synchronized_head"])):
+            raise ValueError("결과와 병합 관측 기록이 일치하지 않습니다.")
+        current.update(head=observed["synchronized_head"], merged=n, merged_criteria=list(current["met"]))
+    return dict(current, action="done")
 
 
-def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: dict) -> dict:
+def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: dict, gh, replacement=None) -> dict:
     digest, plan = load(root, project, ref["content_digest"])
     if not authorization(root, digest, plan):
         raise ValueError("계획 발주 전에는 Work를 접수할 수 없습니다.")
     key = ref["source_revision"]
-    if key in attempts(root, project, digest):
+    prior = attempts(root, project, digest).get(key, [])
+    if prior and not replacement:
         raise ValueError(f"계획 Work {key}는 이미 접수했습니다.")
-    next_row, head, prior = next_work(root, digest, plan)
-    if not next_row or next_row["id"] != key:
-        raise ValueError("선행 계획 Work가 완료되어야 합니다.")
-    if target != plan["target"] or canonical(submitted) != canonical(draft(plan, key, head, prior)):
+    current = position(root, digest, plan)
+    row, head = current.get("row"), current["head"]
+    if not row or row["id"] != key:
+        raise ValueError("선행 계획 Work와 결과 PR의 병합을 먼저 확인해야 합니다.")
+    if replacement:
+        previous, words = replacement
+        if not prior or previous != prior[-1] or not replaceable(root, previous, current["proof"]) or not words.strip():
+            raise ValueError("교체하려면 종료와 효과를 확인한 Work 및 소유자의 말이 필요합니다.")
+        for work_id in prior:
+            marker = admission.show(work_id, root=root)["receipt"]["resolution"]["planned"]
+            if marker.get("replacement", {}).get("owner_words") == words:
+                raise ValueError("이 교체 지시는 이미 사용했습니다.")
+    if target != plan["target"] or canonical(submitted) != canonical(draft(plan, key, head, current["done"])):
         raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
+    require_pin(root, plan, gh)
     exact_head(target, head)
-    return {"digest": digest, "id": key, "paths": next_row["paths"]}
+    return {"digest": digest, "id": key, "paths": row["paths"], **({"replacement": {
+        "prior_work": previous, "owner_words": words, "authorized_at": datetime.now(UTC).isoformat()}} if replacement else {})}
+
+
+def replaceable(root: Path, work_id: str, proof: dict | None) -> bool:
+    from productforge.work_activities import _latest_run
+
+    run = _latest_run(work_id, root, revision=1)
+    return bool(run and not run["unresolved_effect_ids"] and (
+        (proof and proof["outcome"] in {"failed", "return_to_director"} and run["state"] in {"failed", "blocked"})
+        or run["state"] == "cancelled"))
+
+
+def pr_marker(digest: str, n: int) -> str:
+    return f"ProductForge-Build: {digest}/{n}"
+
+
+def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | None]:
+    target, head, n = plan["target"], current["head"], current["result"]
+    repo = Path(target["repo"])
+    origin = admission._git_text(repo, "config", "--get", "remote.origin.url")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+)", origin)
+    if not match:
+        raise ValueError("대상 origin이 확인할 수 있는 GitHub 저장소가 아닙니다.")
+    slug = match[1].removesuffix(".git")
+    if target["kind"] == "agentfabric" and slug.casefold() != admission._TARGET_REMOTE.casefold():
+        raise ValueError("AgentFabric origin이 지정 저장소와 다릅니다.")
+    api = f"repos/{slug}"
+    info = gh(api)
+    if info["full_name"].casefold() != slug.casefold():
+        raise ValueError("대상 GitHub 저장소가 바뀌었습니다.")
+    default = info["default_branch"]
+    if (not default or (target["kind"] == "agentfabric" and default != "main")):
+        raise ValueError("대상 기본 브랜치를 확인하지 못했습니다.")
+    marker = pr_marker(digest, n)
+    pulls = admission._pages(gh("--paginate", "--slurp", "-X", "GET", f"{api}/pulls", "-f", "state=all",
+                               "-f", f"base={default}", "-F", "per_page=100"))
+    matches = [row["number"] for row in pulls if marker in (row.get("body") or "").splitlines()]
+    if not matches:
+        exact_head(target, head)
+        return f"결과 {n} 완료. 지금 PR 하나를 공개해 주세요. 본문: {marker}", None
+    if len(matches) != 1 or type(matches[0]) is not int or matches[0] < 1:
+        raise ValueError("같은 결과의 PR을 하나로 확인할 수 없습니다.")
+    number = matches[0]
+    pr = gh(f"{api}/pulls/{number}")
+    candidate, base, state = pr["head"]["sha"], pr["base"], pr["state"]
+    markers = [line for line in (pr.get("body") or "").splitlines() if line.startswith("ProductForge-Build:")]
+    if (pr["number"] != number or markers != [marker] or base["ref"] != default
+            or base["repo"]["full_name"].casefold() != slug.casefold() or not admission._SHA.fullmatch(candidate)
+            or not admission._ancestor(repo, head, candidate)):
+        raise ValueError("PR의 저장소, 본문 또는 head가 완료한 결과와 일치하지 않습니다.")
+    if state == "open" and pr.get("merged") is False:
+        exact_head(target, head)
+        return f"PR #{number}의 소유자 병합을 기다립니다.", None
+    merger, merge = pr.get("merged_by") or {}, pr.get("merge_commit_sha")
+    if (state != "closed" or pr.get("draft") is not False or pr.get("merged") is not True
+            or merger.get("type") != "User" or merger.get("login", "").casefold() != admission._HUMAN_OWNER.casefold()
+            or not isinstance(merge, str) or not admission._SHA.fullmatch(merge)):
+        raise ValueError(f"PR #{number}이 소유자의 확인 가능한 병합으로 끝나지 않았습니다.")
+    branch = gh(f"{api}/branches/{default}")
+    synchronized = branch["commit"]["sha"]
+    if not admission._SHA.fullmatch(synchronized) or branch["name"] != default:
+        raise ValueError("GitHub 기본 브랜치의 정확한 SHA를 확인하지 못했습니다.")
+    checked = exact_head(target)
+    if checked == head and checked != synchronized:
+        return f"PR #{number} 병합 확인. 준비한 체크아웃을 기본 브랜치와 동기화해 주세요.", None
+    if (checked != synchronized or not admission._ancestor(repo, candidate, merge)
+            or not admission._ancestor(repo, merge, checked)):
+        raise ValueError(f"PR #{number} 병합과 준비한 체크아웃이 일치하지 않습니다.")
+    return "", dict(number=number, repository=slug, branch=default, pr_head=candidate, result_head=head,
+                    merge_commit=merge, merged_by=merger["login"], synchronized_head=checked)
+
+
+async def advance(root: Path, project: str, *, gh=None, client=None, binding=None, temporal=None, words=None) -> str:
+    from temporalio.client import Client
+    from productforge.work import _Work, _experience_trigger
+    from productforge.pane_names import wait_pane_name
+
+    async def connect():
+        resolved = binding or config.load_runtime_binding()
+        return client or await Client.connect(resolved.address, namespace=resolved.namespace), resolved
+
+    gh = admission._gh if gh is None else gh
+    with project_lock(root, project):
+        digest, plan = load(root, project)
+        if not authorization(root, digest, plan):
+            return "소유자 발주를 기다립니다."
+        require_pin(root, plan, gh)
+        current = position(root, digest, plan)
+        if words is not None and (current["action"] != "work" or not current["attempts"]):
+            raise ValueError("교체할 중단 Work가 없습니다.")
+        if current["action"] == "pr":
+            message, observed = observe_pr(plan, digest, current, gh)
+            if observed is None:
+                return message
+            work_records.publish_json(merge_path(root, project, digest, current["result"]), canonical(observed))
+            current = position(root, digest, plan)
+        if current["action"] != "work" or current["proof"] or not current["attempts"]:
+            exact_head(plan["target"], current["head"])
+        if current["action"] == "done":
+            return "계획한 결과 PR이 모두 병합되었습니다. 보류 기준은 그대로 남습니다."
+        previous = current["attempts"][-1] if current["attempts"] else None
+        session, resolved = None, None
+        if previous:
+            proof = current["proof"]
+            if words is None and proof:
+                return f"{previous} 중단 ({proof['outcome']}): {proof['summary']}"
+            session, resolved = await connect()
+            run = _Work(previous, 1, root=root)
+            observed, _ = await run.describe(session)
+            state = observed["status"]
+            if words is None:
+                if state in {"RUNNING", "COMPLETED"}:
+                    return json.dumps(dict(observed, pane=wait_pane_name(run.workflow_id),
+                                           message="실행 종료를 기다립니다." if state == "RUNNING" else "검증된 work collect를 기다립니다."), ensure_ascii=False)
+                return f"{previous} 중단: 실행 상태 {state}. 기존 기록을 확인해 주세요."
+            if state not in {"COMPLETED", "CANCELED", "FAILED"} or not replaceable(root, previous, proof):
+                raise ValueError("종료나 효과가 불확실한 Work는 교체할 수 없습니다.")
+        executable = temporal or shutil.which("temporal")
+        if not executable:
+            raise ValueError("temporal CLI를 찾지 못했습니다.")
+        if session is None:
+            session, resolved = await connect()
+        result = admission.admit(draft(plan, current["row"]["id"], current["head"], current["done"]), project,
+                                 root=root, target=plan["target"], gh=gh, replacement=(previous, words) if words is not None else None)
+        run = _Work(result["work_id"], result["revision"], root=root)
+        await _experience_trigger(run)
+        await run.start(session, resolved, os.path.abspath(executable), project)
+        return f"{result['work_id']} 시작: {current['row']['id']}"
 
 
 def show(root: Path, project: str, digest: str | None = None) -> str:
@@ -242,7 +442,9 @@ def main(argv=None) -> int:
     propose.add_argument("--goal", required=True)
     propose.add_argument("--spec-sha", required=True)
     propose.add_argument("--target-file", type=Path, required=True)
-    for command in (summary, approve, propose):
+    step = commands.add_parser("advance")
+    step.add_argument("--replace-with-words-file", type=Path)
+    for command in (summary, approve, propose, step):
         command.add_argument("project")
     args = parser.parse_args(argv)
     root = config.repo_root()
@@ -252,12 +454,16 @@ def main(argv=None) -> int:
         elif args.command == "authorize":
             record = authorize(root, args.project, args.digest, args.words_file.read_bytes().decode("utf-8"))
             print(json.dumps(record, ensure_ascii=False))
+        elif args.command == "advance":
+            words = args.replace_with_words_file.read_bytes().decode("utf-8") if args.replace_with_words_file else None
+            print(asyncio.run(advance(root, args.project, words=words)))
         else:
             target = admission._read(args.target_file)
+            require_pin(root, {"project": config.validate_project_id(args.project), "pin": f"Specs@{args.spec_sha}"}, admission._gh)
             content = request(args.goal, {"kind": "specs", "ref": f"Specs@{args.spec_sha}"},
                               {"kind": "target", "repo": target["repo"], "commit": exact_head(target)})
-            print(json.dumps(admission.admit(content, args.project, target=target, root=root)))
-    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(json.dumps(admission.admit(content, args.project, target=target, root=root, gh=admission._gh)))
+    except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"BUILD 계획 중단: {error}", file=sys.stderr)
         return 1
     return 0

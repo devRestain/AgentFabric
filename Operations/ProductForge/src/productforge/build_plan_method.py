@@ -98,8 +98,6 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     await build_activities.assert_integration(target, commit)
     schemas.validate_node_result(node, answer)
     if node == _DRAFT:
-        if any(not {"live", "owner"}.intersection(row["kinds"]) for row in answer["held"]):
-            return {"invalid": "Held criteria must require live or owner evidence"}
         return {"proposal": {key: answer[key] for key in ("results", "held")}}
     if errors:
         return {"verdict": "fail", "summary": ("; ".join(errors) + " / " + answer["summary"])[:512]}
@@ -145,10 +143,12 @@ class PlanMethod:
         ids = [build_plan.CRITERION["criterion_id"]]
         node = records.graph_node(**graph_key, node_id="draft", node_kind="task", handler_id=f"productforge.{_DRAFT}",
                                   handler_version="1.0.0", criterion_ids=ids)
-        graph = records.graph_spec(run.pins, **graph_key, start_node_id="draft", max_steps=1, nodes=[node], edges=[])
+        nodes = [node, records.graph_node(**graph_key, node_id="end", node_kind="terminal")]
+        edges = [records.graph_edge(**graph_key, edge_id="e1", source_node_id="draft", target_node_id="end", condition="success")]
+        graph = records.graph_spec(run.pins, **graph_key, start_node_id="draft", max_steps=2, nodes=nodes, edges=edges)
         assignment = records.graph_assignment(run.pins, run.spec, run.definition["candidate_executors"][0], **graph_key,
                                               node_id="draft", work_run_id=run.run_id, selection_authority="operation_fixed")
-        return dict(graph_spec=graph, nodes=[node], edges=[], assignments=[assignment], target_criterion_ids=ids)
+        return dict(graph_spec=graph, nodes=nodes, edges=edges, assignments=[assignment], target_criterion_ids=ids)
 
     async def evaluate(self, run, segment, checkpoint):
         draft = segment.results.get("draft", {})
