@@ -140,7 +140,7 @@ def saved_plan(example, monkeypatch):
     git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
     plan = dict(results=[dict(outline()["results"][0], criteria=["AC-1-1"])], held=[], notes=[], goal="만들어 주세요",
                 project=PROJECT, pin=f"Specs@{e.pin}", target=e.target, github_repo="devrestain/example",
-                base=git(e.checkout, "rev-parse", "HEAD"), plan_work="pf.example.b98", version=2)
+                base=git(e.checkout, "rev-parse", "HEAD"), plan_work="pf.example.b98")
     digest, proof = save_plan(e.root, plan)
     monkeypatch.setattr(build_plan, "collected", lambda _root, wid: proof if wid == plan["plan_work"] else None)
     return digest, plan

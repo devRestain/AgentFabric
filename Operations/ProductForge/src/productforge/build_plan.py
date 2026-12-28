@@ -18,7 +18,7 @@ from operationkit.canonical import canonical
 from productforge import acceptance, admission, config, work_records
 
 CRITERION = {"criterion_id": "build-partition", "description": "All approved criteria are assigned to verifiable, ordered results or explicitly held."}
-POLICY = {"max_segments": 3, "max_repeated_gap_assessments": 2, "max_profile_invocations": 6}
+POLICY = {"max_segments": 3, "max_repeated_gap_assessments": 3, "max_profile_invocations": 6}
 EVIDENCE = {"repository": "local automated check", "isolated": "isolated browser/container check",
             "review": "independent judgment", "live": "live environment", "owner": "owner-only confirmation"}
 
@@ -195,7 +195,7 @@ def latest(root: Path, project: str) -> str | None:
     found = [(admission._read(path), f"sha256:{path.stem}") for path in directory(root, project).glob("*.json")
              if re.fullmatch(r"[a-f0-9]{64}\.json", path.name)]
     for plan, digest in sorted(found, key=lambda row: int(row[0]["plan_work"].split(".b")[-1]), reverse=True):
-        if plan["version"] == 2 and (proof := collected(root, plan["plan_work"])) and proof["outcome"] == "complete":
+        if (proof := collected(root, plan["plan_work"])) and proof["outcome"] == "complete":
             return digest
     return None
 
@@ -206,7 +206,7 @@ def load(root: Path, project: str, digest: str | None = None) -> tuple[str, dict
         raise ValueError("아직 수집한 BUILD 계획이 없습니다.")
     plan = admission._read(plan_path(root, project, digest))
     proof = collected(root, plan["plan_work"])
-    if (plan["version"] != 2 or core.core_digest(plan) != digest or plan["project"] != project or not proof or proof["outcome"] != "complete"
+    if (core.core_digest(plan) != digest or plan["project"] != project or not proof or proof["outcome"] != "complete"
             or proof.get("build_plan_digest") != digest or proof["integration_head"] != plan["base"]):
         raise ValueError("계획 파일과 수집한 독립 평가가 일치하지 않습니다.")
     return digest, plan
@@ -286,8 +286,8 @@ def authorize(root: Path, project: str, digest: str, words: str, *, gh=None) -> 
         return record
 
 
-def attempts(root: Path, project: str, digest: str) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {}
+def attempts(root: Path, project: str, digest: str) -> dict[tuple[str, str | None], list[str]]:
+    found: dict[tuple[str, str | None], list[str]] = {}
     paths = config.work_root(root).glob(f"pf.{project}.b*/r1/receipt.json")
     for path in sorted(paths, key=lambda p: int(p.parents[1].name.split(".b")[-1])):
         marker = admission._read(path)["resolution"].get("planned", {})
@@ -295,7 +295,7 @@ def attempts(root: Path, project: str, digest: str) -> dict[str, list[str]]:
             work_id = path.parents[1].name
             if admission.show(work_id, root=root)["verification_errors"]:
                 raise ValueError(f"{work_id}: invalid planned Work admission")
-            found.setdefault(marker["id"], []).append(work_id)
+            found.setdefault((marker["id"], marker.get("detail")), []).append(work_id)
     return found
 
 
@@ -303,56 +303,89 @@ def merge_path(root: Path, project: str, digest: str, result: int) -> Path:
     return plan_path(root, project, digest).with_suffix(f".result-{result}.json")
 
 
-def position(root: Path, digest: str, plan: dict, *, refresh: bool = False) -> dict:
+def detail_record(root: Path, plan: dict, digest: str, n: int, work_id: str, proof: dict | None) -> dict | None:
+    if not proof or not (ident := proof.get("build_plan_digest")):
+        return None
+    detail = admission._read(plan_path(root, plan["project"], ident, detail=True))
+    if (core.core_digest(detail) != ident or (detail["outline"], detail["result"], detail["base"], detail["plan_work"])
+            != (digest, n, proof["integration_head"], work_id)):
+        raise ValueError("결과 상세 계획과 수집한 평가가 일치하지 않습니다.")
+    return detail
+
+
+def position(root: Path, digest: str, plan: dict) -> dict:
     """Walk verified details, code Works and merges, stopping at the first unmet boundary."""
     project = plan["project"]
-    allocation = [list(row["criteria"]) for row in plan["results"]]
-    current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[], allocation=allocation,
-                   moves=[], works=[], works_total=0, criterion_notes=[])
+    current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[],
+                   allocation=[list(row["criteria"]) for row in plan["results"]],
+                   moves=[], works=[], works_total=0, criterion_notes=[], merge=None)
     saved = attempts(root, project, digest)
 
-    def step(key, row=None):
-        ids = saved.get(key, [])
-        return dict(current, result=n, key=key, row=row, attempts=ids, action="work",
+    def step(key, row=None, detail=None, *, new_base=False):
+        ids = saved.get((key, detail), [])
+        head = current["head"]
+        if ids and new_base:
+            receipt = admission.show(ids[-1], root=root)["receipt"]
+            head = receipt["resolution"]["input_pins"]["target"]["commit"]
+        return dict(current, result=n, key=key, row=row, attempts=ids, action="work", head=head,
                     proof=collected(root, ids[-1]) if ids else None)
 
-    for n, assigned in enumerate(allocation, 1):
+    for n in range(1, len(plan["results"]) + 1):
         current.update(works=[], notes=[])
-        planning = step(f"detail-{n}")
+        planning = step(f"detail-{n}", new_base=True)
         proof = planning["proof"]
         if not proof or proof["outcome"] != "complete":
             return planning
         ident = proof["build_plan_digest"]
-        detail = admission._read(plan_path(root, project, ident, detail=True))
-        if (core.core_digest(detail) != ident or (detail["outline"], detail["result"], detail["base"], detail["plan_work"])
-                != (digest, n, current["head"], planning["attempts"][-1]) or proof["integration_head"] != detail["base"]):
-            raise ValueError("결과 상세 계획과 수집한 독립 평가가 일치하지 않습니다.")
+        detail = detail_record(root, plan, digest, n, planning["attempts"][-1], proof)
+        allocation = [list(ids) for ids in current["allocation"]]
         for move in detail["moves"]:
-            assigned.remove(move["criterion"])
+            allocation[n - 1].remove(move["criterion"])
             allocation[move["to"] - 1].append(move["criterion"])
-            current["moves"].append(dict(move, source=n))
-        current.update(works=detail["works"], notes=detail["notes"], works_total=current["works_total"] + len(detail["works"]))
-        current["criterion_notes"].extend(note for note in detail["notes"] if note["subject"].startswith("AC-"))
-        for row in detail["works"]:
+        current.update(head=planning["head"], allocation=allocation,
+                       moves=current["moves"] + [dict(m, source=n) for m in detail["moves"]],
+                       works=detail["works"], notes=detail["notes"], works_total=current["works_total"] + len(detail["works"]))
+        for i, row in enumerate(detail["works"]):
             key = f"r{n}-{row['id']}"
-            planned = step(key, row)
+            planned = step(key, row, ident, new_base=i == 0)
             proof = planned["proof"]
             if not proof or proof["outcome"] != "complete":
-                return planned
+                return dict(planned, detail=ident, detail_moves=detail["moves"], first=i == 0,
+                            replan=planning if i == 0 else None)
             current["done"][key] = planned["attempts"][-1]
             current["met"].extend(v["criterion"] for v in row["verify"])
             current["head"] = proof["integration_head"]
         path = merge_path(root, project, digest, n)
-        waiting = n < len(allocation) and f"detail-{n + 1}" not in saved
-        if (refresh and waiting) or (not path.exists() and not path.is_symlink()):
+        if not path.exists() and not path.is_symlink():
             return dict(current, result=n, action="pr")
         observed = admission._read(path)
         repo = Path(plan["target"]["repo"])
         if (observed["result_head"] != current["head"] or not admission._SHA.fullmatch(observed["synchronized_head"])
                 or not admission._ancestor(repo, current["head"], observed["synchronized_head"])):
             raise ValueError("결과와 병합 관측 기록이 일치하지 않습니다.")
-        current.update(head=observed["synchronized_head"], merged=n, merged_criteria=list(current["met"]))
+        moved = {m["criterion"] for m in detail["moves"]}
+        current["criterion_notes"].extend(note for note in detail["notes"] if note["subject"] in moved)
+        current.update(head=observed["synchronized_head"], merged=n, merged_criteria=list(current["met"]),
+                       merge=dict(result=n, head=observed["result_head"]), notes=[])
     return dict(current, action="done")
+
+
+def move_notice(root: Path, plan: dict, state: dict) -> Path:
+    return plan_path(root, plan["project"], state["detail"], detail=True).with_suffix(".announced.json")
+
+
+def move_text(move: dict, source: int) -> str:
+    return f"이동 {move['criterion']}: 결과 {source} → {move['to']} — {move['reason']}"
+
+
+def note_text(note: dict) -> str:
+    return f"{note['subject'] or '전체'}: {note['problem']}"
+
+
+def detail_notes(plan: dict, planning: dict) -> list[dict]:
+    ids = planning["allocation"][planning["result"] - 1]
+    return [note for note in plan["notes"] if note["subject"] is None or note["subject"] in ids] + [
+        note for note in planning["criterion_notes"] if note["subject"] in ids]
 
 
 def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: dict, gh, replacement=None) -> dict:
@@ -362,46 +395,69 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
     if not authorization(root, digest, plan):
         raise ValueError("계획 발주 전에는 Work를 접수할 수 없습니다.")
     key = ref["source_revision"]
-    prior = attempts(root, project, digest).get(key, [])
-    if prior and not replacement:
-        raise ValueError(f"계획 Work {key}는 이미 접수했습니다.")
-    current = position(root, digest, plan)
-    row, head = current.get("row"), current["head"]
+    stopped = current = position(root, digest, plan)
+    replan = current.get("replan")
+    if replacement and replan and replan["key"] == key:
+        current = replan
     if current.get("key") != key:
+        if not replacement and any(k == key for k, _ in attempts(root, project, digest)):
+            raise ValueError(f"계획 Work {key}는 이미 접수했습니다.")
         raise ValueError("선행 계획 Work와 결과 PR의 병합을 먼저 확인해야 합니다.")
+    if current["attempts"] and not replacement:
+        raise ValueError(f"계획 Work {key}는 이미 접수했습니다.")
     if replacement:
         previous, words = replacement
-        if not prior or previous != prior[-1] or not replaceable(root, previous, current["proof"]) or not words.strip():
-            raise ValueError("교체하려면 종료와 효과를 확인한 Work 및 소유자의 말이 필요합니다. "
-                             "확인되지 않은 효과가 기록된 Work는 교체할 수 없으므로 새 계획이 필요합니다.")
-        for work_id in prior:
+        if not stopped["attempts"] or previous != stopped["attempts"][-1] or not words.strip():
+            raise ValueError("교체하려면 종료한 Work 및 소유자의 말이 필요합니다.")
+        require_replaceable(root, stopped)
+        for work_id in set(stopped["attempts"] + current["attempts"]):
             marker = admission.show(work_id, root=root)["receipt"]["resolution"]["planned"]
             if marker.get("replacement", {}).get("owner_words") == words:
                 raise ValueError("이 교체 지시는 이미 사용했습니다.")
-    if target != plan["target"] or canonical(submitted) != canonical(draft(plan, current)):
-        raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
+    if target != plan["target"]:
+        raise ValueError("제출한 Work 대상이 발주한 계획과 다릅니다.")
     require_pin(root, plan, gh)
+    current = at_boundary(plan, digest, current, gh)
+    row, head = current["row"], current["head"]
+    if replacement and row is None and stopped["row"] is not None:
+        # An owner-approved sync may follow putting the stopped commits aside. Never plan on them.
+        abandoned = (stopped["proof"] or {}).get("integration_head")
+        if ((not abandoned and head != stopped["head"]) or (abandoned and abandoned != stopped["head"]
+                and admission._ancestor(Path(target["repo"]), abandoned, head))):
+            raise ValueError("중단한 구현 Work의 커밋을 따로 보관하고 기록 HEAD로 돌아가 주세요.")
+    if canonical(submitted) != canonical(draft(plan, current)):
+        raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
     exact_head(dict(target, plan_remote=plan["github_repo"]), head)
     marker = {"digest": digest, "id": key, "github_repo": plan["github_repo"]}
     if row is None:
-        n = current["result"]
-        marker["planning"] = {"result": n, "allocation": current["allocation"], "moves": current["moves"]}
+        marker["planning"] = {key: current[key] for key in ("result", "allocation", "moves")}
+        marker["planning"]["notes"] = detail_notes(plan, current)
     else:
+        if current["detail_moves"] and not move_notice(root, plan, current).is_file():
+            raise ValueError("구현 전에 advance로 기준 이동을 알려 주세요.")
         criteria = {v["criterion"] for v in row["verify"]}
-        marker.update(paths=row["paths"], notes=[note for note in current["notes"] if note["subject"] == row["id"]] +
-                      [note for note in [*plan["notes"], *current["criterion_notes"]] if note["subject"] in criteria])
+        subjects = {w["id"] for w in current["works"]} | {v["criterion"] for w in current["works"] for v in w["verify"]}
+        marker.update(detail=current["detail"], paths=row["paths"], notes=[
+            note for note in current["notes"] if note["subject"] in criteria | {row["id"]} or note["subject"] not in subjects
+        ] + [note for note in plan["notes"] if note["subject"] is None or note["subject"] in criteria]
+          + [note for note in current["criterion_notes"] if note["subject"] in criteria])
     if replacement:
         marker["replacement"] = dict(prior_work=previous, owner_words=words, authorized_at=datetime.now(UTC).isoformat())
+        if row is None:
+            marker["replacement"]["prior_plan"] = current["attempts"][-1]
     return marker
 
 
-def replaceable(root: Path, work_id: str, proof: dict | None) -> bool:
+def require_replaceable(root: Path, stopped: dict) -> None:
     from productforge.work_activities import _latest_run
 
-    run = _latest_run(work_id, root, revision=1)
-    return bool(run and not run["unresolved_effect_ids"] and (
-        (proof and proof["outcome"] in {"failed", "return_to_director"} and run["state"] in {"failed", "blocked"})
-        or run["state"] == "cancelled"))
+    run = _latest_run(stopped["attempts"][-1], root, revision=1)
+    if run and stopped["row"] is not None and run["unresolved_effect_ids"]:
+        raise ValueError("확인되지 않은 효과가 기록된 구현 Work는 교체할 수 없으므로 새 계획이 필요합니다.")
+    proof = stopped["proof"]
+    if not run or not (run["state"] == "cancelled" or (
+            proof and proof["outcome"] in {"failed", "return_to_director"} and run["state"] in {"failed", "blocked"})):
+        raise ValueError("교체하려면 종료와 효과를 확인한 Work가 필요합니다.")
 
 
 def pr_marker(digest: str, n: int) -> str:
@@ -458,7 +514,17 @@ def observe_pr(plan: dict, digest: str, current: dict, gh) -> tuple[str, dict | 
                     merge_commit=merge, merged_by=merger["login"], synchronized_head=checked)
 
 
-async def advance(root: Path, project: str, *, gh=None, client=None, binding=None, temporal=None, words=None) -> str:
+def at_boundary(plan: dict, digest: str, current: dict, gh) -> dict:
+    if current["merge"] and (current["row"] is None or (current["first"] and not current["attempts"])):
+        message, observed = observe_pr(plan, digest, current["merge"], gh)
+        if observed is None:
+            raise admission.Unobserved(message)
+        return dict(current, head=observed["synchronized_head"])
+    return current
+
+
+async def advance(root: Path, project: str, *, gh=None, client=None, binding=None, temporal=None, words=None,
+                  replan: bool = False) -> str:
     from temporalio.client import Client
     from productforge.work import _Work, _experience_trigger
     from productforge.pane_names import wait_pane_name
@@ -473,7 +539,9 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
         if not authorization(root, digest, plan):
             return "소유자 발주를 기다립니다."
         require_pin(root, plan, gh)
-        current = position(root, digest, plan, refresh=True)
+        current = position(root, digest, plan)
+        if replan and (not words or not current.get("replan")):
+            raise ValueError("결과의 구현 Work가 하나도 완료되지 않은 중단 지점에서 소유자의 말로만 다시 계획할 수 있습니다.")
         if words is not None and (current["action"] != "work" or not current["attempts"]):
             raise ValueError("교체할 중단 Work가 없습니다.")
         if current["action"] == "pr":
@@ -481,7 +549,6 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
             if observed is None:
                 return message
             path = merge_path(root, project, digest, current["result"])
-            path.unlink(missing_ok=True)
             work_records.publish_json(path, canonical(observed))
             current = position(root, digest, plan)
         if current["action"] == "done":
@@ -505,6 +572,19 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
                 return f"{previous} 중단: 실행 상태 {state}. 기존 기록을 확인해 주세요."
             if state not in {"COMPLETED", "CANCELED", "FAILED"}:
                 raise ValueError("종료나 효과가 불확실한 Work는 교체할 수 없습니다.")
+            require_replaceable(root, current)
+        if replan:
+            current = current["replan"]
+        try:
+            current = at_boundary(plan, digest, current, gh)
+        except admission.Unobserved as error:
+            return str(error)
+        if current["row"] is not None and current["detail_moves"]:
+            path = move_notice(root, plan, current)
+            if not path.is_file():
+                work_records.publish_json(path, canonical({"detail": current["detail"]}))
+                moves = "\n".join(move_text(m, current["result"]) for m in current["detail_moves"])
+                return f"소유자에게 기준 이동과 달라진 결과 범위를 알려 주세요. 새 발주는 필요 없습니다.\n{moves}"
         executable = temporal or shutil.which("temporal")
         if not executable:
             raise ValueError("temporal CLI를 찾지 못했습니다.")
@@ -569,6 +649,9 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
                 result=state.get("result"), works=state["works"], moves=state["moves"],
                 criteria_met=sorted(state["met"]), criteria_merged=sorted(state["merged_criteria"]), held=plan["held"],
                 criteria_total=sum(map(len, state["allocation"])) + len(plan["held"]))
+    finished = set(state["met"]) | {key.split("-", 1)[1] for key in state["done"] if key.startswith(f"r{state.get('result')}-")}
+    data["notes"] = [note for note in [*plan["notes"], *state.get("criterion_notes", []), *state.get("notes", [])]
+                     if note["subject"] not in finished]
     status, message = "await_authorization", "아직 발주하지 않았습니다. 소유자 확인을 기다립니다."
     step = state["action"]
     if authorization(root, digest, plan):
@@ -611,14 +694,15 @@ def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str
     lines = [f"BUILD 계획 {digest}", f"명세 {plan['pin']}",
              f"대상 {plan['github_repo']} · {target['integration_branch']} @ {plan['base']}"]
     for n, (row, criteria) in enumerate(zip(plan["results"], data["allocation"]), 1):
-        lines.append(f"{n}. {row['title']} (기준 {len(criteria)}개) — {row['deliverable']}")
+        original = "발주 당시: " if criteria != row["criteria"] else ""
+        lines.append(f"{n}. {row['title']} (기준 {len(criteria)}개) — {original}{row['deliverable']}")
     if authorization(root, digest, plan):
         if data["result"] is not None:
             lines.append(f"결과 {data['result']}의 Work:")
             lines.extend(f"- {row['id']}: {row['goal']} (기준 {len(row['verify'])}개)" for row in data["works"])
             if not data["works"]:
                 lines.append("- 아직 상세 계획을 확정하지 않았습니다.")
-        lines.extend(f"이동 {m['criterion']}: 결과 {m['source']} → {m['to']} — {m['reason']}" for m in data["moves"])
+        lines.extend(move_text(m, m["source"]) for m in data["moves"])
         lines.append(f"확정된 구현 Work {data['works_done']}/{data['works_total']} 완료")
     else:
         lines.append("상세 계획과 구현은 아직 시작하지 않았습니다.")
@@ -626,6 +710,7 @@ def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str
     lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합")
     lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 충족 · {len(data['criteria_merged'])} 병합 · {len(held)} 보류")
     lines.extend(f"- {row['criterion']}: {row['reason']}" for row in held)
+    lines.extend(f"열린 검토 메모 — {note_text(note)}" for note in data["notes"])
     lines.append("배포하거나 실제 운영 환경을 변경하지 않습니다. 보류 기준은 확인하지 않습니다.")
     lines.append(data["reason"])
     if changes := data.get("impact"):
@@ -654,6 +739,7 @@ def main(argv=None) -> int:
     propose.add_argument("--spec-sha", required=True)
     propose.add_argument("--target-file", type=Path, required=True)
     step.add_argument("--replace-with-words-file", type=Path)
+    step.add_argument("--replan-result", action="store_true")
     args = parser.parse_args(argv)
     root = config.repo_root()
     try:
@@ -664,7 +750,7 @@ def main(argv=None) -> int:
             print(json.dumps(record, ensure_ascii=False))
         elif args.command == "advance":
             words = args.replace_with_words_file.read_bytes().decode("utf-8") if args.replace_with_words_file else None
-            print(asyncio.run(advance(root, args.project, words=words)))
+            print(asyncio.run(advance(root, args.project, words=words, replan=args.replan_result)))
         else:
             target = admission._read(args.target_file)
             require_pin(root, {"project": config.validate_project_id(args.project), "pin": f"Specs@{args.spec_sha}"}, admission._gh)

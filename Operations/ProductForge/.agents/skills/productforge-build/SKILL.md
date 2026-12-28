@@ -65,8 +65,10 @@ reports a result PR merged and the checkout has been synchronized:
 ```
 
 The first Work for each result plans only that result. Collect it before calling
-`advance` to start implementation; no second go-ahead or PR is needed for the details.
-If it starts or reports a running Work, use its exact run and pane identity
+`advance` to start implementation. If `advance` prints criterion moves instead of
+starting a Work, tell the owner which criteria moved, where and why, and use `show`
+to explain what this result will now deliver. Then call `advance` again; no second
+go-ahead or PR is needed for the details. If it starts or reports a running Work, use its exact run and pane identity
 with `productforge-mode` §5. If it asks for a PR, check the collected result
 and publish one PR for the entire result using §4, with the exact
 `ProductForge-Build:` line it prints. Report the PR link and wait for the
@@ -77,11 +79,25 @@ prepared checkout is clean at the verified default tip, then advance. For a chan
 specification use `show` to report the affected criteria and ask for a fresh
 plan. For any other stop, verify the record and return to the owner.
 
-A stopped Work with `unresolved_effect_ids` cannot be replaced, even after you check
-the effect: ask for a new plan. Otherwise, after verifying the stopped Work, get
-the owner's explicit replacement instruction and retain those exact words.
-If the Work left commits, the owner must also approve taking the work branch back.
-Only when the checkout is clean and its HEAD is the collected `integration_head`,
+If detail planning stops, show the owner the proposed Works or moves you have and
+the unresolved findings or stop reason. If collection returned a `build_plan_digest`,
+read the matching `<hex>.detail.json` in `build-plans/<project>/` in State. Ask
+whether to leave it stopped or plan
+that result again, and what to fix. Save the owner's exact words in `WORDS_FILE`.
+Use the replacement command below without `--replan-result`. Planning is read-only:
+unknown planning effects do not block that replacement. It receives the previous
+proposal, findings and owner words; it does not rerun the lost planning pane.
+
+If a code Work stops, show the owner what failed, the relevant planned paths or
+order, and which Works of this result have already completed. If none has completed,
+the owner can ask to redo the details for just this result and say what to change.
+Otherwise the owner can leave it stopped or retry the stopped Work with its existing
+details. Neither choice changes the outline or merged results. Save the owner's exact
+replacement instruction in `WORDS_FILE`. Unresolved code effects block both forms
+of replacement: report them and ask for a new plan.
+
+If the code Work left commits, the owner must also approve taking the work branch
+back. Only when the checkout is clean and its HEAD is the collected `integration_head`,
 keep that tip under a named ref and return this one work branch to the recorded
 head that `advance` printed; for any other HEAD stop and ask:
 
@@ -90,7 +106,10 @@ git -C "$INTEGRATION_WORKTREE" update-ref "refs/productforge/stopped/$WORK_ID" H
 git -C "$INTEGRATION_WORKTREE" reset --keep "$RECORDED_HEAD"
 ```
 
-Then run:
+Then run the replacement command. Append `--replan-result` only when the owner
+asked to redo the details after a stopped code Work. If asked to synchronize
+before planning or the first code Work, follow the target's sync procedure and
+repeat the same command; do not reset to an earlier synchronized tip.
 
 ```sh
 "$PY" -m productforge.build_plan advance "$PROJECT" --replace-with-words-file "$WORDS_FILE"

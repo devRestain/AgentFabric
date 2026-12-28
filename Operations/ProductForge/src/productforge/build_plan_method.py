@@ -36,8 +36,8 @@ schemas.NODE_SCHEMAS.update({
                  "answers": answers}),
     _DETAIL: obj({"summary": _TEXT, "works": _array(item, 1), "moves": _array(obj({"criterion": _AC, "to": _NUMBER, "reason": _TEXT})),
                   "answers": answers}),
-    _REVIEW: obj({"summary": _TEXT, "findings": _array(obj({"subject": {"anyOf": [_ID, _AC]}, "problem": _TEXT,
-                                         "blocking": {"type": "boolean"}}))}),
+    _REVIEW: obj({"summary": _TEXT, "findings": _array(obj({"subject": _TEXT, "problem": _TEXT,
+                                         "kind": kind("allocation", "order", "provider", "held", "path", "other")}))}),
 })
 _BOUNDARY = (
     "Read the AC and every Verify clause. An AC belongs in the FIRST result where its WHOLE Verify can pass, "
@@ -64,12 +64,13 @@ _PROMPT = {
              "paths is the complete write limit: include every exact repository-relative file created or changed. "
              "Put at most max_criteria_per_work criteria per Work. ",
     _REVIEW: "Independently review proposal.json against the pinned material. Report findings with the exact Work ID "
-             "or AC ID and a concrete problem in Korean. Mark blocking only for wrong allocation, order, provider, held "
-             "reason, or a necessary file absent from paths. Other findings are advisory notes for the BUILD Manager. "
+             "or AC ID and a concrete problem in Korean (use a whole-result subject only when neither applies). "
+             "Use allocation, order, provider, held or path for those defects, including a missing necessary file. "
+             "Only other is advisory; never use other for those defects. "
              "Return an empty list if there are no findings; do not judge product acceptance. "
              "On a correction, check ALL previous blocking findings and the drafter's answers FIRST against the new proposal; "
              "keep any still unresolved as blocking. Then review ONLY changes (including their affected dependencies); "
-             "do not reopen unchanged, previously reviewed areas. If no previously reviewed proposal is supplied, review in full. ",
+             "do not reopen unchanged, previously reviewed areas. Without a review baseline in correction.json, review in full. ",
 }
 _CORRECTION = ("If correction.json is present, answer every numbered blocker with the fix (or evidence it was wrong); "
                "no unanswered or duplicate numbers. If absent, return answers: []. Write the entire corrected proposal. "
@@ -120,11 +121,24 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
         n = planning["result"]
         criteria = {cid: criteria[cid] for cid in planning["allocation"][n - 1]}
         packet["outline.json"] = json.dumps(dict(results=[dict(row, criteria=ids) for row, ids in
-            zip(outline["results"], planning["allocation"])], held=outline["held"], moves=planning["moves"]), ensure_ascii=False)
+            zip(outline["results"], planning["allocation"])], held=outline["held"], moves=planning["moves"],
+            notes=planning["notes"]), ensure_ascii=False)
         binding = dict(outline=digest, result=n, base=commit, project=project, plan_work=wid)
+        if replacement := marker.get("replacement"):
+            prior = replacement["prior_plan"]
+            previous = None
+            while prior and previous is None:
+                proof = build_plan.collected(root, prior)
+                previous = build_plan.detail_record(root, outline, digest, n, prior, proof)
+                if previous is None:
+                    admitted = admission.show(prior, root=root)["receipt"]["resolution"]["planned"]
+                    prior = admitted.get("replacement", {}).get("prior_plan")
+            stopped = build_plan.collected(root, replacement["prior_work"])
+            packet["replacement.json"] = json.dumps(dict(owner_words=replacement["owner_words"], previous=previous,
+                stop_summary=stopped and stopped["summary"]), ensure_ascii=False, indent=1)
     else:
         packet = {f"spec/{path}": text.decode() for path, text in files}
-        binding = dict(version=2, project=project, pin=pin, target=target, github_repo=resolution["github_repo"],
+        binding = dict(project=project, pin=pin, target=target, github_repo=resolution["github_repo"],
                        base=commit, plan_work=wid, goal=spec["objective"])
     sections, references = actions._requirement_packet(resolution, criteria.values())
     packet.update({f"requirements/{req}.md": text for req, text in sections.items()})
@@ -156,7 +170,9 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     read = "Read only the staged pinned data. "
     if planning:
         inputs.update(result=planning["result"], max_criteria_per_work=build_plan.capacity(root, project, spec, criteria))
-        read += (f"outline.json is the authorized outline with the current allocation. To inspect real earlier code, "
+        read += ("outline.json is the authorized outline with the current allocation and relevant review notes. "
+                 "If replacement.json is present, use the previous proposal, findings and owner's words to address the stop "
+                 "within the same outline. To inspect real earlier code, "
                  f"you may also read committed files in target.scope_roots with `git --no-replace-objects -C "
                  f"{str(repo)!r} show {commit}:<path>`. Do not inspect other repos, Git refs, State or credentials. ")
     phase = ("Review the current result's details. " if planning else "Review only the product outline, not Works. ") if review else ""
@@ -168,23 +184,23 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     try:
         answer = await run_interactive_node(role=role, node=node, prompt=prompt, result_path=filename,
                     workflow_id=params["effect_id"], round_num=1, cwd=directory, run_dir=directory, hc=hc,
-                    check_files=False, allow_correction=False, slot=True, slot_root=root,
+                    check_files=False, allow_correction=review, slot=True, slot_root=root,
                     role_bindings=definition["role_bindings"], executor_ref=params["executor_ref"])
     except PaneOutputError as error:
-        return {"errors": _response_errors(node, filename, error.validation_error)}
+        return dict(errors=_response_errors(node, filename, error.validation_error), binding=binding)
     build_plan.exact_head(bound_target, commit)
-    summary = answer.pop("summary")
     if review:
         subjects = criteria.keys() | {row["id"] for row in proposal.get("works", ())}
-        errors = [f"검토 지적이 제안의 Work 또는 기준을 가리키지 않습니다: {f['subject']}"
-                  for f in answer["findings"] if f["subject"] not in subjects]
-        return dict(answer, errors=errors, plan=dict(proposal, **binding), summary=summary)
+        findings = [f if f["subject"] in subjects else dict(f, subject=None, reported_subject=f["subject"])
+                    for f in answer["findings"]]
+        return dict(findings=findings, errors=[], plan=dict(proposal, **binding), summary=answer["summary"])
+    answer.pop("summary")
     replies = answer.pop("answers")
     expected = list(range(1, 1 + len(correction["blocking"]))) if correction else []
     errors = ["보정은 모든 지적 번호에 정확히 한 번씩 답해야 합니다."] if sorted(r["finding"] for r in replies) != expected else []
     errors += (build_plan.detail_errors(outline, dict(answer, **binding), criteria, root) if planning
                else build_plan.outline_errors(answer, criteria))
-    return dict(proposal=answer, answers=replies, errors=errors)
+    return dict(proposal=answer, answers=replies, errors=errors, binding=binding)
 
 
 @activity.defn(name="build_plan_turn")
@@ -239,6 +255,7 @@ class PlanMethod:
         executor, eid = run.definition["evaluator_executor_id"], effect_id(f"{segment.graph_id}.eval")
         evidence = [row["result_reference"] for row in segment.evidence if row["result_reference"]]
         result = draft  # Skip review of a proposal already refused by code.
+        reviewer_failed = False
         if not draft["errors"]:
             gate = run.usage_gate()
             await run.gate_fixed(executor, gate)
@@ -246,33 +263,40 @@ class PlanMethod:
             effect = await run.start_effect("build_plan_turn", params, eid, graph_id=segment.graph_id, profile=True)
             result, _, ref = await run.resume_limited(effect, "build_plan_turn", params, eid, gate, executor, bool,
                                                       graph_id=segment.graph_id)
-            if not result or not ref:
+            if not result or not ref or "errors" not in result:
                 raise TechnicalStop("Independent plan review did not settle")
             evidence.append(ref)
+            reviewer_failed = bool(result["errors"])
         data = run.method_data
         baseline = data.get("baseline")
         notes = data.setdefault("notes", [])
-        blocking = result["errors"]
-        if not blocking:
+        if not result["errors"]:
             findings = result["findings"]
-            baseline = dict(proposal=draft["proposal"], blocking=[f for f in findings if f["blocking"]])
-            blocking = [f"{f['subject']}: {f['problem']}" for f in baseline["blocking"]]
-            notes.extend(f for f in findings if not f["blocking"] and f not in notes)
-        elif baseline:
-            blocking = [*[f"{f['subject']}: {f['problem']}" for f in baseline["blocking"]], *blocking]
+            baseline = dict(proposal=draft["proposal"], blocking=[f for f in findings if f["kind"] != "other"])
+            notes.extend(f for f in findings if f["kind"] == "other" and f not in notes)
+        blockers = baseline["blocking"] if baseline else []
+        blocking = [*map(build_plan.note_text, blockers), *result["errors"]]
         data["baseline"] = baseline
-        data["correction"] = dict(previous=draft.get("proposal"), baseline=baseline,
+        previous = draft.get("proposal") or (data.get("correction") or {}).get("previous")
+        data["correction"] = dict(previous=previous, baseline=baseline,
                                   blocking=[dict(finding=i, problem=text) for i, text in enumerate(blocking, 1)])
-        summary = "미해결 계획 지적:\n" + "\n".join(f"- {text}" for text in blocking) if blocking else result["summary"]
+        if not blocking:
+            domain = dict(result["plan"], notes=notes)
+            summary = result["summary"]
+        else:
+            domain = dict(draft["binding"], proposal=previous,
+                          findings=[*blockers, *notes], errors=result["errors"]) if "outline" in draft["binding"] else {}
+            heading = "검토 응답 형식 오류로 중단했습니다." if reviewer_failed else "미해결 계획 지적:"
+            summary = heading + "\n" + "\n".join(f"- {text}" for text in blocking)
         return Evaluation(eid, executor, {build_plan.CRITERION["criterion_id"]: "unmet" if blocking else "satisfied"},
-                          evidence, summary, {} if blocking else dict(result["plan"], notes=notes))
+                          evidence, summary, domain, director_stop=reviewer_failed)
 
     def continuation_gaps(self, evaluation):
         # Two corrections even if the same blockers recur; the segment cap stops the Work.
         return {build_plan.CRITERION["criterion_id"]: "계획 지적을 보정해야 합니다."}
 
     async def post_step(self, run, segment, checkpoint, evaluation, disposition):
-        if disposition.outcome == "complete":
+        if evaluation.domain:
             digest = await workflow.execute_activity("store_build_plan", evaluation.domain,
                                                      start_to_close_timeout=timedelta(seconds=30))
             run.result_fields["build_plan_digest"] = digest

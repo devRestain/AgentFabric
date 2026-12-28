@@ -250,13 +250,19 @@ class _Work:
                 raise ValueError("CompletionAssessment does not match the final WorkRun")
         elif assessment_ref is not None:
             raise ValueError("Temporal returned an assessment not pinned by the WorkRun")
+        expected = {"integration_head": head}
+        if spec["target_name"] == "build_plan" and (outcome == "complete" or "build_plan_digest" in result):
+            expected["build_plan_digest"] = result.get("build_plan_digest")
+            if not isinstance(expected["build_plan_digest"], str):
+                raise ValueError("planning WorkRun has no plan digest")
+        if outcome == "complete" or "build_plan_digest" in expected or "result_reference" in final:
+            if "result_reference" not in final or artifact(final["result_reference"]) != expected:
+                raise ValueError("WorkRun result reference does not match its integration or planning evidence")
         if outcome == "complete" and (assessment is None or assessment["completion_state"] != "complete"
                 or assessment["graph_run_ids"] != final["graph_run_ids"]
                 or sorted(r["criterion_id"] for r in assessment["criterion_outcomes"] if r["outcome"] == "satisfied")
                 != sorted(r["criterion_id"] for r in spec["acceptance_criteria"])
-                or questions or final["unresolved_effect_ids"] or not head
-                or artifact(final["result_reference"]) != {"integration_head": head, **(
-                    {"build_plan_digest": result["build_plan_digest"]} if spec["target_name"] == "build_plan" else {})}):
+                or questions or final["unresolved_effect_ids"] or not head):
             raise ValueError("completed WorkRun has inconsistent acceptance, effects or integration evidence")
 
         return binding["temporal_run_id"], final, contract, admitted["receipt"]["resolution"]

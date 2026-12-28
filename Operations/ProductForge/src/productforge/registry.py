@@ -165,9 +165,8 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
             raise RegistryError(f"{where}.candidate_roles: expected spec_draft_full, composite spec_feature_loop and one spec_feature_fixer")
     elif name == "build_plan":
         if (_method_id(team["method"], f"{where}.method") != name or manager != "build_manager"
-                or candidates != [manager] or evaluator != "build_eval" or cap != 1
-                or team["continuation"] != {"max_segments": 3, "max_repeated_gaps": 2}):
-            raise RegistryError(f"{where}: expected fixed planning with two corrections and independent evaluation")
+                or candidates != [manager] or evaluator != "build_eval" or cap != 1):
+            raise RegistryError(f"{where}: expected fixed planning with independent evaluation")
     else:
         if _method_id(team["method"], f"{where}.method") != "build":
             raise RegistryError(f"{where}.method: only build v1 is supported")

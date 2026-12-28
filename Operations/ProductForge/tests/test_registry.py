@@ -65,7 +65,6 @@ def test_registered_build_team():
     (lambda doc: doc["teams"]["build"].update(max_parallel_branches=5), "max_parallel_branches"),
     (lambda doc: doc["teams"]["build"]["method"].update(method_version=2), "only build v1"),
     (lambda doc: doc["teams"]["build_plan"]["method"].update(method_version=1), "only build_plan v2"),
-    (lambda doc: doc["teams"]["build_plan"]["continuation"].update(max_segments=2), "two corrections"),
     (lambda doc: doc["teams"]["build"]["continuation"].update(max_segments=0), "continuation.max_segments"),
 ])
 def test_invalid_teams_are_refused(op, mutate, message):

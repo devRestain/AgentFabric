@@ -780,12 +780,14 @@ Check all defects together, including coverage, held kinds, order, admissible pa
 
 For both stages `build_manager` proposes against pinned criteria, Verify, linked rules and target guidance;
 `build_eval` reviews independently. Neither writes Specs or target code. A structurally invalid proposal skips
-review. Findings identify a Work or criterion and say what is wrong and whether it blocks. Only wrong
-allocation, order, provider, held reason or a missing necessary path blocks. Pass when none blocks;
-retain advisory notes and give them to the affected implementation Work's Manager. Allow at most two
-corrections; each answers every blocker. On re-review check prior blockers first, then only the changed
-parts and their effects. If they remain, stop and report unresolved findings to the owner in Korean.
-Store accepted outlines and details immutably in `build-plans/<project>/`, verified against their collected Works.
+review. Keep all findings: an unknown Work or criterion means the entire result (or outline).
+The `allocation`, `order`, `provider`, `held` and `path` kinds block; `other` is advisory. Give
+outline notes to the detail drafter and reviewer of the result that holds the criterion. Give detail
+notes to the matching implementation Work or, if none matches, to all Works in that result.
+Allow at most two drafter corrections; each answers every blocker. A malformed review is corrected
+by the reviewer, not the drafter. On re-review check prior blockers first, then only the changes and
+their effects. If blocked, stop and report the findings to the owner in Korean. Keep accepted plans
+and the stopped detail proposal and findings in `build-plans/<project>/`, bound to collected Works.
 
 Every planned WorkSpec, including detail planning, references the outline digest and its plan-local ID.
 Admission recreates the draft and checks authorization, verified predecessors and prior result merges
@@ -794,19 +796,24 @@ Reject changed drafts and duplicate admissions. Planned Works start only at the 
 head (again after the branch lock); even clean descendants are refused. Planned file paths bound
 the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
 only after reconciling terminal status and outstanding effects, with the work branch back at the
-recorded head; it records the words and does not reuse stopped Work commits. A Work that recorded an
-unresolved effect cannot be replaced and needs a new plan. After the lock, an unreadable GitHub
-or a local Specs `main` that is behind is retried for up to 3 hours; a different approved pin is terminal.
+recorded head; it records the words and does not reuse stopped Work commits. An unresolved effect
+blocks replacement of a code Work, but not read-only planning. Replacing a stopped detail plan uses
+the prior proposal and findings and the owner's exact words. When no code Work of a result has
+completed, the owner may also replace its detail plan instead of retrying a stopped code Work, after
+putting aside that Work's commits. This replaces only that result's details, including its moves;
+merged results and the authorized outline stay. After the lock, an unreadable GitHub or a local
+Specs `main` that is behind is retried for up to 3 hours; a different approved pin is terminal.
 
 Advance takes no ordering input. After verified collection it starts at most one Work or reports a
 wait or stop. When a result is complete it stops for one PR; publication and sync follow §7. Advance
 observes a merge by the owner whose PR head contains the result and whose merge reached the verified
-default branch, then requires the exact synchronized checkout head before continuing. It observes again
-until the next result's first Work is admitted. There is no PR
-watcher or automatic retry. Usage waits follow the existing provider policy. Derived progress reports
-Works and criteria verified complete separately from merged results and criteria, plus held criteria,
-accepted moves and the next action. `show` presents the outline and pending work before the go-ahead,
-then also the current result's implementation Works when its details are available. A new approved Specs pin stops the plan; compare the original AC/Verify and
+default branch, then requires the exact synchronized checkout head before continuing. It checks that
+merge and head again before planning or replanning the next result and before its first code Work.
+If accepted details move criteria, the first advance reports those moves once; the next can start
+implementation without new approval. There is no PR watcher or automatic retry. Usage waits follow
+the existing provider policy. Derived progress distinguishes verified Works and criteria from merged
+results and criteria. `show` presents held criteria, accepted moves, open notes and the next action
+alongside the outline and the current result's available Works. A new approved Specs pin stops the plan; compare the original AC/Verify and
 reachable REQ rules (including linked documents, ADRs and contract excerpts), and ask for a new plan.
 
 The Director translates the confirmed request into a content-only WorkSpec draft; it does not
