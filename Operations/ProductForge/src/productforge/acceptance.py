@@ -318,7 +318,8 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     ends at the next level-one/two heading outside a fence, or the file's end.
 
     Only the mapped features' requirements.md files define sections, and each section is followed by the details/ documents of its
-    feature that it links, directly or through other details, and its linked facts.
+    feature that it links, directly or through other details, its immediate
+    requirement references, and linked facts.
     """
     contents = dict(files)
     if FEATURE_MAP_PATH not in contents:
@@ -379,7 +380,7 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
         if req not in graph.nodes:
             continue
         pending = [graph.nodes[req]]
-        seen = set()
+        seen = {req}
         for node in pending:
             for key in sorted(node.links):
                 linked = graph.nodes.get(key)
@@ -387,6 +388,9 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
                     continue
                 if linked.kind == "fact":
                     sections[req] += f"\n\n### spec/{linked.path} ({key})\n\n{linked.text}"
+                elif linked.kind == "req" and node.id == req:
+                    sections[req] += (f"\n\n### Reference only: spec/{linked.path} ({key}); "
+                                      f"does not expand the assignment\n\n{linked.text}")
                 elif "/details/" not in linked.path or linked.feature != features[sources[req]]:
                     continue
                 seen.add(key)

@@ -226,6 +226,16 @@ def detail(name, text):
     return f"\n\n### spec/features/search/details/{name}.md\n\n{text}"
 
 
+def test_sections_include_a_referenced_interface_and_its_limit_not_the_entire_feature():
+    files = mapped("## REQ-100: Client\n[calculate](../save/requirements.md#req-200)\n",
+                   save="## REQ-200: API\nSee [limit](facts.md#f-1)\n## REQ-201: Unrelated\n")
+    files.append(("features/save/facts.md", b"# Rules\n### F-1\n**Limit.** 17 items.\n"))
+    context = requirement_sections(files, ["REQ-100"])
+    assert list(context) == ["REQ-100"]
+    assert "REQ-200: API" in context["REQ-100"] and "17 items" in context["REQ-100"]
+    assert "REQ-201" not in context["REQ-100"]
+
+
 def test_sections_carry_only_reachable_pinned_facts_to_each_user():
     files = mapped("## REQ-100: Find\n[limit](../save/facts.md#f-1)\n"
                    "## REQ-101: More\n[details](details/rule.md)\n",
