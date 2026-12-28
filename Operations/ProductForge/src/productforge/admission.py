@@ -1047,7 +1047,9 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
     if name == "build_plan":
         from productforge.build_plan import request
 
-        if (draft != request(draft.get("objective"), spec_pin, target_pin)
+        refs = [ref for ref in draft["input_references"] if ref.get("artifact_id") == "build-plan"]
+        planned = refs[0] if len(refs) == 1 else None
+        if (draft != request(draft.get("objective"), spec_pin, target_pin, planned)
                 or work.validate_draft(draft, work_id=work_id)):
             raise ValueError("invalid fixed BUILD planning draft")
         if _opted_map(specs, project, sha):
@@ -1168,7 +1170,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if planned is not None:
             from productforge.build_plan import check_draft
 
-            resolution["planned"] = check_draft(base, project, draft, resolution["target"], planned, gh, replacement)
+            resolution["planned"] = check_draft(base, project, draft, resolution["target"], planned,
+                                                  _gh if gh is None else gh, replacement)
         elif replacement is not None:
             raise ValueError("Replacement is only for a stopped planned Work")
         spec = _make_workspec(content, work_id, contract, evaluator=(resolution["definition"]["evaluator_executor_id"]

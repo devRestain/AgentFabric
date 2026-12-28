@@ -5,7 +5,7 @@ from productforge.work_method import Method
 
 METHODS: dict[tuple[str, int], Method] = {
     ("build", 1): build_method.BuildMethod(),
-    ("build_plan", 1): build_plan_method.METHOD,
+    ("build_plan", 2): build_plan_method.METHOD,
     ("spec_outline", 1): spec_outline_method.METHOD,
     ("spec_cycle", 1): spec_cycle_method.METHOD,
 }

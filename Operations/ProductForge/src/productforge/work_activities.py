@@ -238,6 +238,7 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         target_context = await asyncio.to_thread(_target_context, resolution, prefixes, params.integration_head)
         if planned := resolution.get("planned"):
             target_context["allowed_write_paths"] = planned["paths"]
+            target_context["plan_review_notes"] = planned["notes"]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return _return([str(error)])
 
@@ -366,9 +367,11 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     if team == "build_plan":
         if definition != resolution["definition"]:
             raise ValueError("Admitted planning profiles differ from the current Team definition")
+        target = dict(resolution["target"], require_exact_base=True, plan_remote=resolution["github_repo"])
+        if "planned" in resolution:
+            target.update(plan_pin=resolution["input_pins"]["specs"]["ref"], plan_project=resolution["project"])
         return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
-                "project": resolution["project"], "target": dict(resolution["target"], require_exact_base=True,
-                                                               plan_remote=resolution["github_repo"]),
+                "project": resolution["project"], "target": target,
                 "target_base": resolution["input_pins"]["target"]["commit"], "reroute_order": [],
                 "receipt_digest": core.core_digest(receipt), "admitted_at": receipt["admitted_at"], "context": {}}
     # Rank ties in guide order, not in executor-id or registry order. Removing an

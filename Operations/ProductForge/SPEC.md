@@ -760,25 +760,36 @@ Adding, removing or replacing a file still changes the basis.
 
 ### BUILD (`WorkRunWorkflow`)
 
-**Ordinary BUILD plan (`build_plan` v1).** The owner request permits only the planning Work.
-The fixed method gives `build_manager` the committed feature map, REQs, exact criteria and Verify,
-linked rules and sizes, target tree and guidance, and evidence kinds, and sends the proposal to
-independent `build_eval` review with the content of each cited provider file. Neither role writes Specs
-or the target. Criterion text is supplied as read-only files, with the per-Work criterion limit computed by
-Admission's size check. Code reports every defect of a proposal at once and skips the review of a defective
-one. At most one correction is allowed; it receives the full list. Results and Works inside them are ordered.
-Each Work states a goal, the exact files that are its complete write limit, earlier dependencies and its
-assigned ACs. Each Verify states what it observes and whether this
-Work, an earlier dependency or an existing file first provides it. Each approved criterion must
-appear exactly once; live or owner evidence stays on a separate held list with reasons. Admission's
-same record limits apply to each proposed Work. Reject out-of-scope paths and missing, unknown,
-duplicate or forward assignments. Store the accepted plan once under `build-plans/<project>/<digest>.json`.
-A slice and a confirmed single-task no-spec-change fix keep their direct path.
+**Ordinary BUILD plan (`build_plan` v2).** The owner request permits a read-only product outline.
+It lists ordered results (one PR each) with a title, owner deliverable and the criteria proved there, plus
+held criteria and reasons. It has no Works, paths or providers. Allocate every approved criterion exactly
+once, to the first result where the whole Verify can pass, not where its first code appears. If any clause
+requires the real private network, real accounts or devices, or the actual owner, hold the whole criterion.
+A configured local test that proves the whole Verify is not a hold. A slice or confirmed single-task
+no-spec-change fix keeps its direct path.
 
-The Director shows the collected plan before recording one immutable owner go-ahead binding the
-digest, approved Specs pin, target repository, branch, starting SHA, verbatim words and time. A
-planned WorkSpec references the plan and its Work ID. Admission recreates the draft and checks the
-authorization, verified complete predecessors and prior result merges under the allocation lock.
+The Director shows the collected outline before recording one immutable owner go-ahead binding the
+digest, approved Specs pin, target repository, branch, starting SHA, verbatim words and time. At each
+result boundary `advance` admits and starts one detail-planning Work on the then-current exact head.
+It uses the earlier results' committed code, and plans only this result's criteria. It may move a criterion
+with a reason only to a later numbered result, never to held. Recompute the allocation from accepted
+moves. After verified collection, admit implementation Works from those details in order. Each Work
+names its goal, exact write paths (including tests), earlier dependencies and criteria. Each Verify names
+the observation and its first provider (this Work, an earlier dependency, or an existing pinned file).
+Check all defects together, including coverage, held kinds, order, admissible paths and Work record sizes.
+
+For both stages `build_manager` proposes against pinned criteria, Verify, linked rules and target guidance;
+`build_eval` reviews independently. Neither writes Specs or target code. A structurally invalid proposal skips
+review. Findings identify a Work or criterion and say what is wrong and whether it blocks. Only wrong
+allocation, order, provider, held reason or a missing necessary path blocks. Pass when none blocks;
+retain advisory notes and give them to the affected implementation Work's Manager. Allow at most two
+corrections; each answers every blocker. On re-review check prior blockers first, then only the changed
+parts and their effects. If they remain, stop and report unresolved findings to the owner in Korean.
+Store accepted outlines and details immutably in `build-plans/<project>/`, verified against their collected Works.
+
+Every planned WorkSpec, including detail planning, references the outline digest and its plan-local ID.
+Admission recreates the draft and checks authorization, verified predecessors and prior result merges
+under the allocation lock.
 Reject changed drafts and duplicate admissions. Planned Works start only at the exact recorded
 head (again after the branch lock); even clean descendants are refused. Planned file paths bound
 the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
@@ -793,8 +804,9 @@ observes a merge by the owner whose PR head contains the result and whose merge 
 default branch, then requires the exact synchronized checkout head before continuing. It observes again
 until the next result's first Work is admitted. There is no PR
 watcher or automatic retry. Usage waits follow the existing provider policy. Derived progress reports
-Works and criteria verified complete separately from merged results and criteria, plus held criteria
-and the next action. A new approved Specs pin stops the plan; compare the original AC/Verify and
+Works and criteria verified complete separately from merged results and criteria, plus held criteria,
+accepted moves and the next action. `show` presents the outline and pending work before the go-ahead,
+then also the current result's implementation Works when its details are available. A new approved Specs pin stops the plan; compare the original AC/Verify and
 reachable REQ rules (including linked documents, ADRs and contract excerpts), and ask for a new plan.
 
 The Director translates the confirmed request into a content-only WorkSpec draft; it does not

@@ -105,9 +105,11 @@ def _method_id(method: Any, where: str) -> str:
         elif method.get("method_id") == "spec_cycle":
             fields += " manager_role fallback_evaluator_role"
     method = _object(method, where, fields)
-    if (not isinstance(method["method_id"], str) or type(method["method_version"]) is not int
-            or method["method_version"] != 1):
-        raise RegistryError(f"{where}: only build v1 and spec methods v1 are supported")
+    name = method["method_id"]
+    version = 2 if name == "build_plan" else 1
+    if not isinstance(name, str) or type(method["method_version"]) is not int or method["method_version"] != version:
+        supported = "build_plan v2" if version == 2 else "build v1 and spec methods v1"
+        raise RegistryError(f"{where}: only {supported} are supported")
     return method["method_id"]
 
 
@@ -164,8 +166,8 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
     elif name == "build_plan":
         if (_method_id(team["method"], f"{where}.method") != name or manager != "build_manager"
                 or candidates != [manager] or evaluator != "build_eval" or cap != 1
-                or team["continuation"] != {"max_segments": 2, "max_repeated_gaps": 1}):
-            raise RegistryError(f"{where}: expected fixed planning with one correction and independent evaluation")
+                or team["continuation"] != {"max_segments": 3, "max_repeated_gaps": 2}):
+            raise RegistryError(f"{where}: expected fixed planning with two corrections and independent evaluation")
     else:
         if _method_id(team["method"], f"{where}.method") != "build":
             raise RegistryError(f"{where}.method: only build v1 is supported")

@@ -29,4 +29,4 @@
 | claude:sonnet-5.6:high | review-light | review-deep | high | 작업 검토의 기본 |
 | claude:sonnet-5.6:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |
 
-BUILD 계획의 독립 평가는 `build_eval` 바인딩을 쓴다. 기준 원문과 대조해 관측점이나 선행 작업이 빠졌는지 판단하는 역할이다.
+BUILD 계획의 독립 검토는 `build_eval` 바인딩을 쓴다. 개요에서는 결과별 기준 배정과 보류 사유를, 상세 계획에서는 현재 코드와 대조해 순서·공급자·필수 경로를 판단해야 한다. 보정 검토에는 이전 차단 지적과 변경분을 구별하는 능력이 중요하다.

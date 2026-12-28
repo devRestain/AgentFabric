@@ -3,13 +3,10 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from operationkit import core
-from operationkit.canonical import canonical
-
-from productforge import admission, build_plan, config, work_records
+from productforge import admission, build_plan, config
 from productforge.work import _Work
 from test_admission import PROJECT, REQUIREMENTS, example, git
-from test_build_plan import proposal
+from test_build_plan import outline, save_plan, task
 from test_build_plan_workflow import PlannedBuild, approve_tree, spec_with_works
 from test_work_records import copy_core
 from test_work_workflow import temporal_env, work_worker
@@ -53,14 +50,20 @@ async def test_planned_recovery(example, temporal_env, fake_hc_cls, monkeypatch)
         return e.gh(*args)
 
     monkeypatch.setattr(admission, "_gh", github)
-    plan = dict(proposal(), project=PROJECT, pin=pin, target=e.target, github_repo="devrestain/example",
-                base=base, plan_work="pf.example.b98", version=1)
-    digest = core.core_digest(plan)
-    work_records.publish_json(build_plan.plan_path(root, PROJECT, digest), canonical(plan))
+    plan = dict(outline(), project=PROJECT, pin=pin, target=e.target, github_repo="devrestain/example",
+                base=base, plan_work="pf.example.b98", version=2, notes=[], goal="계획대로 구현")
+    plan["results"][0]["criteria"].remove("AC-1-5")
+    plan["results"][1]["criteria"].append("AC-1-5")
+    digest, outline_proof = save_plan(root, plan)
+    proofs = {plan["plan_work"]: outline_proof}
     collected = build_plan.collected
-    monkeypatch.setattr(build_plan, "collected", lambda base_root, wid: collected(base_root, wid) if wid != plan["plan_work"] else dict(
-        outcome="complete", build_plan_digest=digest, integration_head=base))
+    monkeypatch.setattr(build_plan, "collected", lambda base_root, wid: proofs[wid] if wid in proofs else collected(base_root, wid))
     build_plan.authorize(root, PROJECT, digest, "진행해 주세요.", gh=github)
+    planned = build_plan.position(root, digest, plan)
+    detail_id = admission.admit(build_plan.draft(plan, planned), PROJECT, root=root, target=e.target,
+                                gh=github, work_id="pf.example.b97")["work_id"]
+    _, proofs[detail_id] = save_plan(root, dict(outline=digest, base=base, result=1, project=PROJECT, plan_work=detail_id,
+                                               moves=[], notes=[], works=[task(1), task(2, ["w1"])]), detail=True)
 
     def furnace():
         return work_worker(client, task_queue=config.project_task_queue(binding, PROJECT), activities=scenario.activities)

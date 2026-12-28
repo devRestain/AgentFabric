@@ -25,9 +25,9 @@ external target use the branch/worktree layout in [SPEC.md §7](../../../SPEC.md
 
 ## 2. Plan an ordinary BUILD and get one go-ahead
 
-The owner's request to build is enough to start the read-only planning Work.
+The owner's request to build permits the read-only product outline.
 Keep slices and a confirmed single-task no-spec-change fix on the direct path
-below. Do not draft the plan or order its Works yourself. In State save
+below. Do not assign criteria or order results or Works yourself. In State save
 `TARGET_FILE`, a JSON object containing the prepared target's `kind`, `repo`
 (absolute Git checkout root), `integration_worktree`, `integration_branch`,
 `worktree_root` and `task_branch_prefix` (`wt/<integration_branch>/`). The
@@ -38,15 +38,18 @@ prepared repository's GitHub `origin` is pinned for result PR observation.
   --spec-sha "$SPECS_SHA" --target-file "$TARGET_FILE"
 ```
 
-Start and collect the returned planning Work with §§3–4; it produces a plan,
-not code or an implementation PR. Show the output to the owner:
+Start and collect the returned outline Work with §§3–4; it produces ordered
+owner deliverables and held criteria, not implementation Works. If planning stops,
+report the unresolved findings in Korean. Show the collected outline to the owner:
 
 ```sh
 "$PY" -m productforge.build_plan show "$PROJECT"
 ```
 
 Tell the owner that merging a change to a Core or OperationKit rule the specification cites
-stops the plan until a new Cycle and a new plan. Ask whether to proceed with that exact plan. Save the owner's affirmative
+stops the plan until a new Cycle and a new outline. Ask whether to proceed with that exact outline.
+Explain that details are planned on the synchronized head at each result's start and a criterion may move
+only to a later result, with the reason shown in `show`. Save the owner's affirmative
 words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
 
 ```sh
@@ -54,13 +57,15 @@ words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
 ```
 
 Do the `productforge-mode` §5 preflight before advance. Call it once after
-this go-ahead, after each planned BUILD `work collect`, and after the owner
+this go-ahead, after collecting each detail-planning or implementation Work, and after the owner
 reports a result PR merged and the checkout has been synchronized:
 
 ```sh
 "$PY" -m productforge.build_plan advance "$PROJECT"
 ```
 
+The first Work for each result plans only that result. Collect it before calling
+`advance` to start implementation; no second go-ahead or PR is needed for the details.
 If it starts or reports a running Work, use its exact run and pane identity
 with `productforge-mode` §5. If it asks for a PR, check the collected result
 and publish one PR for the entire result using §4, with the exact
@@ -163,7 +168,7 @@ completed Temporal execution, collect its verified result:
 
 Report the approved pin, Work and run IDs, outcome, integration head, evidence,
 and outstanding effects (unknown if collection could not verify a WorkRun).
-For a planning Work, use §2 instead of publishing. For
+For an outline or detail-planning Work, use §2 instead of publishing. For
 `complete`, report the cleanup results and any retained checkouts or
 branches; see [SPEC.md §7](../../../SPEC.md#7-targets-and-git). Independently
 check the actual clean integration HEAD against the collected SHA and inspect the pinned assessment,

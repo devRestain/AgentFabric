@@ -43,8 +43,9 @@ Use the returned `mode`, `next_action`, `reasons`, `cycle`, `outline_approval`,
 `SPEC.md` §3. Report legacy-layout reasons without migrating or deleting
 records. A CLI/parse failure is not a mode. Report an approved-but-unmerged or
 implementation PR hold without dispatching duplicate work. In `BUILD`, use
-`build` for Work and merged criterion counts, held criteria, and the next
-step or stop reason. A stale plan needs a new plan, not another advance.
+`build` for planned Work and merged criterion counts, held or moved criteria,
+and the next step or stop reason, including detail planning at a result boundary.
+A stale outline needs a new outline, not another advance.
 
 ## 2. Route an owner input
 

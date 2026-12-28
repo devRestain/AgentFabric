@@ -18,15 +18,15 @@ from operationkit.canonical import canonical
 from productforge import acceptance, admission, config, work_records
 
 CRITERION = {"criterion_id": "build-partition", "description": "All approved criteria are assigned to verifiable, ordered results or explicitly held."}
-POLICY = {"max_segments": 2, "max_repeated_gap_assessments": 1, "max_profile_invocations": 4}
+POLICY = {"max_segments": 3, "max_repeated_gap_assessments": 2, "max_profile_invocations": 6}
 EVIDENCE = {"repository": "local automated check", "isolated": "isolated browser/container check",
             "review": "independent judgment", "live": "live environment", "owner": "owner-only confirmation"}
 
 
-def request(goal: str, spec: dict, target: dict) -> dict:
+def request(goal: str, spec: dict, target: dict, detail: dict | None = None) -> dict:
     return dict(target_kind="team", target_name="build_plan", objective=goal, acceptance_criteria=[CRITERION],
-                continuation_policy=POLICY, input_references=[spec, target], method_contract_ref={
-                    "owner_operation_id": admission._OWNER, "method_id": "build_plan", "method_version": "1.0.0"})
+                continuation_policy=POLICY, input_references=[spec, target] + ([detail] if detail else []), method_contract_ref={
+                    "owner_operation_id": admission._OWNER, "method_id": "build_plan", "method_version": "2.0.0"})
 
 
 def directory(root: Path, project: str) -> Path:
@@ -36,20 +36,23 @@ def directory(root: Path, project: str) -> Path:
     return path
 
 
-def plan_path(root: Path, project: str, digest: str) -> Path:
+def plan_path(root: Path, project: str, digest: str, *, detail: bool = False) -> Path:
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
         raise ValueError("Expected a build plan digest (sha256:<64 hex>)")
-    return directory(root, project) / (digest[7:] + ".json")
+    return directory(root, project) / (digest[7:] + (".detail.json" if detail else ".json"))
 
 
-def draft(plan: dict, key: str, head: str, predecessors: dict[str, str]) -> dict:
-    group, = (row for result in plan["results"] for row in result["works"] if row["id"] == key)
-    return dict(target_kind="team", target_name="build", objective=group["goal"], constraints='{"change_level":"new"}',
-                acceptance_criteria=[{"criterion_id": row["criterion"].lower()} for row in group["verify"]],
-                input_references=[{"kind": "specs", "ref": plan["pin"]},
-                                  {"kind": "target", "repo": plan["target"]["repo"], "commit": head},
-                                  work_records.artifact_reference("build-plan", key, canonical(plan))],
-                **({"after_work_ids": [predecessors[k] for k in group["after"]]} if group["after"] else {}))
+def draft(plan: dict, state: dict) -> dict:
+    n, row = state["result"], state["row"]
+    spec = {"kind": "specs", "ref": plan["pin"]}
+    target = {"kind": "target", "repo": plan["target"]["repo"], "commit": state["head"]}
+    ref = work_records.artifact_reference("build-plan", state["key"], canonical(plan))
+    if row is None:
+        return request(plan["goal"], spec, target, ref)
+    return dict(target_kind="team", target_name="build", objective=row["goal"], constraints='{"change_level":"new"}',
+                acceptance_criteria=[{"criterion_id": v["criterion"].lower()} for v in row["verify"]],
+                input_references=[spec, target, ref],
+                **({"after_work_ids": [state["done"][f"r{n}-{k}"] for k in row["after"]]} if row["after"] else {}))
 
 
 def sample_id(project: str, n: int) -> str:
@@ -71,72 +74,80 @@ def capacity(root: Path, project: str, spec: dict, criteria: dict) -> int:
         sample, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
 
 
-def partition(plan: dict, criteria: dict, root: Path) -> list[str]:
-    """Return every defect, using the actual BUILD record limits and references to earlier Works."""
-    target, base, project = plan["target"], plan["base"], plan["project"]
+def coverage(ids, criteria) -> list[str]:
+    seen, errors = set(), []
+    for cid in ids:
+        if cid in seen or cid not in criteria:
+            errors.append(f"중복 또는 알 수 없는 기준: {cid}")
+        seen.add(cid)
+    if missing := criteria.keys() - seen:
+        errors.append("누락 기준: " + ", ".join(sorted(missing)))
+    return errors
+
+
+def outline_errors(outline: dict, criteria: dict) -> list[str]:
+    held = outline["held"]
+    return [f"{row['criterion']}: 보류에는 실제 환경 또는 소유자 확인이 필요합니다."
+            for row in held if not {"live", "owner"}.intersection(row["kinds"])] + coverage(
+        [cid for row in outline["results"] for cid in row["criteria"]] + [row["criterion"] for row in held], criteria)
+
+
+def detail_errors(outline: dict, details: dict, criteria: dict, root: Path) -> list[str]:
+    """Return all defects using the current pin, allocation and actual BUILD record limits."""
+    target, project, base, n = outline["target"], outline["project"], details["base"], details["result"]
     repo, checkout = Path(target["repo"]), Path(target["integration_worktree"])
     roots = (target["integration_branch"], *admission._page_roots(target, base)) if target["kind"] == "agentfabric" else ()
-    errors, seen, ancestors, ids = [], set(), {}, {}
+    groups, moves = details["works"], details["moves"]
+    errors = coverage([v["criterion"] for group in groups for v in group["verify"]] +
+                      [move["criterion"] for move in moves], criteria)
+    errors += [f"{m['criterion']}: 기준은 뒤에 있는 결과로만 옮길 수 있습니다."
+               for m in moves if not n < m["to"] <= len(outline["results"])]
+    ancestors, ids = {}, {}
 
     def path(key: str, raw: str, *, existing: bool = False) -> None:
         p = PurePosixPath(raw)
         if (raw != p.as_posix() or raw == "." or raw.startswith(":") or p.is_absolute()
                 or any(part in {"..", ".git"} for part in p.parts) or any(ord(ch) < 32 or ch == "\\" for ch in raw) or (checkout / raw).resolve() != checkout / raw
                 or (roots and not any(raw.startswith(prefix + "/") for prefix in roots))):
-            errors.append(f"{key}: path outside ordinary target files: {raw!r}")
+            errors.append(f"{key}: 대상의 일반 파일 범위 밖 경로: {raw!r}")
             return
         entries = admission._tree_entries(repo, base, raw, *(str(p) for p in p.parents if p != PurePosixPath(".")))
         if (any(mode not in {"040000", "100644", "100755"} for mode, _ in entries.values()) or
                 entries.get(raw, (None,))[0] == "040000" or (existing and raw not in entries)):
-            errors.append(f"{key}: not an ordinary target file at the pin: {raw}")
+            errors.append(f"{key}: 기준점에 있는 일반 파일이 아닙니다: {raw}")
 
-    def criterion(key: str, cid: str) -> list[dict]:
-        if cid not in criteria or cid in seen:
-            errors.append(f"{key}: duplicate or unknown criterion: {cid}")
-            return []
-        seen.add(cid)
-        return [{"criterion_id": cid.lower(), "description": acceptance.description(criteria[cid])}]
-
-    for row in plan["held"]:
-        if not {"live", "owner"}.intersection(row["kinds"]):
-            errors.append(f"held: {row['criterion']} must require live or owner evidence")
-        criterion("held", row["criterion"])
     contract, evaluator = work_records.load_core(root), _evaluator(root)
-    for result in plan["results"]:
-        for group in result["works"]:
-            key, parents = group["id"], set(group["after"])
-            if duplicate := key in ids:
-                errors.append(f"{key}: duplicate Work")
-            if later := parents - ids.keys():
-                errors.append(f"{key}: dependency not earlier: " + ", ".join(sorted(later)))
-            earlier = parents & ids.keys()
-            ancestors[key] = earlier.union(*(ancestors[parent] for parent in earlier))
-            for file in group["paths"]:
-                path(key, file)
-            rows = []
-            for row in group["verify"]:
-                rows += criterion(key, row["criterion"])
-                provider = row["provider"]
-                if "file" in provider:
-                    path(key, provider["file"], existing=True)
-                elif provider["work"] != key and provider["work"] not in ancestors[key]:
-                    errors.append(f"{key}: {row['criterion']} provider must be this Work or an earlier dependency")
-            sample = sample_id(project, len(ids) + 1)
-            if rows and not duplicate and not later:
-                content = draft(dict(plan, results=[{"works": [group]}]), key, base, ids)
-                content["acceptance_criteria"] = rows
-                content["input_references"][:2] = [admission._artifact_reference(ref, project, rev) for ref, rev in
-                                                   zip(content["input_references"], [plan["pin"][6:], base])]
+    for group in groups:
+        key, parents = group["id"], set(group["after"])
+        if duplicate := key in ids:
+            errors.append(f"{key}: 중복 Work")
+        if later := parents - ids.keys():
+            errors.append(f"{key}: 앞에 없는 선행 Work: " + ", ".join(sorted(later)))
+        earlier = parents & ids.keys()
+        ancestors[key] = earlier.union(*(ancestors[parent] for parent in earlier))
+        for file in group["paths"]:
+            path(key, file)
+        for row in group["verify"]:
+            provider = row["provider"]
+            if "file" in provider:
+                path(key, provider["file"], existing=True)
+            elif provider["work"] != key and provider["work"] not in ancestors[key]:
+                errors.append(f"{key}: {row['criterion']} 공급자는 이 Work 또는 선행 의존 Work여야 합니다.")
+        sample = sample_id(project, len(ids) + 1)
+        if not duplicate and not later and all(v["criterion"] in criteria for v in group["verify"]):
+            content = draft(outline, dict(row=group, result=n, head=base, key=f"r{n}-{key}", done={
+                f"r{n}-{k}": value for k, value in ids.items()}))
+            for row in content["acceptance_criteria"]:
+                row["description"] = acceptance.description(criteria[row["criterion_id"].upper()])
+            content["input_references"][:2] = [admission._artifact_reference(ref, project, rev) for ref, rev in
+                                               zip(content["input_references"], [outline["pin"][6:], base])]
+            try:
                 if invalid := work.validate_draft(content, work_id=sample):
-                    errors.append(f"{key}: " + "; ".join(invalid))
-                else:
-                    try:
-                        admission._make_workspec(content, sample, contract, evaluator=evaluator)
-                    except ValueError as error:
-                        errors.append(f"{key}: {error}")
-            ids[key] = sample
-    if missing := criteria.keys() - seen:
-        errors.append("Missing criteria: " + ", ".join(sorted(missing)))
+                    raise ValueError("; ".join(invalid))
+                admission._make_workspec(content, sample, contract, evaluator=evaluator)
+            except ValueError as error:
+                errors.append(f"{key}: Work 접수 한도 또는 형식 오류: {error}")
+        ids[key] = sample
     return errors
 
 
@@ -184,7 +195,7 @@ def latest(root: Path, project: str) -> str | None:
     found = [(admission._read(path), f"sha256:{path.stem}") for path in directory(root, project).glob("*.json")
              if re.fullmatch(r"[a-f0-9]{64}\.json", path.name)]
     for plan, digest in sorted(found, key=lambda row: int(row[0]["plan_work"].split(".b")[-1]), reverse=True):
-        if (proof := collected(root, plan["plan_work"])) and proof["outcome"] == "complete":
+        if plan["version"] == 2 and (proof := collected(root, plan["plan_work"])) and proof["outcome"] == "complete":
             return digest
     return None
 
@@ -195,7 +206,7 @@ def load(root: Path, project: str, digest: str | None = None) -> tuple[str, dict
         raise ValueError("아직 수집한 BUILD 계획이 없습니다.")
     plan = admission._read(plan_path(root, project, digest))
     proof = collected(root, plan["plan_work"])
-    if (core.core_digest(plan) != digest or plan["project"] != project or not proof or proof["outcome"] != "complete"
+    if (plan["version"] != 2 or core.core_digest(plan) != digest or plan["project"] != project or not proof or proof["outcome"] != "complete"
             or proof.get("build_plan_digest") != digest or proof["integration_head"] != plan["base"]):
         raise ValueError("계획 파일과 수집한 독립 평가가 일치하지 않습니다.")
     return digest, plan
@@ -293,23 +304,46 @@ def merge_path(root: Path, project: str, digest: str, result: int) -> Path:
 
 
 def position(root: Path, digest: str, plan: dict, *, refresh: bool = False) -> dict:
-    """Walk the evidence up to the first unmet execution or PR boundary.
+    """Walk verified details, code Works and merges, stopping at the first unmet boundary."""
+    project = plan["project"]
+    allocation = [list(row["criteria"]) for row in plan["results"]]
+    current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[], allocation=allocation,
+                   moves=[], works=[], works_total=0, criterion_notes=[])
+    saved = attempts(root, project, digest)
 
-    ``refresh`` stops again at a recorded merge until the next result's first Work is admitted.
-    """
-    current = dict(head=plan["base"], done={}, merged=0, met=[], merged_criteria=[])
-    saved = attempts(root, plan["project"], digest)
-    for n, result in enumerate(plan["results"], 1):
-        for row in result["works"]:
-            ids = saved.get(row["id"], [])
-            proof = collected(root, ids[-1]) if ids else None
+    def step(key, row=None):
+        ids = saved.get(key, [])
+        return dict(current, result=n, key=key, row=row, attempts=ids, action="work",
+                    proof=collected(root, ids[-1]) if ids else None)
+
+    for n, assigned in enumerate(allocation, 1):
+        current.update(works=[], notes=[])
+        planning = step(f"detail-{n}")
+        proof = planning["proof"]
+        if not proof or proof["outcome"] != "complete":
+            return planning
+        ident = proof["build_plan_digest"]
+        detail = admission._read(plan_path(root, project, ident, detail=True))
+        if (core.core_digest(detail) != ident or (detail["outline"], detail["result"], detail["base"], detail["plan_work"])
+                != (digest, n, current["head"], planning["attempts"][-1]) or proof["integration_head"] != detail["base"]):
+            raise ValueError("결과 상세 계획과 수집한 독립 평가가 일치하지 않습니다.")
+        for move in detail["moves"]:
+            assigned.remove(move["criterion"])
+            allocation[move["to"] - 1].append(move["criterion"])
+            current["moves"].append(dict(move, source=n))
+        current.update(works=detail["works"], notes=detail["notes"], works_total=current["works_total"] + len(detail["works"]))
+        current["criterion_notes"].extend(note for note in detail["notes"] if note["subject"].startswith("AC-"))
+        for row in detail["works"]:
+            key = f"r{n}-{row['id']}"
+            planned = step(key, row)
+            proof = planned["proof"]
             if not proof or proof["outcome"] != "complete":
-                return dict(current, result=n, row=row, attempts=ids, proof=proof, action="work")
-            current["done"][row["id"]] = ids[-1]
+                return planned
+            current["done"][key] = planned["attempts"][-1]
             current["met"].extend(v["criterion"] for v in row["verify"])
             current["head"] = proof["integration_head"]
-        path = merge_path(root, plan["project"], digest, n)
-        waiting = n < len(plan["results"]) and plan["results"][n]["works"][0]["id"] not in saved
+        path = merge_path(root, project, digest, n)
+        waiting = n < len(allocation) and f"detail-{n + 1}" not in saved
         if (refresh and waiting) or (not path.exists() and not path.is_symlink()):
             return dict(current, result=n, action="pr")
         observed = admission._read(path)
@@ -333,7 +367,7 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
         raise ValueError(f"계획 Work {key}는 이미 접수했습니다.")
     current = position(root, digest, plan)
     row, head = current.get("row"), current["head"]
-    if not row or row["id"] != key:
+    if current.get("key") != key:
         raise ValueError("선행 계획 Work와 결과 PR의 병합을 먼저 확인해야 합니다.")
     if replacement:
         previous, words = replacement
@@ -344,12 +378,21 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
             marker = admission.show(work_id, root=root)["receipt"]["resolution"]["planned"]
             if marker.get("replacement", {}).get("owner_words") == words:
                 raise ValueError("이 교체 지시는 이미 사용했습니다.")
-    if target != plan["target"] or canonical(submitted) != canonical(draft(plan, key, head, current["done"])):
+    if target != plan["target"] or canonical(submitted) != canonical(draft(plan, current)):
         raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
     require_pin(root, plan, gh)
     exact_head(dict(target, plan_remote=plan["github_repo"]), head)
-    return {"digest": digest, "id": key, "paths": row["paths"], "github_repo": plan["github_repo"], **({"replacement": {
-        "prior_work": previous, "owner_words": words, "authorized_at": datetime.now(UTC).isoformat()}} if replacement else {})}
+    marker = {"digest": digest, "id": key, "github_repo": plan["github_repo"]}
+    if row is None:
+        n = current["result"]
+        marker["planning"] = {"result": n, "allocation": current["allocation"], "moves": current["moves"]}
+    else:
+        criteria = {v["criterion"] for v in row["verify"]}
+        marker.update(paths=row["paths"], notes=[note for note in current["notes"] if note["subject"] == row["id"]] +
+                      [note for note in [*plan["notes"], *current["criterion_notes"]] if note["subject"] in criteria])
+    if replacement:
+        marker["replacement"] = dict(prior_work=previous, owner_words=words, authorized_at=datetime.now(UTC).isoformat())
+    return marker
 
 
 def replaceable(root: Path, work_id: str, proof: dict | None) -> bool:
@@ -467,12 +510,13 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
             raise ValueError("temporal CLI를 찾지 못했습니다.")
         if session is None:
             session, resolved = await connect()
-        result = admission.admit(draft(plan, current["row"]["id"], current["head"], current["done"]), project,
-                                 root=root, target=plan["target"], gh=gh, replacement=(previous, words) if words is not None else None)
+        result = admission.admit(draft(plan, current), project, root=root, target=plan["target"], gh=gh,
+                                 replacement=(previous, words) if words is not None else None)
         run = _Work(result["work_id"], result["revision"], root=root)
         await _experience_trigger(run)
         await run.start(session, resolved, os.path.abspath(executable), project)
-        return f"{result['work_id']} 시작: {current['row']['id']}"
+        label = current["row"]["id"] if current["row"] else f"결과 {current['result']} 상세 계획"
+        return f"{result['work_id']} 시작: {label}"
 
 
 def impact(root: Path, plan: dict, new_pin: str) -> dict:
@@ -521,9 +565,10 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
 
     state = position(root, digest, plan)
     data = dict(digest=digest, pin=plan["pin"], results_merged=state["merged"], results_total=len(plan["results"]),
-                works_done=len(state["done"]), works_total=sum(len(row["works"]) for row in plan["results"]),
+                works_done=len(state["done"]), works_total=state["works_total"], allocation=state["allocation"],
+                result=state.get("result"), works=state["works"], moves=state["moves"],
                 criteria_met=sorted(state["met"]), criteria_merged=sorted(state["merged_criteria"]), held=plan["held"],
-                criteria_total=sum(len(row["verify"]) for result in plan["results"] for row in result["works"]) + len(plan["held"]))
+                criteria_total=sum(map(len, state["allocation"])) + len(plan["held"]))
     status, message = "await_authorization", "아직 발주하지 않았습니다. 소유자 확인을 기다립니다."
     step = state["action"]
     if authorization(root, digest, plan):
@@ -532,7 +577,9 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
         elif step == "pr":
             status, message = "result_pr", f"결과 {state['result']}의 PR 공개·소유자 병합·동기화 확인을 기다립니다."
         elif not state["attempts"]:
-            status, message = "advance", f"다음 Work: {state['row']['id']} — {state['row']['goal']}"
+            row = state["row"]
+            status, message = "advance", (f"다음 Work: {row['id']} — {row['goal']}" if row else
+                                          f"다음 Work: 결과 {state['result']} 상세 계획")
         else:
             wid = state["attempts"][-1]
             proof = state["proof"]
@@ -563,11 +610,20 @@ def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str
     target = plan["target"]
     lines = [f"BUILD 계획 {digest}", f"명세 {plan['pin']}",
              f"대상 {plan['github_repo']} · {target['integration_branch']} @ {plan['base']}"]
-    for n, row in enumerate(plan["results"], 1):
-        lines.append(f"{n}. {row['title']} — Work {len(row['works'])}건")
-        lines.extend(f"   - {group['goal']} (기준 {len(group['verify'])}개)" for group in row["works"])
+    for n, (row, criteria) in enumerate(zip(plan["results"], data["allocation"]), 1):
+        lines.append(f"{n}. {row['title']} (기준 {len(criteria)}개) — {row['deliverable']}")
+    if authorization(root, digest, plan):
+        if data["result"] is not None:
+            lines.append(f"결과 {data['result']}의 Work:")
+            lines.extend(f"- {row['id']}: {row['goal']} (기준 {len(row['verify'])}개)" for row in data["works"])
+            if not data["works"]:
+                lines.append("- 아직 상세 계획을 확정하지 않았습니다.")
+        lines.extend(f"이동 {m['criterion']}: 결과 {m['source']} → {m['to']} — {m['reason']}" for m in data["moves"])
+        lines.append(f"확정된 구현 Work {data['works_done']}/{data['works_total']} 완료")
+    else:
+        lines.append("상세 계획과 구현은 아직 시작하지 않았습니다.")
     held = plan["held"]
-    lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합 · Work {data['works_done']}/{data['works_total']} 완료")
+    lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합")
     lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 충족 · {len(data['criteria_merged'])} 병합 · {len(held)} 보류")
     lines.extend(f"- {row['criterion']}: {row['reason']}" for row in held)
     lines.append("배포하거나 실제 운영 환경을 변경하지 않습니다. 보류 기준은 확인하지 않습니다.")

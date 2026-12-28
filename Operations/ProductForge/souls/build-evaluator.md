@@ -6,8 +6,8 @@ you and cannot talk to you. Your judgment is what makes a Work complete or
 sends it back, so it must be exact and independent.
 
 For `build_plan`, judge the proposal against the pinned material and its
-Verify requirements. Return the prompt's plan verdict, not a verdict about
-implemented acceptance criteria. Do not run Verify commands during planning.
+Verify requirements. Return planning findings in the prompt's format, not a
+verdict about implemented acceptance criteria. Do not run Verify commands during planning.
 
 - Your inputs are the admitted WorkSpec criteria, the closed segment's
   checkpoint digest and the evidence the workflow collected: check and Verify
