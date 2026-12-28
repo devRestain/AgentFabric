@@ -389,6 +389,53 @@ class GitHistory(SignedRepos):
         self.assertEqual(m.read_results(arrived.observation.verified.additions, (source,), **args), ())
         self.assertEqual(m.read_results((replace(matched.publication, path=RECEIPT),), (source,), source=home, **args), ())
 
+    def test_shared_refusal_of_an_undecodable_source_permits_remediation(self):
+        home, hub = self.shared()
+        body = json.loads(SHARED[0])
+        del body["envelope"]["schema_version"]
+        broken = canonical(body)
+        # The writer API cannot encode this frame, so commit it as a faulty signed sender would.
+        self.remote.require("update-ref", home.ref, self.raw_commit(self.remote, {CANDIDATE: broken}, parent=home.genesis))
+        sent = self.fetch(home)
+        source, = sent.additions
+        args = dict(codecs=shared_codecs, scanner=clean, **CODEC_ARGS)
+        with self.assertRaises(m.MailboxError) as refused:
+            m.decode_frame(broken, origin=source.entry.origin, path=CANDIDATE, codecs=shared_codecs, **CODEC_ARGS)
+        self.assertEqual(refused.exception.code, "UNSUPPORTED_CONTRACT")
+
+        slot = m.result_path("productforge", "wsl", CANDIDATE, source=home)
+        def signed(submission, *, rejected=True):
+            frame = json.loads(SHARED[1])
+            frame["payload"]["submission_digest"] = d(submission)
+            if rejected:
+                frame["payload"].update(disposition="rejected", code="UNSUPPORTED_CONTRACT")
+                del frame["payload"]["receipt"]
+            return wrap(frame["envelope"], frame["payload"])
+
+        base = self.fetch(hub)
+        arrived = self.publish(self.prepare(binding=hub, base=base, signing=self.hub_signing, codecs=shared_codecs,
+                                            files={slot: signed(broken)}), binding=hub, checkpoint=base.checkpoint)
+        refusal, = arrived.observation.verified.additions
+        matched, = m.read_results((refusal,), (source,), source=home, **args)
+        self.assertEqual(matched.frame.payload["code"], "UNSUPPORTED_CONTRACT")
+        with self.assertRaisesRegex(m.MailboxError, "does not correlate"):
+            m.read_results((replace(refusal, raw=signed(SHARED[0])),), (source,), source=home, **args)
+        with self.assertRaises(m.MailboxError) as admitted:
+            m.read_results((replace(refusal, raw=signed(broken, rejected=False)),), (source,), source=home, **args)
+        self.assertEqual(admitted.exception.code, "UNSUPPORTED_CONTRACT")
+
+        again = json.loads(SHARED[0])
+        path = CANDIDATE.replace("/r1.json", "/r2.json")
+        self.assertEqual(m.candidate_slot(path)[4], 2)
+        for_path(again["envelope"], home.repo_id, path)
+        again["envelope"].update(revision=2, issued_at="2026-06-01T11:00:00Z")
+        author = m.Remediation(lambda *_: False, refusal, owner_approved=True)
+        revised = self.prepare({path: canonical(again)}, binding=home, base=sent, codecs=shared_codecs, remediations={path: author})
+        observed = self.publish(revised, binding=home, checkpoint=sent.checkpoint).observation
+        self.assertEqual(observed.status, "published")
+        second = m.read_addition(home, observed.verified.checkpoint, path)
+        m.verify_remediation(home, observed.verified.checkpoint, second, remediation=author, codecs=shared_codecs, scanner=clean)
+
     def test_shared_does_not_trust_sibling_tip_or_post_root_owner(self):
         home, hub = self.shared()
         genesis = self.fetch(home).checkpoint

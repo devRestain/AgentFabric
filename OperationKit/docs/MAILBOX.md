@@ -60,7 +60,8 @@ owning Operation. A verified Git signer and route are not admission authority.
   slot digest includes the logical stream ID and a LF before the exact path;
   never try both slot algorithms. `read_results` checks the source stream,
   exact path, frame digest, result ID and, for admission, the independent exact
-  nested receipt pins. Missing or mismatched
+  nested receipt pins and the source's exact codec. A refusal does not require its
+  source to decode, because that can be why it was refused. Missing or mismatched
   results leave intents unresolved. A sender revision needs explicit owner
   action, a correlated signed `EXPIRED`/`UNSUPPORTED_CONTRACT` result or a pinned
   quarantine, and original candidate bytes. Receivers use `verify_remediation`
