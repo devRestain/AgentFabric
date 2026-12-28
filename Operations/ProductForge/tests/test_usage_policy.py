@@ -24,10 +24,25 @@ TOKEN = "fake-fresh-token-never-printed"
 
 def token_runner(provider):
     def run(argv, **kwargs):
+        if argv[0] == "agy":
+            return antigravity(0)(argv, **kwargs)
         assert argv == ["pi", "auth", "print-bearer-token", "--provider", provider, "--min-expiry", "10m"]
         assert kwargs["capture_output"] and kwargs["check"] and kwargs["text"]
         assert kwargs["stdin"] == subprocess.DEVNULL
         return subprocess.CompletedProcess(argv, 0, f"{TOKEN}\n", "not public")
+
+    return run
+
+
+def antigravity(five_hour, weekly=0, *, reset=WEEKLY_RESET):
+    """The CLI's JSON answer for the given used percentages."""
+    buckets = [{"window": window, "remaining_fraction": 1 - used / 100, "reset_time": at.isoformat().replace("+00:00", "Z")}
+               for window, used, at in (("weekly", weekly, reset), ("5h", five_hour, FIVE_HOUR_RESET))]
+    groups = [{"name": "Gemini Models", "buckets": buckets}, {"name": "Claude and GPT models", "buckets": []}]
+
+    def run(argv, **kwargs):
+        assert argv == ["agy", "usage", "--json"] and kwargs["stdin"] == subprocess.DEVNULL
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"command": {"data": {"groups": groups}}}), "")
 
     return run
 
@@ -50,9 +65,25 @@ def never(*args, **kwargs):
 
 def test_unmetered_and_unknown_providers_skip_credentials_and_http(monkeypatch):
     monkeypatch.setattr(policy.usage, "pi_auth_credentials", never)
-    assert policy.decide_for([CODEX, ANTIGRAVITY, "new-harness:model:high"], runner=never, opener=never) == {
-        CODEX: "allow", ANTIGRAVITY: "allow", "new-harness:model:high": "unknown",
+    assert policy.decide_for([CODEX, "new-harness:model:high"], runner=never, opener=never) == {
+        CODEX: "allow", "new-harness:model:high": "unknown",
     }
+
+
+@pytest.mark.parametrize(("used", "weekly", "ahead", "kind", "until"), [
+    (0, 0, 3, "allow", None), (89, 0, 0, "allow", None), (90, 0, 0, "wait", FIVE_HOUR_RESET),
+    (69, 0, 2, "allow", None), (70, 0, 2, "wait", FIVE_HOUR_RESET), (0, 95, 0, "wait", WEEKLY_RESET),
+])
+def test_antigravity_keeps_room_for_the_drafts_already_running(used, weekly, ahead, kind, until):
+    _, decisions = policy._assess([ANTIGRAVITY], now=NOW, runner=antigravity(used, weekly), opener=never, drafts_ahead=ahead)
+    assert (decisions[ANTIGRAVITY].kind, decisions[ANTIGRAVITY].wait_until) == (kind, until)
+
+
+@pytest.mark.parametrize("answer", ["", "{}", '{"command": {"data": {"groups": [{"name": "Gemini Models", "buckets": []}]}}}'])
+def test_unreadable_antigravity_usage_starts_as_before(answer):
+    used, decisions = policy._assess([ANTIGRAVITY], now=NOW, opener=never,
+                                     runner=lambda argv, **_: subprocess.CompletedProcess(argv, 0, answer, ""))
+    assert decisions[ANTIGRAVITY].kind == "allow" and "antigravity" in used.unmetered
 
 
 @pytest.mark.parametrize(("payload", "expected"), [
@@ -157,13 +188,16 @@ async def test_activity_evidence_records_latest_blocking_reset_and_file_digest(m
     assert json.loads(path.read_bytes()) == evidence
 
 
-def test_show_prints_only_executor_actions(monkeypatch, capsys):
+def test_show_prints_usage_and_executor_actions(monkeypatch, capsys):
     monkeypatch.setattr(policy.subprocess, "run", token_runner("anthropic"))
     payload = {"five_hour": usage_window(99, datetime.now(UTC) + timedelta(hours=1))}
     inject_opener(monkeypatch, lambda *args, **kwargs: response(payload))
     policy.main(["show"])
     captured = capsys.readouterr()
-    actions = json.loads(captured.out)
+    shown = json.loads(captured.out)
+    actions = shown["decisions"]
+    assert shown["usage"]["anthropic"]["five_hour"]["used_percent"] == 99
+    assert shown["usage"]["antigravity"]["five_hour"]["used_percent"] == 0
     assert actions[CLAUDE] == "wait"
     assert actions[CODEX] == actions[ANTIGRAVITY] == "allow"
     assert TOKEN not in captured.out + captured.err

@@ -142,6 +142,14 @@ def release_slot(harness: str, pane: str, *, root: Path | None = None) -> None:
     (slots_dir(root) / harness / f"{pane}.json").unlink(missing_ok=True)
 
 
+async def slots_ahead(hc: Any, harness: str, pane: str, *, root: Path | None = None, grace: float = SLOT_GRACE_SECS) -> int:
+    """Count live leases taken before `pane`'s in every project; the projects share one provider account."""
+    leases = [lease for path in slots_dir(root).parent.glob(f"*/{harness}/*.json") if (lease := _read_lease(path))]
+    mine = next((float(lease["acquired_at"]) for lease in leases if lease.get("pane") == pane), time.time())
+    return sum([lease.get("pane") != pane and float(lease.get("acquired_at") or 0) <= mine
+                and await _lease_live(hc, lease, grace=grace) for lease in leases])
+
+
 def slot_usage(harness: str, root: Path | None = None) -> list[str]:
     """Panes currently holding a lease (liveness is not checked)."""
     return [str(lease.get("pane")) for lease in (_read_lease(p) for p in _lease_files(harness, root)) if lease]

@@ -166,6 +166,28 @@ async def _reach_base(wt: Path, branch: str, base: str) -> None:
         raise RuntimeError(f"git merge --ff-only {base} failed in {wt}: {_decode(err) or _decode(out)}")
 
 
+async def set_aside_task_branch(repo: str | Path, branch: str, worktree: str | Path, base: str) -> str:
+    """Keep a clean leftover branch with commits outside `base` under another name, so a new run starts fresh.
+
+    Call this only before the current run's writers start. Return the kept branch name, or "" if nothing moved.
+    """
+    repo_p, wt = Path(repo), Path(worktree)
+    if not await branch_exists(repo_p, branch) or await is_ancestor(repo_p, f"refs/heads/{branch}", base):
+        return ""
+    if wt.exists():
+        if await current_branch(wt) != branch or not await is_worktree_clean(wt):
+            raise RuntimeError(f"Task worktree {wt} is not a clean checkout of {branch!r}; its work cannot be set aside")
+        code, out, err = await _run_git(repo_p, "worktree", "remove", str(wt))
+        if code != 0:
+            raise RuntimeError(f"git worktree remove {wt} failed: {_decode(err) or _decode(out)}")
+    tip = await resolve_commit(repo_p, f"refs/heads/{branch}")
+    kept = f"{branch}-kept-{tip[:12]}"
+    code, out, err = await _run_git(repo_p, "branch", "-m", branch, kept)
+    if code != 0:
+        raise RuntimeError(f"git branch -m {branch} {kept} failed: {_decode(err) or _decode(out)}")
+    return kept
+
+
 async def ensure_task_worktree(
     repo: str | Path,
     branch: str,

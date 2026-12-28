@@ -8,11 +8,12 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from operationkit.canonical import canonical
+from operationkit.limits import Decision
 from temporalio import activity
 
 from productforge import executors as pf_executors, work_records
@@ -27,10 +28,15 @@ MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
 SEND_SETTLE_SECS = 180  # how long a starting pane may refuse input before the launch fails
 SEND_RETRY_SECS = 3.0
+USAGE_POLL_TICKS = 12  # slot polls between usage checks while earlier turns finish
 
 
 class ProviderLimitError(RuntimeError):
     """The provider explicitly reported that this turn hit a usage limit."""
+
+    def __init__(self, detail: str, reset: timedelta | None = None):
+        self.reset = reset  # time until the provider says it is available again
+        super().__init__(detail)
 
 
 class PaneFinishedWithoutResult(RuntimeError):
@@ -46,7 +52,9 @@ class PaneOutputError(RuntimeError):
 _LIMIT_KINDS = {"rate_limit", "rate_limit_error", "usage_limit", "quota_exceeded"}
 _LIMIT_PREFIX = re.compile(r"^(?:✗\s*|(?:api )?error:\s*)+", re.IGNORECASE)
 _CLAUDE_LIMIT = re.compile(r"you've hit your (?:(?:session|usage|monthly spend) )?limit\b", re.IGNORECASE)
-_LIMIT_MESSAGE = re.compile(r"(?:you have hit your chatgpt usage limit|(?:usage|rate) limit reached)\b", re.IGNORECASE)
+_LIMIT_MESSAGE = re.compile(r"(?:you have hit your chatgpt usage limit|(?:usage|rate) limit reached"
+                            r"|individual quota reached)\b", re.IGNORECASE)
+_LIMIT_RESET = re.compile(r"\bresets in (?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", re.IGNORECASE)
 _CODEX_LIMIT = re.compile(r"^(?:✗\s*)?error:\s*codex error:.*(?<![a-z0-9])(?:(?:usage|rate)[ _-]+limit|quota)"
                           r"(?![a-z0-9])", re.IGNORECASE)
 _TOOL_RESULT_TAG = re.compile(r"<(/?)tool[-_](?:results?|output)\b[^>]*>", re.IGNORECASE)
@@ -96,6 +104,13 @@ def _limit_status(info: dict, screen: str = "") -> bool:
     status = normalize_status(info)
     return (status.kind.lower().replace("-", "_") in _LIMIT_KINDS
             or _limit_message(status.msg) or _limit_message(screen))
+
+
+def _limit_reset(text: str) -> timedelta | None:
+    if match := _LIMIT_RESET.search(text):
+        days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+        return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds) or None
+    return None
 
 
 @dataclass(frozen=True)
@@ -364,6 +379,16 @@ async def cleanup_pane(hc: HcClient, pane: str) -> None:
     if info.get("state") == "live":
         await hc.kill(pane)
     await hc.rm(pane)
+
+
+async def _with_heartbeat(check: Awaitable[Any], pane: str) -> Any:
+    task = asyncio.ensure_future(check)
+    try:
+        while not (await asyncio.wait({task}, timeout=5))[0]:
+            _heartbeat({"pane": pane, "stage": "usage_check"})
+        return task.result()
+    finally:
+        task.cancel()
 
 
 async def acquire_provider_slot(
@@ -647,6 +672,8 @@ async def run_interactive_node(
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
     correct_draft: bool = False,
+    relaunch_limited: bool = False,
+    turn_usage: Callable[[int], Awaitable[Decision]] | None = None,
     slot: bool = False,
     slot_root: Path | None = None,
     slot_poll: float = pf_slots.SLOT_POLL_SECS,
@@ -670,6 +697,10 @@ async def run_interactive_node(
       take a correction. Default: on for nodes named `outline*` / `detail*`; per-feature nodes
       pass False because the trusted commit Activity decides their scope violations.
     - `correct_draft`: allow a corrective turn to fix writer draft files as well as the result.
+    - `relaunch_limited`: after a usage limit, let the next Activity attempt launch the node again
+      instead of repeating the refusal; the caller schedules that attempt after the reset.
+    - `turn_usage`: decide just before a launch, given the number of turns ahead, whether usage leaves room.
+      Without room the node waits for the turns ahead, or raises `ProviderLimitError` with the reset.
     - `slot`: hold one per-harness provider slot (`max_panes` from the registry) from before
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
@@ -738,12 +769,16 @@ async def run_interactive_node(
         invocation = hashlib.sha256(activity.info().activity_id.encode()).hexdigest()[:16]
         rejection = prompt_file.with_suffix(f".{invocation}.rejected.json")
 
-    async def reject(kind: str, detail: str) -> None:
-        if rejection is not None:
+    async def reject(kind: str, detail: str, reset: timedelta | None = None) -> None:
+        if kind == "usage" and relaunch_limited:
+            # This turn is known to have ended, so the caller's next attempt may start it again.
+            with launch_log.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"ts": _utc_now(), "pane": pane, "attempt": attempt, "ended": "usage_limit"}) + "\n")
+        elif rejection is not None:
             work_records.publish_json(rejection, canonical({"kind": kind, "detail": detail}))
         await _finish_pane()
         if kind == "usage":
-            raise ProviderLimitError(detail)
+            raise ProviderLimitError(detail, reset)
         if kind == "finished_without_result":
             raise PaneFinishedWithoutResult(detail)
         raise PaneOutputError(node, pane, detail)
@@ -768,9 +803,10 @@ async def run_interactive_node(
     async def reject_limit(info: dict, *, check_result: bool = False) -> None:
         if not detect_limit:
             return
-        limited = info.get("provider_limit") or _limit_status(info)
+        limited, screen = info.get("provider_limit") or _limit_status(info), ""
         if not limited and (check_result or normalize_status(info).state == "error" or info.get("state") == "finished"):
-            limited = _limit_message(await hc_client.read(pane, lines=0))
+            screen = await hc_client.read(pane, lines=0)
+            limited = _limit_message(screen)
         if not limited and check_result:
             # Some providers report a structured error instead of the requested result.
             try:
@@ -781,7 +817,8 @@ async def run_interactive_node(
             if isinstance(error, dict):
                 limited = _limit_status({"status": {"kind": error.get("type"), "msg": error.get("message")}})
         if limited:
-            await reject("usage", f"Provider reported a usage limit for {pane}")
+            await reject("usage", f"Provider reported a usage limit for {pane}",
+                         _limit_reset(normalize_status(info).msg) or _limit_reset(screen))
 
     # Reconcile step 2: inspect deterministic pane.
     info = await hc_client.get(pane)
@@ -791,7 +828,8 @@ async def run_interactive_node(
     if executor_ref is not None and attempt > 1 and (info is None or info.get("state") == "finished") and launch_log.is_file():
         # A timed-out Activity may have started a turn. If it cannot be adopted,
         # absence of a result is not permission to repeat the external effect.
-        if any(json.loads(line).get("pane") == pane for line in launch_log.read_text().splitlines()):
+        launches = [row for row in map(json.loads, launch_log.read_text().splitlines()) if row.get("pane") == pane]
+        if launches and "ended" not in launches[-1]:
             raise RuntimeError(f"Previously launched pane {pane} has no adoptable result or live session")
     if info is not None and info.get("state") == "finished":
         logger.info("Removing stale finished pane=%s before relaunch", pane)
@@ -810,15 +848,34 @@ async def run_interactive_node(
             await pf_slots.adopt_slot(slot_harness, slot_max, pane, root=slot_root)
     else:
         if slot_harness is not None:
-            await acquire_provider_slot(
-                hc_client,
-                slot_harness,
-                slot_max,
-                pane,
-                root=slot_root,
-                poll=slot_poll,
-                owner={"workflow_id": workflow_id, "node": node, "round": round_num},
-            )
+            while True:
+                await acquire_provider_slot(
+                    hc_client,
+                    slot_harness,
+                    slot_max,
+                    pane,
+                    root=slot_root,
+                    poll=slot_poll,
+                    owner={"workflow_id": workflow_id, "node": node, "round": round_num},
+                )
+                if turn_usage is None:
+                    break
+                try:
+                    ahead = await _with_heartbeat(pf_slots.slots_ahead(hc_client, slot_harness, pane, root=slot_root), pane)
+                    usage = await _with_heartbeat(turn_usage(ahead), pane)
+                except BaseException:
+                    _release()
+                    raise
+                if usage.kind != "wait":
+                    break
+                _release()
+                logger.info("Usage leaves no room for pane=%s (ahead=%d, until=%s)", pane, ahead, usage.wait_until)
+                if not ahead:
+                    raise ProviderLimitError(f"Too little usage is left to start {pane}", max(
+                        usage.wait_until - usage.decided_at, timedelta(0)) if usage.wait_until else None)
+                for _ in range(USAGE_POLL_TICKS):
+                    _heartbeat({"pane": pane, "stage": "usage_wait", "harness": slot_harness})
+                    await asyncio.sleep(slot_poll)
         logger.info(
             "Launching pane=%s role=%s cwd=%s attempt=%d",
             pane,

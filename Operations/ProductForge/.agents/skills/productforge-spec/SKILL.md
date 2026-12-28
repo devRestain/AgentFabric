@@ -23,6 +23,11 @@ or write a plan record; the Manager's checked allocation belongs to the Work. Wh
 for a full final read, add `"final_scope": "full"` to the Cycle constraints; explain that it is a
 read request, not permission to edit more files.
 
+Before asking the owner to confirm a Work, run `"$PY" -m productforge.usage_policy show`. Report each
+provider's used percentage and reset time. For a Cycle add the likely Antigravity five-hour use: the number of
+features to write times `antigravity_percent_per_draft`. This is an estimate for one segment; a later segment
+adds more. If it exceeds the remaining room, say that the Work will wait for resets, and offer to start later.
+
 Prepare the clean checkout using `spec-git` steps 0–1 and confirm availability
 with `productforge-runtime`. If a stale lock cannot be reclaimed, follow `SPEC.md` §5 and reconcile the old run/panes and checkout with the owner before retrying; do not clear the lock manually.
 Return an existing ready PR to draft before revision
@@ -120,11 +125,14 @@ Follow `productforge-mode` §5 for wake and restart reconciliation. Use the coll
 Use the collector's `result_file` and assessment reference. A failed run, missing
 or contradictory evidence, or unresolved effects stop publication and redispatch.
 An `outcome_unknown` allocation or review effect (`*.compose`, `*.eval`) wrote nothing
-to the specification. It is settled for a redispatch once you observe that the Work
-is closed in Temporal, no provider pane of that Work is live, and the checkout is clean at the
-last recorded merge. Report those observations and the lost review, leave the old receipt as it
-is, and start a new Work only on the owner's confirmation. An unknown writing or merge effect
-stays blocking.
+to the specification, and a feature effect (`*.feature.<id>.n<k>`) writes only to its own task branch.
+Either is settled for a redispatch once you observe that the Work is closed in Temporal, no provider
+pane of that Work is live, and the checkout is clean at the last recorded merge or record commit.
+For a feature effect also observe that its task worktree is clean, and stop the project's furnace so
+that no old write can finish later; the next dispatch starts it again. A new Work for the same cycle
+number starts that feature afresh and keeps unmerged commits on a `-kept-<commit>` branch. Report those observations
+and the lost result, leave the old receipt as it is, and start a new Work only on the owner's
+confirmation. An unknown shared repair, merge or record effect stays blocking.
 Require the checkout clean on `$PROJECT` at the reported `integration_head`, with
 the admitted base and returned commits in its history. Check the actual hunks
 against the scope, including that verify-only files did not change:
@@ -144,6 +152,8 @@ against an unchanged spec tree, the recorded allocations and deferrals against t
 and reported reference pins against the verified producers. Report the final verdict separately,
 including its scope and any item gaps. A pending inbox is not a question for the owner. On a
 final-review stop (`final_review` or `error`, see `SPEC.md` §5), leave the PR draft and use the halt route in `productforge-mode`.
+On a `usage_limited` stop, report which features finished and which did not, and the provider and reset time
+from `usage_policy show`. Propose a new Cycle after that reset; the allowance is not charged.
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For a slice Outline, use `productforge-interview` to settle page approval from the committed

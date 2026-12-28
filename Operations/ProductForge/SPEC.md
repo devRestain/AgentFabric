@@ -255,7 +255,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
 - **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, optional `shared_commit` (the exact shared task candidate), carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
-  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`), review counts, findings, retained branches
+  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`), review counts, findings, retained branches
   and commits, changed/merged features, integrated verdict, digest and findings (`detail|outline`),
   gate result and continuation decision (`continue`, `converged` or `stop` with reason).
   New keys are optional so older records still validate and render:
@@ -330,7 +330,16 @@ not-yet-started assignment within the same admitted role in model-guide order, r
 assignment generation and its evidence. Unknown usage or a provider-limit error is not
 availability: provider calls wait and re-observe with backoff from 5 to 30 minutes, up to 6 hours
 per decision point, then return work to the Director if still blocked. A node waiting on usage
-occupies a parallel slot. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
+occupies a parallel slot. A feature loop that hits a limit during a turn waits inside its child
+workflow until the reset the provider named, or 75 minutes when it named none, and then launches that
+turn again within its normal attempts. Before each launch the loop also reads current usage: a turn
+waits while the turns already running, counted across projects, need the remaining Antigravity
+five-hour room, and waits for the reset when nothing runs ahead of it. Usage that cannot be read does
+not hold a turn back. When the reset is more than 6 hours away or the limit outlasts the attempts, that
+feature ends as `usage_limited`: the Cycle merges the other verified features, reviews and records them as
+usual, then stops as `usage_limited` without charging the allowance, and the next Cycle continues.
+Anywhere else, including the integrated review, a reset beyond 6 hours returns the Work to the Director;
+commits already merged stay on the project branch. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
 classifications and limits.
 Definite failures can take failure edges; an unknown outcome stays unresolved, not safe to retry.
 
@@ -552,8 +561,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
-   clean one left by an earlier run forward when all its commits are already in the new base; provider panes
-   use per-node working folders. Code groups assigned features linked by a shared direction, a
+   clean one left by an earlier run forward when all its commits are already in the new base. Otherwise they
+   keep its commits on a `-kept-<commit>` branch and start a fresh one. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
    reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
    Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
    group is one chain ordered by `after`, then the count of rules and names the feature owns, then
@@ -689,7 +698,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
 A passing review returns `verified_commit`. Full and writable focused runs may route a failure to
 `fix → commit_fix → review` within `review_budget` (`5` by default). Micro and review-only runs do
 not route to `fix`.
-`needs_human`, scope violations and Detail outline proposals go to `finalize` without a pass.
+`needs_human` and scope violations go to `finalize` without a pass. So do Detail outline proposals,
+except in a managed Cycle: there the feature's own files still get their review and can merge, while
+the proposals reach the integrated review through the `inbox`.
 Never widen scope on failure.
 
 - **Detail:** first project Detail writes behavior, AC and Verify for every REQ in scope. Later

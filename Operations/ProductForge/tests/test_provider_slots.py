@@ -8,10 +8,12 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from operationkit.limits import Decision
 
 from productforge import executors as ex
 from productforge import hc_client
@@ -46,6 +48,11 @@ async def test_projects_count_their_slots_separately(tmp_path: Path, monkeypatch
     slots.use_project("beta")
     assert await slots.try_acquire_slot(hc, "claude", 1, "beta-pane", root=tmp_path)
     assert slots.slot_usage("claude", tmp_path) == ["beta-pane"]
+    # They share one provider account, so earlier turns of every project count as ahead.
+    assert await slots.slots_ahead(hc, "claude", "beta-pane", root=tmp_path) == 1
+    hc.live.discard("alpha-pane")
+    hc.finished.add("alpha-pane")
+    assert await slots.slots_ahead(hc, "claude", "beta-pane", root=tmp_path) == 0
 
 
 @pytest.mark.asyncio
@@ -289,3 +296,44 @@ async def test_slot_needs_a_harness_when_nothing_names_one(tmp_path: Path, fake_
             workflow_id="wf-s", round_num=1, cwd=tmp_path, run_dir=tmp_path / "run", hc=fake_hc_cls(),
             command=["x"], slot=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_a_turn_waits_for_earlier_turns_or_reports_the_reset(tmp_path: Path, fake_hc_cls, monkeypatch) -> None:
+    monkeypatch.setattr(slots, "_project", "demo")
+    now = datetime.now(UTC)
+    blocked = Decision("wait", None, now + timedelta(hours=3), (), now)
+    hc = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"})
+    result, seen = tmp_path / "result.json", []
+    other = await hc.run_bg("other", tmp_path, ["x"])
+    assert await slots.try_acquire_slot(hc, "claude", 4, other["name"], root=tmp_path)
+
+    async def room(ahead: int) -> Decision:
+        seen.append(ahead)
+        if len(seen) == 2:
+            hc.panes["other"]["state"] = "finished"
+        return blocked if len(seen) < 3 else Decision("allow", "x", None, (), now)
+
+    send = hc.send
+
+    async def answer(pane, *args, **kwargs):
+        result.write_text(json.dumps({"verdict": "pass", "summary": "검토했습니다.", "findings": [], "needs_human": False,
+                                      "questions": []}))
+        return await send(pane, *args, **kwargs)
+
+    hc.send = answer
+
+    async def run(name: str):
+        return await run_interactive_node(
+            "spec_issue_review", "feature_review", "Review", result, workflow_id=name, round_num=1, cwd=tmp_path,
+            run_dir=tmp_path / name, command=["fake"], harness="claude", hc=hc, slot=True, slot_root=tmp_path,
+            slot_poll=0, turn_usage=room)
+
+    assert (await run("waits"))["verdict"] == "pass"
+    assert seen == [1, 1, 0]
+    result.unlink()
+    seen.clear()
+    with pytest.raises(hc_client.ProviderLimitError) as limited:
+        await run("alone")
+    assert limited.value.reset == timedelta(hours=3) and seen == [0]
+    assert len(hc.launched) == 2 and not slots.slot_usage("claude", tmp_path)[1:]

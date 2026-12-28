@@ -20,7 +20,7 @@ with workflow.unsafe.imports_passed_through():
     from productforge.usage_policy import OBSERVE_USAGE_OPTIONS
     from productforge.work_method import (
         DEFINITE_FAILURE, PROVIDER_LIMIT, Disposition, DirectorStop as _DirectorStop,
-        TechnicalStop as _TechnicalStop, effect_id as _id,
+        TechnicalStop as _TechnicalStop, UsageStop as _UsageStop, effect_id as _id,
     )
     from productforge.work_methods import METHODS
 
@@ -42,12 +42,14 @@ class _UsageWait:
 
     def check(self, subject: str) -> None:
         if self.deadline is not None and workflow.now() >= self.deadline:
-            raise _DirectorStop(f"{subject}: 제공자 사용 한도를 6시간 안에 확인하거나 해소하지 못했습니다.")
+            raise _UsageStop(f"{subject}: 제공자 사용 한도를 6시간 안에 확인하거나 해소하지 못했습니다.")
 
     def defer(self, subject: str, reset: datetime | None = None) -> datetime:
         now = workflow.now()
         self.check(subject)
         if reset is not None:
+            if reset - now > _USAGE_CAP:
+                raise _UsageStop(f"{subject}: 제공자 사용 한도가 6시간 안에 초기화되지 않습니다(예정 {reset.isoformat(timespec='minutes')}).")
             return min(self.deadline, reset) if self.deadline else reset
         if self.deadline is None:
             self.deadline = now + _USAGE_CAP
@@ -489,6 +491,10 @@ class _Segment:
                 return None
             gate.check(nid)
             action, value = _composite_decision(usage, internal) if internal else _decision(usage, executor, allowed)
+            if internal and any(row["kind"] == "wait" and row.get("wait_until")
+                                and datetime.fromisoformat(row["wait_until"]) - workflow.now() > _USAGE_CAP
+                                for row in usage["decisions"].values()):
+                return assignment  # Each turn checks usage itself, so one feature can stop without losing the others.
             if action in ("wait", "unknown"):
                 await _wait_for_reset(gate.defer(nid, value if action == "wait" else None), can_start)
                 continue

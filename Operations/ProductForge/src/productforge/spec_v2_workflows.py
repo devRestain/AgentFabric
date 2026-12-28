@@ -7,15 +7,16 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
     from temporalio.langgraph import graph
 
-from productforge.integration_plan import PREREQUISITE_FAILED
+from productforge.integration_plan import PREREQUISITE_FAILED, USAGE_LIMITED
 from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecFeatureInput, SpecFeatureState
 from productforge.spec_feature_graph import FeatureSourceMapInput, feature_notify, feature_start_notice_node
+from productforge.work_method import PROVIDER_LIMIT
 
 SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
 SHORT_ACTIVITY_RETRY = RetryPolicy(
@@ -130,10 +131,16 @@ class SpecFeatureWorkflow:
 
             # LangGraph in-memory checkpointer only; Temporal owns durability.
             compiled = graph(SPEC_FEATURE_GRAPH_NAME).compile(checkpointer=InMemorySaver())
-            final_state = await compiled.ainvoke(
-                initial_state,
-                config={"configurable": {"thread_id": wf_id}},
-            )
+            config = {"configurable": {"thread_id": wf_id}}
+            try:
+                final_state = await compiled.ainvoke(initial_state, config=config)
+            except ActivityError as error:
+                if not isinstance(error.cause, ApplicationError) or error.cause.type != PROVIDER_LIMIT:
+                    raise
+                # Keep what earlier nodes committed and reported, so the Cycle can merge and record the other features.
+                final_state = dict((await compiled.aget_state(config)).values, status=USAGE_LIMITED, verified_commit="",
+                                   summary="제공자 사용량 한도가 제때 풀리지 않아 이 기능을 끝내지 못했습니다.")
+                final_state["findings"] = final_state.get("findings") or list(params.carried_findings)
 
         state_status = str(final_state["status"])
         result_status = "pass" if state_status == "ready" else state_status

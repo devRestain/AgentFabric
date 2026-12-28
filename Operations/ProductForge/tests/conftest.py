@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from operationkit.limits import Decision
 
 from productforge.hc_client import HcClient, normalize_status
 
@@ -111,3 +113,14 @@ class FakeHc(HcClient):
 @pytest.fixture
 def fake_hc_cls() -> type[FakeHc]:
     return FakeHc
+
+
+@pytest.fixture(autouse=True)
+def _offline_turn_usage(monkeypatch):
+    """Feature turns read live provider usage before a launch; tests must not."""
+    from productforge import spec_feature_nodes
+
+    async def allow(ref, ahead):
+        return Decision("allow", ref, None, (), datetime.now(UTC))
+
+    monkeypatch.setattr(spec_feature_nodes, "decide_turn", allow)

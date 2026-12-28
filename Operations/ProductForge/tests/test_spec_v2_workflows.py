@@ -22,7 +22,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from productforge import config, gate, registry, specs, work_records
+from productforge import config, gate, modes, registry, spec_scope, specs, work_records
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecFeatureInput, WorkRunInput
 from productforge.spec_admission import criterion_rows
@@ -761,6 +761,25 @@ async def test_composite_waits_for_all_internal_executors_and_honors_stricter_ca
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_a_distant_reset_leaves_the_decision_to_each_feature_turn(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth"])
+    harness = CycleHarness(temporal_env, repo, "cycle-usage-distant")
+    internal = sorted(next(iter(harness.definition["composite_executors"].values())))
+
+    def usage(index, refs):
+        decisions = dict.fromkeys(refs, {"kind": "allow"})
+        if set(refs) == set(internal):
+            decisions[internal[0]] = {"kind": "wait", "wait_until": (activity.info().scheduled_time + timedelta(days=2)).isoformat()}
+            decisions[internal[1]] = {"kind": "unknown"}
+        return decisions
+
+    harness.usage = usage
+    async with harness.worker():
+        result = await harness.cycle(1)
+    assert result["outcome"] == "complete" and len(harness.child.inputs) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
     harness = CycleHarness(temporal_env, repo, "cycle-child-unknown")
@@ -776,6 +795,22 @@ async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(t
     assert checkpoint["state"] == "unknown" and "feature.auth" in checkpoint["active_node_ids"]
     [unknown] = [r for r in records["ExecutionReceipt"] if r["outcome"] == "outcome_unknown"]
     assert records["WorkRun"][-1]["unresolved_effect_ids"] == [unknown["effect_id"]]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_usage_limit_records_finished_features_and_stops_without_a_charge(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"])
+    harness = CycleHarness(temporal_env, repo, "cycle-usage-limit")
+    harness.child.result = {"auth": "usage_limited"}
+    async with harness.worker():
+        result = await harness.cycle(1, segments=3)
+    assert result["segments"] == 1 and len(harness.reviews) == 1
+    assert (result["decision"], result["stop_reason"], result["merged"]) == ("stop", "usage_limited", ["search"])
+    [record] = specs.parse_cycles(repo / "demo")
+    assert record["stop_reason"] == "usage_limited" and record["features"]["auth"]["result"] == "usage_limited"
+    assert spec_scope.cycle_budget_history([record], outline_approval=record["outline_approval"], adjustments=[]) == (0, [])
+    mode = modes.derive_mode(repo, "demo")
+    assert mode["mode"] == "CYCLE" and "usage limit" in mode["reasons"][0]
 
 
 @pytest.mark.asyncio(loop_scope="module")

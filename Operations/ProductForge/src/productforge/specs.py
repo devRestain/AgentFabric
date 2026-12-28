@@ -24,7 +24,7 @@ from urllib.parse import unquote
 
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_question, _check_specs, _files, _text_scalar, spec_digest
-from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, PREREQUISITE_FAILED
+from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, PREREQUISITE_FAILED, USAGE_LIMITED
 
 _FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 FEATURE_ID_RE = re.compile(rf"\A{_FEATURE_ID}\Z")
@@ -55,15 +55,17 @@ _EMPTY_DIRECTIVES_ALLOWED = {"outline_approve", "park", "resume"}
 _DIRECTION_FIELDS = {"kind", "status", "recorded_by", "date"}
 
 FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope_violation",
-                   "outline_proposal", PREREQUISITE_FAILED)
+                   "outline_proposal", PREREQUISITE_FAILED, USAGE_LIMITED)
 INTEGRATED_VERDICTS = ("pass", "fail", "skipped")
 DECISIONS = ("continue", "converged", "stop")
-STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review", "slice_scope")
+STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "invalid_directions", "final_review", "slice_scope",
+                USAGE_LIMITED)
 
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
     "conflict": "병합 충돌", "scope_violation": "작업 범위 위반",
     "outline_proposal": "아웃라인 변경 제안", PREREQUISITE_FAILED: "선행 기능 미통과",
+    USAGE_LIMITED: "사용량 한도",
 }
 VERDICT_LABELS = {"pass": "통과", "fail": "실패", "skipped": "건너뜀"}
 DECISION_LABELS = {"continue": "다음 사이클 계속", "converged": "수렴", "stop": "중단"}
@@ -71,7 +73,7 @@ STOP_LABELS = {
     "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
     "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류", "slice_scope": "범위 재확인 필요",
     "invalid_directions": "통합 지시 검증 실패",
-    "final_review": "최종 검토 미통과",
+    "final_review": "최종 검토 미통과", USAGE_LIMITED: "사용량 한도",
 }
 
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",

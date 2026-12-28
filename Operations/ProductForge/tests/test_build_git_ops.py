@@ -15,6 +15,7 @@ from productforge.build_activities import _requirement_context, run_integrate, r
 from productforge import branch_locks, config
 from productforge.config import results_dir, run_dir
 from productforge.executors import command_for
+from productforge import git_ops
 from productforge.git_ops import (
     abort_merge, diff_between, ensure_task_worktree, find_scope_violations,
     has_merge_in_progress, head_commit, is_worktree_clean, merge_task_branch,
@@ -763,3 +764,25 @@ async def test_a_leftover_worktree_moves_forward_only_without_its_own_work(tmp_p
         with pytest.raises(RuntimeError, match="does not descend"):
             await ensure_task_worktree(repo, f"wt/demo/{name}", tmp_path / name, base)
         assert _git(tmp_path / name, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.asyncio
+async def test_unmerged_work_of_a_stopped_run_is_kept_aside(tmp_path: Path) -> None:
+    repo, _, _ = _init_target_repo(tmp_path)
+    branch, wt = "wt/demo/auth-c2", tmp_path / "auth"
+    old = _git(repo, "rev-parse", "HEAD")
+    await ensure_task_worktree(repo, branch, wt, old)
+    (wt / "own.txt").write_text("own\n")
+    _git(wt, "add", "own.txt")
+    _git(wt, "commit", "-m", "own work")
+    own = _git(wt, "rev-parse", "HEAD")
+    _git(repo, "commit", "--allow-empty", "-m", "owner record")
+    base = _git(repo, "rev-parse", "HEAD")
+    (wt / "draft.txt").write_text("draft\n")
+    with pytest.raises(RuntimeError, match="not a clean checkout"):
+        await git_ops.set_aside_task_branch(repo, branch, wt, base)
+    (wt / "draft.txt").unlink()
+    kept = await git_ops.set_aside_task_branch(repo, branch, wt, base)
+    assert _git(repo, "rev-parse", kept) == own
+    assert (await ensure_task_worktree(repo, branch, wt, base))["head"] == base
+    assert await git_ops.set_aside_task_branch(repo, branch, wt, base) == ""

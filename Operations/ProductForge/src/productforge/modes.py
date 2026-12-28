@@ -14,7 +14,7 @@ import sys
 from productforge import registry, spec_graph_inputs, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
-from productforge.integration_plan import open_directions
+from productforge.integration_plan import USAGE_LIMITED, open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
     FEATURE_MAP_PATH, _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, parse_cycles, parse_decisions,
@@ -160,6 +160,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None) 
         return result("CYCLE", "cycle", f"{label} ended with continue")
     if under["stop_reason"] == "question":
         return result("CYCLE", "cycle", f"{label} stopped on questions that are no longer open")
+    if under["stop_reason"] == USAGE_LIMITED:
+        return result("CYCLE", "cycle", f"{label} stopped on a provider usage limit; check usage before starting again")
     reason = under["stop_reason"]
     if reason == "invalid_directions":
         reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"
