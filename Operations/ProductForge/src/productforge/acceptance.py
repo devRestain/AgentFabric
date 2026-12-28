@@ -375,37 +375,52 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
     """Keep one copy of each reachable rule and the edges needed by individual tasks."""
     contents = dict(files)
     sections = mapped_sections(files, req_ids)
-    graph, problems, _ = spec_graph._analyse(contents, adrs, contracts)
+    graph, problems, _ = spec_graph._analyse(contents, adrs, contracts, detail_headings=True)
     by_path: dict[str, list[str]] = {}
     for node in sorted(graph.nodes.values(), key=lambda node: node.line):
         by_path.setdefault(node.path, []).append(node.id)
 
+    # Keep named edges separate from whole-file edges, even if they lead
+    # to the same graph node. Only named edges can bring rules inline.
+    direct: dict[str, list[str]] = {}
+    spans = {}
+
     def dependencies(node: spec_graph.Node):
         if node.kind == "adr":
             return
-        # A contract excerpt is not Specs Markdown; X rows point *back* at
-        # their users. Do not recursively import every consumer of a rule.
-        if node.kind != "external":
-            for target in _section_targets(node.text, contents[node.path].decode().splitlines()):
-                path = _linked_path(node.path, target)
-                if path is None:
-                    continue
-                _, mark, fragment = target.strip("<>").partition("#")
-                if mark:
-                    linked = graph.anchors.get((path, unquote(fragment)))
-                    if not linked:
-                        raise ValueError(f"spec/{node.path}: broken link: {target}")
-                    yield linked
-                elif path not in by_path:
-                    raise ValueError(f"spec/{node.path}: broken link: {target}")
-                elif not (path.endswith("/requirements.md") and specs.feature_of_spec_path(path) == node.feature):
-                    # A link back to the feature's own requirements is navigation,
-                    # not a request to import its other REQs.
-                    yield from by_path[path]
-        # Includes plain ADR citations and inline links with balanced destinations.
+        # An X row's user links point back to its consumers, not to rules it needs.
+        if node.kind == "external":
+            for key in sorted(node.links):
+                if graph.nodes[key].kind == "adr":
+                    yield key, False
+            return
+        for target in _section_targets(node.text, contents[node.path].decode().splitlines()):
+            path = _linked_path(node.path, target)
+            if path is None:
+                continue
+            _, mark, fragment = target.strip("<>").partition("#")
+            anchor = unquote(fragment)
+            linked = graph.anchors.get((path, anchor))
+            if path not in by_path or (mark and not linked):
+                raise ValueError(f"spec/{node.path}: broken link: {target}")
+            if not mark:
+                for key in by_path[path]:
+                    yield key, False
+            elif "/details/" in path:
+                if path not in spans:
+                    spans[path] = spec_graph.markdown_spans(contents[path].decode().splitlines())
+                start, end = spans[path][anchor]
+                for key in by_path[path]:
+                    if start < graph.nodes[key].line <= end:
+                        yield key, True
+            else:
+                yield linked, True
+        # Includes plain ADR citations. Coverage edges from 근거 to the owner
+        # page are not rule links, and file landings are not named sections.
         for key in sorted(node.links):
-            if node.kind != "external" or graph.nodes[key].kind == "adr":
-                yield key
+            kind = graph.nodes[key].kind
+            if kind != "page":
+                yield key, kind == "adr"
 
     texts, links = {}, {}
     pending = list(sections)
@@ -415,6 +430,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
         node = graph.nodes[key]
         path = node.path if node.kind == "adr" else f"spec/{node.path}"
         links[key] = []
+        direct[key] = []
         if node.kind == "req":
             texts[key] = sections.get(key, node.text)
         elif node.kind == "external":
@@ -429,40 +445,88 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
             links[key].append(excerpt)
         elif "/details/" in path:
             texts[key] = f"### spec/{key.rstrip('#')}\n\n{node.text}"
+        elif node.kind == "adr":
+            # Only the decision is needed up front. Retain its provenance and
+            # consequences alongside the other on-demand material.
+            lines, end, fields, _ = specs._decision_frontmatter(f"{key}.md", node.text.encode())
+            if "decision" in fields:
+                start = next(i for i, line in enumerate(lines) if line.startswith("decision:"))
+                stop = next(i for i in range(start + 1, end + 1) if lines[i] and not lines[i][0].isspace())
+                texts[key] = f"### {key}\n\n" + "\n".join(lines[start:stop])
+                record = f"{key}:record"
+                texts[record] = "\n".join(lines[:start] + lines[stop:])
+                links[record] = []
+                links[key].append(record)
+            else:
+                texts[key] = f"### {key}\n\n{node.text}"
         else:
             texts[key] = f"### {path} ({key})\n\n{node.text}"
-        for dep in dict.fromkeys(dependencies(node)):
-            linked = graph.nodes[dep]
-            if (linked.kind in ("req", "fact", "external", "adr") or "/details/" in linked.path
-                    or linked.path.startswith("contracts/")):
+        for dep, named in dependencies(node):
+            if dep not in links[key]:
                 links[key].append(dep)
                 pending.append(dep)
+            other = graph.nodes[dep]
+            neighbour = other.kind == "req" and other.feature != node.feature
+            rule = neighbour or other.kind in ("external", "adr") or "/details/" in other.path
+            if named and (other.kind == "fact" or (node.kind == "req" and rule)):
+                direct[key].append(dep)
     paths = {graph.nodes[key].path for key in pending}
     for problem in problems:
         if problem.rule in ("a", "f") and (problem.node in texts or (not problem.node and problem.path in paths)):
             raise ValueError(f"spec/{problem.path}: {problem.message}")
-    return {"texts": texts, "links": links}
+    inline = {}
+    for req in sections:
+        rules = dict.fromkeys(direct[req])
+        # Only the target's facts carry their transitive fact dependencies.
+        facts = [key for key in rules if graph.nodes[key].kind == "fact"]
+        for fact in facts:
+            for dep in direct[fact]:
+                if dep not in rules:
+                    rules[dep] = None
+                    facts.append(dep)
+        for key in direct[req]:
+            if graph.nodes[key].kind == "req":
+                rules.update(dict.fromkeys(dep for dep in direct[key] if graph.nodes[dep].kind == "fact"))
+        inline[req] = list(rules)
+    return {"texts": texts, "links": links, "inline": inline}
 
 
-def select_requirements(material: dict, req_ids: list[str]) -> dict[str, str]:
-    """Render each dependency once per recipient, never as a new assignment."""
-    selected = {req: material["texts"][req] for req in req_ids}
+def select_requirements(material: dict, req_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Partition the reachable rules into inline sections and an indexed reference packet."""
+    texts = material["texts"]
+    selected = {req: texts[req] for req in req_ids}
+    via = dict.fromkeys(selected)
+    pending = list(selected)
+    for source in pending:
+        for key in material["links"][source]:
+            if key not in via:
+                via[key] = source
+                pending.append(key)
+
     seen = set(selected)
     for req in selected:
         parts = [selected[req]]
-        pending = list(material["links"][req])
-        for key in pending:
+        for key in material["inline"][req]:
             if key in seen:
                 continue
             seen.add(key)
-            text = material["texts"][key]
+            text = texts[key]
             if key.startswith("REQ-"):
                 text = "### Reference only; does not expand the assignment or write scope\n\n" + text
             parts[-1] = parts[-1].rstrip("\r\n")
             parts.append(text)
-            pending.extend(material["links"][key])
         selected[req] = "\n\n".join(parts)
-    return selected
+
+    files, index = {}, []
+    for key, source in via.items():
+        if key in seen:
+            continue
+        name = f"{len(files) + 1:03}.md"
+        files[name] = texts[key]
+        index.append(f"{key}\t{name}\t{source}\n")
+    if index:
+        files["index.tsv"] = "item\tfile\tvia\n" + "".join(index)
+    return selected, files
 
 
 def load_spec_files(specs_repo: Path, sha: str, project: str) -> list[tuple[str, bytes]]:

@@ -24,6 +24,7 @@ from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError
 from productforge.models import RoleBindings, RunTaskReviewInput, RunWorkerTaskInput
 from productforge.schemas import schema_json
 from productforge.source_pin import _git
+from productforge.spec_references import _publish_reference
 
 REQUIREMENT_PROMPT_MAX_CHARS = 60_000
 
@@ -33,8 +34,26 @@ def _heartbeat(payload: dict) -> None:
         activity.heartbeat(payload)
 
 
+def stage_references(files: dict[str, str], run_dir: Path) -> str:
+    """Publish only this recipient's remaining pinned rules, as in final review."""
+    if not files:
+        return ""
+    directory = run_dir / "references"
+    if directory.resolve() != directory:
+        raise ValueError("BUILD references must not traverse symlinks")
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        if name != "index.tsv" and not re.fullmatch(r"[0-9]+\.md", name):
+            raise ValueError("Invalid BUILD reference filename")
+        _publish_reference(directory / name, text.encode())
+    return (f"Read-only linked rules: `{directory / 'index.tsv'}` (item, file relative to the index, via). "
+            "When a rule depends on another item or a whole document, open its indexed files. "
+            "These references do not expand the assignment or write scope.\n\n")
+
+
 def _requirement_context(sections: dict[str, str], req_ids: list[str], sha: str,
-                         run_dir: Path, node: str, segment: int, *, slice_build: bool = False) -> str:
+                         run_dir: Path, node: str, segment: int, *, slice_build: bool = False,
+                         references: dict[str, str] | None = None) -> str:
     selected = "\n".join(sections[req] for req in dict.fromkeys(req_ids))
     if slice_build:
         authority = (f"## Approved Slice Requirements\nThese exact sections at `Specs@{sha}` govern this change. "
@@ -42,10 +61,11 @@ def _requirement_context(sections: dict[str, str], req_ids: list[str], sha: str,
     else:
         authority = (f"## Normative Requirement Text\nThis text is the normative spec at `Specs@{sha}`. "
                      "Use this supplied text; do not look for other spec copies.\n\n")
+    authority += stage_references(references or {}, run_dir)
     if len(selected) > REQUIREMENT_PROMPT_MAX_CHARS:
         path = run_dir / "requirements" / f"{node}_s{segment}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(selected.encode("utf-8"))
+        _publish_reference(path, selected.encode("utf-8"))
         return authority + f"Read the complete cited sections from this file before proceeding: `{path}`.\n"
     return authority + selected
 
@@ -89,7 +109,8 @@ async def run_worker_task(params: RunWorkerTaskInput, *, hc: HcClient | None = N
     node = f"worker-{task.get('node_id', task_id)}"
     result = config.results_dir(params.workflow_id, root) / f"{node}_r{params.segment}.json"
     requirements = _requirement_context(params.requirement_sections, task["req"], params.spec_sha,
-                                        directory, node, params.segment, slice_build=slice_context is not None)
+                                        directory, node, params.segment, slice_build=slice_context is not None,
+                                        references=params.reference_files)
     if slice_context is not None:
         requirements += "\n\n## Admitted slice handoff\n" + json.dumps(slice_context, ensure_ascii=False)
     prompt = f"""# Implement {task_id} ({project}, segment {params.segment})
@@ -153,7 +174,8 @@ async def run_task_review(params: RunTaskReviewInput, *, hc: HcClient | None = N
     patch.parent.mkdir(parents=True, exist_ok=True)
     patch.write_text(diff, encoding="utf-8")
     requirements = _requirement_context(params.requirement_sections, task["req"], params.spec_sha,
-                                        directory, node, params.segment, slice_build=slice_context is not None)
+                                        directory, node, params.segment, slice_build=slice_context is not None,
+                                        references=params.reference_files)
     if slice_context is not None:
         requirements += ("\n\n## Admitted slice handoff\n" + json.dumps(slice_context, ensure_ascii=False)
                          + "\nReview normative completeness and conflicts beyond the mechanically checked reference section; "

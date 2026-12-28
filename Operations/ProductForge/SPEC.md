@@ -806,9 +806,12 @@ not an Officer. `productforge-build` supplies the Director procedure.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
    eligible executors, usage decisions and any carried gaps/findings.
    Manager, implementers, reviewers and evaluator receive their cited REQ sections, ACs and Verify
-   text from the Specs pin. Include linked detail sections (whole files for file links), transitive
-   facts, external rows with their pinned excerpts, cited accepted ADRs and linked REQs, once per
-   prompt. An external row's user links are backlinks. References never add assignments or write
+   text from the Specs pin. Include directly linked detail sections, facts (and their fact dependencies),
+   external rows and accepted ADR decisions, plus directly linked REQs of other features and their
+   direct facts. Whole-document links never expand inline. Supply all other reachable material,
+   including contract excerpts, once in read-only files indexed by item, file and referring item.
+   Open them when a rule depends on them. An external row's user links are backlinks.
+   References never add assignments or write
    scope. An unresolved rule fails preparation. The Manager emits graph data only, or returns questions
    when the admitted work is blocked. At run binding and composition, BUILD rechecks the Team
    digest and compares only executor selections with the admitted definition (§2). SOUL text,

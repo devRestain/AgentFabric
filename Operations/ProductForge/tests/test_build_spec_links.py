@@ -45,15 +45,12 @@ def test_work_context_handles_inline_code_reference_labels_and_inline_link_colli
                                     for cid in ids]}
     context = _spec_context({"project": "demo", "specs_repo": str(specs_repo),
                              "input_pins": {"specs": {"ref": f"Specs@{sha}"}}}, spec, ids)
-    sections = select_requirements(context["requirements"], ["REQ-100", "REQ-101"])
-    assert "### spec/features/search/details/limits.md" in sections["REQ-100"]
-    assert "25개" in sections["REQ-100"]
-    assert "### spec/features/search/details/order.md" in sections["REQ-100"]
-    assert "### spec/features/search/details/rate.md" not in sections["REQ-100"]
-    assert "분당 10회" not in sections["REQ-100"]
-    assert "### spec/features/search/details/rate.md" in sections["REQ-101"]
-    assert "분당 10회" in sections["REQ-101"]
-    assert "### spec/features/search/details/limits.md" not in sections["REQ-101"]
-    assert "25개" not in sections["REQ-101"]
-    assert "### spec/features/search/details/result.md" in sections["REQ-101"]
-    assert "### spec/features/search/details/result.md" not in sections["REQ-100"]
+    for req, names, expected, excluded in (("REQ-100", ["limits", "order"], "25개", "분당 10회"),
+                                           ("REQ-101", ["rate", "result"], "분당 10회", "25개")):
+        sections, refs = select_requirements(context["requirements"], [req])
+        assert expected not in sections[req]
+        rows = [line.split("\t") for line in refs["index.tsv"].splitlines()[1:]]
+        assert {key.partition("#")[0] for key, _, _ in rows} == {f"features/search/details/{n}.md" for n in names}
+        assert all(source == req for _, _, source in rows)
+        text = "".join(refs[name] for _, name, _ in rows)
+        assert expected in text and excluded not in text

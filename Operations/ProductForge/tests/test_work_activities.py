@@ -107,7 +107,10 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
                 assert assignment["selection_evidence_reference"]["content_digest"] == "sha256:" + sha256(usage.read_bytes())
         assert list((directory / "tasks").glob("*.json"))
     prompt = (directory / "compose/prompts/build_graph_v1_r1.md").read_text()
-    for text in ("REQ-100", "AC-100-1", "최신부터 정렬한다", "Pinned target guidance", "src", "build_review", '"explain"',
+    refs = directory / "compose/references"
+    assert str(refs / "index.tsv") in prompt and "최신부터 정렬한다" not in prompt
+    assert any("최신부터 정렬한다" in path.read_text() for path in refs.glob("*.md"))
+    for text in ("REQ-100", "AC-100-1", "Pinned target guidance", "src", "build_review", '"explain"',
                  '"kind": "allow"', "Use 1–1 implement nodes"):
         assert text in prompt
     assert "mutable target text" not in prompt and "mutable Specs text" not in prompt
@@ -175,13 +178,14 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
         config.run_dir(eval_id, example.root) / "eval-officer.json").write_bytes(canonical(answer)))
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
     monkeypatch.setattr(evaluation, "run_interactive_node", _bind_fake(evaluation.run_interactive_node, judge))
+    sections, files = work_activities.select_requirements(loaded["context"]["requirements"], [c["req"] for c in criteria])
     assessed = await work_activities.evaluate(dict(
         work_id=WORK_ID, work_spec_revision=1, target=loaded["target"], project=PROJECT, segment=1, effect_id=eval_id,
         executor_ref=old_evaluator, evaluator_role="build_eval", evaluator_role_digest=loaded["definition"]["evaluator_role_digest"],
         integration_head=loaded["target_base"], initial_head=loaded["target_base"], checkpoint_digest="sha256:" + "a" * 64,
         graph_state="failed", graph_evidence=[], criteria=criteria, admitted_criteria=loaded["spec"]["acceptance_criteria"],
         spec_sha=example.draft["input_references"][0]["ref"].removeprefix("Specs@"),
-        requirement_sections=work_activities.select_requirements(loaded["context"]["requirements"], [c["req"] for c in criteria]),
+        requirement_sections=sections, reference_files=files,
     ))
     assert assessed["judgments"] == answer["judgments"]
     assert judge.prepared[0].executor == old_evaluator
@@ -358,7 +362,7 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
     result = await work_activities.run_work_node(dict(
         work_id="w", work_spec_revision=1, executor_ref="worker",
         node={"node_id": "task1", "handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x",
-        "requirements": []}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
+        "requirements": {"texts": {}, "links": {}, "inline": {}}}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
         dependencies={}, rework_findings=[]))
     assert result["scope_violations"] == ["other.py"]
 

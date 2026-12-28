@@ -199,7 +199,8 @@ async def run_segment_evaluation(params: dict, *, root: Path | None = None, hc: 
     result = directory / "eval-officer.json"
     bundle_path = directory / "evidence.json"
     requirements = _requirement_context(params["requirement_sections"], [row["req"] for row in criteria],
-                                        params["spec_sha"], directory, "eval_review", segment)
+                                        params["spec_sha"], directory, "eval_review", segment,
+                                        references=params.get("reference_files"))
     prompt = f"""# Evaluate closed build segment {segment}
 
 Checkpoint digest: `{params['checkpoint_digest']}`. Exact integration head: `{head}`.

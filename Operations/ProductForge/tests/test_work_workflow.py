@@ -336,7 +336,7 @@ def prepare(example, case):
         (details / "limit.md").write_text("# Details\n## Limit\nUse inclusive bounds. [limit](../facts.md#f-1)\n")
         decisions = example.specs / PROJECT / "decisions"
         decisions.mkdir(exist_ok=True)
-        (decisions / "ADR-1.md").write_text("---\nstatus: accepted\n---\nOwner chose this limit.\n")
+        (decisions / "ADR-1.md").write_text("---\nstatus: accepted\ndecision: Owner chose this limit.\n---\nOwner record.\n")
     spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
@@ -450,6 +450,10 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
         for prompt in prompts:
             for rule in ("Exactly seventeen.", "Use inclusive bounds.", "Owner chose this limit."):
                 assert prompt.read_text().count(rule) == 1
+            refs = prompt.parent.parent / "references"
+            assert str(refs / "index.tsv") in prompt.read_text() and "Owner record." not in prompt.read_text()
+            assert all(not path.stat().st_mode & 0o222 for path in refs.iterdir())
+            assert sum("Owner record." in path.read_text() for path in refs.glob("*.md")) == 1
         review = next(path for path in prompts if path.name.startswith("task_review-"))
         assert "not itself a product defect" in review.read_text()
     if case in ("single", "parallel", "pane_limit", "usage_recovers"):

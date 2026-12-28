@@ -490,6 +490,7 @@ class BuildMethod:
         criteria = [context["criteria"][cid] for cid in ids]
         graph_id = segment.graph_id
         eid = effect_id(f"{graph_id}.eval")
+        sections, files = select_requirements(context["requirements"], [row["req"] for row in criteria])
         params = dict(effect_id=eid, project=run.admitted["project"], target=run.admitted["target"],
                       work_id=run.params.work_id, work_spec_revision=run.params.work_spec_revision,
                       integration_head=run.head, initial_head=run.initial_head,
@@ -498,7 +499,7 @@ class BuildMethod:
                       previously_satisfied=[], segment=run.segment, evaluator_role=run.definition["evaluator_role"],
                       evaluator_role_digest=run.definition["evaluator_role_digest"],
                       executor_ref=run.definition["executor_refs"][executor],
-                      requirement_sections=select_requirements(context["requirements"], [row["req"] for row in criteria]),
+                      requirement_sections=sections, reference_files=files,
                       spec_sha=context["pin"].removeprefix("Specs@"))
         effect = await run.start_effect("evaluate", params, eid, graph_id=graph_id, profile=True)
         outcome, _, ref = await run.resume_limited(effect, "evaluate", params, eid, gate, executor, lambda _: True,

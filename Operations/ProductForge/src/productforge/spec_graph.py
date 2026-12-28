@@ -405,11 +405,10 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8").replace("\r\n", "\n")
 
 
-def markdown_sections(text: str) -> dict[str, bytes]:
-    """Resolve Markdown heading anchors to their section, including subheadings."""
-    lines = text.splitlines(keepends=True)
+def markdown_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
+    """Resolve each heading anchor to its half-open line range, including subheadings."""
     visible, _ = _visible([line.rstrip("\r\n") for line in lines])
-    sections: dict[str, bytes] = {}
+    sections: dict[str, tuple[int, int]] = {}
     headings = [(n, len(m[1]), _slug(m[2])) for n, line in visible if (m := _HEADING.fullmatch(line))]
     for idx, (start, level, slug) in enumerate(headings):
         end = next((n for n, other, _ in headings[idx + 1:] if other <= level), len(lines) + 1)
@@ -418,8 +417,13 @@ def markdown_sections(text: str) -> dict[str, bytes]:
         while anchor in sections:
             suffix += 1
             anchor = f"{slug}-{suffix}"
-        sections[anchor] = "".join(lines[start - 1:end - 1]).encode()
+        sections[anchor] = start - 1, end - 1
     return sections
+
+
+def markdown_sections(text: str) -> dict[str, bytes]:
+    lines = text.splitlines(keepends=True)
+    return {anchor: "".join(lines[start:end]).encode() for anchor, (start, end) in markdown_spans(lines).items()}
 
 
 def external_pointers(files: Files) -> set[str]:
@@ -440,7 +444,7 @@ def _external_rows(visible: _Lines) -> Iterator[tuple[int, str, str]]:
 
 
 def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = False,
-             contract_names: Iterable[str] = ()) -> tuple[Graph, list[Problem], list[Note]]:
+             contract_names: Iterable[str] = (), detail_headings: bool = False) -> tuple[Graph, list[Problem], list[Note]]:
     # Lazy import: specs uses gate's record helpers; gate also consumes this graph.
     from productforge.specs import (_DEFINITION, _MALFORMED_REQ, _REQ as strict_req, _title, feature_of_spec_path,
                                    parse_feature_map_text, pointer_only_requirements)
@@ -501,7 +505,8 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         headings = {n: m for n, line in visible if (m := _HEADING.fullmatch(line))}
         owners: dict[int, str] = {}
         hidden: set[int] = set()
-        if lines and (not headings or min(headings) != 1 or len(headings[1][1]) != 2):
+        split_detail = detail_headings and "/details/" in path
+        if lines and (1 not in headings or (not split_detail and len(headings[1][1]) != 2)):
             owners[1] = add(f"{path}#", "section", path, 1, _title(lines) or path)
         current = owners.get(1, "")
         enclosing = current
@@ -525,7 +530,11 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     problems.append(Problem("a", "", path, n, "malformed REQ heading; use '## REQ-<n>: <title>'"))
                 elif path != f"features/{_feature(path)}/requirements.md":
                     problems.append(Problem("a", "", path, n, f"{req[1]} must live in a feature's requirements.md"))
-            if level == 2:
+            if split_detail:
+                # BUILD can cite any depth; keep each heading's own body disjoint.
+                current = add(f"{path}#{physical}", "section", path, n, title)
+                owners[n] = enclosing = current
+            elif level == 2:
                 if req:
                     current = add(req[1], "req", path, n, req[3])
                     if current:
