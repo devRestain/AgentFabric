@@ -281,7 +281,7 @@ def _feature_record(out: dict, *, managed: bool = False) -> dict:
                                         "detail_ran", "verified_commit", "review_modes", "adjustments", "evidence_requests")}
     if out["outline_proposals"] and not managed:
         record["result"] = "outline_proposal"
-    elif any(q["blocking"] for q in out["questions"]):
+    elif out["result"] != USAGE_LIMITED and any(q["blocking"] for q in out["questions"]):
         record["result"] = "needs_human"
     if out.get("references"):
         record["references"] = out["references"]
