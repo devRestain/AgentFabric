@@ -1,12 +1,13 @@
+import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
 
 import pytest
 
-from productforge import gate, schemas, specs
+from productforge import gate, integrated_review, schemas, spec_graph, specs
 from productforge.config import results_dir, run_dir
-from productforge.hc_client import PaneOutputError
+from productforge.hc_client import PaneOutputError, ProviderLimitError
 from productforge.integrated_review import _validate_review_directions, run_integrated_review
 from productforge.spec_feature_graph import IntegratedReviewActivityInput
 from productforge.spec_references import pin_contract_references
@@ -57,6 +58,57 @@ def review(repository):
                              _direction([2, 3, 4], INTAKE, INTAKE_HEADING, "intake-resilience", RESILIENCE, "REQ-25")]}
     del output["pins"]
     return root, checkout, params, output
+
+
+@pytest.mark.asyncio
+async def test_packets_are_reviewed_four_at_a_time_and_joined_in_order(review, monkeypatch):
+    root, _, params, _ = review
+    bundle = spec_graph.bundle
+    monkeypatch.setattr(spec_graph, "bundle", lambda *a, **kw: bundle(*a, **{**kw, "max_chars": 1}))
+    four, order, finished = asyncio.Event(), [], []
+    active = peak = 0
+
+    async def pane(*, node, cwd, result_path, **_):
+        nonlocal active, peak
+        order.append((node, cwd, result_path))
+        mine = len(order)
+        active += 1
+        peak = max(peak, active)
+        if active == 4:
+            four.set()
+        await asyncio.wait_for(four.wait(), 5)
+        await asyncio.sleep(0.02 * (4 - mine % 4))  # finish out of order
+        active -= 1
+        finished.append(node)
+        return {"summary": f"{node} 확인", "digest": params.digest, "verdict": "pass", "findings": [], "directions": [], "previous": []}
+
+    monkeypatch.setattr(integrated_review, "run_interactive_node", pane)
+    result = await run_integrated_review(params, root=root)
+    count = len(order)
+    assert peak == 4 and count > 4 and all(len(set(column)) == count for column in zip(*order))
+    names = [f"integrated_review-part-{n} 확인" for n in range(1, count + 1)]
+    assert result["summary"] == " ".join(names) and [f"{node} 확인" for node in finished] != names
+
+
+@pytest.mark.asyncio
+async def test_a_failed_packet_lets_started_ones_finish_and_a_limit_never_hides_an_unknown_result():
+    started, drained = [], []
+    ready = asyncio.Event()
+
+    async def packet(i, _):
+        started.append(i)
+        if i == 3:
+            ready.set()
+        await ready.wait()
+        if i == 0:
+            raise ProviderLimitError("limit")
+        if i == 3:
+            raise RuntimeError("no adoptable result")
+        drained.append(i)
+
+    with pytest.raises(RuntimeError, match="no adoptable result"):
+        await integrated_review._parallel_packets(range(8), packet)
+    assert started == [0, 1, 2, 3] and drained == [1, 2]
 
 
 def _run(review, fake_hc_cls, *replies):

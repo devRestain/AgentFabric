@@ -9,7 +9,7 @@ from temporalio.converter import default
 from productforge import config, registry, schemas, specs, work_records as records
 from productforge.integration_plan import (
     adjustment_completed, carry_deferred_own_items, derive_chains, direction_id, directive_progress,
-    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, replaced_choices, open_directions,
+    earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, open_adjust_directives, replaced_choices, replaced_directions, open_directions,
     open_rework_items, record_plan, validate_plan,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
@@ -158,6 +158,10 @@ def test_manager_order_names_and_deferrals_are_checked():
 def test_only_an_explicit_replacement_supersedes_a_choice():
     rows = [{"kind": "adjust", "directives": ["D1: I-1-1은 그대로 두고 문구만 다듬습니다.", "D2: I-1-2 대신 백 번으로 바꿉니다."]}]
     assert replaced_choices(rows) == {"I-1-2"}
+    opened = ["I-1-1", "I-1-2"]
+    assert replaced_directions(opened, [{**rows[0], "id": "D-3", "status": "queued"}]) == []
+    assert replaced_directions(opened, [{**rows[0], "id": "D-3", "status": "applied"}]) == [
+        {"id": "I-1-2", "status": "obsolete", "note": "D-3 반영으로 대체"}]
 
 
 def test_hints_and_authority_break_cycles_without_widening_blockers():

@@ -769,3 +769,44 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     assert result["outcome"] == "complete", [(c["stop_reason"], c["gate"]["failures"]) for c in run.cycles()]
     assert [path.parent.name for path in run.directory.glob("spec/features/*/facts.md")] == ["bravo"]
     assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before
+
+
+@pytest.mark.parametrize("status", ["obsolete", "unresolved"])
+async def test_an_applied_owner_replacement_closes_the_direction_it_names(example, monkeypatch, fake_hc_cls, temporal_env, status):
+    from stub_spec_review import review_data
+
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"replaced-{status}")
+    path = "spec/features/bravo/requirements.md"
+    run.reviews[1] = lambda: review([finding("bravo")], [row(1, "bravo", path)])
+    assert (await run.execute(1, limit=1))["outcome"] == "return_to_director"
+    direction(run.checkout, "D-3", "adjust", "queued")
+    record = run.directory / "directions/D-3.md"
+    record.write_text(record.read_text().replace("사용자 지시 반영", "I-1-1 대신 지금 규칙을 유지합니다."))
+    commit(run.checkout, "demo/directions")
+
+    def assign(data):
+        assert list(data["rework"]["directions"]) == ["I-1-1"]
+        plan = allocation(("alpha", []), deferred=["I-1-1"])
+        plan["assignments"][0]["adjustments"] = ["D-3/D1"]
+        return plan
+
+    def feature(_wf, _fid, node, _cwd, task):
+        if node == "detail" and task["directives"]:
+            return {**run.feature_reply(node), "findings_status": [], "adjustments": [
+                {"directive": "D-3/D1", "status": "applied", "reason": "지금 규칙을 확인했습니다."}]}
+
+    run.allocations[2], run.feature = assign, feature
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", status)])
+    result = await run.execute(2, limit=1, adjustments=["D-3"])
+    assert review_data(run.review_prompts[2])["owner_can_supersede"] == ["I-1-1"]
+    assert run.cycles()[-1]["adjustments_status"]["D-3"]["status"] == "applied"
+    if status == "obsolete":
+        assert result["outcome"] == "complete", run.cycles()[-1]["gate"]
+        return
+    assert result["outcome"] == "return_to_director"
+    # The finding is still checked, but the replaced instruction is never handed out again.
+    run.allocations[3] = lambda data: allocation(*((fid, []) for fid in data["rework"]["own_items"]))
+    run.reviews[3] = review
+    assert (await run.execute(3))["outcome"] == "complete", run.cycles()[-1]["gate"]
+    assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
+    assert run.cycles()[-1]["integrated"]["previous"] == [{"id": "I-1-1", "status": "obsolete", "note": "D-3 반영으로 대체"}]

@@ -615,9 +615,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    a blocking Q. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
-   can supersede it, or all assigned participants merged. When code closes a direction because a
-   path disappeared, its findings remain eligible for allocation and review. A newer approval
-   or owner answer can supersede an earlier direction. If an answer keeps the approved page, the
+   can supersede it, an `adjust` applied in this Cycle names it as `<I-ID> 대신`, or all assigned
+   participants merged. At the next prepare, code closes any open direction that an applied `adjust`
+   replaces that way. When code closes a direction for this reason or because a path disappeared,
+   its findings remain eligible for allocation and review. A newer approval or owner answer can
+   supersede an earlier direction. If an answer keeps the approved page, the
    next integrated review rejudges the page direction and issues a new direction for any edits still
    needed before they can be dispatched. Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
@@ -651,7 +653,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    between the graph experiment's roughly 76,000-character rewrite and 150,000-character original
    bodies; change review used about 38–42k incremental tokens versus 55k for the full read. Over the
    threshold group by feature and shared nodes, retain the same outline, and join judgments and
-   findings in code. A single feature group is indivisible. The bound review skills own reading and ruling procedure.
+   findings in code. Review up to four packets at once and join them in packet order. A single
+   feature group is indivisible. The bound review skills own reading and ruling procedure.
 7. **Disposition (in order):** all criteria satisfied without an outline/question stop →
    `complete` (`converged`); invalid directions, outline finding/proposal or blocking question →
    `return_to_director` (`stop`, route by §3). Scoped and micro Cycles admit no continuation and

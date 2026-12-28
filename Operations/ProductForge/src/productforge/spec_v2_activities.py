@@ -1946,7 +1946,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
                                                    prefix=f"{project}/")
             opened = integration_plan.open_directions(cycles)
-            obsolete = integration_plan.obsolete_directions(opened, inventory)
+            obsolete = integration_plan.replaced_directions(opened, directions)
+            replaced = {row["id"] for row in obsolete}
+            obsolete += integration_plan.obsolete_directions(
+                {did: row for did, row in opened.items() if did not in replaced}, inventory)
             obsolete_ids = {row["id"] for row in obsolete}
             for did in obsolete_ids:
                 opened.pop(did)

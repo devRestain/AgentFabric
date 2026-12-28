@@ -271,6 +271,12 @@ def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
             for match in re.finditer(rf"(?<![\w-])({DIRECTION_ID}) 대신(?!\w)", text)}
 
 
+def replaced_directions(opened: Iterable[str], adjustments: Iterable[dict]) -> list[Previous]:
+    """Close open directions that an applied owner adjust replaced, so they are never assigned again."""
+    replacing = {id: row["id"] for row in adjustments if row["status"] == "applied" for id in replaced_choices([row])}
+    return [{"id": did, "status": "obsolete", "note": f"{replacing[did]} 반영으로 대체"} for did in opened if did in replacing]
+
+
 def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
     pending = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):
