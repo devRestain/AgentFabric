@@ -53,6 +53,26 @@ class FakeGh:
         return [[{"number": 7, "head": deepcopy(self.pr["head"])}]]
 
 
+def reviewed(project):
+    from productforge import gate, specs, spec_graph_inputs
+    from stub_spec_review import final_pass
+    from test_specs import STAMP, cycle_record, write
+
+    digest = gate.spec_digest(project)
+    record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
+    record["integrated"]["pins"] = {"decisions": {Path(name).stem: specs.git_blob_id(raw)
+        for name, raw in spec_graph_inputs.decisions(project).items() if specs.decision_status(Path(name).name, raw) == "accepted"}}
+    if (project / "brief.md").exists():
+        record["integrated"]["pins"]["brief"] = specs.git_blob_id((project / "brief.md").read_bytes())
+    # Use the ordinary minimal proof shape unless owner records need pins.
+    if not any(record["integrated"]["pins"].values()):
+        del record["integrated"]["pins"]
+    else:
+        record["integrated"]["pins"].update(outline_approval="D-1", outline_commit="a" * 40,
+                                                directions={}, brief=record["integrated"]["pins"].get("brief", ""))
+    write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
+
+
 @pytest.fixture
 def example(tmp_path):
     root = tmp_path / "fabric"
@@ -71,6 +91,7 @@ def example(tmp_path):
     main = init(specs, "main")
     write_spec(specs / PROJECT, spec_tree({"example": (
         1, 99, "# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
+    reviewed(specs / PROJECT)
     git(specs, "add", "--", PROJECT)
     tree = git(specs, "write-tree")
     pin = git(specs, "commit-tree", tree, "-p", main, "-m", "Approved project")
@@ -148,9 +169,7 @@ def test_admit_and_verify_pinned_record(example):
 
 @pytest.mark.parametrize("later,error", [("brief", "프로젝트 브리프"), ("question", "차단 질문")])
 def test_unsliced_build_rechecks_owner_records(example, later, error):
-    from productforge import gate, specs
-    from stub_spec_review import final_pass
-    from test_specs import STAMP, cycle_record, question, write
+    from test_specs import question, write
 
     e = example
     checkout = e.root / "checkout"
@@ -165,18 +184,12 @@ def test_unsliced_build_rechecks_owner_records(example, later, error):
         git(e.specs, "update-ref", "refs/heads/main", merge)
         return head, merge
 
-    digest = gate.spec_digest(project)
-    record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
-    write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
-    head, merge = owner_merge(e.merge)
-    e.gh = FakeGh(head, merge)
-    e.draft["input_references"][0]["ref"] = f"Specs@{head}"
     assert admit(e)["work_id"]
     if later == "brief":
         write(project, "brief.md", "# Revised brief\n\nhttps://example.invalid/brief\n")
     else:
         question(project)
-    owner_merge(merge)
+    owner_merge(e.merge)
     with pytest.raises(ValueError, match=error):
         admit(e)
 
@@ -424,7 +437,8 @@ def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(exam
     lines = ["# Large", "", "## REQ-1: Large"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    git(example.specs, "add", "--", str(spec_file.relative_to(example.specs)))
+    reviewed(example.specs / PROJECT)
+    git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Large approved project")
     merge = git(example.specs, "commit-tree", tree, "-p", example.main, "-p", pin, "-m", "Merge large project")

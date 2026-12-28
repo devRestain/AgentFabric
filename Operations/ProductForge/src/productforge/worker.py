@@ -14,7 +14,7 @@ from temporalio.client import Client
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
-from productforge import provider_slots
+from productforge import build_plan_method, provider_slots
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.config import RuntimeBinding, load_runtime_binding, project_task_queue, state_root, validate_project_id
 from productforge.models import SPEC_FEATURE_GRAPH_NAME
@@ -125,6 +125,8 @@ def create_worker(
         observe_usage,
         write_work_usage,
         compose_graph,
+        build_plan_method.turn,
+        build_plan_method.store,
         compose_spec_cycle_activity,
         write_work_state,
         execute_work_node,

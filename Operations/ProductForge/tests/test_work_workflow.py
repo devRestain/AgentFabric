@@ -35,7 +35,7 @@ from productforge.notice_templates import load_templates, render, template_keys
 from productforge import work_workflow
 from productforge.work_method import UsageStop
 from productforge.work_workflow import WorkRunWorkflow
-from test_admission import FakeGh, PROJECT, REQUIREMENTS, admit, example, git  # pytest fixture
+from test_admission import FakeGh, PROJECT, REQUIREMENTS, admit, example, git, reviewed  # pytest fixture
 from test_build_method import graph_output
 from test_experience_sources import configured_policy, extract_account
 from test_work_records import WORK_ID, copy_core
@@ -348,6 +348,7 @@ def prepare(example, case):
         decisions.mkdir(exist_ok=True)
         (decisions / "ADR-1.md").write_text("---\nstatus: accepted\ndecision: Owner chose this limit.\n---\nOwner record.\n")
     spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
+    reviewed(example.specs / PROJECT)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved change")

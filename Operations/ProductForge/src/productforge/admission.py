@@ -787,18 +787,16 @@ def _require_current_review(spec_repo: Path, project: str, pin: str, repo: Path,
     tree = spec_admission._ProjectTree(spec_repo, project, pin)
     main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main", missing_ok=True)
     cycles = spec_admission.project_cycles(tree)
-    # Historical owner merges may predate final review. Recheck the proof where it was recorded.
-    latest = cycles[-1] if any("final" in cycle for cycle in cycles) else None
-    if latest is None and tree.files.get("brief.md") != main.files.get("brief.md"):
-        raise ValueError("승인 뒤에 프로젝트 브리프가 바뀌었습니다. 상세 검증을 다시 실행해 주세요.")
-    files = spec_admission.project_spec_files(tree) if latest else []
+    latest = cycles[-1] if cycles else None
+    if not latest or latest["decision"] != "converged":
+        raise ValueError("BUILD requires a converged Cycle with a passed final review of the pinned Specs")
+    files = spec_admission.project_spec_files(tree)
     digest = gate._digest(files)
     for candidate in (tree, main):
         spec_admission.require_no_blocking_questions(candidate, reached)
-        if latest and (gap := spec_admission.review_gap(candidate, latest, digest)):
+        if gap := spec_admission.review_gap(candidate, latest, digest):
             raise ValueError(f"BUILD requires the final review of the approved Specs head: {gap}")
-    if latest:
-        _require_cited_excerpts(repo, project, base, latest, files)
+    _require_cited_excerpts(repo, project, base, latest, files)
 
 
 def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_ref: str, target: dict, base_pin: dict,
@@ -979,6 +977,22 @@ def spec_criteria(draft: dict, project: str, *, root: Path | None = None) -> dic
             **({"continuation_policy": {"max_segments": cap}} if cap is not None else {})}
 
 
+def _make_workspec(content: dict, work_id: str, contract: core.AdoptedCore, *, evaluator: str | None = None) -> dict:
+    schema = contract.schema("WorkSpec")
+    pins = dict(contract.pins("kernel"), schema_version=schema["x-agentfabric-contract"]["profile_version"])
+    spec = work.admit_draft(content, work_id=work_id, work_spec_revision=_REVISION, owner_operation_id=_OWNER,
+                           admission_receipt_id=core.core_id(f"{work_id}.r{_REVISION}.admission", "pf-admission"), pins=pins)
+    try:
+        jsonschema.Draft202012Validator(schema).validate(spec)
+    except jsonschema.ValidationError as error:
+        raise ValueError(f"WorkSpec schema violation at {error.json_path}: {error.message}") from error
+    if len(canonical(spec)) > schema["x-agentfabric-contract"]["max_bytes"]:
+        raise ValueError("WorkSpec exceeds the live Core size limit")
+    if evaluator is not None:
+        work_records.require_build_assessment_capacity(contract, spec, evaluator)
+    return spec
+
+
 def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str | None = None,
           root: Path | None = None, gh: Gh = _gh) -> dict:
     """Validate a Director draft and publish revision 1; no Git mutations.
@@ -997,14 +1011,14 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if os.path.lexists(directory):
             raise ValueError(f"refusing to overwrite existing Work {work_id}")
     if not isinstance(draft, dict) or (draft.get("target_kind"), draft.get("target_name")) not in (
-        ("team", "build"), ("team", "spec"),
+        ("team", "build"), ("team", "spec"), ("team", "build_plan"),
     ):
-        raise ValueError("ProductForge admits only team/build or team/spec")
+        raise ValueError("ProductForge admits only team/build, team/build_plan or team/spec")
     name = draft["target_name"]
     op_root = base / "Operations/ProductForge"
     reg = registry.load_registry(op_root=op_root)
     team, team_digest = team_snapshot(reg, name)
-    content, method_id = spec_admission.draft_content(draft, team["team"]) if name == "spec" else (draft, "build")
+    content, method_id = spec_admission.draft_content(draft, team["team"]) if name == "spec" else (draft, name)
     build_inputs = {}
     spec_pin, target_pin, sha = _pins(content, spec_team=name == "spec")
     specs = (base / "Vaults/Specs").resolve()
@@ -1018,6 +1032,14 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
                "method_version": core.semver(method["method_version"])}
         if draft.get("method_contract_ref", ref) != ref:
             raise ValueError("method_contract_ref does not match the build Team method")
+    if name == "build_plan":
+        from productforge.build_plan import request
+
+        if (draft != request(draft.get("objective"), spec_pin, target_pin)
+                or (errors := work.validate_draft(draft, work_id=work_id))):
+            raise ValueError("invalid fixed BUILD planning draft")
+        if _opted_map(specs, project, sha):
+            raise ValueError("build_plan is not available for slice projects")
     opted_map = _opted_map(specs, project, sha) if name == "build" and "scope_ref" not in build_inputs else None
     if opted_map and build_inputs.get("change_level") != "none":
         raise ValueError("an opted-in feature map requires scope_ref for a BUILD change")
@@ -1068,9 +1090,10 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
                                                                drafting=method_id == "spec_outline")
         resolution["method_inputs"] = inputs
     else:
-        from productforge.build_method import CAPABILITIES
+        from productforge import build_method, build_plan_method
 
-        resolution["definition"] = registry.resolve_team(name, CAPABILITIES, registry=reg)
+        capabilities = build_plan_method.CAPABILITIES if name == "build_plan" else build_method.CAPABILITIES
+        resolution["definition"] = registry.resolve_team(name, capabilities, registry=reg)
         resolution["target"] = _target(target, target_pin, project, base, _git_root(specs))
         if default_pin is not None and resolution["target"]["kind"] != "agentfabric":
             raise ValueError("#50 blocks external slice Admission")
@@ -1103,13 +1126,6 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
             resolution["method_inputs"] = {"scope_ref": binding["scope_ref"], "slice": binding}
             resolution["authority_snapshot"] = snapshot
         resolution["specs_approval"] = merged_approval(specs, project, sha, gh)
-    schema = contract.schema("WorkSpec")
-    try:
-        pins = contract.pins("work")
-    except core.AdoptionError:
-        # W3-A does not declare adoption yet. This metadata comes from the
-        # live catalog, generated into the manifest-verified WorkSpec schema.
-        pins = dict(contract.pins("kernel"), schema_version=schema["x-agentfabric-contract"]["profile_version"])
     content = dict(content, input_references=[
         _artifact_reference(ref, project, sha if ref is spec_pin else ref["commit"].lower())
         if ref is spec_pin or ref is target_pin or ref is default_pin else ref for ref in content["input_references"]
@@ -1130,16 +1146,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         directory = config.work_dir(work_id, base)
         if os.path.lexists(directory):
             raise ValueError(f"refusing to overwrite existing Work {work_id}")
-        spec = work.admit_draft(content, work_id=work_id, work_spec_revision=_REVISION, owner_operation_id=_OWNER,
-                               admission_receipt_id=core.core_id(f"{work_id}.r{_REVISION}.admission", "pf-admission"), pins=pins)
-        try:
-            jsonschema.Draft202012Validator(schema).validate(spec)
-        except jsonschema.ValidationError as error:
-            raise ValueError(f"WorkSpec schema violation at {error.json_path}: {error.message}") from error
-        if len(canonical(spec)) > schema["x-agentfabric-contract"]["max_bytes"]:
-            raise ValueError("WorkSpec exceeds the live Core size limit")
-        if name == "build":
-            work_records.require_build_assessment_capacity(contract, spec, resolution["definition"]["evaluator_executor_id"])
+        spec = _make_workspec(content, work_id, contract, evaluator=(resolution["definition"]["evaluator_executor_id"]
+                                                                    if name == "build" else None))
         for predecessor in spec.get("after_work_ids", ()):
             if show(predecessor, root=base)["verification_errors"]:
                 raise ValueError(f"after_work_ids predecessor {predecessor!r} has an invalid admission")
@@ -1192,7 +1200,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "admit":
             draft = _read(args.draft)
             target = None
-            if isinstance(draft, dict) and draft.get("target_name") == "build":
+            if isinstance(draft, dict) and draft.get("target_name") in {"build", "build_plan"}:
                 _, pin, _ = _pins(draft)
                 branch = args.integration_branch
                 if branch is None and args.target_kind == "external":

@@ -9,6 +9,14 @@
       "method": {"method_id": "build", "method_version": 1},
       "continuation": {"max_segments": 3, "max_repeated_gaps": 2}
     },
+    "build_plan": {
+      "manager_role": "build_manager",
+      "candidate_roles": ["build_manager"],
+      "evaluator_role": "build_eval",
+      "max_parallel_branches": 1,
+      "method": {"method_id": "build_plan", "method_version": 1},
+      "continuation": {"max_segments": 2, "max_repeated_gaps": 1}
+    },
     "spec": {
       "manager_role": "spec_method",
       "candidate_roles": ["spec_draft_full", "spec_feature_loop", "spec_feature_fixer"],

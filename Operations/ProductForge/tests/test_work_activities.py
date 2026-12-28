@@ -10,7 +10,7 @@ from operationkit.canonical import canonical, sha256
 
 from productforge import admission, build_method, config, evaluation, registry, work_activities, work_records
 from productforge.hc_client import make_pane_name
-from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
+from test_admission import FakeGh, PROJECT, admit, example, git, reviewed  # pytest fixture
 from test_build_method import graph_output
 from test_specs import make_project, write
 from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
@@ -28,6 +28,7 @@ def compose_fixture(example):
     write(project, "spec/features/search/details/order.md", "# 정렬\n\n최신부터 정렬한다.\n")
     write(project, "spec/features/save-note/requirements.md",
           "# 저장\n\n## REQ-200: 저장\n\n- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
+    reviewed(project)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved demo project")

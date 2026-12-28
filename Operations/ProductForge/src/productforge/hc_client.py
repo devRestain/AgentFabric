@@ -672,6 +672,7 @@ async def run_interactive_node(
     trust_settle_delay: float = TRUST_SETTLE_DELAY_SECS,
     check_files: bool | None = None,
     correct_draft: bool = False,
+    allow_correction: bool = True,
     relaunch_limited: bool = False,
     turn_usage: Callable[[int], Awaitable[Decision]] | None = None,
     slot: bool = False,
@@ -983,7 +984,8 @@ async def run_interactive_node(
         live_status = normalize_status(live_info)
         correction = prompt_file.with_suffix(".corrected")
         if (
-            live_info is not None
+            allow_correction
+            and live_info is not None
             and live_info.get("state") == "live"
             and not (live_status.state == "error" and (live_info.get("turn") or 0) == 0)
             and not correction.exists()

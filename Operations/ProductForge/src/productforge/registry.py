@@ -161,6 +161,11 @@ def _validate_team(name: str, team: Any, executors: ex.Registry) -> None:
                 or "spec_feature_loop" not in executors.composite_roles or "spec_feature_fixer" not in executors.roles
                 or len(_role_refs(executors, "spec_feature_fixer")) != 1):
             raise RegistryError(f"{where}.candidate_roles: expected spec_draft_full, composite spec_feature_loop and one spec_feature_fixer")
+    elif name == "build_plan":
+        if (_method_id(team["method"], f"{where}.method") != name or manager != "build_manager"
+                or candidates != [manager] or evaluator != "build_eval" or cap != 1
+                or team["continuation"] != {"max_segments": 2, "max_repeated_gaps": 1}):
+            raise RegistryError(f"{where}: expected fixed planning with one correction and independent evaluation")
     else:
         if _method_id(team["method"], f"{where}.method") != "build":
             raise RegistryError(f"{where}.method: only build v1 is supported")
@@ -223,7 +228,7 @@ def _load_guide(op: Path, text: str | None = None) -> tuple[models.Guide, str]:
 def _validate_teams(teams: dict, executors: ex.Registry, guide: models.Guide) -> None:
     for name, team in teams.items():
         _validate_team(name, team, executors)
-        if "methods" not in team:
+        if "methods" not in team and name != "build_plan":
             selectable = {ref for role in _GUIDE_ROLES.intersection(team["candidate_roles"])
                           for ref in _role_refs(executors, role)}
             if problems := models.check_against(guide, selectable):
@@ -336,7 +341,7 @@ def resolve_team(name: str, capabilities: Mapping[str, Capability], *, method_id
     candidate_roles = team["candidate_roles"]
     candidates = []
     for role in candidate_roles:
-        handler = (_SPEC_HANDLERS if fixed else _BUILD_HANDLERS)[role]
+        handler = "build_plan_draft" if name == "build_plan" else (_SPEC_HANDLERS if fixed else _BUILD_HANDLERS)[role]
         if handler not in capabilities:
             raise RegistryError(f"Team {name!r}: missing capability for handler {handler!r}")
         pins = profile_pins(reg, role, handler, capabilities[handler])

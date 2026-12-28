@@ -336,8 +336,9 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     if admission.team_snapshot(reg, team)[1] != resolution["team_digest"]:
         raise ValueError("Admitted Team digest differs from the current registry")
     ref = spec.get("method_contract_ref")
-    definition = registry.resolve_team(team, work_methods.SPEC_CAPABILITIES if team == "spec" else build_method.CAPABILITIES,
-                                       method_id=ref["method_id"] if ref else None, registry=reg)
+    capabilities = {"spec": work_methods.SPEC_CAPABILITIES, "build": build_method.CAPABILITIES,
+                    "build_plan": work_methods.build_plan_method.CAPABILITIES}
+    definition = registry.resolve_team(team, capabilities[team], method_id=ref["method_id"] if ref else None, registry=reg)
     if ref is not None and (ref["owner_operation_id"] != OPERATION_ID or
                             ref["method_version"] != core.semver(definition["method"]["method_version"])):
         raise ValueError("Admitted method pin differs from the current Team registry")
@@ -356,6 +357,13 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
                                                                    "specs_repo": resolution["specs_repo"]}}
     if definition["role_bindings"] != resolution["definition"]["role_bindings"]:
         raise ValueError("Admitted BUILD executor selections differ from the current Team definition")
+    if team == "build_plan":
+        if definition != resolution["definition"]:
+            raise ValueError("Admitted planning profiles differ from the current Team definition")
+        return {"spec": spec, "definition": definition, "pins": pins, "limits": dict(contract.limits),
+                "project": resolution["project"], "target": dict(resolution["target"], require_exact_base=True),
+                "target_base": resolution["input_pins"]["target"]["commit"], "reroute_order": [],
+                "receipt_digest": core.core_digest(receipt), "admitted_at": receipt["admitted_at"], "context": {}}
     # Rank ties in guide order, not in executor-id or registry order. Removing an
     # unavailable candidate from this ranking is equivalent to selecting again
     # over the remaining allowed candidates (BUILD tasks declare no traits).
@@ -536,7 +544,7 @@ async def work_integration_head(params: dict) -> str:
                 branch_locks._require_clean(Path(target["integration_worktree"]))
                 return head
             return await asyncio.to_thread(spec_head)
-        if target.get("slice_require_exact_base"):
+        if target.get("slice_require_exact_base") or target.get("require_exact_base"):
             return await build_activities.assert_integration(target, pinned)
         head = await build_activities.assert_integration(target)
         if not await is_ancestor(target["integration_worktree"], pinned, head):
