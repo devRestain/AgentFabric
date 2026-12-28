@@ -706,6 +706,11 @@ class CycleMethod:
         else:
             adjustments = _adjustment_status(plan, features, merged)
         pending = [did for did, status in adjustments.items() if status["status"] != "applied"]
+        replaced = {*plan.get("replaced_directions", ()), *(
+            id for did in adjustments.keys() - set(pending) for id in plan.get("decided_replacements", {}).get(did, ()))}
+        if inbox_mode:
+            # The review may retire a direction that an adjust applied in this Cycle replaces.
+            plan = {**plan, "owner_can_supersede": sorted({*plan["owner_can_supersede"], *(replaced & plan["open_directions"].keys())})}
         open_ids, no_progress, invalid = set(), False, False
         question_ids = list(written.get("question_ids", []))
         direction_review = False
@@ -841,8 +846,6 @@ class CycleMethod:
                 failures["gate-integrated-review"].append("Integration directions remain open.")
         final, final_stop, failed_final, unusable = None, False, False, ""
         if not skipped and not any(failures.values()):
-            replaced = {id for did, row in adjustments.items() if row["status"] == "applied"
-                        for id in plan.get("decided_replacements", {}).get(did, ())}
             decided = {id: text for id, text in plan.get("decided", {}).items() if id not in replaced}
             closed = {row["id"] for row in integrated.get("previous", ()) if row["status"] == "resolved"}
             decided.update((id, row["decided"]) for id, row in plan.get("open_directions", {}).items()
