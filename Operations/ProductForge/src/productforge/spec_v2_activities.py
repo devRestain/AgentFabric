@@ -774,66 +774,6 @@ async def commit_v2_record_changes(
 # --- Cycle history & question helpers ---
 
 
-def _open_blocking_questions_on_disk(project_dir: Path) -> list[str]:
-    """Return sorted Q-ids of open blocking questions currently in `<project>/questions/`."""
-    q_dir = project_dir / "questions"
-    if not q_dir.is_dir():
-        return []
-    open_ids: list[str] = []
-    for path in sorted(q_dir.glob("Q-*.md")):
-        if not re.fullmatch(r"Q-[1-9][0-9]*\.md", path.name):
-            continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines or lines[0] != "---":
-            continue
-        try:
-            end = lines.index("---", 1)
-        except ValueError:
-            continue
-        fields: dict[str, str] = {}
-        for line in lines[1:end]:
-            if ":" in line:
-                key, val = line.split(":", 1)
-                fields[key.strip()] = val.strip()
-        if fields.get("blocking") == "true" and fields.get("status") == "open":
-            open_ids.append(path.stem)
-    return open_ids
-
-
-def _existing_open_question_signatures(project_dir: Path) -> dict[tuple[str, str, bool, str], str]:
-    """Map (requirement, raised_by, blocking, body_text) -> Q-id for idempotent question writes."""
-    q_dir = project_dir / "questions"
-    if not q_dir.is_dir():
-        return {}
-    found: dict[tuple[str, str, bool, str], str] = {}
-    for path in sorted(q_dir.glob("Q-*.md")):
-        if not re.fullmatch(r"Q-[1-9][0-9]*\.md", path.name):
-            continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines or lines[0] != "---":
-            continue
-        try:
-            end = lines.index("---", 1)
-        except ValueError:
-            continue
-        fields: dict[str, str] = {}
-        for line in lines[1:end]:
-            if ":" in line:
-                key, val = line.split(":", 1)
-                fields[key.strip()] = val.strip().strip('"').strip("'")
-        if fields.get("status") != "open":
-            continue
-        body = "\n".join(lines[end + 1 :]).strip()
-        sig = (
-            fields.get("requirement", ""),
-            fields.get("raised_by", ""),
-            fields.get("blocking") == "true",
-            body,
-        )
-        found[sig] = path.stem
-    return found
-
-
 async def _pinned_source(
     source: dict[str, Any], *, project: str, root: Path,
 ) -> tuple[dict[str, Any], Path | None]:
@@ -1991,7 +1931,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     new_adjustments = []
                 else:
                     management.update(shared_directions=shared, graph_repairs=graph_repairs)
-        blocking = _open_blocking_questions_on_disk(project_dir)
+        blocking = sorted(q["id"] for q in questions if q["blocking"] and q["status"] == "open")
         if slice_plan:
             # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
             known = {q["id"]: q for q in questions}
@@ -2213,7 +2153,8 @@ async def write_spec_questions_activity(params: WriteQuestionsInput) -> dict[str
     project = validate_project_id(params.project)
     project_dir = Path(params.worktree) / project
     specs = _load_specs_module()
-    existing = _existing_open_question_signatures(project_dir)
+    existing = {(q["requirement"], q["raised_by"], q["blocking"], q["text"]): q["id"]
+                for q in specs.parse_questions(project_dir) if q["status"] == "open"}
 
     written_ids: list[str] = []
     has_blocking = False
