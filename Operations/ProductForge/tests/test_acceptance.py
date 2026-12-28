@@ -226,6 +226,17 @@ def detail(name, text):
     return f"\n\n### spec/features/search/details/{name}.md\n\n{text}"
 
 
+def test_sections_carry_only_reachable_pinned_facts_to_each_user():
+    files = mapped("## REQ-100: Find\n[limit](../save/facts.md#f-1)\n"
+                   "## REQ-101: More\n[details](details/rule.md)\n",
+                   rule="# Rule\n[limit](../../save/facts.md#f-1)\n")
+    files.append(("features/save/facts.md", b"# Facts\n### F-1\n**Limit.** 17 [units](facts.md#f-2)\n"
+                  b"### F-2\n**Unit.** Items. [limit](facts.md#f-1)\n### F-3\n**Unrelated.** Nothing.\n"))
+    for text in requirement_sections(files, ["REQ-100", "REQ-101"]).values():
+        assert text.count("**Limit.** 17") == text.count("**Unit.** Items.") == 1
+        assert "Unrelated" not in text
+
+
 def test_sections_append_transitively_linked_details_once():
     section = ("## REQ-100: Search\n- AC-100-1: Obey [limits](details/limits.md#max) and "
                "[again](./details/limits.md).\n")

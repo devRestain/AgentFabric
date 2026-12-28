@@ -8,7 +8,7 @@ import re
 import subprocess
 from typing import TypedDict
 
-from productforge import specs
+from productforge import spec_graph, specs
 from productforge.config import validate_project_id
 from productforge.specs import (
     _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
@@ -318,7 +318,7 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
     ends at the next level-one/two heading outside a fence, or the file's end.
 
     Only the mapped features' requirements.md files define sections, and each section is followed by the details/ documents of its
-    feature that it links, directly or through other details, under a path header.
+    feature that it links, directly or through other details, and its linked facts.
     """
     contents = dict(files)
     if FEATURE_MAP_PATH not in contents:
@@ -372,6 +372,25 @@ def requirement_sections(files: list[tuple[str, bytes]], req_ids: list[str]) -> 
         sections[req] = _with_details(contents, sources[req], features[sources[req]], section, problems)
     if problems:
         raise ValueError("\n".join(problems))
+    # Each task can receive a different subset of REQs. Keep the linked
+    # definitions with each user, never with just the first task that cites it.
+    graph = spec_graph.build(contents)
+    for req in requested:
+        if req not in graph.nodes:
+            continue
+        pending = [graph.nodes[req]]
+        seen = set()
+        for node in pending:
+            for key in sorted(node.links):
+                linked = graph.nodes.get(key)
+                if not linked or key in seen:
+                    continue
+                if linked.kind == "fact":
+                    sections[req] += f"\n\n### spec/{linked.path} ({key})\n\n{linked.text}"
+                elif "/details/" not in linked.path or linked.feature != features[sources[req]]:
+                    continue
+                seen.add(key)
+                pending.append(linked)
     return {req: sections[req] for req in requested}
 
 
