@@ -32,6 +32,7 @@ from productforge.spec_feature_graph import (
     route_start,
     scope_mode,
 )
+from productforge.graph import SPEC_NODE_ACTIVITY_METADATA
 from productforge.hc_client import ProviderLimitError
 from productforge.spec_feature_nodes import _limit_failure, commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
@@ -391,6 +392,28 @@ async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(tempo
     # The time-skipping server ignores the requested delay, so check the request itself.
     assert _limit_failure(ProviderLimitError("limit", timedelta(hours=2))).next_retry_delay == timedelta(hours=2, minutes=1)
     assert _limit_failure(ProviderLimitError("limit")).next_retry_delay == timedelta(minutes=76)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_allowed", [True, False])
+async def test_limit_at_the_last_production_attempt(temporal_env, tmp_path, monkeypatch, last_allowed):
+    repo = make_repo(tmp_path)
+    script = Script(repo, reviews=[PASS])
+    write, attempts = script.detail_fn, []
+    monkeypatch.setitem(TEST_ACTIVITY_METADATA, "retry_policy", SPEC_NODE_ACTIVITY_METADATA["retry_policy"])
+
+    async def limited(state: SpecFeatureState) -> dict[str, Any]:
+        attempts.append(activity.info().attempt)
+        if last_allowed and attempts[-1] == 5:
+            return await write(state)
+        raise _limit_failure(ProviderLimitError("Individual quota reached", timedelta(hours=2, minutes=3, seconds=9)))
+
+    script.detail_fn = limited
+    result, notices = await run_child(temporal_env, repo, script, run_detail=True)
+    assert attempts == [1, 2, 3, 4, 5]
+    assert notices[-1].status == result["result"] == ("pass" if last_allowed else "usage_limited")
+    assert result["reviews"] == int(last_allowed)
+    assert bool(result["verified_commit"]) == last_allowed
 
 
 @pytest.mark.asyncio
