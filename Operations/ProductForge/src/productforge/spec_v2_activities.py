@@ -130,12 +130,6 @@ def _normalize_questions(
     return normalized
 
 
-def _read_optional_file(path: Path) -> str:
-    if path.is_file():
-        return path.read_text(encoding="utf-8")
-    return ""
-
-
 def _resolve_brief_text(worktree: Path, project: str, brief: str) -> str:
     if brief:
         brief_path = Path(brief)
