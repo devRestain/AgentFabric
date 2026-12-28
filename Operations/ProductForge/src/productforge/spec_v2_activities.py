@@ -21,6 +21,9 @@ from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import (
+    _decode,
+    _parse_porcelain_z,
+    _run_git,
     abort_merge,
     ensure_task_worktree,
     set_aside_task_branch,
@@ -108,44 +111,6 @@ def _load_gate_module() -> Any:
     import productforge.gate as gate_mod
 
     return gate_mod
-
-
-async def _run_git(worktree: Path, *args: str) -> tuple[int, bytes, bytes]:
-    proc = await asyncio.create_subprocess_exec(
-        "git",
-        "-C",
-        str(worktree),
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout_b, stderr_b = await proc.communicate()
-    return proc.returncode or 0, stdout_b, stderr_b
-
-
-def _decode(data: bytes) -> str:
-    return data.decode("utf-8", errors="replace").strip()
-
-
-def _parse_porcelain_z(raw: bytes) -> list[str]:
-    """Parse `git status --porcelain=v1 -z -uall` output into affected repo-relative paths."""
-    if not raw:
-        return []
-    tokens = raw.split(b"\x00")
-    paths: list[str] = []
-    idx = 0
-    while idx < len(tokens):
-        entry = tokens[idx]
-        idx += 1
-        if not entry or len(entry) < 4:
-            continue
-        status_xy = entry[:2].decode("ascii", errors="replace")
-        paths.append(entry[3:].decode("utf-8", errors="surrogateescape"))
-        if "R" in status_xy or "C" in status_xy:
-            if idx < len(tokens) and tokens[idx]:
-                paths.append(tokens[idx].decode("utf-8", errors="surrogateescape"))
-            idx += 1
-    return paths
 
 
 def _normalize_questions(
