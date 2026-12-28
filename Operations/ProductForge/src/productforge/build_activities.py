@@ -165,6 +165,8 @@ async def run_task_review(params: RunTaskReviewInput, *, hc: HcClient | None = N
 Read the complete diff at `{patch}`. The task and integration worktrees are read-only.
 Allowed implementation scope: {json.dumps(task['scope'], ensure_ascii=False)}.
 Do not write anything except your result at `{result}` or launch other agents.
+If a check needs temporary writes, inspect its code and recorded evidence instead.
+Report the read-only limitation; it is not itself a product defect or a passing test.
 
 {requirements}
 
