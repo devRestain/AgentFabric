@@ -8,7 +8,7 @@ from hashlib import sha256
 import json
 import re
 
-from productforge.integration_plan import rejected_inbox, review_packet
+from productforge.integration_plan import USAGE_LIMITED, rejected_inbox, review_packet
 
 
 def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False, technical: bool = False) -> bool:
@@ -41,7 +41,7 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
             break
         if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False),
                                                      first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"],
-                                                     technical=rec.get("stop_reason") == "error"):
+                                                     technical=rec.get("stop_reason") in ("error", USAGE_LIMITED)):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]

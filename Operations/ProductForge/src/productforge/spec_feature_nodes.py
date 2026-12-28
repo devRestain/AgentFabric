@@ -57,6 +57,7 @@ from productforge.spec_feature_graph import (
     is_scoped,
     scope_mode,
 )
+from productforge.usage_policy import decide_turn
 from productforge.work_method import PROVIDER_LIMIT
 from productforge.spec_v2_activities import (
     _KOREAN_SPEC_RULE,
@@ -1279,6 +1280,7 @@ async def _run_node(
     root: Path | None,
 ) -> dict[str, Any]:
     role = NODE_ROLES[node]
+    executor = _admitted_executor(state, role)
     try:
         return await run_interactive_node(
             role=role,
@@ -1295,7 +1297,8 @@ async def _run_node(
             relaunch_limited=True,
             slot=True,
             slot_root=root,
-            executor_ref=_admitted_executor(state, role),
+            executor_ref=executor,
+            turn_usage=(lambda ahead: decide_turn(executor, ahead)) if executor else None,
             role_bindings=state.get("role_bindings"),
         )
     except ProviderLimitError as error:

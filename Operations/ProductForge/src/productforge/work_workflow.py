@@ -20,7 +20,7 @@ with workflow.unsafe.imports_passed_through():
     from productforge.usage_policy import OBSERVE_USAGE_OPTIONS
     from productforge.work_method import (
         DEFINITE_FAILURE, PROVIDER_LIMIT, Disposition, DirectorStop as _DirectorStop,
-        TechnicalStop as _TechnicalStop, effect_id as _id,
+        TechnicalStop as _TechnicalStop, UsageStop as _UsageStop, effect_id as _id,
     )
     from productforge.work_methods import METHODS
 
@@ -42,12 +42,14 @@ class _UsageWait:
 
     def check(self, subject: str) -> None:
         if self.deadline is not None and workflow.now() >= self.deadline:
-            raise _DirectorStop(f"{subject}: 제공자 사용 한도를 6시간 안에 확인하거나 해소하지 못했습니다.")
+            raise _UsageStop(f"{subject}: 제공자 사용 한도를 6시간 안에 확인하거나 해소하지 못했습니다.")
 
     def defer(self, subject: str, reset: datetime | None = None) -> datetime:
         now = workflow.now()
         self.check(subject)
         if reset is not None:
+            if reset - now > _USAGE_CAP:
+                raise _UsageStop(f"{subject}: 제공자 사용 한도가 6시간 안에 초기화되지 않습니다(예정 {reset.isoformat(timespec='minutes')}).")
             return min(self.deadline, reset) if self.deadline else reset
         if self.deadline is None:
             self.deadline = now + _USAGE_CAP
@@ -56,11 +58,8 @@ class _UsageWait:
         return min(self.deadline, reset)
 
 
-def _error_type(error: ActivityError | ChildWorkflowError) -> str | None:
-    cause = error.cause
-    while isinstance(error, ChildWorkflowError) and isinstance(cause, ActivityError):
-        cause = cause.cause
-    return cause.type if isinstance(cause, ApplicationError) else None
+def _error_type(error: ActivityError) -> str | None:
+    return error.cause.type if isinstance(error.cause, ApplicationError) else None
 
 
 def _artifact(artifact_id: str, revision: str, content) -> dict:
@@ -273,7 +272,7 @@ class _Run:
         try:
             result = await asyncio.shield(handle)
         except (ActivityError, ChildWorkflowError, WorkflowAlreadyStartedError) as error:
-            error_type = None if isinstance(error, WorkflowAlreadyStartedError) else _error_type(error)
+            error_type = _error_type(error) if isinstance(error, ActivityError) else None
             if error_type == DEFINITE_FAILURE:
                 result = {"failed": True, "summary": error.cause.message}
             elif error_type in (PROVIDER_LIMIT, "ProviderLimitError"):
@@ -492,6 +491,8 @@ class _Segment:
                 return None
             gate.check(nid)
             action, value = _composite_decision(usage, internal) if internal else _decision(usage, executor, allowed)
+            if internal and action == "wait" and value - workflow.now() > _USAGE_CAP:
+                return assignment  # Each turn checks usage itself, so one feature can stop without losing the others.
             if action in ("wait", "unknown"):
                 await _wait_for_reset(gate.defer(nid, value if action == "wait" else None), can_start)
                 continue
@@ -555,8 +556,7 @@ class _Segment:
         try:
             # start_effect issues the Activity/child handle before settlement;
             # settle shields that handle while reconciling its receipt.
-            resumable = profile and not handler.child_workflow
-            if resumable:
+            if profile and not handler.child_workflow:
                 result, receipt, ref = await run.resume_limited(
                     effect, handler.activity, inputs, effect_id, gate, assignment["executor_id"], handler.success,
                     graph_id=self.graph_id, generation=generation, can_resume=can_start, on_limit=evidence,
@@ -578,7 +578,7 @@ class _Segment:
                 run.unresolved.append(effect_id)
             stop = error if isinstance(error, _TechnicalStop) else _TechnicalStop(f"Could not settle {nid}: {error}")
             return graphrun.NodeOutcome("unknown", generation, stop)
-        if not (resumable and result and result.get("provider_limit")):  # already journaled by on_limit
+        if not (result and result.get("provider_limit")):  # already journaled by on_limit
             evidence(receipt, ref)
         if result is None:
             if handler.uncertain:

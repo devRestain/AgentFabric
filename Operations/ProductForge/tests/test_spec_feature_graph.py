@@ -391,7 +391,23 @@ async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(tempo
     # The time-skipping server ignores the requested delay, so check the request itself.
     assert _limit_failure(ProviderLimitError("limit", timedelta(hours=2))).next_retry_delay == timedelta(hours=2, minutes=1)
     assert _limit_failure(ProviderLimitError("limit")).next_retry_delay == timedelta(minutes=76)
-    assert _limit_failure(ProviderLimitError("limit", timedelta(days=3))).non_retryable
+
+
+@pytest.mark.asyncio
+async def test_a_distant_reset_ends_the_feature_and_keeps_its_committed_draft(temporal_env, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    script = Script(repo, reviews=[PASS])
+    script.detail = {"proposals": ["공유 문구를 고쳐 주세요."]}
+
+    async def limited(state: SpecFeatureState) -> dict[str, Any]:
+        raise _limit_failure(ProviderLimitError("limit", timedelta(days=3)))
+
+    script.review_fn = limited
+    result, notices = await run_child(temporal_env, repo, script, run_detail=True, goal="상세를 채운다.")
+    assert result["result"] == "usage_limited" and result["verified_commit"] == ""
+    assert result["detail_ran"] and result["outline_proposals"] == ["공유 문구를 고쳐 주세요."]
+    assert result["commit"] == git(repo, "rev-parse", "HEAD")
+    assert notices[-1].status == "usage_limited"
 
 
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------

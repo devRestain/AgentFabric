@@ -10,9 +10,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from operationkit.canonical import canonical
+from operationkit.limits import Decision
 from temporalio import activity
 
 from productforge import executors as pf_executors, work_records
@@ -27,6 +28,7 @@ MAX_WAIT_ITERATIONS = 30  # up to ~10 minutes per turn (30 * 20s)
 TRUST_SETTLE_DELAY_SECS = 0.5
 SEND_SETTLE_SECS = 180  # how long a starting pane may refuse input before the launch fails
 SEND_RETRY_SECS = 3.0
+USAGE_POLL_TICKS = 12  # slot polls between usage checks while earlier turns finish
 
 
 class ProviderLimitError(RuntimeError):
@@ -661,6 +663,7 @@ async def run_interactive_node(
     check_files: bool | None = None,
     correct_draft: bool = False,
     relaunch_limited: bool = False,
+    turn_usage: Callable[[int], Awaitable[Decision]] | None = None,
     slot: bool = False,
     slot_root: Path | None = None,
     slot_poll: float = pf_slots.SLOT_POLL_SECS,
@@ -686,6 +689,8 @@ async def run_interactive_node(
     - `correct_draft`: allow a corrective turn to fix writer draft files as well as the result.
     - `relaunch_limited`: after a usage limit, let the next Activity attempt launch the node again
       instead of repeating the refusal; the caller schedules that attempt after the reset.
+    - `turn_usage`: decide just before a launch, given the number of turns ahead, whether usage leaves room.
+      Without room the node waits for the turns ahead, or raises `ProviderLimitError` with the reset.
     - `slot`: hold one per-harness provider slot (`max_panes` from the registry) from before
       launch until the pane is cleaned up; a live pane holding a lease counts as occupied and
       is re-adopted on reconcile. Waiting for a slot heartbeats and is not a failure.
@@ -833,15 +838,34 @@ async def run_interactive_node(
             await pf_slots.adopt_slot(slot_harness, slot_max, pane, root=slot_root)
     else:
         if slot_harness is not None:
-            await acquire_provider_slot(
-                hc_client,
-                slot_harness,
-                slot_max,
-                pane,
-                root=slot_root,
-                poll=slot_poll,
-                owner={"workflow_id": workflow_id, "node": node, "round": round_num},
-            )
+            while True:
+                await acquire_provider_slot(
+                    hc_client,
+                    slot_harness,
+                    slot_max,
+                    pane,
+                    root=slot_root,
+                    poll=slot_poll,
+                    owner={"workflow_id": workflow_id, "node": node, "round": round_num},
+                )
+                if turn_usage is None:
+                    break
+                try:
+                    ahead = await pf_slots.slots_ahead(hc_client, slot_harness, pane, root=slot_root)
+                    usage = await turn_usage(ahead)
+                except BaseException:
+                    _release()
+                    raise
+                if usage.kind != "wait":
+                    break
+                _release()
+                logger.info("Usage leaves no room for pane=%s (ahead=%d, until=%s)", pane, ahead, usage.wait_until)
+                if not ahead:
+                    raise ProviderLimitError(f"Too little usage is left to start {pane}", max(
+                        usage.wait_until - usage.decided_at, timedelta(0)) if usage.wait_until else None)
+                for _ in range(USAGE_POLL_TICKS):
+                    _heartbeat({"pane": pane, "stage": "usage_wait", "harness": slot_harness})
+                    await asyncio.sleep(slot_poll)
         logger.info(
             "Launching pane=%s role=%s cwd=%s attempt=%d",
             pane,

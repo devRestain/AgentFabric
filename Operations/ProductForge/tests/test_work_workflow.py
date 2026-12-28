@@ -4,7 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -33,6 +33,7 @@ from productforge.pane_names import wait_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import load_templates, render, template_keys
 from productforge import work_workflow
+from productforge.work_method import UsageStop
 from productforge.work_workflow import WorkRunWorkflow
 from test_admission import FakeGh, PROJECT, REQUIREMENTS, admit, example, git  # pytest fixture
 from test_build_method import graph_output
@@ -1082,3 +1083,12 @@ def test_director_rejects_invalid_cli_input_before_connect(monkeypatch, capsys):
     assert "Invalid work_id" in capsys.readouterr().err
     assert work_cli.main(["start", WORK_ID, "--revision", "0"]) == 1
     assert "positive Core revision" in capsys.readouterr().err
+
+
+def test_usage_wait_refuses_a_reset_beyond_six_hours(monkeypatch) -> None:
+    now = datetime(2026, 12, 28, tzinfo=timezone.utc)
+    monkeypatch.setattr(work_workflow.workflow, "now", lambda: now)
+    wait = work_workflow._UsageWait()
+    assert wait.defer("검토", now + timedelta(hours=5)) == now + timedelta(hours=5)
+    with pytest.raises(UsageStop, match="초기화되지 않습니다"):
+        wait.defer("검토", now + timedelta(days=2))

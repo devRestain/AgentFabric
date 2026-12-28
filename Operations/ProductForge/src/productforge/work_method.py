@@ -21,6 +21,10 @@ class DirectorStop(Exception):
     """A known domain outcome needs the Director rather than another segment."""
 
 
+class UsageStop(DirectorStop):
+    """Provider usage will not return within the allowed wait."""
+
+
 class TechnicalStop(Exception):
     """An execution or evidence failure prevents progress."""
 

@@ -22,7 +22,7 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from productforge import config, gate, registry, specs, work_records
+from productforge import config, gate, modes, registry, spec_scope, specs, work_records
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecFeatureInput, WorkRunInput
 from productforge.spec_admission import criterion_rows
@@ -49,7 +49,6 @@ from productforge.spec_v2_activities import (
     write_cycle_record_activity,
     write_spec_questions_activity,
 )
-from productforge.work_method import PROVIDER_LIMIT
 from productforge.work_methods import SPEC_CAPABILITIES
 from productforge.work_workflow import WorkRunWorkflow
 from spec_tree import spec_tree, write_spec
@@ -104,7 +103,6 @@ class StubFeatures:
         self.result: dict[str, str] = {}
         self.result_by_cycle: dict[int, dict[str, str]] = {}
         self.crash: set[str] = set()
-        self.limited: set[str] = set()
         self.skip_edits: set[str] = set()
         self.move_tip: set[str] = set()
         self.required_overlap = 0
@@ -127,8 +125,6 @@ class StubFeatures:
                     self.release.set()
                 await asyncio.wait_for(self.release.wait(), timeout=5)
             fid = params.feature
-            if fid in self.limited:
-                raise ApplicationError("limit", type=PROVIDER_LIMIT, non_retryable=True)
             if fid in self.crash:
                 raise ApplicationError("fixture child failed", non_retryable=True)
             worktree = Path(params.worktree)
@@ -783,16 +779,20 @@ async def test_technical_child_failure_is_unresolved_without_relaunch_or_merge(t
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_feature_stopped_by_a_usage_limit_is_a_known_failure(temporal_env, tmp_path):
+async def test_a_usage_limit_records_finished_features_and_stops_without_a_charge(temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
-    harness = CycleHarness(temporal_env, repo, "cycle-child-limit")
-    harness.child.limited.add("auth")
+    harness = CycleHarness(temporal_env, repo, "cycle-usage-limit")
+    harness.child.result = {"auth": "usage_limited"}
     async with harness.worker():
-        result = await harness.cycle(1)
-    records = harness.records[result["work_id"]]
-    [receipt] = [r for r in records["ExecutionReceipt"] if r["effect_id"].endswith("feature.auth.n2")]
-    assert result["outcome"] == "failed" and receipt["outcome"] == "failed"
-    assert not records["WorkRun"][-1].get("unresolved_effect_ids")
+        result = await harness.cycle(1, segments=3)
+    assert result["segments"] == 1 and not harness.reviews
+    assert (result["decision"], result["stop_reason"], result["merged"]) == ("stop", "usage_limited", ["search"])
+    assert result["integrated"]["verdict"] == "skipped"
+    [record] = specs.parse_cycles(repo / "demo")
+    assert record["stop_reason"] == "usage_limited" and record["features"]["auth"]["result"] == "usage_limited"
+    assert spec_scope.cycle_budget_history([record], outline_approval=record["outline_approval"], adjustments=[]) == (0, [])
+    mode = modes.derive_mode(repo, "demo")
+    assert mode["mode"] == "CYCLE" and "usage limit" in mode["reasons"][0]
 
 
 @pytest.mark.asyncio(loop_scope="module")

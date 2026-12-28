@@ -12,7 +12,7 @@ from temporalio import workflow
 from productforge import registry, slice_plan, spec_admission, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, PREREQUISITE_FAILED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
+    DIRECTIVE_DONE, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
     outline_direction, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
@@ -33,9 +33,10 @@ from productforge.spec_feature_graph import (
     WriteQuestionsInput,
 )
 from productforge.specs import feature_of_spec_path
-from productforge.work_method import DirectorStop, Evaluation, NodeHandler, TechnicalStop, effect_id
+from productforge.work_method import DirectorStop, Evaluation, NodeHandler, TechnicalStop, UsageStop, effect_id
 
-_FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal", PREREQUISITE_FAILED)
+_FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal", PREREQUISITE_FAILED,
+                    USAGE_LIMITED)
 CAPABILITIES = {"spec_feature_loop": registry.Capability(
     "1.0.0",
     "Run SpecFeatureWorkflow on one pinned feature branch, bounded by the admitted scope and review budget. "
@@ -534,6 +535,9 @@ def _cycle_summary(disposition, domain, *, scoped):
     if domain["stop_reason"] == "error":
         return ("최종 검토 담당이 두 번 모두 확인할 수 있는 결과를 내지 못해 멈췄습니다. 명세가 통과하지 못했다는 뜻은 아니며, "
                 "이번 사이클은 한도에서 빼지 않습니다. 사이클을 다시 실행해 주세요.")
+    if domain["stop_reason"] == USAGE_LIMITED:
+        return (f"제공자 사용량 한도 때문에 멈췄습니다(통과 병합 {merged}개). 이번 사이클은 한도에서 빼지 않습니다. "
+                "사용량이 초기화된 뒤 사이클을 다시 실행해 주세요.")
     if domain["stop_reason"] == "outline":
         return "개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다."
     if domain["stop_reason"] == "question":
@@ -758,19 +762,27 @@ class CycleMethod:
                               for fid, out in outputs.items() if out["evidence_requests"])
         skipped = bool(plan["scope"]) and (not all(effective[fid] == "pass" for fid in needed)
                                             or outline or blocking or high or pending)
+        # A feature cut short by a usage limit stops the Cycle after this record, and the next Cycle reviews the whole spec.
+        limited = any(row["result"] == USAGE_LIMITED for row in features.values())
+        if not skipped and not limited:
+            try:
+                review = await call_reviewer(dict(
+                    feature_summary=features, merged=merged, scope=plan["scope"], inbox=inbox,
+                    assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
+                                        "acceptance_criteria": run.spec["acceptance_criteria"],
+                                        "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
+                    **(slice_review or {"source": plan["source"]}),
+                    **plan.get("integrated_base", {}), **_review_extensions(plan, inputs.get("contract_references")),
+                ), "")
+            except UsageStop:
+                limited = True
+        skipped = skipped or limited
         if skipped:
             executor = run.definition["fallback_evaluator_executor_id"]
             integrated = {"verdict": "skipped", "digest": snapshot["digest"], "findings": [], "pins": plan["pins"]}
-            summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
+            summary = ("제공자 사용량 한도 때문에 통합 검토를 생략했습니다." if limited else
+                       "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다.")
         else:
-            review = await call_reviewer(dict(
-                feature_summary=features, merged=merged, scope=plan["scope"], inbox=inbox,
-                assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
-                                    "acceptance_criteria": run.spec["acceptance_criteria"],
-                                    "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
-                **(slice_review or {"source": plan["source"]}),
-                **plan.get("integrated_base", {}), **_review_extensions(plan, inputs.get("contract_references")),
-            ), "")
             if plan.get("slice") and (review.get("slice") != plan["slice"] or review.get("digest") != snapshot["digest"]):
                 raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned slice inputs")
             integrated = {key: review[key] for key in ("verdict", "digest", "findings", "pins", "preservation") if key in review}
@@ -790,7 +802,7 @@ class CycleMethod:
                     for did, row in plan["open_directions"].items() if did in open_ids
                 )
         rulings = None
-        if inbox and not invalid:
+        if inbox and not invalid and not skipped:
             rulings = [{**row, "direction": direction_id(cycle, row["direction"]) if row["direction"] else ""}
                        for row in review["inbox_rulings"]]
         await _notice(segment, "integrated_review", 3, verdict=integrated["verdict"], summary=summary,
@@ -843,10 +855,13 @@ class CycleMethod:
             closed = {row["id"] for row in integrated.get("previous", ()) if row["status"] == "resolved"}
             decided.update((id, row["decided"]) for id, row in plan.get("open_directions", {}).items()
                            if id in closed and row.get("decided") and id not in replaced)
-            final = await call_reviewer(dict(final_review=True, full_read=inputs.get("final_scope") == "full",
-                                            decided=decided, contract_references=inputs.get("contract_references"),
-                                            **slice_review, **plan.get("final_base", {})), ".final")
-            if final.get("stop_reason") == "error":
+            try:
+                final = await call_reviewer(dict(final_review=True, full_read=inputs.get("final_scope") == "full",
+                                                decided=decided, contract_references=inputs.get("contract_references"),
+                                                **slice_review, **plan.get("final_base", {})), ".final")
+            except UsageStop:
+                limited = True
+            if final and final.get("stop_reason") == "error":
                 final, unusable = None, final["summary"]
         if final:
             if final["digest"] != snapshot["digest"] or (slice_review and final.pop("slice", None) != plan["slice"]):
@@ -879,10 +894,11 @@ class CycleMethod:
         allowance = run.definition["ordinary_cycle_allowance"]
         used = plan["consumed_budget"] + spec_scope.charges_cycle_allowance(
             bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"),
-            technical=bool(unusable))
+            technical=bool(unusable) or limited)
         budget_exhausted = plan.get("managed") and used >= allowance and not assessment["ready"]
         reason = ("error" if unusable else "invalid_directions" if invalid else "final_review" if final_stop and not scope_gaps
                   else "outline" if outline else "question" if blocking else "slice_scope" if scope_gaps
+                  else USAGE_LIMITED if limited
                   else "no_progress" if no_progress and not failed_final
                   else "cycle_budget" if budget_exhausted else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
