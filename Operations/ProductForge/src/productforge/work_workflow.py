@@ -731,7 +731,9 @@ class WorkRunWorkflow:
         result.update(run.result_fields)
         result.update(outcome=outcome, segments=len(run.graph_ids), integration_head=run.head,
                       assessment_ref=run.assessment_ref, questions=run.questions, summary=summary)
-        work_result = _artifact(f"{run.run_id}.result", run.head, {"integration_head": run.head}) if outcome == "complete" else None
+        work_result = _artifact(f"{run.run_id}.result", run.head, {"integration_head": run.head, **(
+            {"build_plan_digest": result["build_plan_digest"]} if "build_plan_digest" in result else {})}
+        ) if outcome == "complete" else None
         try:
             await run.save_run({"complete": "completed", "return_to_director": "blocked", "failed": "failed"}[outcome],
                                result=work_result)

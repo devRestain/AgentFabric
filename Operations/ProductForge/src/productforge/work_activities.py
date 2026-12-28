@@ -236,6 +236,8 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         if params.integration_head is not None:
             await build_activities.assert_integration(target, params.integration_head)
         target_context = await asyncio.to_thread(_target_context, resolution, prefixes, params.integration_head)
+        if planned := resolution.get("planned"):
+            target_context["allowed_write_paths"] = planned["paths"]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return _return([str(error)])
 
@@ -265,6 +267,10 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
     def validate(output: dict) -> None:
         nonlocal compiled, previous
         if "questions" not in output and output != previous:
+            if planned and any(raw not in planned["paths"] or (Path(target["integration_worktree"]) / raw).is_symlink()
+                               or (Path(target["integration_worktree"]) / raw).resolve() != Path(target["integration_worktree"]) / raw
+                               for node in output["nodes"] for raw in node["task"]["scope"]):
+                raise ValueError("BUILD graph scope exceeds exact planned paths")
             compiled = build_method.compile_graph(
                 output, spec=spec, criterion_ids=criteria, work_run_id=params.work_run_id, segment_index=params.segment_index,
                 definition=definition, guide=reg.model_guide, decisions=decisions, target=Path(target["integration_worktree"]),
@@ -379,6 +385,8 @@ async def run_load_admission(params: WorkRunInput, *, root: Path | None = None) 
     pinned = await asyncio.to_thread(_spec_context, resolution, spec, [row["criterion_id"] for row in spec["acceptance_criteria"]])
     context = {"command_criteria": [ac["id"] for ac in pinned["criteria"].values() if ac["command"] is not None]}
     target = resolution["target"]
+    if "planned" in resolution:
+        target = dict(target, require_exact_base=True)
     if "slice" in pinned:
         context["slice"] = True
         target = dict(target, slice_require_exact_base=True)

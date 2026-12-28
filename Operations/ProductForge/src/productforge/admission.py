@@ -1020,6 +1020,7 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
     team, team_digest = team_snapshot(reg, name)
     content, method_id = spec_admission.draft_content(draft, team["team"]) if name == "spec" else (draft, name)
     build_inputs = {}
+    planned = None
     spec_pin, target_pin, sha = _pins(content, spec_team=name == "spec")
     specs = (base / "Vaults/Specs").resolve()
     if name == "build":
@@ -1027,6 +1028,11 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if errors := work.validate_draft(content, work_id=work_id):
             raise ValueError("invalid draft: " + "; ".join(errors))
         build_inputs = constraints(draft.get("constraints"))
+        refs = [ref for ref in draft["input_references"] if ref.get("artifact_id") == "build-plan"]
+        if refs or (build_inputs.get("change_level") == "new" and "scope_ref" not in build_inputs):
+            if len(refs) != 1:
+                raise ValueError("Ordinary new BUILD requires one authorized plan reference")
+            planned = refs[0]
         method = team["team"]["method"]
         ref = {"owner_operation_id": _OWNER, "method_id": method["method_id"],
                "method_version": core.semver(method["method_version"])}
@@ -1041,6 +1047,8 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if _opted_map(specs, project, sha):
             raise ValueError("build_plan is not available for slice projects")
     opted_map = _opted_map(specs, project, sha) if name == "build" and "scope_ref" not in build_inputs else None
+    if planned is not None and (opted_map or "scope_ref" in build_inputs):
+        raise ValueError("Slice BUILD cannot use a build plan")
     if opted_map and build_inputs.get("change_level") != "none":
         raise ValueError("an opted-in feature map requires scope_ref for a BUILD change")
     default_pin = _default_pin(content, required="scope_ref" in build_inputs or opted_map is not None)
@@ -1146,6 +1154,10 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         directory = config.work_dir(work_id, base)
         if os.path.lexists(directory):
             raise ValueError(f"refusing to overwrite existing Work {work_id}")
+        if planned is not None:
+            from productforge.build_plan import check_draft
+
+            resolution["planned"] = check_draft(base, project, draft, resolution["target"], planned)
         spec = _make_workspec(content, work_id, contract, evaluator=(resolution["definition"]["evaluator_executor_id"]
                                                                     if name == "build" else None))
         for predecessor in spec.get("after_work_ids", ()):

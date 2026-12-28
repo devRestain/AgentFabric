@@ -2,7 +2,9 @@ from copy import deepcopy
 
 import pytest
 
-from productforge import acceptance, admission, build_plan, schemas, work_activities
+from operationkit import core
+from operationkit.canonical import canonical
+from productforge import admission, build_plan, schemas, work_activities, work_records
 from productforge.models import WorkRunInput
 from test_admission import PROJECT, example, git
 from test_work_records import copy_core
@@ -71,3 +73,40 @@ def test_pre_final_review_approval_is_not_a_build_pin(example):
     e.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     with pytest.raises(ValueError, match="converged Cycle"):
         admission.admit(e.draft, PROJECT, root=e.root, target=e.target, gh=e.gh)
+
+
+@pytest.fixture
+def saved_plan(example, monkeypatch):
+    e = example
+    plan = dict(proposal(), project=PROJECT, pin=f"Specs@{e.pin}", target=e.target,
+                base=git(e.checkout, "rev-parse", "HEAD"), plan_work="pf.example.b98", version=1)
+    plan["results"] = [{"title": "첫 결과", "works": plan["results"][0]["works"][:1]}]
+    plan["held"] = []
+    digest = core.core_digest(plan)
+    work_records.publish_json(build_plan.plan_path(e.root, PROJECT, digest), canonical(plan))
+    monkeypatch.setattr(build_plan, "collected", lambda _root, work_id: (
+        dict(outcome="complete", build_plan_digest=digest, integration_head=plan["base"]) if work_id == plan["plan_work"] else None))
+    return digest, plan
+
+
+def test_owner_go_ahead_and_exact_draft(example, saved_plan):
+    e = example
+    digest, plan = saved_plan
+    draft = build_plan.draft(plan, "w1", plan["base"], {})
+    def submit(row):
+        return admission.admit(row, PROJECT, root=e.root, target=e.target, gh=e.gh)
+
+    with pytest.raises(ValueError, match="발주 전"):
+        submit(draft)
+    assert "발주를 기다립니다" in build_plan.show(e.root, PROJECT)
+    record = build_plan.authorize(e.root, PROJECT, digest, "  이대로 만들어 주세요.\n")
+    assert record["owner_words"] == "  이대로 만들어 주세요.\n"
+    assert record["pin"] == plan["pin"] and record["base"] == plan["base"]
+    with pytest.raises(ValueError, match="overwrite"):
+        build_plan.authorize(e.root, PROJECT, digest, "다시")
+    with pytest.raises(ValueError, match="초안"):
+        submit(dict(draft, objective="다른 목표"))
+    wid = submit(draft)["work_id"]
+    assert admission.show(wid, root=e.root)["receipt"]["resolution"]["planned"]["digest"] == digest
+    with pytest.raises(ValueError, match="이미 접수"):
+        submit(draft)
