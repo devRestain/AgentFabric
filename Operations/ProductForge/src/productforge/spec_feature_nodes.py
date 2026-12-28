@@ -30,10 +30,12 @@ import re
 import shutil
 import stat
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from productforge import executors as pf_executors
 from productforge import provider_slots as pf_slots
@@ -41,7 +43,7 @@ from productforge import source_pin, spec_graph, spec_graph_inputs, spec_referen
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
-from productforge.hc_client import HcClient, cleanup_pane, make_pane_name, run_interactive_node
+from productforge.hc_client import HcClient, ProviderLimitError, cleanup_pane, make_pane_name, run_interactive_node
 from productforge.integration_plan import WRITER_REFERENCE_FILE_BYTES, WRITER_REFERENCE_TOTAL_BYTES
 from productforge.models import SpecFeatureState
 from productforge.schemas import load_and_validate_result, schema_json
@@ -55,6 +57,7 @@ from productforge.spec_feature_graph import (
     is_scoped,
     scope_mode,
 )
+from productforge.work_method import PROVIDER_LIMIT
 from productforge.spec_v2_activities import (
     _KOREAN_SPEC_RULE,
     _KOREAN_SUMMARY_RULE,
@@ -1254,6 +1257,16 @@ async def bind_review_pin(ws: NodeWorkspace, pin: dict[str, str], *, harness: st
     return stale
 
 
+# A feature loop runs inside its own child workflow, so its Activity waits for the reset by itself.
+LIMIT_WAIT_CAP = timedelta(hours=6)
+LIMIT_WAIT_UNKNOWN = timedelta(minutes=75)  # four waits cover a five-hour window
+
+
+def _limit_failure(error: ProviderLimitError) -> ApplicationError:
+    wait = LIMIT_WAIT_UNKNOWN if error.reset is None else error.reset + timedelta(minutes=1)
+    return ApplicationError(str(error), type=PROVIDER_LIMIT, non_retryable=wait > LIMIT_WAIT_CAP, next_retry_delay=wait)
+
+
 async def _run_node(
     state: SpecFeatureState,
     ctx: FeatureContext,
@@ -1265,23 +1278,27 @@ async def _run_node(
     root: Path | None,
 ) -> dict[str, Any]:
     role = NODE_ROLES[node]
-    return await run_interactive_node(
-        role=role,
-        node=node,
-        prompt=prompt,
-        result_path=ws.result_path,
-        workflow_id=state["workflow_id"],
-        round_num=ws.round_num,
-        cwd=ws.root,
-        run_dir=state_run_dir(state["workflow_id"], root=root),
-        project=ctx.project,
-        hc=hc,
-        check_files=False,
-        slot=True,
-        slot_root=root,
-        executor_ref=_admitted_executor(state, role),
-        role_bindings=state.get("role_bindings"),
-    )
+    try:
+        return await run_interactive_node(
+            role=role,
+            node=node,
+            prompt=prompt,
+            result_path=ws.result_path,
+            workflow_id=state["workflow_id"],
+            round_num=ws.round_num,
+            cwd=ws.root,
+            run_dir=state_run_dir(state["workflow_id"], root=root),
+            project=ctx.project,
+            hc=hc,
+            check_files=False,
+            relaunch_limited=True,
+            slot=True,
+            slot_root=root,
+            executor_ref=_admitted_executor(state, role),
+            role_bindings=state.get("role_bindings"),
+        )
+    except ProviderLimitError as error:
+        raise _limit_failure(error) from None
 
 
 def _log_entry(

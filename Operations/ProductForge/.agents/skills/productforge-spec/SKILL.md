@@ -120,11 +120,13 @@ Follow `productforge-mode` §5 for wake and restart reconciliation. Use the coll
 Use the collector's `result_file` and assessment reference. A failed run, missing
 or contradictory evidence, or unresolved effects stop publication and redispatch.
 An `outcome_unknown` allocation or review effect (`*.compose`, `*.eval`) wrote nothing
-to the specification. It is settled for a redispatch once you observe that the Work
-is closed in Temporal, no provider pane of that Work is live, and the checkout is clean at the
-last recorded merge. Report those observations and the lost review, leave the old receipt as it
-is, and start a new Work only on the owner's confirmation. An unknown writing or merge effect
-stays blocking.
+to the specification, and a feature effect (`*.feature.<id>.n<k>`) writes only to its own task branch.
+Either is settled for a redispatch once you observe that the Work is closed in Temporal, no provider
+pane of that Work is live, and the checkout is clean at the last recorded merge or record commit.
+For a feature effect also observe that its task worktree is clean, and report its head and any commit
+of its own; a new Work for the same cycle number continues from that head. Report those observations
+and the lost result, leave the old receipt as it is, and start a new Work only on the owner's
+confirmation. An unknown shared repair, merge or record effect stays blocking.
 Require the checkout clean on `$PROJECT` at the reported `integration_head`, with
 the admitted base and returned commits in its history. Check the actual hunks
 against the scope, including that verify-only files did not change:

@@ -257,7 +257,7 @@ def _require_success(node: str, success: bool) -> None:
 
 def _verified_pass(result: dict) -> bool:
     return (result["result"] == "pass" and bool(result["verified_commit"])
-            and not result["outline_proposals"] and not any(q["blocking"] for q in result["questions"]))
+            and not any(q["blocking"] for q in result["questions"]))
 
 
 async def _feature_settled(segment, nid, eid, result, success):
@@ -275,10 +275,10 @@ async def _feature_settled(segment, nid, eid, result, success):
         segment.data.setdefault("verified_trees", {})[fid] = (result["verified_commit"], tree["files"])
 
 
-def _feature_record(out: dict) -> dict:
+def _feature_record(out: dict, *, managed: bool = False) -> dict:
     record = {key: out[key] for key in ("result", "reviews", "findings", "branch", "commit", "workflow_id",
                                         "detail_ran", "verified_commit", "review_modes", "adjustments", "evidence_requests")}
-    if out["outline_proposals"]:
+    if out["outline_proposals"] and not managed:
         record["result"] = "outline_proposal"
     elif any(q["blocking"] for q in out["questions"]):
         record["result"] = "needs_human"
@@ -290,7 +290,8 @@ def _feature_record(out: dict) -> dict:
 def _merge_inputs(segment, *_):
     plan = segment.data["plan"]
     outputs = {fid: segment.results[f"feature.{fid}"] for fid in plan["verify_scope"]}
-    features = {fid: _feature_record(result) for fid, result in outputs.items()}
+    features = {fid: _feature_record(result, managed=fid in plan.get("managed_assignments", ()))
+                for fid, result in outputs.items()}
     segment.data.update(outputs=outputs, features=features)
     order = list(features)
     if allocation := plan.get("allocation"):

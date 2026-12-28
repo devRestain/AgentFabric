@@ -106,10 +106,40 @@ def test_limit_detector_ignores_bare_codes_and_source_output(message, screen):
     ("Error: Codex error: insufficient_quota", ""),
     ("", "usage limit reached"),
     ("API Error: rate limit reached. Retry later.", ""),
+    ("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h3m9s.", ""),
     ("", "<tool_result>\nrate limit reached\n</tool_result>\nYou've hit your limit"),
 ])
 def test_limit_detector_accepts_explicit_provider_diagnostics(message, screen):
     assert hc_client._limit_status({"status": {"msg": message}}, screen)
+
+
+@pytest.mark.asyncio
+async def test_a_limited_turn_can_be_launched_again_after_the_reset(tmp_path, fake_hc_cls, monkeypatch):
+    hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"})
+    send, result = hc.send, tmp_path / "result.json"
+    reviewed = {"verdict": "pass", "summary": "검토했습니다.", "findings": [], "needs_human": False, "questions": []}
+
+    async def turn(pane, *args, **kwargs):
+        out = await send(pane, *args, **kwargs)
+        if len(hc.launched) == 1:
+            hc.panes[pane]["status"] = {"app": "antigravity", "state": "error", "msg":
+                                        "Individual quota reached. Please upgrade your subscription. Resets in 2h3m9s."}
+        else:
+            result.write_text(json.dumps(reviewed))
+        return out
+
+    async def attempt(number):
+        monkeypatch.setattr(hc_client, "_activity_attempt", lambda: number)
+        return await run_interactive_node(
+            "spec_issue_review", "feature_review", "Review", result, workflow_id="limit-test", round_num=1,
+            cwd=tmp_path, run_dir=tmp_path, command=["fake-provider"], executor_ref="claude:sonnet-5.6:high", hc=hc,
+            relaunch_limited=True)
+
+    hc.send = turn
+    with pytest.raises(hc_client.ProviderLimitError) as limited:
+        await attempt(1)
+    assert limited.value.reset == timedelta(hours=2, minutes=3, seconds=9) and len(hc.sent) == 1
+    assert (await attempt(2))["verdict"] == "pass" and len(hc.launched) == 2
 
 
 def test_pane_name_determinism_length_and_collision_safety() -> None:

@@ -32,7 +32,8 @@ from productforge.spec_feature_graph import (
     route_start,
     scope_mode,
 )
-from productforge.spec_feature_nodes import commit_feature_spec_activity
+from productforge.hc_client import ProviderLimitError
+from productforge.spec_feature_nodes import _limit_failure, commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
 
 from test_spec_feature_nodes import FEATURE_DETAILED, FEATURE_GAP, FID, PROJECT, git, make_repo, workspace_with
@@ -359,6 +360,38 @@ async def test_detail_outline_proposal_keeps_the_draft_but_never_goes_on(tempora
     assert result["verified_commit"] == "" and result["commit"] == git(repo, "rev-parse", "HEAD")
     assert git(repo, "log", "--format=%s", "-1") == f"spec({PROJECT}): detail {FID} c2"  # draft kept
     assert [n.status for n in notices if n.phase == "end"] == ["outline_proposal", "outline_proposal"]
+
+
+@pytest.mark.asyncio
+async def test_managed_detail_with_a_proposal_still_gets_its_review(temporal_env, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    script = Script(repo, reviews=[PASS])
+    script.detail = {"proposals": ["공유 계약의 문구를 지워 주세요."]}
+    result, _ = await run_child(temporal_env, repo, script, run_detail=True, goal="상세를 채운다.")
+    assert script.calls[-1][0] == "review" and result["result"] == "pass"
+    assert result["verified_commit"] == git(repo, "rev-parse", "HEAD")
+    assert result["outline_proposals"] == ["공유 계약의 문구를 지워 주세요."]
+
+
+@pytest.mark.asyncio
+async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(temporal_env, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    script = Script(repo, reviews=[PASS])
+    write, attempts = script.detail_fn, []
+
+    async def limited(state: SpecFeatureState) -> dict[str, Any]:
+        attempts.append(activity.info().attempt)
+        if len(attempts) == 1:
+            raise _limit_failure(ProviderLimitError("limit", timedelta(hours=2, minutes=3)))
+        return await write(state)
+
+    script.detail_fn = limited
+    result, _ = await run_child(temporal_env, repo, script, run_detail=True)
+    assert result["result"] == "pass" and attempts == [1, 2]
+    # The time-skipping server ignores the requested delay, so check the request itself.
+    assert _limit_failure(ProviderLimitError("limit", timedelta(hours=2))).next_retry_delay == timedelta(hours=2, minutes=1)
+    assert _limit_failure(ProviderLimitError("limit")).next_retry_delay == timedelta(minutes=75)
+    assert _limit_failure(ProviderLimitError("limit", timedelta(days=3))).non_retryable
 
 
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------
