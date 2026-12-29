@@ -31,6 +31,37 @@ _STATE = {"INTAKE": "처음 요청", "INTERVIEW": "답을 기다리는 중", "OU
           "APPROVED": "명세 병합됨", "BUILD": "구현 준비", "PARKED": "보류", "HALTED": "멈춤"}
 
 
+# Why the latest Cycle stopped, and what helps next.
+_STOPS = {
+    "outline": ("개요와 어긋나는 내용이 나와 멈췄습니다", "개요를 고칠지 그대로 둘지 정합니다."),
+    "question": ("소유자의 답을 기다리느라 멈췄습니다", "받은 답을 반영해 Cycle을 다시 시작합니다."),
+    "no_progress": ("같은 문제가 남고 나아지지 않아 멈췄습니다", "남은 문제를 보고 수정 방향을 새로 정합니다."),
+    "cycle_budget": ("정해 둔 Cycle 예산을 다 써서 멈췄습니다", "남은 문제를 보고 수정 방향과 추가 Cycle을 정합니다."),
+    "error": ("검토 결과를 받지 못해 멈췄습니다", "Cycle을 다시 실행합니다."),
+    "invalid_directions": ("통합 검토가 쓸 수 있는 수정 지시를 내지 못해 멈췄습니다", "전체 Cycle을 다시 실행할지 정합니다."),
+    "final_review": ("최종 검토를 통과하지 못해 멈췄습니다", "최종 검토의 지적을 보고 수정 방향을 정합니다."),
+    "slice_scope": ("승인한 범위 밖의 수정이 필요해 멈췄습니다", "작업 범위를 다시 정합니다."),
+    integration_plan.USAGE_LIMITED: ("모델 사용량 한도에 걸려 멈췄습니다", "사용량이 다시 찬 뒤 Cycle을 다시 시작합니다."),
+}
+
+
+def _standing(data: records.Records, cycles: list[dict], mode: dict) -> tuple[str, str]:
+    now, following = _STATE[mode["mode"]], _ACTIONS.get(mode["next_action"], mode["next_action"])
+    latest = cycles[-1] if cycles else None
+    if (not latest or latest["decision"] != "stop" or mode["mode"] not in {"HALTED", "CYCLE", "OUTLINE_REVIEW", "INTERVIEW"}
+            or data.resolve(latest["outline_approval"]) != mode.get("outline_approval")):
+        return now, following
+    reason = latest["stop_reason"]
+    if mode["mode"] == "HALTED" and reason == "outline":
+        reason = "cycle_budget"  # The owner kept the Outline, but no Cycle is left.
+    why, helps = _STOPS[reason]
+    if mode["mode"] == "HALTED" or ((reason, mode["mode"]) in {
+            ("question", "CYCLE"), (integration_plan.USAGE_LIMITED, "CYCLE"), ("outline", "OUTLINE_REVIEW")}
+            and not (mode.get("queued_adjustments") or mode.get("pending_directions"))):
+        following = helps
+    return f"{now} — C-{latest['cycle']}에서 {why}.", following
+
+
 def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset(), since: str = "") -> dict[str, str]:
     """Choices still in effect: judged resolved, not replaced by a task story, outside the merged cycles."""
     candidates: dict[str, tuple[str, str]] = {}
@@ -109,12 +140,14 @@ def _outline_changes(data: records.Records, tree, cutoff):
         yield story, pairs
 
 
-def _summary(data: records.Records, tree, cycles, mode, *, full=False, prefix="") -> list[str]:
-    lines = [f"- 지금: {_STATE[mode['mode']]}", f"- 다음: {_ACTIONS.get(mode['next_action'], mode['next_action'])}"]
+def _summary(data: records.Records, tree, cycles, mode, *, full=False, prefix="", facts=()) -> list[str]:
+    now, following = _standing(data, cycles, mode)
+    lines = [f"- 지금: {now}", f"- 다음: {following}"]
     if approval := mode.get("outline_approval"):
         lines.append(f"- 개요 승인: {approval}")
     if cycles:
         lines.append(f"- 최근 기록: C-{cycles[-1]['cycle']}")
+    lines.extend(facts)
     cutoff = next((row for row in reversed(data.approvals) if row.kind == "개요 전체"), None)
     changes = list(_outline_changes(data, tree, cutoff))
     choices = decided_directions(cycles, data.work_items(), since=cutoff.date if cutoff else "")
@@ -184,13 +217,14 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
                              spec_pr={k: v for k, v in pr.items() if k != "url"} if pr is not None else None, root=root)
     head = _git(project_dir.parent, "rev-parse", "HEAD")
     tree = spec_admission._ProjectTree(project_dir.parent, project_dir.name, _text(head.stdout), missing_ok=True) if not head.returncode else None
-    lines = ["# 현재 상태", "", *_summary(data, tree, cycles, mode)]
+    facts = []
     if pr and pr.get("url"):
-        lines.append(f"- 명세 검토: {pr['url']}")
+        facts.append(f"- 명세 검토: {pr['url']}")
     if authority_snapshot:
         events = _authority_events(data, project_dir, authority_snapshot)
         if events:
-            lines.append("- 대상 권위: " + "; ".join(events[:2]) + (f" 외 {len(events) - 2}건" if len(events) > 2 else ""))
+            facts.append("- 대상 권위: " + "; ".join(events[:2]) + (f" 외 {len(events) - 2}건" if len(events) > 2 else ""))
+    lines = ["# 현재 상태", "", *_summary(data, tree, cycles, mode, facts=facts)]
     lines.extend(["", f"명세 커밋: `{source_commit}` · {specs._utc(observed_at)}"])
     return "\n".join(lines) + "\n"
 
