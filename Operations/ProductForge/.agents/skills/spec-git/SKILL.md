@@ -106,18 +106,19 @@ squash/rebase merge; report them.
 
 ## 2. Commit blacksmith records
 
-At the workflow boundary, validate the records written by the calling skill.
-Inspect changed and staged paths before committing, substituting the exact
-record paths for the example below. Any other changed path stops the commit.
-Use the record-only check here so malformed Outline drafts do not block owner records.
-An `outline_edit` record is confirmed and committed only by `productforge.outline_change apply`, together with
-`spec/Outline.md` (`productforge-interview` §4). Do not commit that pair here; regenerate STATUS after it.
-Regenerate STATUS from the resulting commit, with the observed PR facts:
+At the workflow boundary, validate records written by `productforge.records`.
+Use the record-only check so a malformed Outline draft does not stop recording
+owner words. `records approval` and `outline_change apply` commit their own
+approval changes. For a story, stage only the exact created or changed paths
+(including the old name if answered); inspect all staged paths before commit.
+If the Outline parses, regenerate feature lists with `records features` and
+review and commit only those generated sections. Then regenerate the owner
+view from the resulting commit, with the observed PR facts:
 
 ```sh
 "$PY" -m productforge.specs check "$PW/$PROJECT" --records-only
 git -C "$SPECS" -C "$PW" status --short
-git -C "$SPECS" -C "$PW" add -- "$PROJECT/directions/D-4.md"
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/$STORY_PATH"
 git -C "$SPECS" -C "$PW" diff --cached --stat
 git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   -m "- what changed and why"
@@ -126,8 +127,8 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   --observed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --pr-state "$PR_STATE" --pr-draft "$PR_DRAFT" --pr-approved "$PR_APPROVED" \
   [--pr-url "$PR_URL"] --write
-git -C "$SPECS" -C "$PW" add -- "$PROJECT/STATUS.md"
-git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/현재-상태.md"
+git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate 현재-상태" \
   -m "- update after owner records"
 test -z "$(git -C "$SPECS" -C "$PW" status --porcelain)"
 ```
@@ -184,10 +185,9 @@ gh pr create --draft --repo "$REPO" --base main --head "$PROJECT" \
 gh pr edit --repo "$REPO" <number> --body-file <absolute-body-file>
 ```
 
-The body file (real newlines) states the problem and resulting behavior, REQ
-scope, `Specs@<sha>`, the latest outline round or cycle outcome, gate state,
-checks run and omitted, and: "Draft until converged. The owner's merge is the
-approval. Merge with Create a merge commit; never squash or rebase."
+Generate the draft body from the exact checked project head with
+`productforge.status pr-body "$PROJECT" --local "$PW"`. A generated draft does
+not imply convergence or owner approval.
 Reconcile uncertain creation with `gh pr list` before retrying.
 
 Once the draft PR is observed at the pushed head (created or updated), send its

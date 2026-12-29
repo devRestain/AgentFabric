@@ -18,7 +18,7 @@ Specs integration checkout containing `$PROJECT/` (`spec-git` steps 0–1).
 Observe project records and branch state without editing them. Get the current
 spec PR and verify an owner merge via `spec-git` step 5; observe applicable
 implementation PRs with the target Git procedure. Unavailable PR data,
-malformed records, inconsistent Q/ADR provenance or multiple active project
+malformed stories or approvals, or multiple active project
 PRs stop dependent effects.
 
 Retain observed PR state under `States/Operations/productforge/runs/<run-id>/prompts/`
@@ -32,11 +32,10 @@ supply the new submission's state, initially `none` until its draft opens.
 "$PY" -m productforge.modes "$PROJECT" --specs-root "$PW" --pr-json "$PR_JSON"
 ```
 
-`decisions` lists the accepted ADRs. Run this command and read that list at session
-start, after a compaction and before proposing or starting work, together with the
-brief and the latest directions; open an ADR when its reasons matter. If a
-conversation summary disagrees with the records, the records win. If it mentions a
-decision that is not recorded, ask the owner.
+`stories` lists what waits for an answer or action. Run this at session start,
+after compaction, and before proposing or starting Work. Read `현재-상태.md` and
+open the relevant stories by title. If a conversation summary disagrees with
+the records, the records win; ask the owner about an unrecorded decision.
 
 Use the returned `mode`, `next_action`, `reasons`, `cycle`, `outline_approval`,
 `pending_directions` and `queued_adjustments` with the priority table in
@@ -59,17 +58,17 @@ in `SPEC.md` §§3 and 5. Check project history before proposing a free legacy r
 a scoped failure does not reset bootstrap eligibility. For `final_review`, read the recorded final
 summary and findings, explain the next decision to the owner and leave the PR draft. After a focused
 or micro failure, propose an unfiltered full Cycle; never start it without confirmation. Route an
-open Q to the interview first. If the owner wants all nodes read, pass that request to
-`productforge-spec` without expanding edit scope. Show resolved reviewer choices from STATUS when
+blocking story to the interview first. If the owner wants all nodes read, pass that request to
+`productforge-spec` without expanding edit scope. Show resolved reviewer choices from 현재-상태 when
 relevant; route a replacement through `productforge-interview`.
 For a `slice_scope` stop, show the edits or evidence its summary names and return to
 `productforge-interview` for a plan amendment; do not retry unchanged or broaden the Work.
 An approved Outline changes in two ways only (`SPEC.md` §4). Route a change of a few sentences that keeps the
-feature list to an Outline sentence change in `productforge-interview` §4: the exact text is shown, the owner
-answers that change by its number, and no other "go on" counts. Route a new, split, merged or renamed feature, or
-a larger rewrite, to an `outline_revise`, which reopens the Outline and needs a whole new approval.
+feature list to the sentence-change procedure in `productforge-interview`: show
+exact text and accept only the numbered approval. A new, split, merged or renamed
+feature or a larger rewrite needs a reopening story and a whole new approval.
 For a slice, `outline_round` means the latest confirmed plan still has Outline changes to write,
-also after a failed or unfinished Outline: propose that D ID again.
+also after a failed or unfinished Outline: propose that story ID again.
 For a slice, verify default-branch authority separately from Specs approval and the integration head (see
 `spec-git` step 5). Hold the next slice until the previous candidate's merge or reviewed
 withdrawal is proved. Do not use an old target change contract for lane 0: use §3 only for
@@ -107,26 +106,26 @@ At the boundary required by `SPEC.md` §11, inspect workflow state via
 `productforge-runtime` §4 and check `hc ls --json`. While work is running,
 report the workflow and ask whether to wait or pursue an explicit owner stop.
 
-To park, flush the in-progress conversation record and write the confirmed
-`park` direction via the `productforge-interview` record procedure. After
+To park, record the owner's exact words as a `보류` approval through
+`productforge-interview`. After
 `spec-git` step 2, publish the update if the project has a configured upstream
 and an open draft PR. Send the notice below and report the commit, generated
-`## 재개 지점` and observed delivery outcome. Another project needs no park: the
+`현재-상태.md` and observed delivery outcome. Another project needs no park: the
 owner opens it with `blacksmith <project>`. To change target roots quit the old
 session and launch from the new root (`blacksmith-profile`).
 
 To resume in a fresh session, verify the boundary, read the resume point and
 its source records, and derive the mode (§1). Once the owner confirms, write
-the `resume` direction via the same record procedure and send the notice.
+a `다시 시작` approval via the same procedure and send the notice.
 Re-derive mode, report the resume point and propose the next action.
 
-Run the mode notice from `$R` with the committed direction's number `N`;
+Run the mode notice from `$R` with the committed approval number `APPROVAL`;
 use `NODE=park`, `STATUS=parked` or `NODE=resume`, `STATUS=resumed`. Omit
 `--link` if there is no PR URL. Follow `SPEC.md` §10 for notice policy.
 
 ```sh
 "$PY" -m productforge.notify event --project "$PROJECT" --node "$NODE" \
-  --status "$STATUS" --notice-id "$NODE:$PROJECT:D-$N" \
+  --status "$STATUS" --notice-id "$NODE:$PROJECT:$APPROVAL" \
   [--link "$PR_URL"] --summary "<short Korean summary>"
 ```
 
@@ -204,6 +203,6 @@ project and exact execution. A dead parent's panes cannot wake the new one.
 2. For a completed but unhandled workflow, use the collect procedure above,
    observe the records/PR and finish only the pending follow-ups.
 3. With no active or unhandled run, derive mode from current records and PR
-   state, read `## 재개 지점`, report mode and observed basis, then route. For
+   state, read `현재-상태.md`, report mode and observed basis, then route. For
    a planned BUILD between Works, resume its pending §2 follow-up in
    `productforge-build` only from verified collection or merge evidence.

@@ -58,6 +58,8 @@ Put each rule in its owner below; link to it instead of restating it.
 | `src/productforge/slice_plan.py` | Pinned SlicePlan grammar, selection and cap accounting. |
 | `src/productforge/spec_layout.py` | Single authority for four-level specification paths, feature metadata, day-1 feature skeletons and legacy cycle path mapping. |
 | `src/productforge/terms.py` | Grammar of a project's terms, their reading at a pin and the check of added words. |
+| `src/productforge/records.py` | Decision story and approval table grammar, writes, state changes, authored digests and old number resolution. |
+| `src/productforge/status.py` | Generated owner view and review PR body. |
 | `src/productforge/outline_change.py` | Showing and applying an owner-confirmed sentence change of an approved Outline. |
 | `config/model-guide.md` | Model traits and executor fit. |
 | `src/productforge/usage_policy.py` | Usage policy, including reserve and unmetered providers. |
