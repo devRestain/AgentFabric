@@ -23,7 +23,9 @@ PW="$WORKTREES/$PROJECT"
 Resolve these paths from that root; do not introduce a configurable root
 override. Every Git invocation starts with `git -C "$SPECS"`. An additional
 `-C "$PW"` or `-C "$TW"` selects the absolute linked checkout for commands
-that change or inspect its index, HEAD or files. All revision-bearing `log`,
+that change or inspect its index, HEAD or files. Names are Korean: add
+`-c core.quotepath=false` right after `git` to every command that prints file
+names, or read them back with `-z`. All revision-bearing `log`,
 `diff` and `show` commands end revisions with `--`. Run `gh` from `$SPECS`,
 always with the explicitly verified `--repo "$REPO"` (`OWNER/REPOSITORY`).
 
@@ -99,7 +101,8 @@ git -C "$SPECS" -C "$PW" merge --ff-only main \
   || git -C "$SPECS" -C "$PW" merge --no-edit main
 ```
 
-On conflict, keep the checkout as is, list `diff --name-only --diff-filter=U --`,
+On conflict, keep the checkout as is, list
+`git -c core.quotepath=false -C "$SPECS" -C "$PW" diff --name-only --diff-filter=U --`
 and report it to the owner for resolution through an authorized path; do not
 edit spec text or open an ad hoc writer pane. Repeated old conflicts suggest a
 squash/rebase merge; report them.
@@ -112,14 +115,15 @@ owner words. `records approval` and `outline_change apply` commit their own
 approval changes. For a story, stage only the exact created or changed paths
 (including the old name if answered); inspect all staged paths before commit.
 If the Outline parses, regenerate feature lists with `records features` and
-review and commit only those generated sections. Then regenerate the owner
+review and commit only those generated sections (a Cycle refreshes them in its
+own record commit; they are outside the spec digest and every pass basis). Then regenerate the owner
 view from the resulting commit, with the observed PR facts:
 
 ```sh
 "$PY" -m productforge.specs check "$PW/$PROJECT" --records-only
-git -C "$SPECS" -C "$PW" status --short
+git -c core.quotepath=false -C "$SPECS" -C "$PW" status --short
 git -C "$SPECS" -C "$PW" add -- "$PROJECT/$STORY_PATH"
-git -C "$SPECS" -C "$PW" diff --cached --stat
+git -c core.quotepath=false -C "$SPECS" -C "$PW" diff --cached --stat
 git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   -m "- what changed and why"
 "$PY" -m productforge.status render --specs "$PW" --project "$PROJECT" \
@@ -357,7 +361,7 @@ checkout. Check each task is clean and in scope, then integrate:
 
 ```sh
 test -z "$(git -C "$SPECS" -C "$TW" status --porcelain)"
-git -C "$SPECS" diff --name-only "_contract...$T" --
+git -c core.quotepath=false -C "$SPECS" diff --name-only "_contract...$T" --
 git -C "$SPECS" -C "$PW" merge --no-ff --no-edit "$T"
 git -C "$SPECS" -C "$PW" diff --check main --
 ```

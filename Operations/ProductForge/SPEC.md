@@ -221,7 +221,7 @@ Structural checks treat one file as one node (with external rules as table rows 
 
 `v2_outline_check` runs a, b (except uncited chapters), c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks, including uncited chapters after Detail. Only `v2_outline_check` and a sentence change check the Outline form against `pf-spec-author` (`기능 n` numbers exist, every table feature is named in a chapter, table links open, no REQ or `기준` links, Mermaid syntax), and only when `개요.md` differs from that of the latest approval. Mermaid syntax is checked headlessly with the locked `pele` dependency in ProductForge's runtime, through stdin with a five-second limit. Cycle preparation disallows pass reuse for features with graph findings, sends shared graph problems (`용어.md`, `외부-규칙.md`) to shared repair, and returns problems needing an Outline change to the Director.
 
-A feature's pass basis hashes everything its pass rests on: its own directory files, directly linked `기준` and sections of other requirements supplied to the feature, external rules (plus pinned contract excerpts and `위임:`), terms rows whose preferred word, forbidden word or code name occurs in the feature's files, valid stories, the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after a sentence-change approval and after a reopened whole-Outline approval (`개요 전체`), only features whose basis changed (and neighbours as before) re-check, while final review always runs.
+A feature's pass basis hashes everything its pass rests on: its own directory files (without the generated decision list), directly linked `기준` and sections of other requirements supplied to the feature, external rules (plus pinned contract excerpts and `위임:`), terms rows whose preferred word, forbidden word or code name occurs in the feature's files, valid stories and the waiting ones admitted to this Cycle, the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after a sentence-change approval and after a reopened whole-Outline approval (`개요 전체`), only features whose basis changed (and neighbours as before) re-check, while final review always runs.
 
 ### Opt-in sliced authority
 
@@ -247,13 +247,19 @@ and transfers for continued targets follow §7.
   contains choices and recommendation if any; `## 소유자의 말` quotes each
   message unchanged; `## 결정` explains the result without repeating it;
   `## 할 일` numbers each action as `- 1: …`; `## 바뀐 것` is program-written.
+  `features` says whom the decision concerns, not that every item goes to all of them. An item
+  names its own features at its start, `- 2 (기능 1, 3): …` or `- 2 (모든 기능): …`: all of them are
+  assigned and give a verdict before it closes. Without a name the Manager decides. `## 바뀐 것` names
+  the features that reported a change. An Outline sentence change is the only item of its story.
   Reserve `## 결정` for a product choice, which still explains the product if its
   tasks are `반영됨`. Put specification-only instructions in the situation and
   tasks; once `반영됨`, these stories do not appear in feature decision lists.
   Answering an open question may rename it once. Never rewrite recorded owner
   text. Mutable state and generated changes are outside the authored digest.
   Partial replacement names the newer story in the earlier story's generated
-  changes; a wholly replaced story points to the newer one. A Cycle carries
+  changes. For the part `할 일 <n>` it also withdraws that item if no Cycle has carried it out: the
+  delivered and digested text then names the newer story in its place, and the story closes when no
+  other item is open. Any other part is a note. A wholly replaced story points to the newer one. A Cycle carries
   out unfinished tasks cumulatively; wholly replacing waiting work is allowed
   only before a Cycle has carried it out. `I-<c>-<n> 대신` changes an earlier
   reviewer choice; a bare reference does not.
@@ -261,6 +267,8 @@ and transfers for continued targets follow §7.
   `Work 시작`, `보류`, `다시 시작`), exact owner message, `이전 번호` (migration
   only). An approval pins the Outline bytes at the commit appending the row.
   An Outline sentence change retains its separate approval in the story.
+  A record command that stopped after its commit is finished by the next one: files still at the
+  previous commit are brought to the recorded one.
   Old numbers resolve exactly once, through a story's `old` or the table;
   an imported approval does not approve the bytes of the converted Outline.
 - A reopening story has one task `개요 다시 조정`. A slice plan stays as one
@@ -330,8 +338,10 @@ and transfers for continued targets follow §7.
   investigations State. A story adopting a conclusion cites its source and
   note digest; a note by itself changes no decision.
 - The feature lists and `현재-상태.md` are generated (`records features` and
-  `status render`). Each feature lists its valid decisions. The owner view fits
-  about one screen of plain Markdown: current stage, next action, waiting items,
+  `status render`). Each feature lists its valid decisions; the Cycle's record step refreshes the
+  lists, which are outside the `spec/` digest and every pass basis. The owner view fits
+  about one screen of plain Markdown: current stage (after a stopped Cycle, why it stopped), next
+  action, PR link, waiting items,
   short Outline excerpts and the first sentence of still-effective team choices
   (`대신 정한 것`), with their Cycle. Both changes and choices start at the most
   recent whole-Outline approval, not a sentence approval. The PR body shows
@@ -694,8 +704,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    approvals of an unchanged Outline) does not consume ordinary allowance but still counts adjust attempts.
    Admission reserves one extra segment for each eligible exemption: that failure and the free
    bootstrap. A partially applied story does not reset it again.
-8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `현재-상태.md`
-   outside `spec/`, and sends the cycle-end notice. The terminal result carries the final cycle's
+8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `현재-상태.md`,
+   with the refreshed decision lists as the only change under `spec/`, and sends the cycle-end notice. The terminal result carries the final cycle's
    domain fields and record commit; earlier cycles remain in their committed records. The
    Director wakes at Work completion, not between segments.
 
