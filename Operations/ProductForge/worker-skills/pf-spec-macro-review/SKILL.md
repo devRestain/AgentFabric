@@ -10,7 +10,7 @@ Compare the approved Outline, `결정-000` (before the first approval), active s
 
 ## Reading a packet
 
-Read `outline.md` in full. Read the assigned nodes in `changed/` and their old versions or deletions in `before/`, then direct neighbours in `neighbours.md` and their full node files where needed. In `nodes.tsv`, each row gives a graph ID of this packet or a neighbour, its staged file(s), then its adjacent IDs. `all-nodes.tsv` has the same rows for the whole specification: search it for one ID, do not read it whole. Use the outline to find other conflicts. Open another node when you can name a concern; if it also needs a change, read its neighbours and repeat layer by layer. Use node IDs when discussing the graph; use source paths, not packet names, in citations and edits.
+Read `outline.md` in full. Read the assigned nodes in `changed/` and their old versions or deletions in `before/`, then direct neighbours in `neighbours.md` and their full node files where needed. In `nodes.tsv`, each row gives a graph ID of this packet or a neighbour, its staged file(s), then its adjacent IDs. `all-nodes.tsv` has the same rows for the whole specification: search it for one ID, do not read it whole. Use the outline to find other conflicts. Open another node when you can name a concern; if it also needs a change, read its neighbours and repeat layer by layer. Use node IDs when discussing the graph; use source paths, not packet names, in citations and edits. Decision stories live at `결정/<id>-*.md` (never `spec/결정/...`).
 
 ## Integrated review
 

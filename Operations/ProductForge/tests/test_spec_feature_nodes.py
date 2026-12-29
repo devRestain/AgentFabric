@@ -783,7 +783,7 @@ async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_
                       ("feature_review", nodes.run_feature_review)):
         extra = {"run_detail": True} if node == "detail" else {}
         extra["issues"] = [issue(1, "medium", "fixed")] if node == "feature_review" else []
-        state = make_state(repo, workflow_id=f"wf-adr-{node}", decisions=["결정-003"], **extra)
+        state = make_state(repo, workflow_id=f"wf-adr-{node}", decisions=["결정-003"], adjustments=["결정-004"], **extra)
         result = {"detail": detail_result(), "find_fix": {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False,
                                                              "questions": []},
                   "feature_review": review_result()}[node]
@@ -793,6 +793,7 @@ async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_
         ws = nodes.node_workspace(state["workflow_id"], node, 1, root=root)
         ctx_text = (ws.root / "ctx" / "decisions.md").read_text(encoding="utf-8")
         assert "최신순으로 정렬한다" in ctx_text and "인기순은 제공하지 않는다" in ctx_text
+        assert "결정-004: 미고정 대기 결정" in ctx_text
         assert "최신순으로 정렬한다" in prompt_of(root, state, node, 1)
         assert not (ws.root / "decisions").exists()
 

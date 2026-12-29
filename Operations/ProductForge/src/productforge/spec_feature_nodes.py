@@ -1466,7 +1466,9 @@ async def run_feature_detail(
         project_dir = ctx.worktree / ctx.project
         adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get("adjustments", [])),
                                                           only=set(state.get("directives", [])) if state.get("goal") else None)
-        decisions_text = format_decisions_context(project_dir, list(state.get("decisions", [])), ctx.band)
+        decisions_text = format_decisions_context(
+            project_dir, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
+        )
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
@@ -1594,7 +1596,7 @@ async def run_feature_find_fix(
             raise ValueError("find_fix is not permitted for this feature task")
         ctx = await load_context(state)
         decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
+            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
         )
     except ValueError as exc:
         _fail_fast(exc)
@@ -1693,7 +1695,7 @@ async def run_feature_review(
     try:
         ctx = await load_context(state, include_findings=review_num > 1)
         decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
+            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
         )
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
@@ -1899,7 +1901,7 @@ async def run_feature_fix(
             raise ValueError("fix is not permitted in a review-only task")
         ctx = await load_context(state, include_findings=True)
         decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
+            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
         )
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
