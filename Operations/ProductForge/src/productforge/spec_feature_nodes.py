@@ -521,11 +521,12 @@ def format_adjust_context(
 def format_decisions_context(
     project_dir: Path, ids: list[str], band: tuple[int, int]
 ) -> str:
-    """Give a feature its valid decisions and relevant waiting stories."""
+    """Give a feature its valid decisions and only the waiting stories pinned for this turn."""
     data = records.Records.from_dir(project_dir)
     layout = spec_layout.from_project_dir(project_dir)
     feature = next((feat.number for feat in layout.features if feat.band == band), None)
-    selected = {story.id: story for story in data.valid(feature) + data.waiting(feature)}
+    pinned = set(ids)
+    selected = {story.id: story for story in data.valid(feature) + [s for s in data.waiting(feature) if s.id in pinned]}
     return "\n\n".join(story.authored for story in selected.values()) or "(없음)"
 
 

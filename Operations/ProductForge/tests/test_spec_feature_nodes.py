@@ -772,6 +772,13 @@ async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_
         assert expected in text, expected
     assert "비공개 요약" not in text
 
+    records.write_story(project, "결정-004", "미고정 대기 결정", status="반영-기다림", situation="아직 미고정",
+                        words=["보류 중."], tasks="- 1: 나중에 반영", features=[2])
+    filtered = nodes.format_decisions_context(project, ["결정-001", "결정-003"], (200, 299))
+    assert "결정-004" not in filtered
+    included = nodes.format_decisions_context(project, ["결정-001", "결정-003", "결정-004"], (200, 299))
+    assert "결정-004: 미고정 대기 결정" in included
+
     for node, run in (("detail", nodes.run_feature_detail), ("find_fix", nodes.run_feature_find_fix),
                       ("feature_review", nodes.run_feature_review)):
         extra = {"run_detail": True} if node == "detail" else {}
