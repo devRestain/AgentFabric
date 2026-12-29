@@ -153,7 +153,7 @@ else:
     assert manual.read_text() == "test manual\n"
     expected_skills = [part for name in names for part in ("--skill", str(skills / name / "SKILL.md"))]
     assert shlex.split(run[11]) == [
-        "exec", "env", "TZ=Asia/Seoul", "pi", "--agent-dir", str(agent),
+        "exec", "env", "TZ=Asia/Seoul", "PF_PROJECT=demo", f"PF_SPECS={root / 'Vaults/Specs'}", "pi", "--agent-dir", str(agent),
         "--session-dir", str(root / "States/Operations/productforge/blacksmith/sessions/demo"), "-c",
         "--no-context-files", "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-skills",
         *expected_skills, "--skill", str(window), "-e", str(director / "guard.ts"), "--append-system-prompt", str(director / "SOUL.md"),
@@ -185,7 +185,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 const { default: guard } = await import(process.argv[2]);
 let hook;
-guard({ on(event, callback) { assert.equal(event, "tool_call"); hook = callback; } });
+guard({ on(event, callback) { if (event === "tool_call") hook = callback; } });
 const invoke = (toolName, input, confirm) => hook({ toolName, input }, {
   cwd: process.cwd(), hasUI: !!confirm, ui: { confirm },
 });
@@ -197,7 +197,7 @@ const layouts = [
   "Tmp/worktrees/Vaults/Specs/wt/demo/F1-c2/demo",
 ];
 for (const layout of layouts) {
-  for (const path of [`${layout}/spec/index.md`, resolve(layout, "spec/a b.md")]) {
+  for (const path of [`${layout}/spec/Outline.md`, resolve(layout, "spec/a b.md")]) {
     for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
     for (const redirect of [">>", ">&", "&>", "&>>"]) {
       const command = `echo probe ${redirect}'${path}'`;
@@ -216,7 +216,7 @@ for (const path of ["@Vaults/Specs/demo/../demo/spec/change.md",
   for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
 
 const project = layouts[1];
-const spec = `${project}/spec/index.md`;
+const spec = `${project}/spec/Outline.md`;
 for (const command of [
   "git add -A", "git add --all", "git add -- .", "git -C project add ./",
   "git add -u", "git add --update", "git add *", "git add :/", "git add -- :/",
@@ -232,14 +232,14 @@ for (const command of [
 for (const command of [
   'printf probe > "$PW/$PROJECT/spec/x"', 'touch "${TW}/${PROJECT}/spec/x"',
   'cp note "$PW/spec/x"', 'rm -rf "$PW/spec"',
-  'cd "$PW/$PROJECT" && tee spec/index.md', 'git -C "$PW/$PROJECT" restore -- spec/index.md',
+  'cd "$PW/$PROJECT" && tee spec/Outline.md', 'git -C "$PW/$PROJECT" restore -- spec/Outline.md',
   `cd ${project} && echo probe | tee -a spec/extra.md`,
   `sed -i.bak 's/a/b/' ${spec}`, `perl -pi -e 's/a/b/' ${spec}`,
   `touch ${spec}`, `truncate -s 0 ${spec}`, `ln -s note ${spec}`, `rsync note ${spec}`,
   `cp note ${spec} 2>/dev/null`, `cp -t ${project}/spec note`,
   `mv ${spec} note`, `mv note ${spec}`, `rm -rf ${project}/spec`, `dd if=note of=${spec}`,
   `git checkout HEAD -- ${spec}`, `git restore ${spec}`, `git rm ${spec}`, `git mv note ${spec}`,
-  `git -C ${project} restore -- spec/index.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
+  `git -C ${project} restore -- spec/Outline.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
   `rm -r scratch; touch ${spec}`, `sudo rm -rf ${project}/spec`,
   `if false; then true; else touch ${spec}; fi`, `time touch ${spec}`, `nohup touch ${spec}`,
   `echo probe 2>&1 > ${spec}`,
@@ -280,6 +280,62 @@ for (const command of [
   }
 }
 ''')
+
+
+def test_guard_adds_the_current_terms_and_freezes_without_them(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if not node or int(subprocess.check_output([node, "--version"], text=True).strip().split(".")[0][1:]) < 23:
+        pytest.skip("blacksmith guard not tested: put Node 23+ on PATH")
+    specs = tmp_path / "Specs"
+    demo = specs / "demo"
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(specs), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                       check=True, capture_output=True)
+
+    def commit(name, text):
+        path = demo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        git("add", "--", f"demo/{name}")
+        git("commit", "-m", name)
+
+    def turn(**env):
+        """One turn: the prompt it gets, then the reasons that refuse a write, a commit, a dispatch and a read."""
+        out = subprocess.run([node, "--input-type=module", "-", (bs.repo_root() / bs.SOURCE_DIR / "guard.ts").as_uri()],
+                             cwd=tmp_path, check=True, text=True, capture_output=True,
+                             env={**os.environ, "PF_PROJECT": "demo", "PF_SPECS": str(specs), **env}, input=r"""
+const { default: guard } = await import(process.argv[2]);
+const hooks = {};
+guard({ on(event, callback) { hooks[event] = callback; } });
+const started = await hooks.before_agent_start({ systemPrompt: "BASE" }, {});
+const call = async (toolName, input) => (await hooks.tool_call({ toolName, input }, { cwd: process.cwd() }))?.reason;
+console.log(JSON.stringify([started?.systemPrompt, await call("write", { path: "brief.md" }),
+  await call("bash", { command: "echo x > STATUS.md" }), await call("bash", { command: "git commit -m x" }),
+  await call("bash", { command: '"$PY" -m productforge.work start "$WORK_ID"' }),
+  await call("bash", { command: "git log 2>/dev/null" })]));
+""").stdout
+        return json.loads(out)
+
+    specs.mkdir()
+    git("init", "-b", "main")
+    git("commit", "--allow-empty", "-m", "start")
+    assert turn() == [None] * 6  # no project branch yet
+    git("checkout", "-b", "demo")
+    commit("directions/D-1.md", "---\nkind: outline_revise\n---\n")
+    assert turn() == [None] * 6  # nothing is approved yet
+    commit("directions/D-2.md", "---\nkind: outline_approve\n---\n")
+    prompt, *refused, read = turn()
+    assert prompt.startswith("BASE") and "용어.md" in prompt and read is None
+    assert len(refused) == 4 and all("용어.md" in reason for reason in refused)
+    commit("spec/용어.md", "# 용어\n첫 번째\n")
+    prompt, *rest = turn()
+    assert prompt.startswith("BASE") and prompt.endswith("# 용어\n첫 번째") and rest == [None] * 5
+    commit("spec/용어.md", "# 용어\n두 번째\n")
+    assert turn()[0].endswith("두 번째")  # read again every turn, from the project branch
+    git("checkout", "main")
+    assert turn()[0].endswith("두 번째")
+    assert "launcher" in turn(PF_PROJECT="")[1]
 
 
 def test_skill_front_matter_parses_as_yaml() -> None:

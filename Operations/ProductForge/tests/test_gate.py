@@ -62,9 +62,9 @@ Where should documents be saved?
 
     def test_one_failure_is_reported_alone(self):
         self.assertEqual(self.run_gate(high=1)["failures"], ["1 open high-severity issue(s)"])
-        path = self.project / "spec/index.md"
-        self.write("spec/index.md", path.read_text(encoding="utf-8").replace("[공유 계약](contracts/index.md)", ""))
-        self.assert_failure("spec/index.md: must link to contracts/index.md")
+        path = self.project / "spec/Outline.md"
+        self.write("spec/Outline.md", path.read_text(encoding="utf-8").replace("[공유 계약](contracts/index.md)", ""))
+        self.assert_failure("spec/Outline.md: must link to contracts/index.md")
 
     def test_digest_format_and_repeatability(self):
         digest = spec_digest(self.project)
@@ -386,7 +386,7 @@ class GateV2Tests(unittest.TestCase):
 
     def test_structure_and_outline_approval(self):
         for value in (False, None, "yes"):
-            self.assert_failure("outline_approve", outline_approved=value)
+            self.assert_failure("not the approved one", outline_approved=value)
         replace(self.project, "spec/features/search/requirements.md", "../save-note/index.md", "../save-note/gone.md")
         self.assert_failure("broken link")
         replace(self.project, "spec/features/search/requirements.md", "## REQ-101:", "## REQ-250:")

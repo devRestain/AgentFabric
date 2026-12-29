@@ -20,6 +20,7 @@ from productforge import executors as pf_executors, work_records
 from productforge import provider_slots as pf_slots
 from productforge.pane_names import make_pane_name
 from productforge.schemas import load_and_validate_result
+from productforge.terms import Terms
 
 logger = logging.getLogger("productforge.hc_client")
 
@@ -177,6 +178,7 @@ def append_launch_log(
     role: str,
     command: list[str],
     cwd: Path,
+    terms: str,
     address: str | None = None,
     executor: str | None = None,
 ) -> None:
@@ -193,6 +195,7 @@ def append_launch_log(
         "command": command,
         "cwd": str(cwd),
         "address": address,
+        "terms": terms,
     }
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as fh:
@@ -242,6 +245,19 @@ class HcClient:
         """Write the role brief and harness files a launch needs and trust its folder (idempotent)."""
         pf_executors.materialize(launch)
         pf_executors.trust_workspace(launch, cwd)
+        if idle := pf_executors.unused_terms(launch):
+            commands = await self._live_commands()
+            for folder in idle:
+                if not any(folder.name in command for command in commands):
+                    pf_executors.remove_terms(folder)
+
+    async def _live_commands(self) -> list[str]:
+        """The command lines of every live terminal; they name the brief or agent file a pane uses."""
+        code, out, err = await self.exec_hc("ls", "--json")
+        if code != 0:
+            raise RuntimeError(f"hc ls failed (exit={code}): {err.strip()}")
+        rows = [await self.get(row["address"]) for row in json.loads(out)["terminals"] if row.get("state") == "live"]
+        return [" ".join(row["argv"]) for row in rows if row]
 
     async def run_bg(
         self, name: str, cwd: Path, command: list[str]
@@ -661,6 +677,7 @@ async def run_interactive_node(
     round_num: int,
     cwd: str | Path,
     run_dir: str | Path,
+    terms: Terms,
     project: str | None = None,
     expected_digest: str | None = None,
     hc: HcClient | None = None,
@@ -692,6 +709,9 @@ async def run_interactive_node(
     5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
     6. `hc kill` + `hc rm` the pane after a valid result.
 
+    `terms` go into the system instructions, never into the prompt. A finished result or live pane
+    launched with another version of the terms is dropped, not adopted.
+
     Optional capacity and scope (callers without them behave exactly as before):
 
     - `check_files`: validate a whole-spec writer's files against `cwd` while the pane can still
@@ -710,9 +730,9 @@ async def run_interactive_node(
     if command is None:
         if executor_ref is not None:
             launch = pf_executors.resolve_admitted(role, executor_ref, role_bindings=role_bindings or {},
-                                                   harness=harness, root=slot_root)
+                                                   harness=harness, root=slot_root, terms=terms)
         else:
-            launch = pf_executors.resolve(role, harness)
+            launch = pf_executors.resolve(role, harness, terms=terms)
     resolved_cmd = list(command) if command is not None else list(launch.argv)
     hc_client = hc or HcClient()
     attempt = _activity_attempt()
@@ -787,6 +807,17 @@ async def run_interactive_node(
     if rejection is not None and rejection.exists():
         await reject(**json.loads(rejection.read_bytes()))
 
+    launches = ([row for row in map(json.loads, launch_log.read_text(encoding="utf-8").splitlines())
+                 if row.get("pane") == pane] if launch_log.is_file() else [])
+    found = None
+    used = next((row["terms"] for row in reversed(launches) if "terms" in row), "")
+    if not used and (found := await hc_client.get(pane)) and any(terms.key in part for part in found.get("argv", ())):
+        used = terms.digest  # A crash can lose the log line; the pane's own command still names its brief.
+    if used != terms.digest and (used or result_p.exists() or found):
+        logger.info("Dropping pane=%s and its result: launched with other terms (%s)", pane, used or "unknown")
+        await _finish_pane()
+        result_p.unlink(missing_ok=True)
+
     # Reconcile step 1: adopt existing valid result without launching.
     existing_data, _ = load_and_validate_result(node, result_p, **validate_kwargs)
     if existing_data is not None:
@@ -826,11 +857,10 @@ async def run_interactive_node(
     launched_now = False
     if info is not None and info.get("state") != "live":
         await reject_limit(info)
-    if executor_ref is not None and attempt > 1 and (info is None or info.get("state") == "finished") and launch_log.is_file():
+    if executor_ref is not None and attempt > 1 and (info is None or info.get("state") == "finished") and launches:
         # A timed-out Activity may have started a turn. If it cannot be adopted,
         # absence of a result is not permission to repeat the external effect.
-        launches = [row for row in map(json.loads, launch_log.read_text().splitlines()) if row.get("pane") == pane]
-        if launches and "ended" not in launches[-1]:
+        if "ended" not in launches[-1]:
             raise RuntimeError(f"Previously launched pane {pane} has no adoptable result or live session")
     if info is not None and info.get("state") == "finished":
         logger.info("Removing stale finished pane=%s before relaunch", pane)
@@ -904,6 +934,7 @@ async def run_interactive_node(
             role=role,
             command=resolved_cmd,
             cwd=cwd_p,
+            terms=terms.digest,
             address=launch_res.get("address"),
             executor=launch.executor if launch is not None else None,
         )

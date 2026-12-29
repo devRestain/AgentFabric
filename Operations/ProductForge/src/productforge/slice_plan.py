@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 import re
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 D_ID = re.compile(r"D-[1-9][0-9]*")
 FID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -25,7 +25,6 @@ class SlicePlan(TypedDict):
     spec_scope: dict
     spec_adds: list[str]
     target_paths: list[str]
-    page_rows: NotRequired[dict[str, str]]
 
 
 def _object(pairs: list[tuple[str, object]]) -> dict:
@@ -102,7 +101,7 @@ def normalize_scope(plan: SlicePlan, base: str) -> dict:
 def validate_plan(value: object) -> SlicePlan:
     from productforge.spec_boundary import _parse_spec_path
 
-    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan", optional={"page_rows"})
+    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
     if not _matches(D_ID, plan["slice_id"]):
         raise ValueError("slice_id must be D-<n>")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
@@ -121,11 +120,6 @@ def validate_plan(value: object) -> SlicePlan:
     changed = edited | transfers.keys()
     if not changed or changed & verify_only:
         raise ValueError("slice must edit or transfer a feature and cannot write verify-only features")
-
-    rows = plan.get("page_rows", {})
-    if (not isinstance(rows, dict) or rows.keys() - changed or any(not _text(name) for name in rows.values())
-            or len(set(rows.values())) != len(rows)):
-        raise ValueError("page_rows must map edited or transferred features to distinct owner-page feature names")
 
     def review_entry(value: object, *, preserve: bool) -> bool:
         text_key = "invariant" if preserve else "description"

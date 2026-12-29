@@ -9,9 +9,11 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from productforge import lanes
+from productforge.terms import Terms
+from spec_tree import TERMS
 
 
-STATE = {"request": "정렬 오류를 고쳐 주세요.",
+STATE = {"request": "정렬 오류를 고쳐 주세요.", "terms": TERMS,
          "requirements": [{"id": "REQ-1", "title": "목록 정렬"}],
          "criteria": [{"id": "AC-1-1", "text": "목록이 정렬된다.", "verify": "정렬 순서를 관찰한다."}]}
 KEY = "synthetic-offline-secret-1234"
@@ -175,6 +177,8 @@ async def test_default_sdk_client_uses_exact_logged_wire_body(tmp_path):
     lambda state: state.update(request=""),
     lambda state: state.update(requirements="REQ-1"),
     lambda state: state["requirements"][0].update(id="REQ-0"),
+    lambda state: state.pop("terms"),
+    lambda state: state.update(terms=" "),
     lambda state: state["criteria"][0].update(id="AC-1"),
     lambda state: state["criteria"][0].update(verify=""),
 ])
@@ -206,6 +210,7 @@ def cli(tmp_path, monkeypatch):
     acceptance.load_spec_files = load
     acceptance.parse_acceptance = lambda source: criteria
     monkeypatch.setitem(sys.modules, "productforge.acceptance", acceptance)
+    monkeypatch.setattr(lanes.terms, "read", lambda root, project, sha: Terms(project, TERMS, "sha256:" + "0" * 64))
     request = tmp_path / "request.txt"
     request.write_text(STATE["request"])
     args = ["classify", "--project", "demo", "--spec-sha", "a" * 40,
@@ -222,6 +227,7 @@ def test_cli_default_selection(cli, tmp_path, monkeypatch, capsys):
     assert loads == [(tmp_path / "specs", "a" * 40, "demo")]
     state = client.calls[0]["state"]
     assert [item["id"] for item in state["requirements"]] == ["REQ-1", "REQ-2"]
+    assert state["terms"] == TERMS
     assert state["criteria"] == []  # only cited criteria are sent
 
 

@@ -11,6 +11,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from productforge import config, gate, integration_plan, schemas, spec_graph_inputs, spec_references, specs
+from productforge import terms as project_terms
 from productforge.git_ops import ensure_task_worktree, head_commit, merge_head
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.source_pin import _git
@@ -53,8 +54,8 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
     if not paths:
         return commit, []
     after = dict(gate._files(worktree / params.project / "spec"))
-    if after.get("index.md") != before.get("index.md"):
-        raise ValueError("소유자 페이지는 사이클에서 바꿀 수 없습니다.")
+    if after.get("Outline.md") != before.get("Outline.md"):
+        raise ValueError("Outline은 사이클에서 바꿀 수 없습니다.")
     if after.get("map.md") != before["map.md"]:
         old = specs.parse_feature_map_text(before["map.md"].decode(), link_cells=True)["features"]
         new = specs.parse_feature_map_text(after.get("map.md", b"").decode(), link_cells=True)["features"]
@@ -73,6 +74,7 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
                 if not low <= int(req[4:]) <= high:
                     raise ValueError(f"{fid}: 기존 {req}가 변경된 번호 범위를 벗어납니다.")
     new_failures = set(specs._outline_failures(list(after.items()))) - set(specs._outline_failures(list(before.items())))
+    new_failures.update(project_terms.added_failures(before, after))
     if new_failures:
         raise ValueError("\n".join(sorted(new_failures)))
     return commit, sorted(paths)
@@ -95,9 +97,10 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
     def validate(_result: dict) -> None:
         _validated_paths(worktree, params, before, allowed, subject)
 
+    terms = await asyncio.to_thread(project_terms.read, worktree, params.project, params.base_commit)
     if task["head"] != params.base_commit:
         validate({})
-        return {"commit": task["head"], "branch": branch}
+        return {"commit": task["head"], "branch": branch, "terms": terms.digest}
 
     directory = config.run_dir(params.workflow_id, base)
     result_path = directory / "shared_repair.json"
@@ -115,7 +118,7 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
                                    workflow_id=params.workflow_id, round_num=params.cycle, cwd=worktree, run_dir=directory,
                                    hc=hc, check_files=False, correct_draft=True, slot=True, slot_root=base,
                                    role_bindings=params.role_bindings,
-                                   executor_ref=params.executor_ref)
+                                   executor_ref=params.executor_ref, terms=terms)
     except PaneOutputError as error:
         return {"errors": error.validation_error.splitlines()}
     finally:
@@ -125,7 +128,7 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
         await asyncio.to_thread(_git, worktree, "add", "--", *changed, check=True)
         await asyncio.to_thread(_git, worktree, "commit", "-m", subject, check=True)
         commit = await head_commit(worktree)
-    return {"commit": commit, "branch": branch}
+    return {"commit": commit, "branch": branch, "terms": terms.digest}
 
 
 @activity.defn(name="v2_repair_shared_spec")

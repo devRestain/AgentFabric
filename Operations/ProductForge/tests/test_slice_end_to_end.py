@@ -63,9 +63,9 @@ def files_for_outline(intent, round_num, previous=None):
     files = {name: text for name, text in DOCUMENTS.items()
              if not name.startswith("features/") or name == "features/search/index.md"}
     files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
-    files["index.md"] = owner_page({"search": "검색"}, title="이어 쓰기").replace(
+    files["Outline.md"] = owner_page({"search": "검색"}, title="이어 쓰기").replace(
         "[검색](features/search/index.md)", "[검색](features/search/index.md), 메모 저장")
-    files["index.md"] += "\n[흐름 설명](background/flow.md) [출처](background/sources.md)\n"
+    files["Outline.md"] += "\n[흐름 설명](background/flow.md) [출처](background/sources.md)\n"
     files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
                        .replace("|---|---|---|---|", "|---|---|---|---|---|")
                        .replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |"))
@@ -208,7 +208,6 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         plan["slice_id"] = f"D-{direction}"
         plan["target_paths"].append(TRACE)
         plan["transfers"] = {"search": intent} if intent else {}
-        plan["page_rows"] = {"search": "검색"}
         plan["change"][0]["requirements"] = ["REQ-100"]
         for name, text in files.items():
             path = checkout / PROJECT / "spec" / name
@@ -242,8 +241,8 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         _commit(checkout)
         await outline(plan, number, files, investigate=investigate)
         outline_head = git(checkout, "rev-parse", "HEAD")
-        assert specs.main(["page-unchanged", outline_head, "--scope-ref", f"D-{number}",
-                           "--project-dir", str(checkout / PROJECT)]) == (0 if history else 1)
+        changed = not history or "spec/Outline.md" in {row["path"] for row in plan["spec_scope"]["edits"]}
+        assert specs.main(["outline-unchanged", outline_head, "--project-dir", str(checkout / PROJECT)]) == int(changed)
         _direction(checkout, number + 2, "outline_approve", "confirmed")
         admission_pin = _commit(checkout)
         first_cycle = len(specs.parse_cycles(checkout / PROJECT)) + 1
@@ -482,7 +481,7 @@ async def test_slice_build_workflow_aggregate_gate(example, temporal_env, monkey
 async def test_legacy_full_and_inline_work_inputs_unchanged(spec_project):
     e = spec_project
     for draft in (_draft(e), _draft(e, mode="scoped", scope={"mode": "focused", "base_commit": e.head,
-                  "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
+                  "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
         row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
         shown = admission.show(row["work_id"], root=e.root)
         assert not shown["verification_errors"]
@@ -498,7 +497,7 @@ async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_p
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/index.md"]
+    plan["spec_adds"] = ["spec/Outline.md"]
     plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)

@@ -1,14 +1,15 @@
-"""Compose one full Spec Cycle from pinned rework, without opening the Specs worktree."""
+"""Compose one full Spec Cycle from pinned rework; the Manager itself never opens the Specs worktree."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import config, integration_plan, schemas, spec_graph
+from productforge import config, integration_plan, schemas, spec_graph, terms as project_terms
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, ComposeSpecCycleOutput
 from productforge.work_method import DEFINITE_FAILURE, PROVIDER_LIMIT
@@ -75,6 +76,8 @@ async def run_compose_spec_cycle(params: ComposeSpecCycleInput, *, root: Path | 
             raise ValueError("Cycle composition State must not traverse symlinks")
     features = [row["feature"] for row in params.feature_summaries]
 
+    terms = await asyncio.to_thread(project_terms.read, params.worktree, params.project, params.base_commit)
+
     def validate(output: dict) -> None:
         errors = integration_plan.validate_plan(output, params.rework, features, answered_questions=params.answered_questions,
                                                 shared_names=params.shared_names)
@@ -88,13 +91,13 @@ async def run_compose_spec_cycle(params: ComposeSpecCycleInput, *, root: Path | 
                 role=role, node=node, prompt=_prompt(params), result_path=result_path,
                 workflow_id=params.workflow_id, round_num=params.cycle, cwd=run_dir, run_dir=run_dir,
                 hc=hc, check_files=False, slot=True, slot_root=base, role_bindings=params.role_bindings,
-                executor_ref=params.executor_ref,
+                executor_ref=params.executor_ref, terms=terms,
             )
         except PaneOutputError as error:
-            return ComposeSpecCycleOutput(errors=error.validation_error.splitlines())
+            return ComposeSpecCycleOutput(errors=error.validation_error.splitlines(), terms=terms.digest)
     finally:
         schemas.result_validator.reset(token)
-    return ComposeSpecCycleOutput(plan=output)
+    return ComposeSpecCycleOutput(plan=output, terms=terms.digest)
 
 
 @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)

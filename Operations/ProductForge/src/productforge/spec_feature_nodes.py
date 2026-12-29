@@ -40,6 +40,7 @@ from temporalio.exceptions import ApplicationError
 from productforge import executors as pf_executors
 from productforge import provider_slots as pf_slots
 from productforge import source_pin, spec_graph, spec_graph_inputs, spec_references, specs
+from productforge import terms as project_terms
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
@@ -311,6 +312,7 @@ class FeatureContext:
     graph_files: dict[str, str]
     graph_notes: list[str]
     structure: list[dict[str, Any]]
+    terms: project_terms.Terms  # at the run's base commit
 
     @property
     def rel(self) -> str:
@@ -333,6 +335,7 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
     for content in tree.values():
         content.decode("utf-8")
     before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
+    terms = await asyncio.to_thread(project_terms.read, wt, project, base)
     prefix = specs.feature_paths_prefix(fid)
     parsed = specs.parse_feature_map_text(before[specs.FEATURE_MAP_PATH].decode("utf-8"))
     entry = next((item for item in parsed["features"] if item["id"] == fid), None)
@@ -355,6 +358,8 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
                 *(f"spec/{prefix}facts.md: Define {name!r} as a fact alias. This task assigns its definition to this feature."
                   for name in state.get("defines", ()) if name not in graph.defined_names),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
+    failures.extend(project_terms.added_failures(before, {
+        **before, **{prefix + name: content for name, content in tree.items()}}))
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
     graph_files = {"outline.md": spec_graph.outline(graph)}
@@ -368,7 +373,7 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
     return FeatureContext(project, fid, wt, head, tuple(entry["band"]), entry["summary"], feature_text,
                           list(dict.fromkeys(_REQ_HEADING.findall(feature_text))), tree, graph_files,
                           [spec_graph_inputs.location(note) for note in notes
-                           if spec_graph_inputs.feature_owner(graph, note) == fid], structure)
+                           if spec_graph_inputs.feature_owner(graph, note) == fid], structure, terms)
 
 
 def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -832,7 +837,7 @@ Apply ONLY the approved edits listed below to the files under `work/` that their
 - Do NOT hunt for new issues, do NOT rewrite untouched text, and do NOT fill unrelated AC/Verify
   gaps outside the admitted ranges.{micro_note}
 - If fixing an admitted issue genuinely requires changes outside the admitted ranges or in shared
-  contracts/ontology/index/other features, do NOT edit outside scope: report shared changes in
+  contracts/terms/Outline/other features, do NOT edit outside scope: report shared changes in
   `"outline_proposals"` (or set `"needs_human": true` with a blocking question if a product
   decision is required).
 
@@ -1291,6 +1296,7 @@ async def _run_node(
             round_num=ws.round_num,
             cwd=ws.root,
             run_dir=state_run_dir(state["workflow_id"], root=root),
+            terms=ctx.terms,
             project=ctx.project,
             hc=hc,
             check_files=False,
@@ -1306,7 +1312,7 @@ async def _run_node(
 
 
 def _log_entry(
-    state: SpecFeatureState, ws: NodeWorkspace, node: str, role: str, **extra: Any
+    ctx: FeatureContext, ws: NodeWorkspace, node: str, role: str, **extra: Any
 ) -> dict[str, Any]:
     return {
         "node": node,
@@ -1315,6 +1321,7 @@ def _log_entry(
         "pane": ws.pane,
         "attempt": _attempt(),
         "result_path": str(ws.result_path),
+        "terms": ctx.terms.digest,
         **extra,
     }
 
@@ -1478,7 +1485,7 @@ async def run_feature_detail(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "detail",
                 "spec_draft_full",
@@ -1554,7 +1561,7 @@ async def run_feature_find_fix(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "find_fix",
                 "spec_feature_fixer",
@@ -1757,7 +1764,7 @@ async def run_feature_review(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "review",
                 "spec_issue_review",
@@ -1877,7 +1884,7 @@ async def run_feature_fix(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "fix",
                 "spec_feature_fixer",

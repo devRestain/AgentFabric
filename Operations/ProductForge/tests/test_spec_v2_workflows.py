@@ -25,7 +25,7 @@ from temporalio.worker import Replayer, Worker
 from productforge import config, gate, modes, registry, spec_scope, specs, work_records
 from productforge.activities import compute_spec_snapshot_activity
 from productforge.models import NotifyInput, SpecFeatureInput, WorkRunInput
-from productforge.spec_admission import criterion_rows
+from productforge.spec_admission import OutlineApprovalRequired, criterion_rows
 from productforge.spec_cycle_method import _declared_scope_targets, _managed_adjustment_status, _project_child_scope, _review_progress
 from productforge.spec_feature_graph import (
     SPEC_CYCLE_COMPOSE_ACTIVITY,
@@ -932,14 +932,14 @@ async def test_missing_basis_is_not_reusable_even_before_any_shared_change(tmp_p
     prep = await prepare_spec_cycle(params)
     assert prep["valid_passed_features"] == [] and prep["verify_scope"] == ["auth"]
     assert prep["review_baselines"] == {}
-    ontology = "demo/spec/ontology.md"
+    ontology = "demo/spec/용어.md"
     put(repo, ontology, (repo / ontology).read_text() + "\n함께 쓸 수 있습니다.\n")
     commit(repo, ontology)
     prep = await prepare_spec_cycle(params)
     assert prep["detail_scope"] == [] and prep["verify_scope"] == ["auth"]
     direction(repo, "D-3", "outline_revise", "confirmed")
-    prep = await prepare_spec_cycle(params)
-    assert not prep["outline_approved"]
+    with pytest.raises(OutlineApprovalRequired):
+        await prepare_spec_cycle(params)
 
 
 @pytest.mark.asyncio
@@ -1020,7 +1020,7 @@ def test_scope_edits_reach_the_feature_that_owns_the_path():
         return {"path": path, "start": 1, "end": 1, "issue": "수정"}
 
     paths = ["spec/features/auth/index.md", "spec/features/search/requirements.md",
-             "spec/features/search/details/rank.md", "spec/features/search-more/index.md", "spec/index.md"]
+             "spec/features/search/details/rank.md", "spec/features/search-more/index.md", "spec/Outline.md"]
     scope = {"mode": "focused", "base_commit": "0" * 40, "edits": [edit(path) for path in paths],
              "verify": {"auth": "확인", "billing": "확인"}}
     assert [e["path"] for e in _project_child_scope(scope, "auth")["edits"]] == paths[:1]

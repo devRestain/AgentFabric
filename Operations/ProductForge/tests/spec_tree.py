@@ -3,8 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from hashlib import sha256
 from pathlib import Path
 import re
+
+from productforge.terms import Terms
+
+TERMS = """# 용어
+
+| 쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드 |
+|---|---|---|---|---|
+| 기능 | 한 가지 일 | 피처 | 여러 기능을 조합함 | `feature` |
+
+## 헷갈리기 쉬운 말
+
+- 저장: 파일에 쓰는 일과 화면에 남기는 일을 나누어 적습니다.
+"""
+TERMS_DIGEST = f"sha256:{sha256(TERMS.encode()).hexdigest()}"
+DEMO_TERMS = Terms("demo", TERMS, TERMS_DIGEST)
 
 
 def feature_map(features: Mapping[str, tuple[int, int]], summary: str = "{fid} 기능") -> str:
@@ -28,18 +44,18 @@ def owner_page(features: Mapping[str, str], *, title: str = "데모") -> str:
             f"## 1. 기능을 씁니다\n\n처음부터 끝까지 한 번에 씁니다.\n\n자세한 내용: {links}\n\n"
             "## 이번 버전의 범위\n\n| 이번에 만듭니다 | 하지 않습니다 |\n|---|---|\n| 전체 과정 | 그 밖의 일 |\n\n"
             "## 더 읽을거리\n\n"
-            "[지도](map.md) [선택](choices.md) [용어](ontology.md) [공유 계약](contracts/index.md)\n")
+            "[지도](map.md) [선택](choices.md) [용어](용어.md) [공유 계약](contracts/index.md)\n")
 
 
 def spec_tree(features: Mapping[str, tuple[int, int, str]], *, title: str = "데모",
               contracts: str = "오류 형식을 통일합니다.") -> dict[str, str]:
     """spec/-relative documents for features given as ID -> (REQ low, REQ high, requirements.md)."""
     documents = {
-        "index.md": f"# {title}\n\n[지도](map.md) [선택](choices.md) [용어](ontology.md) [공유 계약](contracts/index.md)\n\n"
+        "Outline.md": f"# {title}\n\n[지도](map.md) [선택](choices.md) [용어](용어.md) [공유 계약](contracts/index.md)\n\n"
                     + "## 기능\n\n자세한 내용: " + ", ".join(f"[{fid}](features/{fid}/index.md)" for fid in features) + "\n",
         "map.md": feature_map({fid: (low, high) for fid, (low, high, _) in features.items()}),
         "choices.md": "# 설계 선택\n\n## 설계 선택\n\n없음\n",
-        "ontology.md": "# 용어집\n\n## 용어\n기능: 한 가지 일\n\n## 관계\n기능을 조합합니다.\n",
+        "용어.md": TERMS,
         "contracts/index.md": f"# 공통 규칙\n\n## 공유 계약\n\n{contracts}\n",
     }
     for fid, (_, _, requirements) in features.items():

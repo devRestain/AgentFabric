@@ -48,7 +48,7 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
         path = checkout / f"demo/spec/features/{fid}/requirements.md"
         path.write_text(path.read_text().replace("정상입니다.", "빠짐없이 처리합니다."))
     (checkout / "demo/spec/features/bravo/facts.md").unlink()
-    path = checkout / "demo/spec/index.md"
+    path = checkout / "demo/spec/Outline.md"
     path.write_text(path.read_text().replace("[alpha](features/alpha/index.md)", "[**alpha**](features/alpha/index.md)"))
     put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\n---\n# 선택\n\n현재 값\n")
     head = commit(checkout, "demo")
@@ -104,13 +104,13 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
 def test_final_items_require_current_evidence_and_a_finding_for_each_gap():
     from productforge import spec_graph
 
-    files = {"index.md": b"# Overview\n"}
+    files = {"Outline.md": b"# Overview\n"}
     graph = spec_graph.build(files)
     targets = {"page:x": {"table": "기능"}}
     item = {"id": "page:x", "status": "met", "evidence": ["REQ-900"], "note": "확인했습니다."}
     packet = {"items": [item], "findings": []}
     with pytest.raises(ValueError, match="must cite a current REQ ID"):
-        integrated_review._validate_items(packet, targets, graph, {"spec/index.md": files["index.md"]})
+        integrated_review._validate_items(packet, targets, graph, {"spec/Outline.md": files["Outline.md"]})
     item.update(status="missing", evidence=[])
     with pytest.raises(ValueError, match="needs a high or medium finding"):
         integrated_review._validate_items(packet, targets, graph, {})
@@ -155,7 +155,7 @@ def test_final_judges_page_items_whose_details_use_a_changed_fact():
     from productforge import spec_graph
 
     page = "# P\n\n## 기능\n\n자세한 내용: [a](features/alpha/index.md)\n".encode()
-    base = {"index.md": page, "contracts/index.md": "# c\n\n### F-1\n**한도.** 열 번까지다.\n".encode(),
+    base = {"Outline.md": page, "contracts/index.md": "# c\n\n### F-1\n**한도.** 열 번까지다.\n".encode(),
             "features/alpha/index.md": b"# a\n",
             "features/alpha/requirements.md": "# r\n\n## REQ-1: 하나\n\n근거: a\n\n- AC-1-1: [규칙](details/x.md#규칙)대로 한다.\n".encode(),
             "features/alpha/details/x.md": "# d\n\n## 규칙\n\n[한도](../../../contracts/index.md#f-1)까지 받는다.\n".encode()}

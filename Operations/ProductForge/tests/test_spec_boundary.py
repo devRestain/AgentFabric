@@ -37,7 +37,7 @@ def test_validate_scope_normalizes_and_copies() -> None:
         "mode": "focused",
         "base_commit": BASE.upper(),
         "edits": [
-            {"path": "spec/ontology.md", "start": 10, "end": 12, "issue": "  clarify term  "},
+            {"path": "spec/용어.md", "start": 10, "end": 12, "issue": "  clarify term  "},
             {"path": "spec/features/save-note/requirements.md", "start": 1, "end": 1, "issue": "fix verify"},
         ],
         "verify": {"save-note": "  edited feature  ", "export": "contract impact"},
@@ -50,7 +50,7 @@ def test_validate_scope_normalizes_and_copies() -> None:
         "mode": "focused",
         "base_commit": BASE,
         "edits": [
-            {"path": "spec/ontology.md", "start": 10, "end": 12, "issue": "clarify term"},
+            {"path": "spec/용어.md", "start": 10, "end": 12, "issue": "clarify term"},
             {"path": "spec/features/save-note/requirements.md", "start": 1, "end": 1, "issue": "fix verify"},
         ],
         "verify": {"save-note": "edited feature", "export": "contract impact"},
@@ -67,7 +67,7 @@ def test_validate_scope_focused_allows_verify_only_and_shared_only() -> None:
     assert verify_only["edits"] == []
     assert verify_only["verify"] == {"auth": "reverify"}
 
-    for shared in ("spec/index.md", "spec/contracts/index.md", "spec/ontology.md"):
+    for shared in ("spec/Outline.md", "spec/contracts/index.md", "spec/용어.md"):
         shared_only = validate_scope(
             _scope(mode="focused", edits=[_edit(path=shared, start=1, end=3)], verify={})
         )
@@ -156,17 +156,17 @@ def test_validate_scope_rejects_bad_commit(bad_commit) -> None:
         " ",
         "index.md",
         "contracts.md",
-        "ontology.md",
+        "용어.md",
         "features/auth.md",
-        "./spec/index.md",
+        "./spec/Outline.md",
         "spec/./index.md",
         "spec//index.md",
-        "spec/../spec/index.md",
-        "/spec/index.md",
-        "spec/index.md/",
+        "spec/../spec/Outline.md",
+        "/spec/Outline.md",
+        "spec/Outline.md/",
         "spec\\index.md",
-        "spec/index.md\x00",
-        "spec/index.md\n",
+        "spec/Outline.md\x00",
+        "spec/Outline.md\n",
         "spec/other.md",
         "spec/README.md",
         "brief.md",
@@ -228,8 +228,8 @@ def test_validate_scope_rejects_invalid_verify_feature_ids(bad_fid) -> None:
         "not-a-list",
         ({},),
         ["not-a-dict"],
-        [{"path": "spec/index.md", "start": 1, "end": 2}],
-        [{"path": "spec/index.md", "start": 1, "end": 2, "issue": "x", "extra": 1}],
+        [{"path": "spec/Outline.md", "start": 1, "end": 2}],
+        [{"path": "spec/Outline.md", "start": 1, "end": 2, "issue": "x", "extra": 1}],
         [_edit(start=2, end=4, issue="a"), _edit(start=2, end=4, issue="b")],
         [_edit(start=2, end=5, issue="a"), _edit(start=4, end=7, issue="b")],
         [_edit(start=2, end=5, issue="a"), _edit(start=5, end=7, issue="b")],
@@ -258,7 +258,7 @@ def test_validate_scope_rejects_empty_plan_and_unverified_feature_edit() -> None
     [
         ([], {"auth": "recheck"}),
         ([_edit(path="spec/contracts/index.md")], {"auth": "recheck"}),
-        ([_edit(path="spec/index.md")], {}),
+        ([_edit(path="spec/Outline.md")], {}),
         ([_edit(path="spec/features/auth/requirements.md"), _edit(path="spec/features/export/requirements.md")], {"auth": "a", "export": "b"}),
         ([_edit(path="spec/features/auth/requirements.md")], {}),
         ([_edit(path="spec/features/auth/requirements.md")], {"export": "wrong"}),
@@ -299,14 +299,14 @@ def test_check_text_scope_allows_ordinary_inline_edits_and_noop() -> None:
 def test_check_text_scope_allows_multiple_disjoint_and_adjacent_spans() -> None:
     before = "L1\nL2\nL3\nL4\nL5\nL6\n"
     disjoint = [
-        _edit(path="spec/index.md", start=5, end=5, issue="second"),
-        _edit(path="spec/index.md", start=2, end=2, issue="first"),
+        _edit(path="spec/Outline.md", start=5, end=5, issue="second"),
+        _edit(path="spec/Outline.md", start=2, end=2, issue="first"),
     ]
     check_text_scope(before, "L1\nL2-a\nL2-b\nL3\nL4\nL5-new\nL6\n", disjoint)
 
     adjacent = [
-        _edit(path="spec/index.md", start=2, end=3, issue="a"),
-        _edit(path="spec/index.md", start=4, end=4, issue="b"),
+        _edit(path="spec/Outline.md", start=2, end=3, issue="a"),
+        _edit(path="spec/Outline.md", start=4, end=4, issue="b"),
     ]
     check_text_scope(before, "L1\nMERGED\nL5\nL6\n", adjacent)
 
@@ -321,7 +321,7 @@ def test_check_text_scope_allows_start_end_and_full_file_spans() -> None:
 def test_check_text_scope_preserves_arbitrary_unchanged_text() -> None:
     # CRLF, lone CR, unicode line separator U+2028, Hangul, trailing spaces, no final LF.
     before = "헤더  \r\n본문\u2028유지\r\n수정 대상\r\n끝\r내용"
-    edits = [_edit(path="spec/ontology.md", start=3, end=3)]
+    edits = [_edit(path="spec/용어.md", start=3, end=3)]
 
     after_valid = "헤더  \r\n본문\u2028유지\r\n바뀐 내용\r\n끝\r내용"
     check_text_scope(before, after_valid, edits)
@@ -432,7 +432,7 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
         check_text_scope(
             "a\nb\n",
             "a\nb\n",
-            [_edit(path="spec/index.md", start=1, end=1), _edit(path="spec/contracts/index.md", start=2, end=2)],
+            [_edit(path="spec/Outline.md", start=1, end=1), _edit(path="spec/contracts/index.md", start=2, end=2)],
         )
     with pytest.raises(ValueError):
         check_text_scope(
@@ -450,10 +450,10 @@ def test_check_text_scope_rejects_malformed_or_mixed_path_edits() -> None:
 @pytest.mark.parametrize(
     "shared_path",
     [
-        "spec/index.md",
+        "spec/Outline.md",
         "spec/map.md",
         "spec/choices.md",
-        "spec/ontology.md",
+        "spec/용어.md",
         "spec/contracts/index.md",
         "spec/contracts/auth-rules.md",
         "spec/background/sources.md",

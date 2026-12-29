@@ -21,6 +21,7 @@ from productforge.config import run_dir, validate_project_id
 from productforge.git_ops import diff_between
 from productforge.hc_client import HcClient, run_interactive_node
 from productforge.models import EvalInput
+from productforge.terms import Terms
 
 COMMAND_TIMEOUT_SECONDS = 15 * 60
 TAIL_CHARACTERS = 4000
@@ -159,7 +160,7 @@ async def run_evaluation(
 
 
 async def run_segment_evaluation(params: dict, sections: dict[str, str], references: dict[str, str], *,
-                                 root: Path | None = None, hc: HcClient | None = None) -> dict:
+                                 terms: Terms, root: Path | None = None, hc: HcClient | None = None) -> dict:
     """Collect Verify evidence and have the independent EvalOfficer judge the closed segment."""
     from productforge.build_activities import assert_integration, _requirement_context
 
@@ -224,10 +225,11 @@ Write only JSON to {result}, with a short Korean summary, and stop.
 {schemas.schema_json('eval_review')}
 """
     work_records.publish_json(bundle_path, canonical(bundle))
-    return await judge_segment(params, prompt, bundle, root=root, hc=hc)
+    return await judge_segment(params, prompt, bundle, terms=terms, root=root, hc=hc)
 
 
-async def judge_segment(params: dict, prompt: str, bundle: dict, *, root: Path | None, hc: HcClient | None) -> dict:
+async def judge_segment(params: dict, prompt: str, bundle: dict, *, terms: Terms, root: Path | None,
+                        hc: HcClient | None) -> dict:
     """Use the same evidence gate on first launch, correction and reconciliation."""
     from productforge.build_activities import assert_integration, _normalize_questions
 
@@ -246,11 +248,11 @@ async def judge_segment(params: dict, prompt: str, bundle: dict, *, root: Path |
             role=params["evaluator_role"], executor_ref=params["executor_ref"], role_bindings=params["role_bindings"],
             node="eval_review", prompt=prompt,
             result_path=result, workflow_id=workflow_id, round_num=segment, cwd=checkout, run_dir=directory,
-            project=project, hc=hc, slot=True, slot_root=root,
+            project=project, hc=hc, slot=True, slot_root=root, terms=terms,
         )
     finally:
         schemas.eval_target_criteria.reset(token)
     await assert_integration(target, head)
     bundle_ref = work_records.artifact_reference(core.core_id(f"{workflow_id}.evidence", "pf-evidence"), head, canonical(bundle))
     return {**evaluated, "questions": _normalize_questions(evaluated.get("questions", []), params["evaluator_role"]),
-            "passed_verifies": passed, "evidence_references": [bundle_ref]}
+            "passed_verifies": passed, "evidence_references": [bundle_ref], "terms": terms.digest}

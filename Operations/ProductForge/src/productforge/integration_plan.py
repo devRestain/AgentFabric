@@ -188,11 +188,11 @@ def shared_path(path: str) -> bool:
     from productforge.specs import SPEC_PATH_RE
 
     return (path.startswith("spec/") and bool(SPEC_PATH_RE.fullmatch(path[5:]))
-            and path != "spec/index.md" and _feature_path(path) is None)
+            and path != "spec/Outline.md" and _feature_path(path) is None)
 
 
 def outline_direction(direction: ReviewDirection) -> bool:
-    return any(change["path"] == "spec/index.md" for change in direction["changes"])
+    return any(change["path"] == "spec/Outline.md" for change in direction["changes"])
 
 
 def split_directions(opened: Mapping[str, OpenDirection], *, answered_questions: Iterable[str] = ()) -> tuple[

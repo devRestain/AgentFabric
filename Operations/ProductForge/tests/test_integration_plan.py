@@ -448,7 +448,7 @@ async def test_empty_new_cycle_fields_omitted_and_manager_packet_temporal_round_
     assert cycle_payload(feature)["review_only"] is True
     decoded, = await default().decode(await default().encode([cycle_payload(feature)]), [SpecFeatureInput])
     assert decoded == feature
-    inputs = ComposeSpecCycleInput("wf", "demo", 8, {"directions": {"I-7-1": direction("reader")},
+    inputs = ComposeSpecCycleInput("wf", "/specs", "demo", "a" * 40, 8, {"directions": {"I-7-1": direction("reader")},
                                                        "directives": {}, "own_items": {}},
                                    [{"feature": "reader", "summary": "요약"}], [["reader"]], {}, 2, "pi:test",
                                    {"spec_manager": ["pi:test"]})

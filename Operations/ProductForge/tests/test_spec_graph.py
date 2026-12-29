@@ -5,25 +5,7 @@ from textwrap import dedent
 import pytest
 
 from productforge.spec_graph import (Node, build, bundle, changed, check, feature_basis,
-                                     neighbours, node_document, outline, page_items, page_unchanged)
-
-
-def test_page_neutral_only_wraps_the_confirmed_feature_names():
-    base = "# 제품\n\n## 1. 글을 씁니다\n\n찾고 저장합니다.\n\n자세한 내용: 검색, [저장](features/save/index.md), 공유, 알림\\, 기록\n"
-    linked = base.replace(": 검색", ": [검색](features/search/index.md)")
-    both = linked.replace(", 공유", ", [공유](features/share/index.md)")
-    planned = {"search": "검색"}
-    assert page_unchanged(base, linked, planned) and page_unchanged(base, base, {})
-    assert page_unchanged(base, both, {**planned, "share": "공유"}) and page_unchanged(base, linked, {**planned, "share": "공유"})
-    assert page_unchanged(base, base.replace("알림\\, 기록", "[알림\\, 기록](features/log/index.md)"), {"log": "알림, 기록"})
-    for before, after, rows in [
-        ("", linked, planned), (base, linked, {}), (base, linked, {"search": "저장"}), (base, both, planned),
-        (base, linked.replace("features/search/", "features/save/"), planned),
-        (base, linked.replace("features/save/", "features/archive/"), planned),
-        (base, linked.replace("찾고", "골라"), planned),
-        (base, linked.replace("[검색]", "[찾기]"), planned), (base, linked.rstrip(), planned),
-    ]:
-        assert not page_unchanged(before, after, rows)
+                                     neighbours, node_document, outline, page_items)
 
 
 def test_chapters_own_features_decisions_and_situations():
@@ -32,7 +14,7 @@ def test_chapters_own_features_decisions_and_situations():
             "### 문제가 생기면\n\n- **늦었다면,** 알립니다.\n  다시 묻지 않습니다.\n  - **하위** 목록\n\n  #### 다음 날\n\n  또 알립니다.\n\n"
             "### 참고\n\n자세한 내용: 항목이 아님\n\n"
             "## 더 읽을거리\n\n### 문제가 생기면\n\n- **항목이 아님** [지울지](#소유자가-정하는-것-지울지) [예외](#예외) [다음](#다음-날)\n")
-    files = {"index.md": page.encode(), "features/save/index.md": "# 저장\n".encode(),
+    files = {"Outline.md": page.encode(), "features/save/index.md": "# 저장\n".encode(),
              "features/save/requirements.md": "# 요구\n\n## REQ-1: 저장\n\n근거: 저장\n근거: 지울지\n근거: 늦었다면\n".encode()}
     assert [(i.key, i.table, i.name) for i in page_items(files)] == [
         ("save", "기능", "저장"), ("검색", "기능", "검색"), ("지울지", "소유자가 정하는 것", "지울지"),
@@ -42,23 +24,23 @@ def test_chapters_own_features_decisions_and_situations():
     graph = build(files)
     assert {"page:save", "page:지울지", "page:늦었다면"} <= graph.nodes["REQ-1"].links
     assert "쉬는 날" in graph.nodes["page:지울지"].text and "다시 묻지" in graph.nodes["page:늦었다면"].text
-    assert "항목이 아님" in graph.nodes["index.md#글을-씁니다"].text
-    assert graph.nodes["index.md#더-읽을거리"].links == {"page:지울지", "page:늦었다면"}
+    assert "항목이 아님" in graph.nodes["Outline.md#글을-씁니다"].text
+    assert graph.nodes["Outline.md#더-읽을거리"].links == {"page:지울지", "page:늦었다면"}
 
     def revised(old, new):
-        return build({**files, "index.md": page.replace(old, new).encode()})
+        return build({**files, "Outline.md": page.replace(old, new).encode()})
 
     assert changed(graph, revised("## 1. 글을", "## 2. 글을")) == {}
     assert changed(graph, revised("쉬는 날은", "주말에는")) == {"page:지울지": "changed"}
     assert changed(graph, revised("다시 묻지", "더 묻지")) == {"page:늦었다면": "changed"}
     # The chapter explains its features, so its text reopens them.
-    assert changed(graph, revised("저장합니다.", "보관합니다.")) == {"index.md#글을-씁니다": "changed"}
-    assert neighbours(graph, graph, ["index.md#글을-씁니다"]) == ["page:save", "page:검색"]
+    assert changed(graph, revised("저장합니다.", "보관합니다.")) == {"Outline.md#글을-씁니다": "changed"}
+    assert neighbours(graph, graph, ["Outline.md#글을-씁니다"]) == ["page:save", "page:검색"]
     assert changed(graph, revised("또 알립니다", "그만둡니다")) == {"page:늦었다면": "changed"}
     # Moving a feature to another chapter changes who explains it.
     moved = page.replace(", 검색\n", "\n").replace("## 더 읽을거리", "## 2. 찾습니다\n\n자세한 내용: 검색\n\n## 더 읽을거리")
-    assert changed(graph, build({**files, "index.md": moved.encode()})) == {
-        "page:검색": "changed", "index.md#찾습니다": "added"}
+    assert changed(graph, build({**files, "Outline.md": moved.encode()})) == {
+        "page:검색": "changed", "Outline.md#찾습니다": "added"}
     renamed = build({path: text.decode().replace("늦었다면", "지났다면").encode() for path, text in files.items()})
     assert changed(graph, renamed, renamed={"늦었다면": "지났다면"}) == {}
 
@@ -83,7 +65,7 @@ ADR = {"decisions/ADR-2.md": md('''
 @pytest.fixture
 def spec():
     return {
-        "index.md": md('''
+        "Outline.md": md('''
             # 도서 대여 알림
             책을 빌리면 돌아올 날을 알려 준다.
 
@@ -177,7 +159,7 @@ def test_korean_spec_and_owner_keys(spec):
     assert graph.nodes["REQ-1"].links == {"loan/F-1", "page:loan", "page:대여 기간"}
     assert "AC-1-1" not in graph.nodes
     summary = outline(graph)
-    assert spec["index.md"].decode().strip() in summary
+    assert spec["Outline.md"].decode().strip() in summary
     assert "REQ-1: 대여 접수 — 책을 빌리면 반납 예정일을 정한다." in summary
     assert "loan/F-1: 반납 예정일 — 대여일로부터 14일 뒤에 반납한다." in summary
     assert "Verify:" not in summary
@@ -189,7 +171,7 @@ def test_korean_spec_and_owner_keys(spec):
     (lambda s: {**s, LOAN: s[LOAN].replace(b"REQ-1:", b"REQ-30:")}, "inside the REQ band"),
     (lambda s: append(s, LOAN, "## REQ-1: 중복"), "unique ID"),
     (lambda s: append(s, FACTS, "### F-1\n**다른 값.** 선반에 둔다."), "unique ID"),
-    (lambda s: append(s, "index.md", "## 한눈에 보기\n두 번째 흐름"), "unique ID"),
+    (lambda s: append(s, "Outline.md", "## 한눈에 보기\n두 번째 흐름"), "unique ID"),
     (lambda s: append(s, "choices.md", "[범위 밖](../../outside.md)"), "existing file or heading"),
     (lambda s: append(s, "choices.md", "ADR-9에 따릅니다."), "Unknown ADR: ADR-9"),
 ])
@@ -247,7 +229,7 @@ def test_rule_a_bad_utf8_is_located_and_build_still_works(spec):
     problems, _ = check(spec, adrs={"ADR-3.md": b"\xff"})
     assert [(p.rule, p.path, p.line) for p in problems] == [("a", "choices.md", 2)]
     assert "REQ-1" in build(spec).nodes
-    assert page_items({"index.md": b"\xff"}) == []
+    assert page_items({"Outline.md": b"\xff"}) == []
 
 
 def test_rule_b_owner_grounding_and_slice_relaxation(spec):
@@ -341,7 +323,7 @@ def test_rule_f_pointer_and_graph_target(spec):
 
 
 def test_h4_other_sections_and_adrs_are_visible(spec):
-    spec["ontology.md"] = md('''
+    spec["용어.md"] = md('''
         # 말 뜻
         ## 반납
         책을 돌려준다.
@@ -353,7 +335,7 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
     before = build(spec, adrs=ADR)
     modified = {**spec}
     for path, before_text, after_text in [
-        ("index.md", "먼저 책을", "우선 책을"), ("ontology.md", "돌려준다", "반납한다"),
+        ("Outline.md", "먼저 책을", "우선 책을"), ("용어.md", "돌려준다", "반납한다"),
         ("features/loan/index.md", "빌린다", "빌려준다"),
         ("features/loan/details/window.md", "오늘", "내일"),
         ("choices.md", "신청", "도착"), ("background/library.md", "한 곳", "두 곳"),
@@ -362,7 +344,7 @@ def test_h4_other_sections_and_adrs_are_visible(spec):
         modified[path] = spec[path].replace(before_text.encode(), after_text.encode())
     head = build(modified, adrs={key: data.replace("아침".encode(), "점심".encode()) for key, data in ADR.items()})
     assert changed(before, head) == dict.fromkeys([
-        "ADR-2", "index.md#한눈에-보기", "ontology.md#반납", "features/loan/index.md#개요",
+        "ADR-2", "Outline.md#한눈에-보기", "용어.md#반납", "features/loan/index.md#개요",
         "features/loan/details/window.md#날짜", "choices.md#시작", "background/library.md#지원", "map.md#기능-지도",
     ], "changed")
     assert neighbours(before, head, ["ADR-2"]) == ["REQ-11"]
@@ -420,7 +402,7 @@ def test_m1_links_compare_by_id_and_fact_moves_do_not_mark_users(spec):
     moved = {path: data for path, data in spec.items() if path != FACTS}
     moved["contracts/index.md"] = spec[FACTS]
     for path, old, new in [
-        ("index.md", b"features/loan/facts.md", b"contracts/index.md"),
+        ("Outline.md", b"features/loan/facts.md", b"contracts/index.md"),
         (LOAN, b"facts.md", b"../../contracts/index.md"),
         (NOTICE, b"../loan/facts.md", b"../../contracts/index.md"),
     ]:
@@ -441,12 +423,12 @@ def test_page_rename_ignores_only_name_and_ground_rewrite(spec):
     assert changed(build(spec), build(new)) == {
         "REQ-11": "changed", "page:늦으면, 밤에는": "deleted", "page:늦으면, 새벽에는": "added",
     }
-    new["index.md"] = new["index.md"].replace("아침에 알린다".encode(), "즉시 알린다".encode())
+    new["Outline.md"] = new["Outline.md"].replace("아침에 알린다".encode(), "즉시 알린다".encode())
     assert changed(build(spec), build(new), renamed=renamed) == {"page:늦으면, 새벽에는": "changed"}
 
 
 def test_visible_owner_value_cannot_change_silently(spec):
-    new = {**spec, "index.md": spec["index.md"].replace("[14일]".encode(), "[15일]".encode())}
+    new = {**spec, "Outline.md": spec["Outline.md"].replace("[14일]".encode(), "[15일]".encode())}
     assert changed(build(spec), build(new)) == {"page:대여 기간": "changed"}
     renamed = {path: data.replace("**대여**".encode(), "**대출**".encode()).replace(
         "근거: 대여\n".encode(), "근거: 대출\n".encode()) for path, data in spec.items()}
@@ -490,13 +472,13 @@ def test_m4_neighbour_context_is_only_relevant_blocks_and_bundles_split(spec):
 
 
 def test_feature_basis_tracks_own_bytes_and_only_linked_shared_nodes(spec):
-    spec["ontology.md"] = md("# 말 뜻\n## 날짜\n반납 날짜.\n## 회원\n대여하는 사람.\n")
-    spec = append(spec, NOTICE, "\n[날짜](../../ontology.md#날짜)와 ADR-2에 따라 보낸다.\n")
+    spec["용어.md"] = md("# 말 뜻\n## 날짜\n반납 날짜.\n## 회원\n대여하는 사람.\n")
+    spec = append(spec, NOTICE, "\n[날짜](../../용어.md#날짜)와 ADR-2에 따라 보낸다.\n")
     spec["features/notice/details/raw.md"] = b"Only own file contents.\n"
     before = feature_basis(build(spec, adrs=ADR), "notice")
-    spare = {**spec, "ontology.md": spec["ontology.md"].replace("대여하는 사람".encode(), "등록된 사람".encode())}
+    spare = {**spec, "용어.md": spec["용어.md"].replace("대여하는 사람".encode(), "등록된 사람".encode())}
     assert feature_basis(build(spare, adrs=ADR), "notice") == before
-    for path, old, new in [("ontology.md", "반납 날짜", "반납하는 날"), (FACTS, "14일", "15일"),
+    for path, old, new in [("용어.md", "반납 날짜", "반납하는 날"), (FACTS, "14일", "15일"),
                            ("features/notice/details/raw.md", "Only", "Changed")]:
         modified = {**spec, path: spec[path].replace(old.encode(), new.encode())}
         assert feature_basis(build(modified, adrs=ADR), "notice") != before
@@ -505,7 +487,7 @@ def test_feature_basis_tracks_own_bytes_and_only_linked_shared_nodes(spec):
 
 
 def test_staged_node_names_fit_the_file_system():
-    long = Node("page:" + "책을 돌려받지 못했을 때 " * 6, "page", "loan", "index.md", 9, "제목", "본문", frozenset())
+    long = Node("page:" + "책을 돌려받지 못했을 때 " * 6, "page", "loan", "Outline.md", 9, "제목", "본문", frozenset())
     names = [node_document(node)[0] for node in (long, replace(long, id="REQ-1", kind="req"), replace(long, id="loan/F-1", kind="fact"))]
     assert len(names[0].encode()) < 40 and names[1:] == ["REQ-1.md", "loan-F-1.md"]
-    assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/index.md:9 -->")
+    assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/Outline.md:9 -->")

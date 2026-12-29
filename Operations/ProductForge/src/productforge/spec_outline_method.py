@@ -32,12 +32,12 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
     inputs = _inputs(run)
     # Carry unabridged mechanical failures, not the bounded RemainingWork prose.
     return {**_checkout(run), "workflow_id": workflow.info().workflow_id, "round": inputs["round"],
-            "attempt": run.segment, "directions": inputs["directions"], "scope": inputs["scope"],
+            "attempt": run.segment, "admitted_commit": run.initial_head, "directions": inputs["directions"], "scope": inputs["scope"],
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
             **({"contract_references": inputs["contract_references"]} if inputs.get("contract_references") else {}),
-            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"], "admitted_commit": run.initial_head,
+            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
                 "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
 
@@ -130,7 +130,7 @@ class OutlineMethod:
         else:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
-            payload = {**_checkout(run), "commit": run.head}
+            payload = {**_checkout(run), "commit": run.head, "base_commit": run.initial_head}
             if scope_ref := _inputs(run).get("scope_ref"):
                 payload["scope_ref"] = scope_ref
             if references := _inputs(run).get("contract_references"):

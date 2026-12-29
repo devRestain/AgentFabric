@@ -6,7 +6,7 @@ import pytest
 
 from productforge import specs
 from productforge.gate import spec_digest
-from spec_tree import write_spec
+from spec_tree import TERMS, write_spec
 
 
 STAMP = "2026-12-04T01:02:03Z"
@@ -19,7 +19,7 @@ INDEX = """# 검색 서비스
 - [기능 지도](map.md)
 - [설계 선택](choices.md)
 - [공유 규칙](contracts/index.md)
-- [용어](ontology.md)
+- [용어](용어.md)
 - [배경](background/sources.md)
 
 ## 기능
@@ -41,16 +41,7 @@ CHOICES = "# 설계 선택\n\n## 설계 선택\n\n없음\n"
 CONTRACT_SECTION = "## 공유 계약\n\n모든 기능은 같은 문서 식별자를 씁니다.\n"
 CONTRACTS = f"# 공유 계약\n\n{CONTRACT_SECTION}\n[식별자 형식](identifiers.md)\n"
 
-ONTOLOGY = """# 용어와 관계
-
-## 용어
-
-- 문서(document): 저장하는 글입니다.
-
-## 관계
-
-- 메모는 문서의 한 종류입니다. [개요](index.md)
-"""
+ONTOLOGY = TERMS + "- 메모는 문서의 한 종류입니다. [개요](Outline.md)\n"
 
 SEARCH = """# 검색
 
@@ -78,10 +69,10 @@ SAVE = """# 메모 저장
 """
 
 DOCUMENTS = {
-    "index.md": INDEX,
+    "Outline.md": INDEX,
     "map.md": MAP,
     "choices.md": CHOICES,
-    "ontology.md": ONTOLOGY,
+    "용어.md": ONTOLOGY,
     "contracts/index.md": CONTRACTS,
     "contracts/identifiers.md": "# 식별자 형식\n\n소문자만 씁니다.\n",
     "background/sources.md": "# 출처\n\n[흐름](flow.md)\n",
@@ -208,10 +199,10 @@ def test_valid_outline_passes_and_index_is_typed(project):
 @pytest.mark.parametrize(("index", "contracts", "fragment"), [
     (INDEX, "", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
     (INDEX, "# 공유 계약\n\n## 공유 계약\n", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    (INDEX + "\n" + CONTRACT_SECTION, CONTRACTS, "spec/index.md: '## 공유 계약' belongs in"),
+    (INDEX + "\n" + CONTRACT_SECTION, CONTRACTS, "spec/Outline.md: '## 공유 계약' belongs in"),
 ])
 def test_outline_refuses_invalid_shared_contract_texts(project, index, contracts, fragment):
-    write(project, "spec/index.md", index)
+    write(project, "spec/Outline.md", index)
     write(project, "spec/contracts/index.md", contracts)
     assert_outline_failure(project, fragment)
 
@@ -272,10 +263,10 @@ def test_empty_table_and_fenced_table(project):
     ("contracts/index.md", "모든 기능은 같은 문서 식별자를 씁니다.\n\n[식별자 형식](identifiers.md)", "",
      "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
     ("contracts/index.md", "# 공유 계약", "공유 계약", "spec/contracts/index.md: first line must be '# <title>'"),
-    ("ontology.md", "- 문서(document): 저장하는 글입니다.", "", "'## 용어'"),
+    ("용어.md", "| 기능 | 한 가지 일 |", "| 기능 | |", "비울 수 없습니다"),
     ("features/search/requirements.md", "# 검색", "검색", "first line"),
     ("features/search/requirements.md", "## REQ-101:", "## REQ-100:", "duplicate REQ-100"),
-    ("ontology.md", "## 관계", "## REQ-150: 여기\n\n## 관계", "must live in a feature's requirements.md"),
+    ("용어.md", "## 헷갈", "## REQ-150: 여기\n\n## 헷갈", "must live in a feature's requirements.md"),
     ("features/search/requirements.md", "# 검색", "# 검색\n```", "unclosed code fence"),
     ("features/search/requirements.md", "../save-note/index.md", "../save-note/missing.md", "broken link"),
     ("features/search/requirements.md", "../save-note/index.md", "../../../brief.md", "leaves spec/"),
@@ -286,7 +277,7 @@ def test_empty_table_and_fenced_table(project):
     ("features/search/requirements.md", "# 검색", "# 검색\n![그림](<없는 그림.png> \"제목\")", "broken link"),
     ("features/search/index.md", "# 검색", "# 검색\n## REQ-150: x", "REQ-150 must live in a feature's requirements.md"),
     ("features/search/details/order.md", "# 순서", "# 순서\n## REQ-150: x", "must live in a feature's requirements.md"),
-    ("index.md", "# 검색 서비스", "# 검색 서비스\n## REQ-150: x", "must live in a feature's requirements.md"),
+    ("Outline.md", "# 검색 서비스", "# 검색 서비스\n## REQ-150: x", "must live in a feature's requirements.md"),
     ("map.md", "## 기능 지도", "## REQ-150: x\n## 기능 지도", "must live in a feature's requirements.md"),
     ("contracts/index.md", "# 공유 계약", "# 공유 계약\n## REQ-150: x", "must live in a feature's requirements.md"),
     ("features/search/requirements.md", "## REQ-100:", "## REQ-300:", "outside the band REQ-100..REQ-199"),
@@ -296,7 +287,7 @@ def test_empty_table_and_fenced_table(project):
     ("choices.md", "## 설계 선택\n\n없음", "없음", "spec/choices.md: missing non-empty '## 설계 선택'"),
     ("choices.md", "없음\n", "", "spec/choices.md: missing non-empty '## 설계 선택'"),
     ("contracts/index.md", "## 공유 계약", "## 계약", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    ("ontology.md", "## 관계", "## 연결", "'## 관계'"),
+    ("용어.md", "## 헷갈리기", "## 자주 헷갈리기", "'## 헷갈리기 쉬운 말'"),
     ("map.md", "## 기능 지도", "## 지도", "spec/map.md: expected exactly one '## 기능 지도'"),
     ("map.md", "# 기능 지도\n", "기능 지도\n", "spec/map.md: first line"),
     ("features/search/details/order.md", "# 순서", "순서", "details/order.md: first line"),
@@ -316,7 +307,7 @@ def test_ignored_links_and_resolvable_forms(project):
     write(project, "spec/features/search/requirements.md", SEARCH + """
 [외부](https://example.invalid/a) [메일](mailto:a@example.invalid) [절](#req-100)
 `[예시](missing.md)` 그리고 [`save-note`](./../save-note/requirements.md#req-200 "저장")
-[상위](../../index.md) [인코딩](../save%2Dnote/index.md)
+[상위](../../Outline.md) [인코딩](../save%2Dnote/index.md)
 ```
 [코드](missing.md)
 ## REQ-100: 코드 안의 예시
@@ -355,12 +346,12 @@ def test_only_listed_paths_are_allowed(project, path):
 
 @pytest.mark.parametrize("heading", ["## 공유 계약\n\n규칙", "## 기능 지도"])
 def test_index_holds_no_map_or_contracts(project, heading):
-    write(project, "spec/index.md", INDEX + f"\n{heading}\n")
-    assert_outline_failure(project, f"spec/index.md: '{heading.splitlines()[0]}' belongs in spec/")
+    write(project, "spec/Outline.md", INDEX + f"\n{heading}\n")
+    assert_outline_failure(project, f"spec/Outline.md: '{heading.splitlines()[0]}' belongs in spec/")
 
 
 @pytest.mark.parametrize("path", [
-    "index.md", "map.md", "choices.md", "ontology.md", "contracts/index.md",
+    "Outline.md", "map.md", "choices.md", "용어.md", "contracts/index.md",
     "features/search/index.md", "features/search/requirements.md",
 ])
 def test_required_documents(project, path):
@@ -369,12 +360,12 @@ def test_required_documents(project, path):
     assert any("missing" in failure for failure in specs.outline_check(project))
 
 
-@pytest.mark.parametrize("target", ["map.md", "choices.md", "ontology.md", "contracts/index.md"])
+@pytest.mark.parametrize("target", ["map.md", "choices.md", "용어.md", "contracts/index.md"])
 def test_index_must_link_even_when_reachable(project, target):
-    replace(project, "spec/index.md", f"({target})", "(background/flow.md)")
+    replace(project, "spec/Outline.md", f"({target})", "(background/flow.md)")
     write(project, "spec/background/flow.md", "# 흐름\n\n" + "".join(
-        f"[x](../{name})\n" for name in ("map.md", "choices.md", "ontology.md", "contracts/index.md")))
-    assert specs.outline_check(project) == [f"spec/index.md: must link to {target}"]
+        f"[x](../{name})\n" for name in ("map.md", "choices.md", "용어.md", "contracts/index.md")))
+    assert specs.outline_check(project) == [f"spec/Outline.md: must link to {target}"]
 
 
 def test_overview_must_link_requirements(project):
@@ -384,12 +375,12 @@ def test_overview_must_link_requirements(project):
 
 
 def test_missing_documents_and_links_out_of_spec(project, tmp_path):
-    (project / "spec/ontology.md").unlink()
-    assert_outline_failure(project, "spec/ontology.md: missing")
-    (project / "spec/index.md").unlink()
-    assert_outline_failure(project, "spec/index.md: missing")
+    (project / "spec/용어.md").unlink()
+    assert_outline_failure(project, "spec/용어.md: missing")
+    (project / "spec/Outline.md").unlink()
+    assert_outline_failure(project, "spec/Outline.md: missing")
     outside = write(tmp_path, "outside.md", ONTOLOGY)
-    (project / "spec/ontology.md").symlink_to(outside)
+    (project / "spec/용어.md").symlink_to(outside)
     assert_outline_failure(project, "found link or special file")
     assert specs.outline_check(tmp_path / "absent")
     (tmp_path / "linked").symlink_to(project)
@@ -688,7 +679,7 @@ def extended_cycle_record():
 def test_extended_cycle_record_round_trip():
     record = extended_cycle_record()
     text = specs.render_cycle_record(record, date=STAMP)
-    assert "| `save-note` | 아웃라인 변경 제안 |" in text
+    assert "| `save-note` | Outline 변경 제안 |" in text
     assert specs.parse_cycle_text(text) == {**record, "date": STAMP, "digest": ""}
 
 

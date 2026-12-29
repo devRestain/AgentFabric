@@ -220,7 +220,7 @@
       {
         "feature": "",
         "requirement": "ontology: 거절 (Rejection)",
-        "path": "spec/ontology.md",
+        "path": "spec/용어.md",
         "action": "거절 정의에서 서명·송신자 미충족을 빼고, 위 뜻의 '브랜치 정지' 용어를 추가한다."
       }
     ],

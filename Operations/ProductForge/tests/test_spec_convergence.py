@@ -99,7 +99,7 @@ class Run:
             git(example.specs, "worktree", "add", "-b", name, str(checkout), example.main)
             shutil.copytree(mini / "demo", self.directory)
             if c6:
-                page = self.directory / "spec/index.md"
+                page = self.directory / "spec/Outline.md"
                 page.write_text(page.read_text().replace("[지도](map.md)", "[지도](map.md) [외부 계약](external.md)"))
                 put(self.directory, "spec/external.md", "# 외부 계약\n\n" + "\n".join(
                     f"위임: {item['id']}의 세부 사항은 외부 계약을 따른다." for item in entries) + "\n")
@@ -386,10 +386,10 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
     if scenario.startswith("question"):
         if scenario == "question-mapped":
             first["changes"][-1]["requirement"] = "REQ-200"
-        first["changes"].append({"feature": "", "path": "spec/index.md", "requirement": "none",
-                                 "action": "제품 개요에 소유자가 고른 값을 적습니다."})
+        first["changes"].append({"feature": "", "path": "spec/Outline.md", "requirement": "none",
+                                 "action": "Outline에 소유자가 고른 값을 적습니다."})
         directions = [{**first, "rule": "값의 형식은 소유자 결정이 필요합니다.",
-                       "needs_owner": True, "question": "어느 값을 사용할까요?"}]
+                       "needs_owner": True, "question": "어느 값을 사용할까요? 1. Outline을 그대로 둡니다: 기능의 값을 고칩니다. 2. 값을 바꿉니다."}]
     if scenario == "bad-directions":
         directions = []  # leaves one uncovered medium finding in both provider turns
     run.reviews[1] = lambda: review(first_findings, directions)
@@ -531,7 +531,7 @@ async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(ex
 
 async def test_mixed_direction_repairs_shared_first_and_pins_feature_references(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
-    path, shared_path = "spec/features/bravo/requirements.md", "spec/ontology.md"
+    path, shared_path = "spec/features/bravo/requirements.md", "spec/용어.md"
     mixed = row(1, "bravo", path, also=("", shared_path, "none"), references=[{"path": shared_path, "heading": ""}])
     run.reviews[1] = lambda: review([{**finding("bravo"), "level": "outline"}], [mixed])
 
@@ -550,9 +550,9 @@ async def test_mixed_direction_repairs_shared_first_and_pins_feature_references(
         assert parent == data["base_commit"]
         target = cwd / "demo" / shared_path
         if run.calls.count(("shared_repair", 2)) == 1:
-            target.write_text(target.read_text().replace("## 관계", "## 기타"))
+            target.write_text(target.read_text().replace("## 헷갈리기", "## 기타"))
         else:
-            target.write_text(target.read_text().replace("## 기타", "## 관계") + "\n공유 설명을 바로잡았습니다.\n")
+            target.write_text(target.read_text().replace("## 기타", "## 헷갈리기") + "\n공유 설명을 바로잡았습니다.\n")
         return {"summary": SUMMARY}
 
     def feature(_wf, fid, node, cwd, task):
@@ -582,7 +582,7 @@ async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direc
     example, monkeypatch, fake_hc_cls, temporal_env, invalid,
 ):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"shared-only-{invalid}")
-    path = "spec/ontology.md"
+    path = "spec/용어.md"
     packet = {**row(1, "", path), "authority": {"kind": "shared", "path": path, "heading": ""}}
     if invalid:
         packet["changes"].append({"feature": "bravo", "path": "spec/features/bravo/requirements.md", "requirement": "none",
@@ -592,7 +592,7 @@ async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direc
     run.reviews[2] = lambda: review(previous=[judged("I-1-1", "unresolved")])
 
     def shared(cwd, data):
-        target = "spec/index.md" if invalid else path
+        target = "spec/Outline.md" if invalid else path
         put(cwd, f"demo/{target}", (cwd / "demo" / target).read_text() + "\n새 설명\n")
         return {"summary": SUMMARY}
 
@@ -604,7 +604,7 @@ async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direc
     assert all(".s2." not in wf for wf, *_ in run.feature_tasks)
     assert run.calls.count(("shared_repair", 2)) == (2 if invalid else 1)
     if invalid:
-        assert "spec/index.md" in result["summary"] and "지정되지 않은 파일" in result["summary"]
+        assert "spec/Outline.md" in result["summary"] and "지정되지 않은 파일" in result["summary"]
         assert len(run.cycles()) == 1 and ("integrated_review", 2) not in run.calls
         assert git(run.checkout, "rev-parse", "HEAD") == result["integration_head"]
     else:
@@ -752,7 +752,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
 
     def ruled():
         return {**review(), "verdict": "fail", "inbox_rulings": [
-            {"id": "C2-inbox-1", "direction": 0, "reason": "승인된 제품 개요가 이미 정했습니다."}]}
+            {"id": "C2-inbox-1", "direction": 0, "reason": "승인된 Outline이 이미 정했습니다."}]}
 
     def assign(data):
         plan = allocation(*((fid, []) for fid in ("alpha", "bravo", "charlie")))

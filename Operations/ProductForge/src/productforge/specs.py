@@ -41,17 +41,18 @@ _INLINE_LINK = re.compile(
 _DEFINITION = re.compile(
     r""" {0,3}\[(?!\^)[^\]]+\]:\s*(<[^<>]*>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*""")
 SPEC_PATH_RE = re.compile(
-    rf"(?:index|map|choices|ontology|external)\.md|(?:contracts|background)/{_FEATURE_ID}\.md|"
+    rf"(?:Outline|map|choices|용어|external)\.md|(?:contracts|background)/{_FEATURE_ID}\.md|"
     rf"features/{_FEATURE_ID}/(?:index|requirements|facts|details/{_FEATURE_ID})\.md")
 
 DIRECTION_STATUSES = {
     "outline_revise": ("draft", "confirmed", "applied"),
     "outline_approve": ("confirmed",),
+    "outline_edit": ("draft", "confirmed"),
     "adjust": ("queued", "applied"),
     "park": ("confirmed",),
     "resume": ("confirmed",),
 }
-_EMPTY_DIRECTIVES_ALLOWED = {"outline_approve", "park", "resume"}
+_EMPTY_DIRECTIVES_ALLOWED = {"outline_approve", "outline_edit", "park", "resume"}
 _DIRECTION_FIELDS = {"kind", "status", "recorded_by", "date"}
 
 FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "conflict", "scope_violation",
@@ -64,13 +65,13 @@ STOP_REASONS = ("outline", "question", "no_progress", "cycle_budget", "error", "
 RESULT_LABELS = {
     "pass": "통과", "budget_exhausted": "리뷰 횟수 소진", "needs_human": "답변 필요",
     "conflict": "병합 충돌", "scope_violation": "작업 범위 위반",
-    "outline_proposal": "아웃라인 변경 제안", PREREQUISITE_FAILED: "선행 기능 미통과",
+    "outline_proposal": "Outline 변경 제안", PREREQUISITE_FAILED: "선행 기능 미통과",
     USAGE_LIMITED: "사용량 한도",
 }
 VERDICT_LABELS = {"pass": "통과", "fail": "실패", "skipped": "건너뜀"}
 DECISION_LABELS = {"continue": "다음 사이클 계속", "converged": "수렴", "stop": "중단"}
 STOP_LABELS = {
-    "outline": "아웃라인 수준의 변경 필요", "question": "답변이 필요한 질문",
+    "outline": "Outline 수준의 변경 필요", "question": "답변이 필요한 질문",
     "no_progress": "진전 없음", "cycle_budget": "사이클 한도 소진", "error": "실행 오류", "slice_scope": "범위 재확인 필요",
     "invalid_directions": "통합 지시 검증 실패",
     "final_review": "최종 검토 미통과", USAGE_LIMITED: "사용량 한도",
@@ -79,7 +80,7 @@ STOP_LABELS = {
 _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "inputs", "detail",
                "features", "merged", "integrated", "gate", "questions", "decision",
                "stop_reason", "summary")
-_CYCLE_OPTIONAL = ("final_commit", "adjustments_status", "shared_commit", "inbox", "inbox_rulings", "final")
+_CYCLE_OPTIONAL = ("final_commit", "adjustments_status", "shared_commit", "inbox", "inbox_rulings", "final", "terms")
 _CYCLE_FRONT = ("cycle", "workflow_id", "date", "base_commit", "outline_approval", "decision",
                 "stop_reason", "digest")
 _CYCLE_MARKER = "\n## 기록\n```json\n"
@@ -201,6 +202,8 @@ def next_number(project_dir: Path, kind: Literal["D", "Q", "ADR", "C"]) -> int:
 # --- Spec paths -----------------------------------------------------------------
 
 FEATURE_MAP_PATH = "map.md"
+OUTLINE_PATH = "Outline.md"  # the owner-approved Outline
+TERMS_PATH = "용어.md"
 CONTRACTS_PATH = "contracts/index.md"  # holds '## 공유 계약'
 
 
@@ -550,14 +553,14 @@ def _file_links(name: str, visible: list[tuple[int, str]], names: set[str]) -> s
 
 
 def _unreachable(documents: dict[str, list[str]], graph: dict[str, set[str]]) -> list[str]:
-    reached = {"index.md"}
-    pending = ["index.md"]
+    reached = {OUTLINE_PATH}
+    pending = [OUTLINE_PATH]
     while pending:
         for destination in graph.get(pending.pop(), ()):
             if destination not in reached:
                 reached.add(destination)
                 pending.append(destination)
-    return [f"spec/{name}: not reachable from spec/index.md" for name in sorted(documents.keys() - reached)]
+    return [f"spec/{name}: not reachable from spec/Outline.md" for name in sorted(documents.keys() - reached)]
 
 
 def _sliced_map(files: dict[str, bytes]) -> bool:
@@ -565,15 +568,6 @@ def _sliced_map(files: dict[str, bytes]) -> bool:
         return bool(parse_feature_map_text(files[FEATURE_MAP_PATH].decode("utf-8")).get("slice"))
     except (KeyError, ValueError):
         return False  # The map check reports missing or malformed input.
-
-
-def _ontology_failures(documents: dict[str, list[str]], names: set[str]) -> list[str]:
-    if "ontology.md" not in names:
-        return ["spec/ontology.md: missing"]
-    if "ontology.md" not in documents:
-        return []
-    return [f"spec/ontology.md: missing non-empty '## {heading}' section"
-            for heading in ("용어", "관계") if not _has_section(documents["ontology.md"], heading)]
 
 
 def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
@@ -590,18 +584,21 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
     for name in sorted(names):
         if not SPEC_PATH_RE.fullmatch(name):
             failures.append(f"spec/{name}: not an allowed path")
-    for name in ("index.md", FEATURE_MAP_PATH, "choices.md", CONTRACTS_PATH):
+    for name in (OUTLINE_PATH, FEATURE_MAP_PATH, "choices.md", TERMS_PATH, CONTRACTS_PATH):
         if name not in names:
             failures.append(f"spec/{name}: missing")
-    failures += _ontology_failures(documents, names)
+    if TERMS_PATH in documents:
+        from productforge import terms
+
+        failures += terms.failures(dict(files)[TERMS_PATH])
 
     for name, lines in sorted(documents.items()):
         # The feature map reader reports map.md's own title.
         if name != FEATURE_MAP_PATH and _title(lines) is None:
             failures.append(f"spec/{name}: first line must be '# <title>'")
     for heading, home in (("기능 지도", FEATURE_MAP_PATH), ("공유 계약", CONTRACTS_PATH)):
-        if _section_spans(documents.get("index.md", []), heading):
-            failures.append(f"spec/index.md: '## {heading}' belongs in spec/{home}")
+        if _section_spans(documents.get(OUTLINE_PATH, []), heading):
+            failures.append(f"spec/Outline.md: '## {heading}' belongs in spec/{home}")
     for name, heading in (("choices.md", "설계 선택"), (CONTRACTS_PATH, "공유 계약")):
         if name in documents and not _has_section(documents[name], heading):
             failures.append(f"spec/{name}: missing non-empty '## {heading}' section")
@@ -654,10 +651,10 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
             target = feature_requirements_path(overview[1])
             if target not in graph[name]:
                 failures.append(f"spec/{name}: must link to requirements.md")
-    if "index.md" in documents:
-        for target in (FEATURE_MAP_PATH, "choices.md", "ontology.md", CONTRACTS_PATH):
-            if target in names and target not in graph["index.md"]:
-                failures.append(f"spec/index.md: must link to {target}")
+    if OUTLINE_PATH in documents:
+        for target in (FEATURE_MAP_PATH, "choices.md", TERMS_PATH, CONTRACTS_PATH):
+            if target in names and target not in graph[OUTLINE_PATH]:
+                failures.append(f"spec/Outline.md: must link to {target}")
         failures += _unreachable(documents, graph)
     return failures
 
@@ -673,7 +670,7 @@ def outline_check(project_dir: Path) -> list[str]:
     return [*_outline_failures(files), *(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a")]
 
 
-# --- Owner page -----------------------------------------------------------------
+# --- Outline --------------------------------------------------------------------
 
 _OWNER_IDS = re.compile(r"(?<![A-Za-z0-9_-])(?:REQ|AC|ADR|D|Q|C|I|F|X)-[0-9]+(?:-[0-9]+)?(?![A-Za-z0-9_-])")
 _DEFINED_ID = re.compile(r"(?m)^(?:#{2,3} |- |\| *)((?:REQ|AC|F|X)-[0-9]+(?:-[0-9]+)?)(?=[ :|]|$)")
@@ -721,14 +718,14 @@ def record_ids(names: Iterable[str], spec: Iterable[bytes], cycles: Iterable[byt
 
 
 def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, existing_ids: Iterable[str]) -> list[str]:
-    """Check a new or revised owner page; missing Mermaid tooling is an operational error."""
+    """Check a new or revised Outline; missing Mermaid tooling is an operational error."""
     from productforge import mermaid, spec_graph
 
     try:
         text = page.decode("utf-8")
     except UnicodeDecodeError as error:
         line = page[:error.start].count(b"\n") + 1
-        return [f"spec/index.md:{line}: Save the page as UTF-8."]
+        return [f"spec/Outline.md:{line}: Save the Outline as UTF-8."]
     visible, headings, diagrams, unclosed = _owner_markdown(text)
     tables = list(spec_graph._read_rows(visible))
     failures: list[tuple[int, str]] = []
@@ -826,7 +823,7 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
                 cells = g._cells(row)
                 for term in g._plain(row[slice(*cells[0])]).split(",") if cells else ():
                     if term.strip() and term.strip() not in body:
-                        fail(line, f"Remove '{term.strip()}'; the page never uses this name.")
+                        fail(line, f"Remove '{term.strip()}'; the Outline never uses this name.")
     if g.SCOPE in sections:
         for name in (g.SCOPE_COLUMNS[0], g.SCOPE_COLUMNS[-1]):
             if name not in scope_columns:
@@ -858,10 +855,34 @@ def owner_page_failures(page: bytes, mapped_features: Iterable[str] | None, exis
         for (start, _), error in zip(diagrams, mermaid.check_syntax([diagram for _, diagram in diagrams]), strict=True):
             if error:
                 fail(start + error["line"], f"Fix the Mermaid syntax: {error['message']}")
-    return [f"spec/index.md:{line}: {message}" for line, message in sorted(failures)]
+    return [f"spec/Outline.md:{line}: {message}" for line, message in sorted(failures)]
 
 
 # --- Directions -----------------------------------------------------------------
+
+
+def _outline_edits(lines: list[str]) -> list[tuple[str, str]]:
+    """Read the exact old and new text of each pair; the fences alternate `old` and `new`."""
+    texts, rest = [], iter(lines)
+    for line in rest:
+        if not line.strip():
+            continue
+        wanted = "new" if len(texts) % 2 else "old"
+        fence = re.fullmatch(rf"(`{{3,}}){wanted}\s*", line)
+        if not fence:
+            raise ValueError(f"Outline edits: expected a fenced `{wanted}` block, found {line!r}")
+        block = []
+        for inner in rest:
+            if inner.rstrip() == fence[1]:
+                break
+            block.append(inner)
+        else:
+            raise ValueError("Outline edits: unclosed fence")
+        texts.append("\n".join(block))
+    pairs = list(zip(texts[::2], texts[1::2]))
+    if not pairs or len(texts) % 2 or any(not old or old == new for old, new in pairs):
+        raise ValueError("Outline edits need pairs of a non-empty old text and a different new text")
+    return pairs
 
 
 def _parse_direction(name: str, n: int, text: str) -> dict:
@@ -889,7 +910,12 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
         directives: list[str] = []
         seen: set[str] = set()
         trailing = lines[markers[-1] + 1:]
-        plan = abandon = None
+        plan = abandon = edits = None
+        if kind == "outline_edit":
+            marker = next((i for i, line in enumerate(trailing) if line.rstrip() == "## Outline edits"), None)
+            if marker is None:
+                raise ValueError("outline_edit needs an '## Outline edits' section")
+            edits, trailing = _outline_edits(trailing[marker + 1:]), trailing[:marker]
         plan_markers = [index for index, line in enumerate(trailing) if line.rstrip() == "## Slice plan"]
         if plan_markers:
             from productforge.slice_plan import FID, validate_plan
@@ -925,6 +951,7 @@ def _parse_direction(name: str, n: int, text: str) -> dict:
     return {"id": f"D-{n}", "n": n, "kind": kind, "status": status, "recorded_by": "blacksmith",
             "date": date, "user_words": words, "directives": directives,
             **({"replaces": replaces} if replaces else {}),
+            **({"outline_edits": edits} if edits else {}),
             **({"slice_plan": plan} if plan is not None else {}), **({"abandoned": abandon} if abandon else {})}
 
 
@@ -963,11 +990,33 @@ def queued_adjustments(directions: Iterable[dict]) -> list[dict]:
     return [d for d in queued if d["id"] not in replaced]
 
 
+def last_outline_approval(directions: Iterable[dict]) -> dict | None:
+    """Return the latest approval: of the whole Outline, or of one exact sentence change."""
+    return max((row for row in directions
+                if row["kind"] in ("outline_approve", "outline_edit") and row["status"] == "confirmed"),
+               key=lambda row: row["n"], default=None)
+
+
+def outline_locked(directions: Iterable[dict]) -> bool:
+    """After an approval no model writes the Outline until a confirmed outline_revise reopens it.
+
+    A slice plan reopens it only when the plan itself names the Outline.
+    """
+    def reopens(row: dict) -> bool:
+        if row["kind"] != "outline_revise" or row["status"] == "draft":
+            return False
+        plan = row.get("slice_plan")
+        return plan is None or f"spec/{OUTLINE_PATH}" in {*plan["spec_adds"], *(e["path"] for e in plan["spec_scope"]["edits"])}
+
+    records = list(directions)
+    last = last_outline_approval(records)
+    return last is not None and not any(row["n"] > last["n"] and reopens(row) for row in records)
+
+
 def current_outline_approval(directions: Iterable[dict]) -> dict | None:
     """Return the latest confirmed approval unless a later revision supersedes it."""
     records = list(directions)
-    latest = max((row for row in records if row["kind"] == "outline_approve" and row["status"] == "confirmed"),
-                 key=lambda row: row["n"], default=None)
+    latest = last_outline_approval(records)
     if latest and not any(row["kind"] == "outline_revise" and row["n"] > latest["n"] for row in records):
         return latest
     return None
@@ -1473,6 +1522,8 @@ def _validate_cycle(record: object) -> dict:
         if key in record:
             _require(isinstance(record[key], str) and bool(re.fullmatch(r"[0-9a-f]{40}", record[key])),
                      f"{key} must be 40 lowercase hex digits")
+    if "terms" in record:  # every version of the terms that a turn of this Cycle received
+        _strings(record["terms"], "terms", _DIGEST.pattern)
     _require(type(record["cycle"]) is int and record["cycle"] >= 1, "cycle must be a positive integer")
     validate_workflow_id(record["workflow_id"])
     _require(isinstance(record["base_commit"], str)
@@ -1685,7 +1736,7 @@ def check_project(project_dir: Path, *, records_only: bool = False) -> list[str]
             errors.append(str(error))
     spec = project_dir / "spec"
     if not records_only and (spec.is_symlink() or any((spec / name).exists() or (spec / name).is_symlink()
-                                                     for name in ("index.md", "map.md"))):
+                                                     for name in (OUTLINE_PATH, "map.md"))):
         errors.extend(outline_check(project_dir))
     return errors
 
@@ -1701,18 +1752,17 @@ def main(argv: list[str] | None = None) -> int:
     following = commands.add_parser("next", help="print the next free record number")
     following.add_argument("project_dir", type=Path)
     following.add_argument("kind", choices=["D", "Q", "ADR"])
-    neutral = commands.add_parser("page-unchanged", help="check that a page gained only the plan's links since its last approval")
+    neutral = commands.add_parser("outline-unchanged", help="check that the Outline equals the last approved one")
     neutral.add_argument("head")
     neutral.add_argument("--project-dir", type=Path, default=Path.cwd())
-    neutral.add_argument("--scope-ref", required=True)
     slice_check = commands.add_parser("check-slice-cycle", help="check the complete committed slice Cycle diff")
     slice_check.add_argument("project_dir", type=Path)
     slice_check.add_argument("head")
     slice_check.add_argument("--admission-pin", required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command in {"page-unchanged", "check-slice-cycle"}:
-            from productforge import slice_plan, spec_admission, spec_graph
+        if args.command in {"outline-unchanged", "check-slice-cycle"}:
+            from productforge import slice_plan, spec_admission
 
             project_dir = Path(os.path.abspath(args.project_dir))
             project = validate_project_id(project_dir.name)
@@ -1720,14 +1770,10 @@ def main(argv: list[str] | None = None) -> int:
             if not slice_plan.SHA.fullmatch(args.head):
                 raise ValueError("head must be an exact Specs commit")
             tree = spec_admission._ProjectTree(repo, project, args.head)
-            if args.command == "page-unchanged":
-                plan = slice_plan.select_plan(spec_admission.project_directions(tree), args.scope_ref, stage="cycle")["slice_plan"]
-                approved = spec_admission.approved_page(tree)
-                if approved is None or not spec_graph.page_unchanged(approved.decode(), tree.blob("spec/index.md").decode(),
-                                                                     plan.get("page_rows", {})):
-                    print("The page differs from the last approved page, or none was approved: ask the owner to approve it.",
-                          file=sys.stderr)
-                    return 1
+            if args.command == "outline-unchanged":
+                if spec_admission.approved_outline(tree) != tree.blob(f"spec/{OUTLINE_PATH}"):
+                    raise ValueError("the Outline differs from the last approved one, or none was approved: "
+                                     "ask the owner to approve it")
             else:
                 cycles = [_parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]
                 latest = max(cycles, key=lambda rec: rec["cycle"], default={})

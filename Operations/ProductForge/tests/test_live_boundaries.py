@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 
 from productforge import hc_client
+from spec_tree import DEMO_TERMS
 
 
 @pytest.mark.asyncio
@@ -28,7 +29,7 @@ async def test_limit_ends_the_turn_without_a_correction(tmp_path, fake_hc_cls, a
                                 else ("spec_draft_full", "detail", "antigravity:neon:xhigh"))
         await hc_client.run_interactive_node(
             role, node, "Review", tmp_path / "result.json",
-            workflow_id="review", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+            terms=DEMO_TERMS, workflow_id="review", round_num=1, cwd=tmp_path, run_dir=tmp_path,
             command=["fake-provider"], executor_ref=executor, hc=hc,
         )
     assert error.value.reset == reset

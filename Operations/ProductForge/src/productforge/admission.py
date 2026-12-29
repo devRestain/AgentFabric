@@ -505,7 +505,7 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
         try:
             intent = spec_format.feature_authority(tree, fid)
         except ValueError:
-            if not drafting and ("spec/map.md" in tree.files or "spec/index.md" in tree.files):
+            if not drafting and ("spec/map.md" in tree.files or "spec/Outline.md" in tree.files):
                 raise
             intent = None  # no Specs outline yet
         locator = intent["locator"] if intent else None
@@ -712,7 +712,7 @@ def _converged_slice(tree: spec_admission._ProjectTree, main: spec_admission._Pr
                      files: list[tuple[str, bytes]], source: dict) -> dict:
     pin = tree.pin
     cycles = spec_admission.project_cycles(tree)
-    current = spec_format.current_outline_approval(spec_admission.project_directions(tree))
+    current = spec_admission.require_approved_outline(tree)
     latest = max(cycles, key=lambda rec: rec["cycle"], default=None)
     basis = latest.get("inputs", {}).get("slice", {}) if latest else {}
     plan = row["slice_plan"]
@@ -720,7 +720,7 @@ def _converged_slice(tree: spec_admission._ProjectTree, main: spec_admission._Pr
     review = latest.get("integrated", {}).get("pins", {}) if latest else {}
     final = latest.get("final_commit") if latest else None
     if (not latest or latest["decision"] != "converged"
-            or latest["integrated"]["verdict"] != "pass" or not current or latest["outline_approval"] != current["id"]
+            or latest["integrated"]["verdict"] != "pass" or latest["outline_approval"] != current["id"]
             or latest["integrated"]["digest"] != latest["digest"]
             or basis.get("slice_id") != plan["slice_id"] or basis.get("direction_id") != row["id"]
             or basis.get("plan_blob") != tree.files[direction_path][1] or basis.get("source") != plan["source"]
@@ -789,6 +789,7 @@ def _require_cited_excerpts(repo: Path, project: str, base: str, cycle: dict, fi
 def _require_current_review(spec_repo: Path, project: str, pin: str, repo: Path, base: str, *,
                             reached: set[str] | None = None) -> None:
     tree = spec_admission._ProjectTree(spec_repo, project, pin)
+    spec_admission.require_approved_outline(tree)
     main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main", missing_ok=True)
     cycles = spec_admission.project_cycles(tree)
     latest = cycles[-1] if cycles else None

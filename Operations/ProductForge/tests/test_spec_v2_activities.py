@@ -11,7 +11,7 @@ import pytest
 
 from productforge import spec_v2_activities as v2act
 from productforge.config import results_dir
-from productforge.executors import command_for
+from productforge import executors, terms
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
 from productforge.spec_feature_graph import (
@@ -112,7 +112,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             json.dumps(
                 {
                     "summary": "개요와 기능 지도를 작성했습니다.",
-                    "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"],
+                    "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/search/requirements.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영 완료"}],
@@ -122,6 +122,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             encoding="utf-8",
         )
 
+    base = await head_commit(wt)
     hc_outline = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_outline_send)
     out = await run_outline(
         OutlineActivityInput(
@@ -131,12 +132,13 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             round=1,
             attempt=1,
             directions=["D-1"],
+            admitted_commit=base,
         ),
         hc=hc_outline,
         root=root,
     )
-    assert hc_outline.launched[0][2] == command_for("spec_draft_full")
-    assert out["files"] == ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"]
+    assert hc_outline.launched[0][2] == list(executors.resolve("spec_draft_full", terms=terms.read(wt, "demo", base)).argv)
+    assert out["files"] == ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/search/requirements.md"]
     outline_prompt = (
         root / "States" / "Operations" / "productforge" / "runs" / "wf-outline-1" / "prompts" / "outline_r1.md"
     ).read_text(encoding="utf-8")
@@ -179,7 +181,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
         hc=hc_int,
         root=root,
     )
-    assert hc_int.launched[0][2] == command_for("spec_macro_review")
+    assert hc_int.launched[0][2] == list(executors.resolve("spec_macro_review", terms=terms.read(wt, "demo", base_sha)).argv)
     assert len(hc_int.sent) == 2  # wrong digest triggered one corrective prompt
     assert int_out["digest"] == expected_digest
 
@@ -228,13 +230,13 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     )
     assert wt_retry["created"] is False and wt_retry["reconciled"] is True
 
-    # 3. detail commit rejects edits to spec/index.md and tracks changed_features via base_commit..HEAD.
-    (specs_repo / "demo" / "spec" / "index.md").write_text("# changed\n", encoding="utf-8")
+    # 3. detail commit rejects edits to spec/Outline.md and tracks changed_features via base_commit..HEAD.
+    (specs_repo / "demo" / "spec" / "Outline.md").write_text("# changed\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="features/<fid>/"):
         await commit_v2_spec_changes(
             specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
         )
-    _git(specs_repo, "checkout", "--", "demo/spec/index.md")
+    _git(specs_repo, "checkout", "--", "demo/spec/Outline.md")
 
     (specs_repo / "demo" / "spec" / "features" / "auth" / "requirements.md").write_text(
         "# 인증\n\n## REQ-100: 인증 상세\n- AC-100-1: 토큰 확인\n  - Verify: `true`\n",
@@ -254,10 +256,10 @@ async def test_git_scope_enforcement_and_idempotent_retries(
 
     # 4. commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
     (specs_repo / "demo" / "STATUS.md").write_text("# 상태\n", encoding="utf-8")
-    (specs_repo / "demo" / "spec" / "ontology.md").write_text("# dirty\n", encoding="utf-8")
+    (specs_repo / "demo" / "spec" / "용어.md").write_text("# dirty\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="outside demo/spec/"):
         await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
-    _git(specs_repo, "checkout", "--", "demo/spec/ontology.md")
+    _git(specs_repo, "checkout", "--", "demo/spec/용어.md")
 
     rec_ok = await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
     assert rec_ok["committed"] is True and rec_ok["files"] == ["demo/STATUS.md"]
@@ -302,7 +304,7 @@ async def test_detail_commit_scope_is_the_feature_directory(tmp_path: Path) -> N
     assert _git(repo, "status", "--porcelain") == ""
 
     for rel in (
-        "spec/index.md", "spec/map.md", "spec/choices.md", "spec/contracts/index.md",
+        "spec/Outline.md", "spec/map.md", "spec/choices.md", "spec/contracts/index.md",
         "spec/features/auth.md", "spec/features/auth/notes.md", "spec/features/auth/details/deep/x.md",
         "spec/features/auth/details/Bad_Name.md",
     ):

@@ -191,6 +191,7 @@ class SpecFeatureWorkflow:
             "feature": params.feature,
             **({"references": params.references} if params.references and not params.blocked_by else {}),
             **({"directive_status": directives} if directives else {}),
+            **{"terms": entry["terms"] for entry in final_state.get("node_log", []) if "terms" in entry},
             "status": state_status,
             "result": result_status,
             "reviews": reviews,

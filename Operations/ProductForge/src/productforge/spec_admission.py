@@ -11,6 +11,8 @@ from productforge import gate, integration_plan, registry, slice_plan, source_pi
 from productforge.models import OPERATION_ID
 from productforge.source_pin import REGULAR_FILE_MODES, _git
 
+OUTLINE = f"spec/{specs.OUTLINE_PATH}"
+
 _CRITERIA = {
     "spec_outline": {
         "outline-check": "The mechanical outline check passes at the committed outline.",
@@ -212,15 +214,32 @@ def require_promotion_locators(tree: _ProjectTree, plan: slice_plan.SlicePlan) -
             raise ValueError(f"{fid}: moving authority to Specs requires a Target locator for the current target behavior")
 
 
-def approved_page(tree: _ProjectTree) -> bytes | None:
-    """Return the owner page as of the last confirmed approval before the tree's commit, if any."""
-    approvals = [row["id"] for row in project_directions(tree)
-                 if row["kind"] == "outline_approve" and row["status"] == "confirmed"]
-    if not approvals:
+class OutlineApprovalRequired(ValueError):
+    """The Director must obtain a new approval before a Cycle or BUILD."""
+
+
+def approved_at(tree: _ProjectTree) -> str:
+    """Return the commit of the last Outline approval up to the tree's commit, or "" if none."""
+    last = specs.last_outline_approval(project_directions(tree))
+    return source_pin.changed_at(tree.repo, tree.pin, f"{tree.project}/directions/{last['id']}.md") if last else ""
+
+
+def approved_outline(tree: _ProjectTree) -> bytes | None:
+    if not (commit := approved_at(tree)):
         return None
-    commit = source_pin.changed_at(tree.repo, tree.pin, f"{tree.project}/directions/{approvals[-1]}.md")
     approved = _ProjectTree(tree.repo, tree.project, commit)
-    return approved.blob("spec/index.md") if "spec/index.md" in approved.files else None
+    return approved.blob(OUTLINE) if OUTLINE in approved.files else None
+
+
+def require_approved_outline(tree: _ProjectTree) -> dict:
+    """Return the current approval; the tree must hold exactly the Outline it approved."""
+    approval = specs.current_outline_approval(project_directions(tree))
+    if approval is None:
+        raise OutlineApprovalRequired("승인된 Outline이 없습니다. 지금의 Outline을 소유자에게 보여 주고 승인을 받으세요.")
+    if approved_outline(tree) != tree.blob(OUTLINE):
+        raise OutlineApprovalRequired(f"지금의 Outline이 {approval['id']}에서 승인된 것과 다릅니다. "
+                                      "지금의 Outline을 소유자에게 보여 주고 승인을 받으세요.")
+    return approval
 
 
 def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str, pin: str,
@@ -279,6 +298,9 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if unknown and (cycle or not plan or unknown - changed):
         raise ValueError(f"unknown feature(s) at the Specs pin: {sorted(unknown)}")
     if not cycle:
+        if specs.outline_locked(directions) and (not scope or OUTLINE in {edit["path"] for edit in scope["edits"]}):
+            raise ValueError("승인된 Outline은 바꿀 수 없습니다. 문장 몇 개만 바꾸려면 outline_change를 쓰고, "
+                             "더 크게 바꾸려면 Outline을 다시 조정한다는 지시를 먼저 확정하세요.")
         pending = [row["id"] for row in slice_plan.pending_outlines(directions) if row["status"] == "confirmed"]
         if plan and set(pending) != {inputs["scope_ref"]}:
             raise ValueError("slice Outline must apply only its one confirmed direction")
@@ -288,9 +310,9 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
             raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
         return {**inputs, "directions": pending}, [], 0
 
-    approval = specs.current_outline_approval(directions)
-    if approval is None or inputs.get("outline_approval", approval["id"]) != approval["id"]:
-        raise ValueError("Cycle requires a confirmed outline_approve for the current outline")
+    approval = require_approved_outline(tree)
+    if inputs.get("outline_approval", approval["id"]) != approval["id"]:
+        raise ValueError(f"constraints.outline_approval must be the current approval {approval['id']}")
     queued = {row["id"] for row in specs.queued_adjustments(directions)}
     if set(inputs.get("adjustments", [])) - queued:
         raise ValueError("Cycle adjustments must name queued adjust directions")

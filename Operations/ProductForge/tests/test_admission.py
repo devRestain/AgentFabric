@@ -93,6 +93,10 @@ def example(tmp_path):
     main = init(specs, "main")
     write_spec(specs / PROJECT, spec_tree({"example": (
         1, 99, "# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
+    (specs / PROJECT / "directions").mkdir()
+    (specs / PROJECT / "directions/D-1.md").write_text(
+        "---\nkind: outline_approve\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-11T00:00:00Z\n---\n"
+        "## User words\n승인합니다.\n\n## Directives\n", encoding="utf-8")
     reviewed(specs / PROJECT)
     git(specs, "add", "--", PROJECT)
     tree = git(specs, "write-tree")

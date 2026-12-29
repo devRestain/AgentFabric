@@ -130,7 +130,7 @@ def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatc
     assert "남은 사이클이 없습니다" in assert_mode(project, "HALTED", "report_halt")["reasons"][0]
     direction(project, 2, "adjust")
     assert_mode(project, "CYCLE", "cycle")  # A genuinely new adjust resets ordinary allowance.
-    page = project / "spec/index.md"
+    page = project / "spec/Outline.md"
     approved_page = page.read_bytes()
     page.write_bytes(approved_page + b"\nPage changed.\n")
     assert_mode(project, "OUTLINE_REVIEW", "outline_review")
@@ -337,8 +337,8 @@ def test_invalid_project_and_links(tmp_path):
     (tmp_path / "demo").symlink_to(project)
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "demo")
-    (project / "spec/index.md").rename(project / "index.md")
-    (project / "spec/index.md").symlink_to(project / "index.md")
+    (project / "spec/Outline.md").rename(project / "Outline.md")
+    (project / "spec/Outline.md").symlink_to(project / "Outline.md")
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "real")
 

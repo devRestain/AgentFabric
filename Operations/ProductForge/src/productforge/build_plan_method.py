@@ -10,6 +10,7 @@ from temporalio import activity, workflow
 from operationkit import core
 from operationkit.canonical import canonical
 from productforge import acceptance, admission, build_plan, config, registry, schemas, work_records as records
+from productforge import terms as project_terms
 from productforge.hc_client import PaneOutputError, run_interactive_node
 from productforge.work_method import Evaluation, NodeHandler, TechnicalStop, effect_id
 
@@ -113,7 +114,8 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     node = _REVIEW if review else _DETAIL if planning else _DRAFT
     role = definition["evaluator_role"] if review else definition["manager_role"]
     filename = directory / "answer.json"
-    files = actions._pinned_spec(resolution)[-1]
+    specs_repo, _, sha, files = actions._pinned_spec(resolution)
+    terms = project_terms.read(specs_repo, project, sha)
     criteria = acceptance.parse_acceptance(files)
     packet = {}
     if planning:
@@ -185,22 +187,22 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
         answer = await run_interactive_node(role=role, node=node, prompt=prompt, result_path=filename,
                     workflow_id=params["effect_id"], round_num=1, cwd=directory, run_dir=directory, hc=hc,
                     check_files=False, allow_correction=review, slot=True, slot_root=root,
-                    role_bindings=definition["role_bindings"], executor_ref=params["executor_ref"])
+                    role_bindings=definition["role_bindings"], executor_ref=params["executor_ref"], terms=terms)
     except PaneOutputError as error:
-        return dict(errors=_response_errors(node, filename, error.validation_error), binding=binding)
+        return dict(errors=_response_errors(node, filename, error.validation_error), binding=binding, terms=terms.digest)
     build_plan.exact_head(bound_target, commit)
     if review:
         subjects = criteria.keys() | {row["id"] for row in proposal.get("works", ())}
         findings = [f if f["subject"] in subjects else dict(f, subject=None, reported_subject=f["subject"])
                     for f in answer["findings"]]
-        return dict(findings=findings, errors=[], plan=dict(proposal, **binding), summary=answer["summary"])
+        return dict(findings=findings, errors=[], plan=dict(proposal, **binding), summary=answer["summary"], terms=terms.digest)
     answer.pop("summary")
     replies = answer.pop("answers")
     expected = list(range(1, 1 + len(correction["blocking"]))) if correction else []
     errors = ["보정은 모든 지적 번호에 정확히 한 번씩 답해야 합니다."] if sorted(r["finding"] for r in replies) != expected else []
     errors += (build_plan.detail_errors(outline, dict(answer, **binding), criteria, root) if planning
                else build_plan.outline_errors(answer, criteria))
-    return dict(proposal=answer, answers=replies, errors=errors, binding=binding)
+    return dict(proposal=answer, answers=replies, errors=errors, binding=binding, terms=terms.digest)
 
 
 @activity.defn(name="build_plan_turn")

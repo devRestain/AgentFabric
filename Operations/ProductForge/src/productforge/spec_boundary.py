@@ -60,7 +60,7 @@ def _parse_spec_path(value: Any) -> tuple[str, str | None]:
         if specs.SPEC_PATH_RE.fullmatch(rel):
             return value, specs.feature_of_spec_path(rel)
     raise ValueError(
-        "edit.path must be spec/index.md, spec/map.md, spec/choices.md, spec/ontology.md, spec/external.md, "
+        "edit.path must be spec/Outline.md, spec/map.md, spec/choices.md, spec/용어.md, spec/external.md, "
         "spec/contracts/<name>.md, spec/background/<name>.md, spec/features/<fid>/index.md, "
         f"spec/features/<fid>/requirements.md, spec/features/<fid>/facts.md or spec/features/<fid>/details/<name>.md: {value!r}"
     )

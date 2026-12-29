@@ -333,7 +333,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             review_failures.append("integrated review verdict must be pass")
         if not digest or integrated.get("digest") != digest:
             review_failures.append("integrated review digest does not match current spec digest")
-    approval_failures = [] if outline_approved is True else ["current outline has no confirmed outline_approve direction"]
+    approval_failures = [] if outline_approved is True else ["the current Outline is not the approved one"]
     failures = list(dict.fromkeys([
         *verify_failures, *structure_failures, *questions_failures,
         *(message for messages in feature_failures.values() for message in messages),

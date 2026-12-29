@@ -20,7 +20,7 @@ from temporalio.worker import Replayer, Worker
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, spec_graph, spec_scope, specs, work_activities
 from productforge import integrated_review, mermaid, spec_v2_activities as activities
-from spec_tree import owner_page
+from spec_tree import TERMS, owner_page
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -83,16 +83,16 @@ class FakeProviders:
                 if self.integrated_outline_finding:
                     result.update(verdict="fail", findings=[{
                         "requirement": "none", "feature": "", "level": "outline", "severity": "medium",
-                        "text": "제품 개요에 세션 규칙이 없습니다.",
+                        "text": "Outline에 세션 규칙이 없습니다.",
                     }])
                     if full_review:
                         result["directions"] = [{
                             "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
                             "authority": {"kind": "shared", "path": "spec/contracts/index.md", "heading": "공유 계약"},
                             "references": [], "changes": [{"feature": "", "requirement": "none",
-                                                           "path": "spec/index.md", "action": "세션 규칙을 명시합니다."}],
+                                                           "path": "spec/Outline.md", "action": "세션 규칙을 명시합니다."}],
                             "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": True,
-                            "question": "세션 규칙을 제품 개요에 어떻게 쓸까요?", "decided": "",
+                            "question": "세션 규칙을 어떻게 할까요? 1. Outline을 그대로 둡니다: 인증 기능에서 세션을 뺍니다. 2. 세션 규칙을 더합니다.", "decided": "",
                         }]
             result_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
@@ -104,11 +104,11 @@ class FakeProviders:
         prefix = "demo/spec/"
         spec = cwd / prefix
         if not (spec / "map.md").is_file():
-            put(spec, "index.md", owner_page({"auth": "인증"}))
+            put(spec, "Outline.md", owner_page({"auth": "인증"}))
             put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
                 "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n")
             put(spec, "choices.md", "# 설계 선택\n\n## 설계 선택\n없음\n")
-            put(spec, "ontology.md", "# 용어집\n\n## 용어\n사용자: 운영자\n\n## 관계\n사용자가 로그인합니다.\n")
+            put(spec, "용어.md", TERMS)
             put(spec, "features/auth/index.md", "# 인증\n\n로그인을 맡습니다.\n\n[요구사항](requirements.md)\n")
             put(spec, "features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n사용자가 로그인합니다.\n근거: 인증\n")
         if not (spec / "contracts/index.md").is_file() and (not self.omit_contracts or node == "outline-fix"):
@@ -267,8 +267,8 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     harness.providers.omit_contracts = True
     harness.providers.outline_bad_file = True
     def fix_graph(cwd, node, _prompt):
-        anchor = "#관계" if node == "outline-fix" else "#없는-제목"
-        page = cwd / "demo/spec/index.md"
+        anchor = "#용어" if node == "outline-fix" else "#없는-제목"
+        page = cwd / "demo/spec/Outline.md"
         page_text = page.read_text()
         if node == "outline" and "승인 시간" not in page_text:
             page.write_text(page_text.replace("\n## 이번 버전의 범위", "\n### 소유자가 정하는 것: 승인 시간\n\n아침입니다.\n\n"
@@ -278,7 +278,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
             page.write_text(page_text.replace(" 😀", ""))
         grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
         put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
-            f"[로그인](../../ontology.md{anchor})\n근거: 인증\n{grounds}")
+            f"[로그인](../../용어.md{anchor})\n근거: 인증\n{grounds}")
     harness.providers.outline_hook = fix_graph
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
     async with harness.worker():
@@ -311,12 +311,12 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
     assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
-    assert "spec/index.md:3: Write the meaning in words instead of emoji" in calls[1]["prompt"]
-    assert "spec/features/auth/requirements.md:4: broken link: ../../ontology.md#없는-제목" in calls[1]["prompt"]
-    page_lines = (harness.project / "spec/index.md").read_text().splitlines()
+    assert "spec/Outline.md:3: Write the meaning in words instead of emoji" in calls[1]["prompt"]
+    assert "spec/features/auth/requirements.md:4: broken link: ../../용어.md#없는-제목" in calls[1]["prompt"]
+    page_lines = (harness.project / "spec/Outline.md").read_text().splitlines()
     for start in ("### 소유자가 정하는 것: 승인 시간", "- **승인 지연,**"):
         line = next(n for n, text in enumerate(page_lines, 1) if text.startswith(start))
-        assert f"spec/index.md:{line}: Name this owner item" in calls[1]["prompt"]
+        assert f"spec/Outline.md:{line}: Name this owner item" in calls[1]["prompt"]
     for call in calls:
         prompt = call["prompt"]
         for token in ("`pf-spec-author`", "`pf-spec-graph`",
@@ -342,8 +342,8 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
     before = owner_page({"auth": "auth"})
-    put(harness.repo, "demo/spec/index.md", before)
-    commit(harness.repo, "demo/spec/index.md")
+    put(harness.repo, "demo/spec/Outline.md", before)
+    commit(harness.repo, "demo/spec/Outline.md")
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
     head = git(harness.repo, "rev-parse", "HEAD")
     # The failed outline is valid as an edit to line 1, but its new links are broken.
@@ -351,11 +351,11 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
 
     def edit_title(cwd, node, _prompt):
         title = ("# 개요 " + " ".join(f"[누락]({name})" for name in missing)) if node == "outline" else "# 확인된 개요"
-        put(cwd, "demo/spec/index.md", title + "\n" + before.split("\n", 1)[1])
+        put(cwd, "demo/spec/Outline.md", title + "\n" + before.split("\n", 1)[1])
 
     harness.providers.outline_hook = edit_title
     scope = {"mode": "focused", "base_commit": head,
-             "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "제목 수정"}],
+             "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "제목 수정"}],
              "verify": {"auth": "제목 검증"}}
     async with harness.worker():
         result = await harness.outline(scope=scope)
@@ -421,6 +421,7 @@ async def test_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_re
         "result": "budget_exhausted", "reviews": 5, "findings": [], "branch": "wt/demo/auth-c2",
         "commit": "", "workflow_id": "pf-demo-c2-f-auth",
     }})
+    direction(harness.repo, "D-3", "outline_revise", "confirmed")
     feature = harness.project / "spec/features/auth/requirements.md"
     before = feature.read_bytes()
     async with harness.worker():
@@ -437,7 +438,8 @@ async def test_outline_source_pin_creates_snapshot_and_populates_evidence_map(ha
     sha = commit(harness.repo, "target/handler.py")
     source = {"repo": str(harness.repo), "commit": sha, "paths": ["target"]}
     harness.providers.sources = {"auth": ["target/handler.py", "demo/brief.md", "../untrusted"], "ghost": ["target/handler.py"]}
-    await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo), source=source))
+    await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo), source=source,
+                                                           admitted_commit=sha))
     prompt = harness.providers.calls[0]["prompt"]
     assert "Target source (pinned)" in prompt and sha in prompt
     path = source_pin.snapshot_path(source, project="demo", root=tmp_path)
@@ -448,7 +450,7 @@ async def test_outline_source_pin_creates_snapshot_and_populates_evidence_map(ha
 
 async def test_outline_source_invalid_before_provider(harness):
     with pytest.raises(ApplicationError, match="source.commit") as error:
-        await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo),
+        await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo), admitted_commit=git(harness.repo, "rev-parse", "HEAD"),
                                      source={"repo": str(harness.repo), "commit": "0" * 40, "paths": ["demo"]}))
     assert error.value.non_retryable and harness.providers.calls == []
 

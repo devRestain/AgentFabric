@@ -25,6 +25,7 @@ from productforge.models import RoleBindings, RunTaskReviewInput, RunWorkerTaskI
 from productforge.schemas import schema_json
 from productforge.source_pin import _git
 from productforge.spec_references import _publish_reference
+from productforge.terms import Terms
 
 REQUIREMENT_PROMPT_MAX_CHARS = 60_000
 
@@ -85,7 +86,7 @@ async def assert_integration(target: dict, expected_head: str | None = None) -> 
     return head
 
 
-async def run_worker_task(params: RunWorkerTaskInput, *, hc: HcClient | None = None,
+async def run_worker_task(params: RunWorkerTaskInput, *, terms: Terms, hc: HcClient | None = None,
                           root: Path | None = None, slice_context: dict | None = None) -> dict:
     """Prepare a task branch, run its pinned executor and verify commit scope."""
     project = config.validate_project_id(params.project)
@@ -140,7 +141,7 @@ or report a genuine specification blocker with a blocking question.
         node=node, prompt=prompt,
         result_path=result, workflow_id=params.workflow_id, round_num=params.segment,
         cwd=checkout, run_dir=directory, project=project, hc=hc,
-        slot=params.executor_ref is not None, slot_root=root,
+        slot=params.executor_ref is not None, slot_root=root, terms=terms,
     )
     checked = await verify_task_branch(checkout, base_commit=start, claimed_commits=response["commits"],
                                        scope=task["scope"], exact=True)
@@ -154,11 +155,11 @@ or report a genuine specification blocker with a blocking question.
         "failed": not clean or (not response["needs_spec"] and not checked["verified_commits"]),
         "checks": response["checks"], "needs_spec": response["needs_spec"],
         "questions": _normalize_questions(response["questions"], role), "summary": response["summary"],
-        "result_path": str(result),
+        "result_path": str(result), "terms": terms.digest,
     }
 
 
-async def run_task_review(params: RunTaskReviewInput, *, hc: HcClient | None = None,
+async def run_task_review(params: RunTaskReviewInput, *, terms: Terms, hc: HcClient | None = None,
                           root: Path | None = None, slice_context: dict | None = None) -> dict:
     """Review a pinned task diff, not the current contents of a movable branch."""
     project = config.validate_project_id(params.project)
@@ -204,15 +205,15 @@ Write only JSON to {result} and stop.
         role=role, executor_ref=params.executor_ref, role_bindings=params.role_bindings,
         node=node, prompt=prompt, result_path=result,
         workflow_id=params.workflow_id, round_num=params.segment, cwd=params.integration_worktree,
-        run_dir=directory, project=project, hc=hc, slot=params.executor_ref is not None, slot_root=root,
+        run_dir=directory, project=project, hc=hc, slot=params.executor_ref is not None, slot_root=root, terms=terms,
     )
-    return {**response, "task_id": task_id, "reviewed_head": record["branch_head"], "result_path": str(result),
+    return {**response, "terms": terms.digest, "task_id": task_id, "reviewed_head": record["branch_head"], "result_path": str(result),
             "questions": _normalize_questions(response["questions"], role)}
 
 
 async def run_integrate(*, workflow_id: str, project: str, segment: int, target: dict, base_commit: str,
                         approved: list[dict], criteria: dict[str, dict], criterion_ids: list[str],
-                        executor_ref: str, directive: str, lock_owner: dict,
+                        executor_ref: str, directive: str, lock_owner: dict, terms: Terms,
                         role_bindings: RoleBindings | None = None, hc: HcClient | None = None,
                         root: Path | None = None) -> dict:
     """Merge only exact reviewed commits; reconcile each merge before retrying it."""
@@ -227,7 +228,7 @@ async def run_integrate(*, workflow_id: str, project: str, segment: int, target:
         return {"integrate_ok": False, "integration_head": head, "merged_tasks": merged,
                 "integrate_conflicts": conflicts, "summary": summary, "needs_spec": response["needs_spec"],
                 "questions": _normalize_questions(response["questions"], role),
-                "findings": [{"text": summary, "conflicted_files": files}]}
+                "findings": [{"text": summary, "conflicted_files": files}], "terms": terms.digest}
 
     for entry in approved:
         task, review = entry["implementation"], entry["review"]
@@ -349,7 +350,7 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
                     role=role, executor_ref=executor_ref, role_bindings=role_bindings,
                     node="integrate", prompt=prompt, result_path=result,
                     workflow_id=workflow_id, round_num=index, cwd=integration, run_dir=directory,
-                    project=project, hc=hc, slot=True, slot_root=root,
+                    project=project, hc=hc, slot=True, slot_root=root, terms=terms,
                 )
                 if response["resolved"] and not response["needs_spec"]:
                     commit = await resolve_reachable_commit_sha(integration, response["commit"])
@@ -380,7 +381,7 @@ specification contradictions. Write only JSON to {result}, with a short Korean s
         work_records.publish_json(done, canonical(merged[-1]))
     await assert_integration(target, head)
     return {"integrate_ok": True, "integration_head": head, "merged_tasks": merged, "integrate_conflicts": conflicts,
-            "summary": "검토를 통과한 변경만 통합했습니다.", "needs_spec": False, "questions": []}
+            "summary": "검토를 통과한 변경만 통합했습니다.", "needs_spec": False, "questions": [], "terms": terms.digest}
 
 
 _SHA = re.compile(r"[0-9a-f]{40}")

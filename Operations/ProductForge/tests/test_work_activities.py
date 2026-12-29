@@ -9,11 +9,12 @@ from operationkit import core
 from operationkit.canonical import canonical, sha256
 
 from productforge import admission, build_method, config, evaluation, registry, work_activities, work_records
-from productforge.hc_client import make_pane_name
+from productforge.hc_client import append_launch_log, make_pane_name
 from test_admission import FakeGh, PROJECT, admit, example, git, reviewed  # pytest fixture
 from test_build_method import graph_output
 from test_specs import make_project, write
 from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
+from spec_tree import DEMO_TERMS
 
 
 @pytest.fixture
@@ -289,6 +290,10 @@ async def test_reconcile_live_pane_and_target_only_remaining_work(compose_fixtur
         (directory / "compose/manager.json").write_bytes(canonical(valid))
         hc.panes[name].update(status={"state": "done"}, turn=1)
 
+    terms = work_activities._terms(shown["receipt"]["resolution"])
+    (directory / "compose").mkdir(parents=True, exist_ok=True)
+    append_launch_log(directory / "compose/launches.jsonl", pane=pane, attempt=1, workflow_id=f"pf-{RUN_ID}", node="build_graph_v1",
+                      round_num=2, role="build_manager", command=["pi"], cwd=directory / "compose", terms=terms.digest)
     hc = fake_hc_cls(initial_pane={"name": pane, "state": "live", "status": {"state": "working"}, "turn": 1}, on_wait=complete)
     out = await work_activities.run_compose_graph(segment, root=example.root, hc=hc)
     assert out["target_criterion_ids"] == ["ac-100-1"]
@@ -355,6 +360,7 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
     monkeypatch.setattr(work_activities, "_admitted_registry", lambda *_: SimpleNamespace(bindings=SimpleNamespace(roles={})))
     monkeypatch.setattr(work_activities, "_spec_context", lambda *_: {"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"})
     monkeypatch.setattr(work_activities, "_requirement_packet", lambda *_: ({}, {}))
+    monkeypatch.setattr(work_activities, "_terms", lambda _resolution: DEMO_TERMS)
     monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
     monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
     monkeypatch.setattr(work_activities.models, "resolve", lambda *_: ["worker"])

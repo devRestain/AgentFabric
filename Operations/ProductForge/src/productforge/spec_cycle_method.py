@@ -412,7 +412,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
         gate = run.usage_gate()
         await run.gate_fixed(executor, gate)
         payload = cycle_payload(ComposeSpecCycleInput(
-            workflow_id=workflow.info().workflow_id, project=run.admitted["project"], cycle=cycle,
+            workflow_id=workflow.info().workflow_id, **_checkout(run), base_commit=plan["base_commit"], cycle=cycle,
             rework=plan["rework"], feature_summaries=plan["feature_summaries"],
             relation_groups=_relation_groups(plan),
             file_sizes={path: entry["size"] for path, entry in plan["reference_inventory"].items()},
@@ -429,6 +429,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
             effect, SPEC_CYCLE_COMPOSE_ACTIVITY, payload, eid, gate, executor,
             lambda row: bool(row.get("plan")) and not row.get("errors"), graph_id=graph_id, activity_options=_REVIEW,
         )
+        plan["manager_terms"] = (result or {}).get("terms", "")
         if not result or result.get("failed") or not result.get("plan") or result.get("errors"):
             errors = ((result or {}).get("errors") or [(result or {}).get("summary") or
                       ("Spec Manager outcome could not be reconciled" if result is None else
@@ -596,10 +597,10 @@ class CycleMethod:
         ), effect_id(f"{graph_id}.plan"), options=_PREPARE)
         if message := plan.get("outline_approval_required"):
             raise DirectorStop(message)
-        if plan["base_commit"] != run.head or not plan["outline_approved"]:
-            raise TechnicalStop("Cycle preparation does not match the approved outline and pinned head")
+        if plan["base_commit"] != run.head:
+            raise TechnicalStop("Cycle preparation does not match the pinned head")
         if owner := plan.get("owner_graph_failures"):
-            raise DirectorStop("소유자 페이지나 결정 기록을 확인하고 오류를 고쳐 주세요: " + "; ".join(owner))
+            raise DirectorStop("Outline이나 결정 기록을 확인하고 오류를 고쳐 주세요: " + "; ".join(owner))
         if repairs := plan.get("scoped_graph_repairs"):
             raise DirectorStop("공유 파일을 고치려면 전체 사이클을 승인해 주세요: " + ", ".join(repairs))
         scope = plan["scope"]
@@ -712,6 +713,8 @@ class CycleMethod:
             # The review may retire a direction that an adjust applied in this Cycle replaces.
             plan = {**plan, "owner_can_supersede": sorted({*plan["owner_can_supersede"], *(replaced & plan["open_directions"].keys())})}
         open_ids, no_progress, invalid = set(), False, False
+        used_terms = {plan.get("manager_terms"), segment.results.get("shared", {}).get("terms"),
+                      *(out.get("terms") for out in outputs.values())}
         question_ids = list(written.get("question_ids", []))
         direction_review = False
         executor = run.definition["evaluator_executor_id"]
@@ -736,6 +739,7 @@ class CycleMethod:
                                                       on_limit=lambda receipt, _: limit_receipts.append(receipt))
             if result is None or result.get("failed"):
                 raise TechnicalStop("Cycle EvalOfficer did not settle against the pinned review inputs")
+            used_terms.add(result.pop("terms", None))
             evidence.extend([ref, await run.retain_evidence(f"{review_id}.usage", {
                 "usage_references": run.usage_refs[offset:], "limit_receipts": limit_receipts,
             })])
@@ -807,7 +811,7 @@ class CycleMethod:
         high += sum(f.get("severity") == "high" for f in integrated["findings"])
         assessment = await mechanical("v2_readiness_gate", ReadinessGateV2Input(
             **project, integrated={key: integrated[key] for key in ("verdict", "digest")}, feature_results=effective,
-            open_high_issues=high, outline_approved=plan["outline_approved"], include_criteria=True,
+            open_high_issues=high, include_criteria=True,
             expected_commit=snapshot["commit"], required_feature_passes=required, reached_features=plan.get("reached_features"),
             contract_references=run.admitted["context"]["method_inputs"].get("contract_references"),
         ), "gate")
@@ -908,6 +912,7 @@ class CycleMethod:
             "gate": {key: assessment[key] for key in ("ready", "failures")}, "failures": failures,
             "questions": questions, "question_ids": list(dict.fromkeys(question_ids)), "outline_proposals": proposals,
             **({"open_directions": open_count} if direction_review else {}),
+            "terms": sorted(filter(None, used_terms)),
             **({"scope_gaps": scope_gaps} if scope_gaps else {}),
             **({"inbox": inbox} if inbox else {}), **({"inbox_rulings": rulings} if rulings is not None else {}),
             **({"final": final} if final is not None else {}),
@@ -949,7 +954,7 @@ class CycleMethod:
                        "findings_status": {fid: out["findings_status"] for fid, out in outputs.items() if out["findings_status"]}},
             "adjustments_status": domain["adjustments"], "features": features, "merged": merged,
             "integrated": domain["integrated"], "gate": domain["gate"], "questions": domain["question_ids"],
-            **{key: domain[key] for key in ("final", "inbox", "inbox_rulings") if key in domain},
+            **{key: domain[key] for key in ("final", "inbox", "inbox_rulings", "terms") if key in domain},
             "decision": decision, "stop_reason": stop_reason, "summary": summary,
         }
         observed_at = workflow.now().replace(microsecond=0).isoformat().replace("+00:00", "Z")

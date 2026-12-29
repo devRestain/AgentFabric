@@ -12,7 +12,7 @@ from test_specs import (
 
 
 COMMIT = "e" * 40
-SECTIONS = ["현재 단계", "아웃라인 승인", "기능 목록", "사이클 결과", "열린 질문", "대기 중인 조정",
+SECTIONS = ["현재 단계", "Outline 승인", "기능 목록", "사이클 결과", "열린 질문", "대기 중인 조정",
             "결정 기록", "명세 PR", "재개 지점"]
 
 
@@ -48,7 +48,7 @@ def test_full_summary_is_korean_and_complete(tmp_path):
     assert spec_digest(project) in text
     assert [line[3:] for line in text.splitlines() if line.startswith("## ")] == SECTIONS
     assert "(`CYCLE`)" in section(text, "현재 단계")
-    assert "승인됨: D-1" in section(text, "아웃라인 승인")
+    assert "승인됨: D-1" in section(text, "Outline 승인")
     features = section(text, "기능 목록")
     assert "| `search` | REQ-100..REQ-199 | 2 | C-1 통과 |" in features
     assert "| `save-note` | REQ-200..REQ-299 | 1 | C-2 병합 충돌 |" in features
@@ -105,7 +105,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     vaults.mkdir()
     repo = init_git_project(vaults, ["search"], approval="")
     project = repo / "demo"
-    write(project, "spec/index.md", owner_page({"search": "찾기"}))
+    write(project, "spec/Outline.md", owner_page({"search": "찾기"}))
     direction(project, 2, "outline_approve")
     digest = spec_digest(project)
     write_cycle(project, 1, digest=digest, approval="D-2")
@@ -131,7 +131,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     assert f"Specs@{head}" in body and "```mermaid\nflowchart LR\n" in body
     assert "예시를 보완할 수 있습니다." in body and "승인 요청 조건: 미충족" in body
     assert "- 최종 검토: 기록 없음" in body
-    assert all(label not in body for label in ("대신 정한 것", "제품 개요와 근거"))
+    assert all(label not in body for label in ("대신 정한 것", "Outline과 근거"))
 
     # Exercise rendering at the parsed-record boundary.
     parse = specs._parse_cycle_file
@@ -246,7 +246,7 @@ def test_merged_detail_pass_and_queued_adjustment_progress(tmp_path):
     write(project, "cycles/C-3.md", specs.render_cycle_record(latest, date=STAMP))
     features = section(render(project), "기능 목록")
     assert "C-2 재검증 대기" in features
-    assert "C-2 아웃라인 변경 제안" in features
+    assert "C-2 Outline 변경 제안" in features
     adjustments = section(render(project), "대기 중인 조정")
     assert "C-1 기능별 반영 상태: `save-note` 미반영, `search` 반영 불필요" in adjustments
     assert "D-3" not in adjustments
@@ -269,7 +269,7 @@ def test_intake_shows_brief_resume_note(tmp_path):
     project = tmp_path / "demo"
     write(project, "brief.md", "## 사용자 원문\n말\n## 대화 재개 지점\n대상 사용자를 정하는 중\n")
     text = render(project)
-    assert "(`INTAKE`)" in text and "아직 아웃라인이 없습니다." in text
+    assert "(`INTAKE`)" in text and "아직 Outline이 없습니다." in text
     assert "`spec/` 다이제스트: 아직 없음" in text
     assert "> 대상 사용자를 정하는 중" in section(text, "재개 지점")
 

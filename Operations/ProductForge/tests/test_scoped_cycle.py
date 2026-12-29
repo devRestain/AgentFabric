@@ -47,6 +47,8 @@ def _git(cwd: Path, *args: str) -> str:
 def _with_scope(obj: Any, scope: dict[str, Any]) -> Any:
     """Attach optional scope dict compatible before and after graph dataclass merge."""
     obj.scope = scope
+    if isinstance(obj, OutlineActivityInput):
+        obj.admitted_commit = scope["base_commit"].lower()
     return obj
 
 
@@ -147,7 +149,7 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
         contracts = files["contracts/index.md"].decode().partition("## 공유 계약")
         old = ["evidence-set-v1", "layered-feature-v1\n" + packed(own),
                "layered-contracts-v1\n" + packed([contracts[1] + contracts[2], shared]),
-               files["ontology.md"].decode(), [], source_commit, sorted(set(evidence or []))]
+               files["용어.md"].decode(), [], source_commit, sorted(set(evidence or []))]
         return "sha256:" + sha256(packed(old).encode()).hexdigest()
     return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
                                    decisions={}, source_commit=source_commit, evidence=evidence or [])
@@ -187,7 +189,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
                 {
                     "mode": "focused",
                     "base_commit": base_sha,
-                    "edits": [{"path": "spec/index.md", "start": 1, "end": 999, "issue": "범위 초과"}],
+                    "edits": [{"path": "spec/Outline.md", "start": 1, "end": 999, "issue": "범위 초과"}],
                     "verify": {"auth": "확인"},
                 },
             ),
@@ -197,7 +199,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
     assert hc.launched == []
 
     # 3. Dirty worktree rejected before opening provider.
-    (wt / "demo" / "spec" / "index.md").write_text("# dirty\n", encoding="utf-8")
+    (wt / "demo" / "spec" / "Outline.md").write_text("# dirty\n", encoding="utf-8")
     with pytest.raises(ValueError, match="uncommitted changes"):
         await run_outline(
             _with_scope(
@@ -205,7 +207,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
                 {
                     "mode": "focused",
                     "base_commit": base_sha,
-                    "edits": [{"path": "spec/index.md", "start": 1, "end": 2, "issue": "dirty check"}],
+                    "edits": [{"path": "spec/Outline.md", "start": 1, "end": 2, "issue": "dirty check"}],
                     "verify": {"auth": "확인"},
                 },
             ),
@@ -213,14 +215,14 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
             root=root,
         )
     assert hc.launched == []
-    _git(wt, "checkout", "--", "demo/spec/index.md")
+    _git(wt, "checkout", "--", "demo/spec/Outline.md")
 
     # 4. Symlink committed at base_commit rejected before opening provider.
     link_target = tmp_path / "outside.md"
     link_target.write_text("# outside\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "ontology.md").unlink()
-    os.symlink(link_target, wt / "demo" / "spec" / "ontology.md")
-    _git(wt, "add", "demo/spec/ontology.md")
+    (wt / "demo" / "spec" / "용어.md").unlink()
+    os.symlink(link_target, wt / "demo" / "spec" / "용어.md")
+    _git(wt, "add", "demo/spec/용어.md")
     _git(wt, "commit", "-m", "symlink ontology")
     sym_sha = await head_commit(wt)
     with pytest.raises(ValueError, match="committed regular file"):
@@ -230,7 +232,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
                 {
                     "mode": "focused",
                     "base_commit": sym_sha,
-                    "edits": [{"path": "spec/ontology.md", "start": 1, "end": 1, "issue": "심볼릭 링크"}],
+                    "edits": [{"path": "spec/용어.md", "start": 1, "end": 1, "issue": "심볼릭 링크"}],
                     "verify": {"auth": "확인"},
                 },
             ),
@@ -692,11 +694,11 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         ],
     )
     # Change shared contract text.
-    (repo / "demo" / "spec" / "ontology.md").write_text(
-        (repo / "demo" / "spec" / "ontology.md").read_text(encoding="utf-8") + "\n- 응답: JSON\n",
+    (repo / "demo" / "spec" / "용어.md").write_text(
+        (repo / "demo" / "spec" / "용어.md").read_text(encoding="utf-8") + "\n- 응답: JSON\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/ontology.md")
+    _git(repo, "add", "demo/spec/용어.md")
     _git(repo, "commit", "-m", "update ontology")
     base_sha = await head_commit(repo)
 
@@ -715,7 +717,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
             root=root,
         )
 
-    # 2. Scoped edit on shared file (spec/index.md) in cycle is rejected.
+    # 2. Scoped edit on shared file (spec/Outline.md) in cycle is rejected.
     with pytest.raises(ValueError, match="spec/features/<fid>/"):
         await prepare_spec_cycle(
             _with_scope(
@@ -723,7 +725,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
                 {
                     "mode": "focused",
                     "base_commit": base_sha,
-                    "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "금지된 공유 편집"}],
+                    "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "금지된 공유 편집"}],
                     "verify": {"search": "검증"},
                 },
             ),
@@ -937,7 +939,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
             _with_scope(
                 PrepareCycleInput(str(repo), "demo", 3, "D-2"),
                 {"mode": "focused", "base_commit": await head_commit(repo), "verify": {"auth": "확인"},
-                 "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "공유 편집"}]},
+                 "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "공유 편집"}]},
             ),
             root=root,
         )
@@ -953,7 +955,7 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
 
     def on_send(hc: Any, pane: str, text: str) -> None:
         (result_dir / "outline_r1.json").write_text(
-            json.dumps({"summary": "확인했습니다.", "files": ["demo/spec/index.md"], "needs_human": False,
+            json.dumps({"summary": "확인했습니다.", "files": ["demo/spec/Outline.md"], "needs_human": False,
                         "questions": [], "directives_applied": [], "proposals": []}),
             encoding="utf-8",
         )
@@ -962,7 +964,7 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
         _with_scope(
             OutlineActivityInput("wf-scoped-outline-paths", "demo", str(repo), round=1, attempt=1),
             {"mode": "focused", "base_commit": await head_commit(repo), "verify": {"auth": "확인"},
-             "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "제목 정리"}]},
+             "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "제목 정리"}]},
         ),
         hc=fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_send),
         root=root,
@@ -984,7 +986,7 @@ async def test_a_pass_from_a_commit_without_a_feature_map_is_no_reusable_baselin
     current = {path.relative_to(repo / "demo/spec"): path.read_bytes()
                for path in (repo / "demo/spec").rglob("*") if path.is_file()}
     _git(repo, "rm", "-rq", "demo/spec")
-    for name in ("index.md", "ontology.md", "contracts.md", "features/auth.md", "features/search.md"):
+    for name in ("index.md", "용어.md", "contracts.md", "features/auth.md", "features/search.md"):
         path = repo / "demo/spec" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# 옛 문서\n\n## 공유 계약\n\n옛 규칙\n", encoding="utf-8")

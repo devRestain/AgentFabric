@@ -19,6 +19,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from productforge import admission, branch_locks, build_activities, build_method, config, registry, schemas, usage_policy, work_methods, work_records
 from productforge import spec_admission, spec_graph, spec_graph_inputs, spec_references
+from productforge import terms as project_terms
 from productforge.acceptance import description, load_spec_files, parse_acceptance, requirement_material, select_requirements
 from productforge.evaluation import judge_segment, run_segment_evaluation
 from productforge.git_ops import is_ancestor
@@ -85,6 +86,11 @@ def _pinned_spec(resolution: dict) -> tuple[Path, str, str, list[tuple[str, byte
     if _git(repo, "--no-replace-objects", "for-each-ref", "refs/replace", check=True).stdout:
         raise ValueError("Specs checkout must not use Git replacement objects")
     return repo, project, sha, load_spec_files(repo, sha, project)
+
+
+def _terms(resolution: dict) -> project_terms.Terms:
+    return project_terms.read(resolution["specs_repo"], resolution["project"],
+                              resolution["input_pins"]["specs"]["ref"].removeprefix("Specs@"))
 
 
 def _requirement_packet(resolution: dict, criteria: Iterable[dict]) -> tuple[dict[str, str], dict[str, str]]:
@@ -236,6 +242,7 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         if params.integration_head is not None:
             await build_activities.assert_integration(target, params.integration_head)
         target_context = await asyncio.to_thread(_target_context, resolution, prefixes, params.integration_head)
+        terms = await asyncio.to_thread(_terms, resolution)
         if planned := resolution.get("planned"):
             target_context["allowed_write_paths"] = planned["paths"]
             target_context["plan_review_notes"] = planned["notes"]
@@ -259,7 +266,7 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
         errors = json.loads(rejected.read_bytes())
         if not isinstance(errors, list) or not all(isinstance(error, str) for error in errors):
             raise ValueError("invalid cached Manager validation errors")
-        return _return(errors)
+        return {**_return(errors), "terms": terms.digest}
     workflow_id = f"pf-{params.work_run_id}"
     prompt = _render_prompt(spec, criteria, spec_context, packet, target_context, definition, reg, params, result_path)
     compiled = None
@@ -286,23 +293,23 @@ async def run_compose_graph(params: ComposeGraphInput, *, root: Path | None = No
             output = await run_interactive_node(
                 role=definition["manager_role"], node=_NODE, prompt=prompt, result_path=result_path,
                 workflow_id=workflow_id, round_num=params.segment_index, cwd=run_dir, run_dir=run_dir,
-                hc=hc, check_files=False, slot=True, slot_root=base, role_bindings=reg.bindings.roles,
+                hc=hc, check_files=False, slot=True, slot_root=base, role_bindings=reg.bindings.roles, terms=terms,
                 executor_ref=definition["executor_refs"][definition["manager_executor_id"]],
             )
         except PaneOutputError as error:
             errors = error.validation_error.splitlines()
             work_records.publish_json(rejected, canonical(errors))
-            return _return(errors)
+            return {**_return(errors), "terms": terms.digest}
         schemas.validate_node_result(_NODE, output)
     finally:
         schemas.build_graph_validator.reset(token)
 
     if "questions" in output:
         questions = [dict(row, raised_by=definition["manager_role"]) for row in output["questions"]]
-        return _return([], summary=output["summary"], questions=questions)
+        return {**_return([], summary=output["summary"], questions=questions), "terms": terms.digest}
     assert compiled is not None
     build_method.write_tasks(compiled, directory)
-    return {"outcome": "composed", "summary": output["summary"], "resolved_definition": definition,
+    return {"outcome": "composed", "summary": output["summary"], "terms": terms.digest, "resolved_definition": definition,
             "target_criterion_ids": criteria, **{key: value for key, value in compiled.items() if key != "tasks"}}
 
 
@@ -693,6 +700,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
     directive = build_method.CAPABILITIES[handler].prompt_template.format(**task)
     common = dict(workflow_id=params["effect_id"], project=params["project"], segment=params["segment"])
     ids = task["criterion_ids"]
+    terms = await asyncio.to_thread(_terms, resolution)
     if handler == "integrate":
         approved = params["approved"]
         cited = list(dict.fromkeys([*ids, *(cid for entry in approved for cid in entry["criterion_ids"])]))
@@ -700,7 +708,8 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
         return await build_activities.run_integrate(**common, target=target, base_commit=params["base_commit"],
                                                    approved=approved, criteria=context["criteria"], criterion_ids=ids,
                                                    executor_ref=executor_ref, role_bindings=role_bindings,
-                                                   directive=directive, lock_owner=params["lock_owner"], hc=hc, root=root)
+                                                   directive=directive, lock_owner=params["lock_owner"], terms=terms,
+                                                   hc=hc, root=root)
     if handler == "review":
         impl = params["reviewed_node"]
         if task["reviews"] != impl["node_id"]:
@@ -720,7 +729,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             integration_worktree=target["integration_worktree"], base_commit=params["base_commit"],
             requirement_sections=sections, reference_files=files,
             directive=directive, executor_ref=executor_ref, role_bindings=role_bindings,
-        ), root=root, hc=hc, **slice_kwargs)
+        ), terms=terms, root=root, hc=hc, **slice_kwargs)
     if handler == "implement":
         if handoff is not None and not handoff["pure_fix"]:
             paths = build_activities.slice_paths(handoff["plan"], target["integration_branch"])
@@ -737,7 +746,7 @@ async def run_work_node(params: dict, *, root: Path | None = None, hc: HcClient 
             base_commit=base_commit, dependency_branches=list(dependencies), dependency_heads=dependencies,
             requirement_sections=sections, reference_files=files,
             directive=directive, executor_ref=executor_ref, role_bindings=role_bindings, rework_findings=params["rework_findings"],
-        ), root=root, hc=hc, **slice_kwargs)
+        ), terms=terms, root=root, hc=hc, **slice_kwargs)
         if handoff is not None and not handoff["pure_fix"] and "changed_paths" in result:
             result["scope_violations"] = sorted(set(result["scope_violations"]) | (set(result["changed_paths"]) - paths))
         if previous and "start_commit" in result:
@@ -769,12 +778,13 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
     criteria = list(context["criteria"].values())
     params = dict(params, role_bindings=reg.bindings.roles, criteria=criteria, admitted_criteria=admitted,
                   spec_sha=context["pin"].removeprefix("Specs@"))
+    terms = await asyncio.to_thread(_terms, resolution)
     eid, segment = params["effect_id"], params["segment"]
     directory = config.run_dir(eid, root)
     prompt = directory / "prompts" / f"eval_review_r{segment}.md"
     if not prompt.is_file():
         packet = await asyncio.to_thread(_requirement_packet, resolution, criteria)
-        return await run_segment_evaluation(params, *packet, root=root, hc=hc)
+        return await run_segment_evaluation(params, *packet, terms=terms, root=root, hc=hc)
     head, target = params["integration_head"], params["target"]
     await build_activities.assert_integration(target, head)
     data = (directory / "evidence.json").read_bytes()
@@ -797,7 +807,7 @@ async def run_work_evaluation(params: dict, *, root: Path | None = None, hc: HcC
         if (raw.get("criterion") != criterion or observation["ac"] != ac
                 or any(raw.get(key) != value for key, value in observation.items())):
             raise ValueError("Prepared Verify observation changed")
-    return await judge_segment(params, prompt.read_text(), bundle, root=root, hc=hc)
+    return await judge_segment(params, prompt.read_text(), bundle, terms=terms, root=root, hc=hc)
 
 
 async def _read_admission(work_id: str, revision: int, root: Path | None) -> tuple[dict, dict]:

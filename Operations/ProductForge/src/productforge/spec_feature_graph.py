@@ -48,7 +48,7 @@ class OutlineActivityInput:
     executor_ref: str | None = None
     role_bindings: dict[str, list[str]] = field(default_factory=dict)
     slice_plan: dict[str, Any] = field(default_factory=dict)
-    admitted_commit: str = ""  # Specs pin of a slice Work; its scope base is where the plan was confirmed
+    admitted_commit: str = ""  # Specs pin of the Work; a slice's scope base is where its plan was confirmed
     authority_snapshot: dict[str, Any] = field(default_factory=dict)
     contract_references: ContractReferences | None = None
 
@@ -62,6 +62,7 @@ class OutlineCheckInput:
     commit: str = ""
     contract_references: ContractReferences | None = None
     scope_ref: str = ""
+    base_commit: str = ""  # the Work's start; words added since then are checked against the terms
 
 
 @dataclass
@@ -150,7 +151,9 @@ class ComposeSpecCycleInput:
     """Cycle method → spec Manager: pinned rework, no writable worktree or whole-spec content."""
 
     workflow_id: str
+    worktree: str  # code reads only the terms here, at base_commit
     project: str
+    base_commit: str
     cycle: int
     rework: ReworkItems
     feature_summaries: list[ComposeFeatureSummary]  # in feature-map order
@@ -170,6 +173,7 @@ class ComposeSpecCycleOutput:
 
     plan: Plan | None = None
     errors: list[str] = field(default_factory=list)
+    terms: str = ""  # digest of the terms the Manager received
 
 
 @dataclass
@@ -315,7 +319,6 @@ class ReadinessGateV2Input:
     integrated: dict[str, Any] | None
     feature_results: dict[str, str]
     open_high_issues: int
-    outline_approved: bool
     include_criteria: bool = False
     expected_commit: str = ""
     required_feature_passes: list[str] | None = None

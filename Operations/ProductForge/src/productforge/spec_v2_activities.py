@@ -15,6 +15,7 @@ from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
 from productforge import integration_plan, slice_plan as slices, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_references, spec_scope
+from productforge import terms as project_terms
 from productforge.work_records import publish_json
 from productforge.config import repo_root
 from productforge.config import results_dir as state_results_dir
@@ -67,7 +68,7 @@ _KOREAN_SUMMARY_RULE = (
 _KOREAN_SPEC_RULE = (
     "Write all specification prose (every Markdown document of `spec/`, or your working copy of it) "
     "in plain, friendly, easy-to-read Korean (한국어), keeping technical terms and proper nouns "
-    "in their original form (with Korean definitions in the ontology). "
+    "in their original form (with Korean definitions in the terms). "
     "Keep gate markers in their exact form with Korean content: "
     "`## REQ-<n>: <제목>`, `- AC-<n>-<m>: <기준>`, `  - Verify: <검증 방법>`."
 )
@@ -605,6 +606,14 @@ async def commit_v2_spec_changes(
                 f"Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}"
             )
 
+    outline = f"{project}/spec/Outline.md"
+    if outline in changed_paths and not discard:
+        tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, await head_commit(wt), missing_ok=True)
+        locked = _load_specs_module().outline_locked(await asyncio.to_thread(spec_admission.project_directions, tree))
+        written = (wt / outline).read_bytes() if (wt / outline).exists() else None
+        if locked and written != await asyncio.to_thread(spec_admission.approved_outline, tree):
+            raise ValueError("승인된 Outline은 작업에서 바꿀 수 없습니다. 바뀐 파일: spec/Outline.md")
+
     if discard:
         if mode != "outline" or not norm_scope:
             raise ValueError("Only a bounded Outline draft can be discarded")
@@ -767,11 +776,11 @@ _OUTLINE_AUTHORING_RULES = "Follow the bound `pf-spec-author` and `pf-spec-graph
 
 def _outline_format_rules(project: str) -> str:
     """Mechanical rules of the specification tree."""
-    return f"""- Allowed paths under `{project}/spec/`: `index.md`, `map.md`, `choices.md`, `ontology.md`, `external.md`, `contracts/index.md`, `contracts/<name>.md`, `background/<name>.md`, `features/<fid>/index.md`, `features/<fid>/requirements.md`, `features/<fid>/facts.md` and `features/<fid>/details/<name>.md`. `<fid>` and `<name>` match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `contracts/`, `background/` and `details/` stay flat.
-- Start each Markdown file with `# <제목>`. Reach every file from `index.md` through relative links within `spec/`.
-- `index.md` links `map.md`, `choices.md`, `ontology.md` and `contracts/index.md`; put `## 기능 지도` and `## 공유 계약` only in their respective files.
+    return f"""- Allowed paths under `{project}/spec/`: `Outline.md`, `map.md`, `choices.md`, `용어.md`, `external.md`, `contracts/index.md`, `contracts/<name>.md`, `background/<name>.md`, `features/<fid>/index.md`, `features/<fid>/requirements.md`, `features/<fid>/facts.md` and `features/<fid>/details/<name>.md`. `<fid>` and `<name>` match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; `contracts/`, `background/` and `details/` stay flat.
+- Start each Markdown file with `# <제목>`. Reach every file from `Outline.md` through relative links within `spec/`.
+- `Outline.md` links `map.md`, `choices.md`, `용어.md` and `contracts/index.md`; put `## 기능 지도` and `## 공유 계약` only in their respective files.
 - `map.md`: one `## 기능 지도` section, one table with columns `기능 | 파일 | REQ 대역 | 설명` in order (fifth column `목표 권위` for slices). Each unique feature occupies one row with a link like `[features/<fid>/index.md](features/<fid>/index.md)` and a disjoint `REQ-<lo>..REQ-<hi>` band (`1 <= lo <= hi`).
-- `choices.md`: non-empty `## 설계 선택`. `ontology.md`: non-empty `## 용어` and `## 관계`. `contracts/index.md`: non-empty `## 공유 계약`.
+- `choices.md`: non-empty `## 설계 선택`. `용어.md`: at most 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` (the first two cells never empty; unused words separated by commas; no word used twice or listed both as used and unused), then `## 헷갈리기 쉬운 말` with a plain list. `contracts/index.md`: non-empty `## 공유 계약`.
 - Map every feature directory; each mapped `index.md` links its `requirements.md`. Only `requirements.md` may have `## REQ-` headings; it needs at least one unless it is a valid slice pointer stub.
 """
 
@@ -865,7 +874,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method (`{s
 {schema}
 ```
 
-- List ONLY the planned file(s) you actually edited in `"files"` relative to the worktree (e.g. `"{project}/spec/index.md"`).
+- List ONLY the planned file(s) you actually edited in `"files"` relative to the worktree (e.g. `"{project}/spec/Outline.md"`).
 - Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas (including changes needed outside the pinned spans) in `"proposals"` (empty list if none).
 {sources_rule}- {summary_rule}
@@ -881,7 +890,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
 - Worktree: `{worktree}`
 - Project: `{project}`
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/index.md`, `spec/map.md`, `spec/choices.md`, `spec/ontology.md`, `spec/external.md`, `spec/contracts/`, `spec/background/`, `spec/features/<fid>/`).
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/Outline.md`, `spec/map.md`, `spec/choices.md`, `spec/용어.md`, `spec/external.md`, `spec/contracts/`, `spec/background/`, `spec/features/<fid>/`).
 - NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
@@ -899,14 +908,14 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
 {decisions_text}
 {source_section}{evidence_requests}
 ## Deliverables
-1. Write or revise the owner overview, feature map, design choices, shared contracts, ontology, background documents and the affected feature directories under `{worktree}/{project}/spec/`. Preserve existing detail.
+1. Write or revise the Outline, feature map, design choices, shared contracts, terms, background documents and the affected feature directories under `{worktree}/{project}/spec/`. Preserve existing detail.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
 {schema}
 ```
 
-- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/index.md"`).
+- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/Outline.md"`).
 - Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas in `"proposals"` (empty list if none).
 {sources_rule}- {summary_rule}
@@ -955,7 +964,7 @@ def _outline_scope(raw: Any, adds: list[str]) -> dict:
 
 
 async def _slice_outline_result(params, prompt, result_path, *, source, expected_head, worktree, run_dir, hc, root,
-                                scope, spec_adds) -> tuple[dict, list[dict]]:
+                                scope, spec_adds, terms) -> tuple[dict, list[dict]]:
     """Broker at most one investigation per writer attempt, using stable pane/result identities."""
     if not params.executor_ref:
         raise ValueError("Slice Outline requires the admitted executor reference")
@@ -966,14 +975,14 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
                "If planned text is already there, it is the unfinished draft of this same plan: continue from it. "
                "Use the opted-in map with 목표 권위 and distinguish target change contracts from Specs norms. "
-               f"Owner page is new in this Outline: {'spec/index.md' in spec_adds}. "
+               f"This Work creates the Outline file: {'spec/Outline.md' in spec_adds}. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
                "request one bounded investigation instead of a final result (feature, question, exact file paths). "
                "Provisional edits stay uncommitted; use a blocking owner question if scope or evidence must widen.\n")
     node = f"slice_outline-{params.attempt}"
     provider_args = dict(workflow_id=params.workflow_id, round_num=params.round, run_dir=run_dir,
                          project=params.project, hc=hc, executor_ref=params.executor_ref,
-                         role_bindings=params.role_bindings, slot=True, slot_root=root)
+                         role_bindings=params.role_bindings, slot=True, slot_root=root, terms=terms)
 
     async def check_draft():
         if await head_commit(worktree) != expected_head:
@@ -1086,6 +1095,10 @@ async def run_outline(
             spec_adds=spec_adds,
         )
 
+    approved = await asyncio.to_thread(spec_admission.approved_outline, spec_admission._ProjectTree(
+        worktree, project, params.admitted_commit, missing_ok=True))
+    terms = await asyncio.to_thread(project_terms.read_for_outline, worktree, project, params.admitted_commit,
+                                    approved=approved is not None)
     if slice_plan:
         source = await asyncio.to_thread(source_pin.slice_source, slice_plan, params.source)
         snapshot = None
@@ -1147,7 +1160,7 @@ async def run_outline(
         prompt += "\n## Admitted external contracts (read-only)\n" + "\n".join(
             f"- `{id}`: `{path}`" for id, path in sorted(staged.items()))
         if not slice_plan:
-            prompt += "\nRecord the rules this spec uses in `external.md` and link it from `index.md`.\n"
+            prompt += "\nRecord the rules this spec uses in `external.md` and link it from `Outline.md`.\n"
 
     investigations = []
     if slice_plan:
@@ -1158,13 +1171,13 @@ async def run_outline(
                                 "Apply only the planned edits and exact slice additions")
         res, investigations = await _slice_outline_result(
             params, prompt, result_path, source=source, expected_head=expected_head, worktree=worktree,
-            run_dir=r_dir, hc=hc, root=resolved_root, scope=scope, spec_adds=spec_adds,
+            run_dir=r_dir, hc=hc, root=resolved_root, scope=scope, spec_adds=spec_adds, terms=terms,
         )
     else:
         res = await run_interactive_node(
             role="spec_draft_full", node=node_name, prompt=prompt, result_path=result_path, workflow_id=params.workflow_id,
             round_num=params.round, cwd=worktree, run_dir=r_dir, project=project, hc=hc, executor_ref=params.executor_ref,
-            role_bindings=params.role_bindings, slot=True, slot_root=resolved_root,
+            role_bindings=params.role_bindings, slot=True, slot_root=resolved_root, terms=terms,
         )
     if scope:
         actual_head = await head_commit(worktree)
@@ -1201,6 +1214,7 @@ async def run_outline(
         "directives_applied": list(res.get("directives_applied", [])),
         "proposals": list(res.get("proposals", [])),
         "results_dir": str(res_dir),
+        "terms": terms.digest,
         **({"investigations": investigations} if slice_plan else {}),
     }
 
@@ -1241,6 +1255,9 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
             files = dict(specs._snapshot(worktree / project))
             adrs = spec_graph_inputs.decisions(worktree / project)
         failures = specs._outline_failures(list(files.items()))
+        if params.base_commit:
+            before, _ = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, params.base_commit)
+            failures.extend(project_terms.added_failures(before, files))
         graph = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project, params.contract_references)
         problems, _ = graph.check()
         if params.contract_references and not _load_specs_module()._sliced_map(files) and "external.md" not in files:
@@ -1248,7 +1265,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         # Feature writers repair missing fact links in their own files; only Outline can repair the others.
         failures.extend(spec_graph_inputs.location(p) for p in problems
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
-        page = files.get("index.md")
+        page = files.get("Outline.md")
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
         if tree and params.scope_ref and not failures:
             from productforge import slice_plan
@@ -1261,7 +1278,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
                     await asyncio.to_thread(spec_admission.require_promotion_locators, tree, row["slice_plan"])
             except ValueError as error:
                 failures.append(str(error))
-        if tree and page is not None and "map.md" in files and page != await asyncio.to_thread(spec_admission.approved_page, tree):
+        if tree and page is not None and "map.md" in files and page != await asyncio.to_thread(spec_admission.approved_outline, tree):
             try:
                 mapped = [f["id"] for f in specs.parse_feature_map_text(files["map.md"].decode())["features"]]
             except ValueError:
@@ -1503,10 +1520,6 @@ async def feature_reference_tree_activity(params: dict) -> dict:
                                                 [path, path + ".md"], prefix=prefix)}
 
 
-class OutlineApprovalRequired(ValueError):
-    """The Director must obtain a new approval before preparing a Cycle."""
-
-
 async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = None) -> dict[str, Any]:
     """Pin admitted inputs, carry project history, and compute ordered Detail and verify scopes."""
     try:
@@ -1561,36 +1574,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             await _verify_scope_base_and_ranges(wt, project, scope)
 
         directions = list(specs.parse_directions(project_dir))
-        approve_rec = next(
-            (
-                d
-                for d in directions
-                if str(d.get("id")) == params.outline_approval
-                and d.get("kind") == "outline_approve"
-                and d.get("status") == "confirmed"
-            ),
-            None,
-        )
-        outline_approved = approve_rec is not None
-        if approve_rec is not None:
-            approve_n = int(approve_rec.get("n", 0))
-            # Same rule as `modes`: any later revision, applied or not, needs a new approval.
-            newer_revise = any(
-                d.get("kind") == "outline_revise" and int(d.get("n", 0)) > approve_n
-                for d in directions
-            )
-            if newer_revise:
-                outline_approved = False
-
-        outline_commit = await _introduced_at(wt, base_commit, f"{project}/directions/{params.outline_approval}.md") if approve_rec else ""
-        if approve_rec and not outline_commit:
-            raise ValueError(f"Cannot recover the approval commit of {params.outline_approval}")
-        if outline_commit:
-            page = f"{project}/spec/index.md"
-            approved_page = await _blob_id(wt, outline_commit, page)
-            if not approved_page or approved_page != await _blob_id(wt, base_commit, page):
-                raise OutlineApprovalRequired("승인된 제품 개요와 현재 제품 개요가 다릅니다. "
-                                              "상세 검증을 시작하기 전에 현재 제품 개요를 소유자에게 보여 주고 승인을 받으세요.")
+        tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, base_commit)
+        approval = await asyncio.to_thread(spec_admission.require_approved_outline, tree)
+        if approval["id"] != params.outline_approval:
+            raise spec_admission.OutlineApprovalRequired(
+                f"이 사이클은 {params.outline_approval}의 승인으로 시작했지만 지금의 승인은 {approval['id']}입니다. 사이클을 다시 제안하세요.")
+        outline_commit = await asyncio.to_thread(spec_admission.approved_at, tree)
 
         queued = {d["id"] for d in specs.queued_adjustments(directions)}
         adjustments = list(dict.fromkeys(params.adjustments))
@@ -1632,10 +1621,11 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         answered_map, answered = spec_scope.map_answered_questions(answer_ids, questions, decisions, bands)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
 
+        terms = await asyncio.to_thread(project_terms.read, wt, project, base_commit)  # Stop before any launch.
         pins = {
             "outline_approval": params.outline_approval,
             "outline_commit": outline_commit,
-            "outline_digest": await _spec_digest_at(wt, project, outline_commit) if outline_commit else "",
+            "outline_digest": await _spec_digest_at(wt, project, outline_commit),
             "brief": await _blob_id(wt, base_commit, f"{project}/brief.md"),
             "directions": {
                 d["id"]: await _blob_id(wt, base_commit, f"{project}/directions/{d['id']}.md")
@@ -1676,7 +1666,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             fid = spec_graph_inputs.feature_owner(graph, problem)
             path = f"spec/{problem.path}"
             # A linked page row missing REQ coverage is fixed by its feature, not by editing the row.
-            if fid in all_features and (problem.path != "index.md" or problem.rule == "b"):
+            if fid in all_features and (problem.path != "Outline.md" or problem.rule == "b"):
                 graph_findings.append({"feature": fid, "level": "detail", "severity": "high", "requirement": "none",
                                        "kind": "gate", "text": text})
             elif integration_plan.shared_path(path):
@@ -1684,9 +1674,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             else:
                 owner_failures.append(text)
         if owner_failures:
-            return {"base_commit": base_commit, "outline_approved": outline_approved, "owner_graph_failures": owner_failures}
+            return {"base_commit": base_commit, "owner_graph_failures": owner_failures}
         if scope and graph_repairs:
-            return {"base_commit": base_commit, "outline_approved": outline_approved, "scoped_graph_repairs": graph_repairs}
+            return {"base_commit": base_commit, "scoped_graph_repairs": graph_repairs}
         graph_invalid = {item["feature"] for item in graph_findings}
         shared_names: dict[str, dict[str, dict]] = {}
         for problem in problems:
@@ -1909,7 +1899,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "excluded_findings": excluded_findings,
             "base_commit": base_commit,
             "all_features": all_features,
-            "outline_approved": outline_approved,
             "existing_open_blocking_questions": blocking,
             "consumed_budget": consumed,
             "integrated_base": await review_base(integrated_base),
@@ -1938,7 +1927,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "decision_blobs": decision_blobs,
             "evidence": evidence,
         }
-    except OutlineApprovalRequired:
+    except spec_admission.OutlineApprovalRequired:
         raise
     except (ValueError, KeyError, FileNotFoundError) as exc:
         _fail_fast(exc)
@@ -1950,7 +1939,7 @@ async def prepare_spec_cycle_activity(params: PrepareCycleInput) -> dict[str, An
     """Temporal Activity entrypoint for preparing cycle inputs from `Vaults/Specs`."""
     try:
         return await prepare_spec_cycle(params)
-    except OutlineApprovalRequired as error:
+    except spec_admission.OutlineApprovalRequired as error:
         return {"outline_approval_required": str(error)}
 
 
@@ -2152,12 +2141,18 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     adrs = None
     if params.expected_commit:
         adrs = await asyncio.to_thread(spec_graph_inputs.committed_adrs, Path(params.worktree), project, params.expected_commit)
+    try:
+        await asyncio.to_thread(spec_admission.require_approved_outline, spec_admission._ProjectTree(
+            Path(params.worktree), project, await head_commit(params.worktree)))
+        approved = True
+    except spec_admission.OutlineApprovalRequired:
+        approved = False
     return await asyncio.to_thread(
         gate.check_v2, project_dir, adrs=adrs, contract_references=params.contract_references,
         integrated=params.integrated,
         feature_results=dict(params.feature_results),
         open_high_issues=int(params.open_high_issues),
-        outline_approved=bool(params.outline_approved),
+        outline_approved=approved,
         include_criteria=params.include_criteria,
         **({"required_feature_passes": params.required_feature_passes, "reached_features": params.reached_features}
            if params.required_feature_passes is not None else {}),

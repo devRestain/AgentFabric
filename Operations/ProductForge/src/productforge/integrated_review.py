@@ -11,6 +11,7 @@ from typing import Any
 
 from operationkit.canonical import canonical
 from productforge import gate, schemas, source_pin, spec_graph, spec_graph_inputs, spec_references, specs
+from productforge import terms as project_terms
 from productforge.config import final_run_id, operation_root, repo_root, validate_project_id
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
@@ -102,6 +103,10 @@ def _headings(data: bytes) -> set[str]:
     return result
 
 
+# The Outline wins over a feature, so its owner question first offers to keep it. No other numbered choice may come earlier.
+_KEEP_OUTLINE = re.compile(r"\A(?:(?!\b\d+\. ).)*?\b1\. Outline을 그대로 둡니다: \S", re.DOTALL)
+
+
 def _validate_review_directions(
     result: dict, files: Mapping[str, bytes], features: set[str], external: set[str], earlier: set[str],
     *, inbox=(), final: bool = False, enforce_rulings: bool = False,
@@ -132,9 +137,12 @@ def _validate_review_directions(
         where = f"directions[{n}]"
         covered.update(row["resolves"])
         if enforce_rulings:
-            page_change = any(change["path"] == "spec/index.md" for change in row["changes"])
+            page_change = any(change["path"] == "spec/Outline.md" for change in row["changes"])
             if row["needs_owner"] != page_change:
-                errors.append(f"{where}: ask the owner only for a change to spec/index.md; name that path")
+                errors.append(f"{where}: ask the owner only for a change to spec/Outline.md; name that path")
+            if row["needs_owner"] and not _KEEP_OUTLINE.search(row["question"]):
+                errors.append(f"{where}.question: number the choices and start them with "
+                              "'1. Outline을 그대로 둡니다: <이 기능을 Outline에 맞추는 방법>'")
             if "decided" not in row or (row["needs_owner"] and row["decided"]):
                 errors.append(f"{where}: supply decided, empty for an owner question or settled authority")
         if row["authority"]["path"]:  # the frozen schema allows an empty authority only for an owner question
@@ -150,7 +158,7 @@ def _validate_review_directions(
                 errors.append(f"{target}.path: no reviewed spec file {path!r}")
             elif (owner := specs.feature_of_spec_path(path.removeprefix("spec/")) or "") != feature:
                 errors.append(f"{target}.feature: expected {owner!r} for {path!r}, got {feature!r}")
-            elif not owner and path != "spec/index.md" and not shared_path(path):
+            elif not owner and path != "spec/Outline.md" and not shared_path(path):
                 errors.append(f"{target}.path: not a permitted shared spec path: {path!r}")
 
     for n, finding in enumerate(result["findings"], 1):
@@ -294,7 +302,7 @@ def _validate_items(result, targets, graph, files, *, target_documents=None):
     for row in items:
         id = row["id"]
         if row["status"] != "met" and id not in finding_ids:
-            raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the page ID")
+            raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the Outline item ID")
         if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않습니다":
             raise ValueError(f"{id}: a met item requires evidence")
         passages = {cite for cite in row["evidence"] if _cites_passage(cite, files, target_documents or set())}
@@ -459,6 +467,8 @@ async def run_integrated_review(
     def feature_packet(features):
         return next((i for i, packet in enumerate(bundles) if set(features) & set(packet.features)), 0)
 
+    terms = await asyncio.to_thread(project_terms.read, worktree, project, params.commit)
+
     async def review_packet(i, packet):
         name = node if len(bundles) == 1 else f"{node}-part-{i + 1}"
         cwd = r_dir / f"{name.replace('_', '-')}-{params.cycle}"
@@ -585,7 +595,7 @@ async def run_integrated_review(
                 role="spec_macro_review", node=name, prompt=_review_prompt(title, data, schema_json(node), result_path),
                 result_path=result_path, workflow_id=params.workflow_id, round_num=params.cycle, cwd=cwd, run_dir=r_dir,
                 project=project, expected_digest=params.digest, hc=hc, slot=True, slot_root=root,
-                executor_ref=params.executor_ref, role_bindings=params.role_bindings,
+                executor_ref=params.executor_ref, role_bindings=params.role_bindings, terms=terms,
             )
             validate(result)
             return result
@@ -638,8 +648,8 @@ async def run_integrated_review(
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))
     joined = _join_packets(packets)
     if final:
-        return {**joined, "base_commit": base_commit, "changed_nodes": sorted(changed),
+        return {**joined, "terms": terms.digest, "base_commit": base_commit, "changed_nodes": sorted(changed),
                 **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []
-    return {**joined, "pins": params.pins, **({"slice": sliced["pins"]} if sliced else {}),
+    return {**joined, "terms": terms.digest, "pins": params.pins, **({"slice": sliced["pins"]} if sliced else {}),
             **({"removed_directions": removed} if removed else {})}

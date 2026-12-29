@@ -16,7 +16,7 @@ from productforge import executors as ex
 from productforge import spec_feature_graph as graph, spec_feature_nodes as nodes, spec_v2_workflows, specs
 from productforge.models import SpecFeatureInput, SpecFeatureState
 from productforge.spec_v2_activities import feature_reference_tree_activity
-from spec_tree import write_spec
+from spec_tree import TERMS, write_spec
 
 PROJECT = "demo"
 FID = "search"
@@ -31,8 +31,8 @@ FEATURE_DETAILED = (
 )
 FEATURE_GAP = FEATURE_DETAILED.replace("  - Verify: `true`\n", "")
 DOCS = {
-    "index.md": (
-        "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](ontology.md)\n"
+    "Outline.md": (
+        "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](용어.md)\n"
         "- [계약](contracts/index.md)\n- [배경](background/history.md)\n"
         "\n## 기능\n\n자세한 내용: [인증](features/auth/index.md), [검색](features/search/index.md)\n"
     ),
@@ -42,7 +42,7 @@ DOCS = {
         "| `search` | [features/search/index.md](features/search/index.md) | REQ-200..REQ-299 | 검색 |\n"
     ),
     "choices.md": "# 설계 선택\n\n## 설계 선택\n\n비공개 설계 메모.\n",
-    "ontology.md": "# 용어\n\n## 용어\n- 항목: 단위\n\n## 관계\n- 항목은 목록에 속한다.\n",
+    "용어.md": TERMS + "\n## 관계\n\n- 항목은 목록에 속한다.\n",
     "contracts/index.md": "# 계약\n\n## 공유 계약\n\n- **오류 형식**: [형식](errors.md)을 따른다.\n\n## 기록\n\n비공개 기록.\n",
     "contracts/errors.md": "# 오류\n\n오류 상세 규칙.\n",
     "background/history.md": "# 배경\n\n비공개 배경.\n",
@@ -244,11 +244,11 @@ async def test_first_detail_runs_in_its_own_working_folder(
     assert ws.root.parent.name == "workspace"
     # The pane starts in the working folder with the plain registry argv (no wrapper).
     assert launches[0]["cwd"] == ws.root and hc.launched[0][1] == ws.root
-    assert launches[0]["command"] == list(ex.resolve("spec_draft_full").argv) and launches[0]["command"][0] == "agy"
+    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "agy"
 
     tree = launches[0]["tree"]
     assert "work/requirements.md" in tree and "ctx/outline.md" in tree
-    assert "ctx/contracts.md" not in tree and "ctx/ontology.md" not in tree
+    assert "ctx/contracts.md" not in tree and "ctx/용어.md" not in tree
     assert "ctx/feature.json" in tree and "ctx/directions.md" in tree and "ctx/decisions.md" in tree
     assert "source" not in tree
     everything = "\n".join(
@@ -1254,7 +1254,7 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
 ) -> None:
     repo = make_repo(tmp_path)
     path = repo / PROJECT / "spec/features/search/requirements.md"
-    path.write_text(FEATURE_DETAILED + "\n[항목](../../ontology.md#용어-1)은 ADR-1을 따른다.\n"
+    path.write_text(FEATURE_DETAILED + "\n[항목](../../용어.md#용어)은 ADR-1을 따른다.\n"
                     "[공유 규칙](../../contracts/index.md#공유-계약) [오류](../../contracts/errors.md)\n"
                     "[설계](../../choices.md#설계-선택-1) [인증](../auth/requirements.md#req-100)\n")
     git(repo, "commit", "-am", "Link shared and peer nodes")
@@ -1272,8 +1272,8 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
                           ("choices.md#", "비공개 설계 메모"), ("contracts/index.md#", "오류 형식"),
                           ("contracts/errors.md#", "오류 상세 규칙")):
         assert text in next(value for value in linked.values() if value.startswith(f"<!-- {node_id}"))
-    ontology = next(text for text in linked.values() if text.startswith("<!-- ontology.md#"))
-    assert "항목: 단위" in ontology and "항목은 목록에 속한다" not in ontology
+    ontology = next(text for text in linked.values() if text.startswith("<!-- 용어.md#"))
+    assert "한 가지 일" in ontology and "항목은 목록에 속한다" not in ontology
     assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
     shared = ws.root / "ctx/contracts/index.md"
     assert shared.read_text() == DOCS["contracts/index.md"] and shared.stat().st_mode & 0o777 == 0o444
@@ -1573,7 +1573,7 @@ async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
                      on_send=responder(root, state, "find_fix", FIND_RESULT))
     await nodes.run_feature_find_fix(state, hc=hc, root=root)
     prompt = prompt_of(root, state, "find_fix", 1)
-    expected = "Structure check: work/details/extra.md: not reachable from spec/index.md"
+    expected = "Structure check: work/details/extra.md: not reachable from spec/Outline.md"
     assert "## Structure check failures" in prompt and expected in prompt
     assert "report each as a `high` issue" in prompt
     ws = nodes.node_workspace(state["workflow_id"], "find_fix", 1, root=root)

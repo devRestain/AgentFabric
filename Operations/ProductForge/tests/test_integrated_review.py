@@ -11,6 +11,7 @@ from productforge.hc_client import PaneOutputError, ProviderLimitError
 from productforge.integrated_review import _validate_review_directions, run_integrated_review
 from productforge.spec_feature_graph import IntegratedReviewActivityInput
 from productforge.spec_references import pin_contract_references
+from spec_tree import TERMS_DIGEST
 from test_spec_references import config, repository  # noqa: F401 -- imported pytest fixture
 from test_spec_v2_workflows import commit, git, project, put
 
@@ -157,7 +158,7 @@ async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(r
     invalid["directions"][1]["resolves"] = [2, 3]
     hc, run = _run(review, fake_hc_cls, invalid, good)
     result = await run
-    assert result == {**good, "pins": {}}
+    assert result == {**good, "terms": TERMS_DIGEST, "pins": {}}
     assert len(hc.launched) == 1 and len(hc.sent) == 2
     correction = hc.sent[1]
     assert "directions[1].authority.heading: no heading '존재하지 않는 절'" in correction
@@ -201,11 +202,14 @@ async def test_owner_question_requires_an_owner_page_change(review, fake_hc_cls)
                             "changes": [], "needs_owner": True, "question": "인계 규칙을 어디에서 확정할까요?"}]
     valid["verdict"] = "pass"
     fixed = deepcopy(valid)
-    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/index.md", "requirement": "none",
-                                         "action": "소유자 답변에 맞게 제품 개요를 수정합니다."}]
+    fixed["directions"][0]["question"] += (" 1. Outline을 그대로 둡니다: 인계 문서를 지금 문장에 맞춥니다. "
+                                           "2. Outline에 인계 규칙을 더합니다.")
+    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/Outline.md", "requirement": "none",
+                                         "action": "소유자 답변에 맞게 Outline을 수정합니다."}]
     hc, run = _run(review, fake_hc_cls, valid, fixed)
-    assert await run == {**fixed, "verdict": "fail", "pins": {}}
+    assert await run == {**fixed, "terms": TERMS_DIGEST, "verdict": "fail", "pins": {}}
     assert len(hc.sent) == 2 and "ask the owner only for a change" in hc.sent[1]
+    assert "'1. Outline을 그대로 둡니다: <" in hc.sent[1]  # keeping the approved Outline comes first
 
 
 @pytest.mark.asyncio

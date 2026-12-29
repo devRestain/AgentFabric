@@ -33,8 +33,8 @@ def pane(monkeypatch, edit):
 @pytest.mark.asyncio
 async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_first(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
-    params = inputs(repo, "spec/ontology.md")
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
     calls = pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
     first = await spec_shared.run_shared_repair(params, root=tmp_path)
     # Lose the response after committing; retry and reconcile rather than launching or committing again.
@@ -49,7 +49,7 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
     child = prepared["worktrees"]["auth"]
     wt = Path(child["worktree"])
     assert git(wt, "rev-parse", "HEAD") == candidate and git(repo, "rev-parse", "HEAD") == params.base_commit
-    assert prepared["spec_inventory"]["spec/ontology.md"]["blob"] == git(repo, "rev-parse", f"{candidate}:{path}")
+    assert prepared["spec_inventory"]["spec/용어.md"]["blob"] == git(repo, "rev-parse", f"{candidate}:{path}")
     req = "demo/spec/features/auth/requirements.md"
     put(wt, req, (wt / req).read_text() + "\n기능 내용 보완\n")
     verified = commit(wt, req)
@@ -67,8 +67,8 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
 @pytest.mark.asyncio
 async def test_merge_refuses_moved_parent_before_integrating_shared_commit(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
-    params = inputs(repo, "spec/ontology.md")
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
     candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]
     git(repo, "commit", "--allow-empty", "-m", "different parent")
@@ -116,27 +116,27 @@ async def test_shared_map_diff_preserves_the_feature_list_and_checks_bands(tmp_p
 @pytest.mark.asyncio
 async def test_shared_draft_cannot_introduce_new_outline_failures(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    params = inputs(repo, "spec/ontology.md")
-    path = "demo/spec/ontology.md"
-    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("## 관계", "## 기타")))
-    with pytest.raises(ValueError, match="missing non-empty.*관계"):
+    params = inputs(repo, "spec/용어.md")
+    path = "demo/spec/용어.md"
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("## 헷갈리기", "## 기타")))
+    with pytest.raises(ValueError, match="헷갈리기 쉬운 말"):
         await spec_shared.run_shared_repair(params, root=tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_failed_shared_draft_does_not_block_the_next_work(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
+    path = "demo/spec/용어.md"
 
     async def refused(*, cwd, **_kwargs):
-        put(cwd, "demo/spec/index.md", "# 잘못 고친 페이지\n")
+        put(cwd, "demo/spec/Outline.md", "# 잘못 고친 페이지\n")
         raise PaneOutputError("shared_repair", "pane", "지정되지 않은 파일을 바꿨습니다")
 
     monkeypatch.setattr(spec_shared, "run_interactive_node", refused)
-    assert "errors" in await spec_shared.run_shared_repair(inputs(repo, "spec/ontology.md"), root=tmp_path)
+    assert "errors" in await spec_shared.run_shared_repair(inputs(repo, "spec/용어.md"), root=tmp_path)
     direction(repo, "D-3", "adjust", "queued")  # The owner's new direction moves the base of the same cycle number.
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
-    params = replace(inputs(repo, "spec/ontology.md"), workflow_id="pf.demo.next")
+    params = replace(inputs(repo, "spec/용어.md"), workflow_id="pf.demo.next")
     result = await spec_shared.run_shared_repair(params, root=tmp_path)
     assert git(repo, "rev-parse", result["commit"] + "^") == params.base_commit
 

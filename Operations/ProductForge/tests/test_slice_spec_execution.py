@@ -50,7 +50,7 @@ def _plan(src, **updates):
 @pytest.mark.parametrize("investigate", [False, True])
 async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_adds(tmp_path, source, monkeypatch, investigate):
     wt = _init_v2_specs_repo(tmp_path / "specs")
-    _git(wt, "rm", "-r", "demo/spec")
+    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")  # nothing written or approved yet
     _git(wt, "commit", "-m", "empty project seed")
     base = _git(wt, "rev-parse", "HEAD")
     files = snapshot(make_project(tmp_path / "draft-fixture"))
@@ -83,7 +83,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
 
     monkeypatch.setattr(activities, "run_interactive_node", pane)
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
-                                  slice_plan=plan, source=source, executor_ref="pinned")
+                                  slice_plan=plan, source=source, executor_ref="pinned", admitted_commit=base)
     written = await activities.run_outline(params, root=tmp_path)
     assert (wt / "demo/spec/map.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
@@ -151,7 +151,7 @@ async def test_first_cycle_limits_writes_and_readiness_to_admitted_features(tmp_
 
     integrated = {"verdict": "pass", "digest": spec_digest(wt / "demo")}
     requirement = ReadinessGateV2Input(str(wt), "demo", integrated, {"search": "pass", "save-note": "not_run"},
-                                       0, True, expected_commit=base, required_feature_passes=["search"])
+                                       0, expected_commit=base, required_feature_passes=["search"])
     assert (await activities.readiness_gate_v2_activity(requirement))["ready"]
     requirement.required_feature_passes = None
     assert not (await activities.readiness_gate_v2_activity(requirement))["ready"]

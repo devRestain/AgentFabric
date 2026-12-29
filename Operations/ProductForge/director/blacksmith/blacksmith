@@ -128,7 +128,7 @@ else
   [ -n "$state" ] && hc rm "$name" >/dev/null
   shell=$(getent passwd "$(id -un)" | cut -d: -f7)
   shell=${shell:-/bin/bash}
-  printf -v start '%q ' exec env TZ=Asia/Seoul pi "${args[@]}"
+  printf -v start '%q ' exec env TZ=Asia/Seoul "PF_PROJECT=$project" "PF_SPECS=$af_root/Vaults/Specs" pi "${args[@]}"
   # --no-parent: it must outlive whatever terminal ran this launcher.
   hc run --bg --no-parent --no-notify --name "$name" --cwd "$checkout" \
     -- "$shell" -ic "$start" >/dev/null

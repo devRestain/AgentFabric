@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, normalize, resolve } from "node:path";
 
@@ -39,7 +40,9 @@ function destination(args: string[]): string {
 
 // A tripwire for obvious commands, not a shell parser or a sandbox.
 // Expansions, aliases, scripts, symlinks and indirect writes aren't resolved.
-function bashDecision(command: string, cwd: string): { reason: string } | "confirm" | undefined {
+// While `frozen` holds a reason, any write or Work dispatch is refused with it.
+function bashDecision(command: string, cwd: string, frozen?: string): { reason: string } | "confirm" | undefined {
+  if (frozen && workDispatch.test(command)) return { reason: frozen };
   const tokens = /&>>?|\d*(?:>&|>\||>>?)|[;|&()\n]|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&()<>])+/g;
   const parts: string[][] = [[]];
   for (const token of command.replace(/\\\r?\n/g, " ").match(tokens) ?? []) {
@@ -76,6 +79,7 @@ function bashDecision(command: string, cwd: string): { reason: string } | "confi
         }
       }
       const subcommand = args.shift();
+      if (frozen && ["commit", "push", "pr"].includes(subcommand ?? "")) return { reason: frozen };
       if (name === "gh") {
         if (subcommand === "pr" && args[0] === "merge") return { reason: "blacksmith: only the owner merges PRs" };
         continue;
@@ -123,7 +127,7 @@ function bashDecision(command: string, cwd: string): { reason: string } | "confi
     if (["cp", "ln", "rsync"].includes(name)) targets.push(destination(args));
     if (output) targets.push(output);
     for (const target of targets) {
-      const reason = protectedWrite(cwd, target);
+      const reason = target && target !== "/dev/null" && frozen || protectedWrite(cwd, target);
       if (reason) return { reason };
     }
 
@@ -135,11 +139,37 @@ function bashDecision(command: string, cwd: string): { reason: string } | "confi
   if (confirm) return "confirm";
 }
 
+const workDispatch = /productforge\.(?:work["']?\s+start|admission["']?\s+admit|build_plan["']?\s+(?:advance|authorize)|outline_change["']?\s+apply)\b/;
+
+// The launcher names the project and its Specs repository. The project branch holds the current terms.
+function projectTerms(): { terms?: string; missing?: string } {
+  const { PF_PROJECT: project, PF_SPECS: specs } = process.env;
+  if (!project || !specs) return { missing: "blacksmith: PF_PROJECT and PF_SPECS are not set; start this session with the blacksmith launcher" };
+  const git = (...args: string[]) => spawnSync("git", ["-C", specs, ...args], { encoding: "utf8", timeout: 10_000 });
+  const branch = `refs/heads/${project}`;
+  const known = git("rev-parse", "--verify", "--quiet", branch);
+  if (known.status === 1) return {};  // The project has no branch yet, so no approved Outline either.
+  const found = git("cat-file", "blob", `${branch}:${project}/spec/용어.md`);
+  if (found.status === 0 && found.stdout.trim()) return { terms: found.stdout.trim() };
+  const approved = git("grep", "-q", "^kind: outline_approve", branch, "--", `${project}/directions`);
+  if (known.status === 0 && approved.status === 1) return {};
+  return { missing: `blacksmith: cannot read ${project}/spec/용어.md on branch ${project} in ${specs}. ` +
+    "The project has an approved Outline, so writing and starting Work are blocked until its terms can be read. Tell the owner." };
+}
+
 export default function (pi: ExtensionAPI) {
+  let frozen: string | undefined;
+  pi.on("before_agent_start", async (event) => {
+    const { terms, missing } = projectTerms();
+    frozen = missing;
+    if (missing) return { systemPrompt: `${event.systemPrompt}\n\n# 이 프로젝트의 용어\n\n${missing}` };
+    if (terms) return { systemPrompt: `${event.systemPrompt}\n\n# 이 프로젝트의 용어\n\n` +
+      `Use these words in every text you write. Never write a word of the \`쓰지 않는 말\` column.\n\n${terms}` };
+  });
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName === "bash" && typeof event.input.command === "string") {
       const command = event.input.command;
-      const decision = bashDecision(command, ctx.cwd);
+      const decision = bashDecision(command, ctx.cwd, frozen);
       if (decision === "confirm") {
         if (!ctx.hasUI) return { block: true, reason: "blacksmith: dangerous command blocked (no UI for confirmation)" };
         if (!await ctx.ui.confirm("Allow dangerous command?", command)) {
@@ -149,8 +179,9 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: decision.reason };
       }
     } else if ((event.toolName === "edit" || event.toolName === "write") &&
-               typeof event.input.path === "string" && protectedPath.test(absolutePath(ctx.cwd, event.input.path))) {
-      return { block: true, reason: `blacksmith: writes to ${event.input.path} are not allowed` };
+               typeof event.input.path === "string" &&
+               (frozen || protectedPath.test(absolutePath(ctx.cwd, event.input.path)))) {
+      return { block: true, reason: frozen ?? `blacksmith: writes to ${event.input.path} are not allowed` };
     }
   });
 }

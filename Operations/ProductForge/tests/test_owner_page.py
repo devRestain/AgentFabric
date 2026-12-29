@@ -1,4 +1,4 @@
-"""The owner page contract checks changed Outline pages, not the general gate."""
+"""The Outline contract checks changed Outline pages, not the general gate."""
 import re
 import shutil
 import subprocess
@@ -29,7 +29,7 @@ def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
     monkeypatch.setattr(mermaid, "check_syntax", check)
     failures = specs.owner_page_failures(page.encode(), ["alpha", "gamma"], {"REQ-1"})
     assert calls == [["flowchart LR\n  A[시작] --> B[완료]"]]
-    assert all(re.match(r"spec/index.md:[1-9][0-9]*: \S", failure) for failure in failures)
+    assert all(re.match(r"spec/Outline.md:[1-9][0-9]*: \S", failure) for failure in failures)
     for message in ("duplicate", "Move '## 이번 버전의 범위'", "different item name", "at most four columns", "listed in map.md",
                     "mapped feature 'gamma'", "Give this item a name", "name in bold", "End this chapter's explanation",
                     "Remove '허브'", "Write this heading as", "Use only these columns", "Add a table here with a '이번에 만듭니다' column",
@@ -37,7 +37,7 @@ def test_owner_page_reports_all_located_rewrite_errors(monkeypatch):
                     "Replace the record ID REQ-1", "Fix the Mermaid syntax: expected a node"):
         assert any(message in failure for failure in failures), (message, failures)
     diagram_line = page.splitlines().index("  A[시작] --> B[완료]") + 1
-    assert f"spec/index.md:{diagram_line}: Fix the Mermaid syntax: expected a node" in failures
+    assert f"spec/Outline.md:{diagram_line}: Fix the Mermaid syntax: expected a node" in failures
 
 
 def test_owner_page_accepts_chapters_unlinked_features_and_hidden_link_targets(monkeypatch):
@@ -79,8 +79,8 @@ async def test_outline_check_skips_only_the_approved_page_and_stops_without_merm
     head = commit(repo, "demo/spec/choices.md")
     monkeypatch.setattr(mermaid, "_runtime", lambda: tmp_path / "uninstalled")
     assert (await outline_check_activity(OutlineCheckInput(str(repo), "demo", head)))["passed"]
-    put(repo, "demo/spec/index.md", owner_page({"alpha": "alpha"}))
-    head = commit(repo, "demo/spec/index.md")
+    put(repo, "demo/spec/Outline.md", owner_page({"alpha": "alpha"}))
+    head = commit(repo, "demo/spec/Outline.md")
     with pytest.raises(RuntimeError, match="executors install"):
         await outline_check_activity(OutlineCheckInput(str(repo), "demo", head))
     # A later Work that leaves the refused page alone still has to pass the check.
@@ -93,14 +93,15 @@ async def test_outline_check_skips_only_the_approved_page_and_stops_without_merm
 @pytest.mark.asyncio
 async def test_cycle_requires_exact_approved_page(tmp_path):
     repo = project(tmp_path, ["alpha"])
-    page = "demo/spec/index.md"
+    page = "demo/spec/Outline.md"
     put(repo, page, "# 다른 제목\n" + (repo / page).read_text().split("\n", 1)[1])
     commit(repo, page)
     result = await prepare_spec_cycle_activity(PrepareCycleInput(str(repo), "demo", 1, "D-2"))
-    assert "현재 제품 개요를 소유자에게 보여 주고 승인을 받으세요" in result["outline_approval_required"]
+    assert "지금의 Outline을 소유자에게 보여 주고 승인을 받으세요" in result["outline_approval_required"]
     assert "base_commit" not in result
     direction(repo, "D-3", "outline_approve", "confirmed")
-    assert (await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-3"), root=tmp_path))["outline_approved"]
+    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-3"), root=tmp_path)
+    assert plan["base_commit"] and plan["pins"]["outline_approval"] == "D-3"
 
 
 def test_real_mermaid_checker_accepts_sample_style_and_locates_syntax_errors():
@@ -112,5 +113,5 @@ def test_real_mermaid_checker_accepts_sample_style_and_locates_syntax_errors():
     assert not specs.owner_page_failures(good.encode(), ["alpha"], ())
     bad = good.replace("  B -->|네| C[완료]\n  classDef owner fill:#FFE8B8\n  class B owner", "  B -->")
     (failure,) = specs.owner_page_failures(bad.encode(), ["alpha"], ())
-    assert failure.startswith(f"spec/index.md:{bad.splitlines().index('  B -->') + 1}: Fix the Mermaid syntax:")
+    assert failure.startswith(f"spec/Outline.md:{bad.splitlines().index('  B -->') + 1}: Fix the Mermaid syntax:")
     assert "Expecting 'NODE_STRING', got 'EOF'" in failure

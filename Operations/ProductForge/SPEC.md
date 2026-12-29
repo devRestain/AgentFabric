@@ -26,7 +26,7 @@ CLIs; they are not an owner-facing control surface.
 | EvalOfficer | Independently judges the admitted criteria at the closed segment and, where applicable, the integrated result; never executes a graph task (§5). |
 | System 1 | Assists approved-spec change-level intake only (§3); it generates no text, never runs as a graph node and never decides a gate. |
 | Approver | Owns human approval and merge (§7). |
-- **Korean plain-language spec rule:** `spec/` documents, `brief.md`, `ontology.md` and `STATUS.md`
+- **Korean plain-language spec rule:** `spec/` documents, `brief.md` and `STATUS.md`
   are written in plain, friendly, easy-to-read Korean except technical terms and proper nouns. Gate
   markers keep their exact form with Korean content: `## REQ-<n>: <제목>`, `- AC-<n>-<m>: <기준>`,
   `  - Verify: <...>`. See §4 for editorial targets and reviewer treatment.
@@ -44,6 +44,29 @@ invalidate the snapshot. Activities
 render one role brief from the bound SOULs and skills, name prohibited skills, and disable harness
 skill discovery. The Worker writes role files before launch. See `productforge-runtime` for
 executor operations and `blacksmith-profile` for Director setup.
+
+### Project terms
+
+`<project>/spec/용어.md` (5 KB at most) holds one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드`, then
+`## 헷갈리기 쉬운 말`, a plain list that code does not check. The first two columns are required, and a word is
+listed once, as used or as not used.
+
+- **Every model turn receives the whole text** in its system instructions, never in the task prompt. Code
+  reads it at the commit the work is pinned to: the Outline or Cycle base, or the pinned specification of a
+  BUILD. The role brief and harness agent file of a turn belong to one project and one digest; old ones are
+  removed once no live pane uses them.
+- **The digest is recorded** in `launches.jsonl`, the effect result of the turn and the Cycle's `inputs.terms`.
+  A finished result or live pane is adopted only with the same digest.
+- **Missing or invalid terms stop the turn before launch** as a definite failure. The one exception is an
+  Outline Work before the first Outline approval, which writes the first terms; it records `없음`. A turn
+  without a pinned specification would record the same, but every BUILD pins one today.
+- **Added text may not use a word of the `쓰지 않는 말` column.** This covers feature, shared and Outline
+  writers and an Outline sentence change, outside code, link targets, block quotes and quotations. The
+  finding names the file, line, word and the word to use, and goes through the usual correction. Text that
+  was already there is not rejected.
+- The Director's guard appends the terms of the project branch to its system prompt every turn. If the
+  project has an approved Outline and they cannot be read, it blocks writes and starting Work. System 1 gets
+  them in its state.
 
 ## 3. Stages, modes and Manager router
 
@@ -78,11 +101,11 @@ boundary rules are default; owner may change):
 | 3 | `PENDING` | Current spec PR is `open` with `draft: false` (ready for review, not yet merged), and no newer unapplied `outline_revise` or queued `adjust` exists. | Wait indefinitely for the owner to merge on GitHub; costs no model call. |
 | 4 | `BUILD` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, **and** an explicit owner build request or an active BUILD plan or Work. | Report plan progress (§5), request a new plan if stale, or reconcile the next Work or result PR. |
 | 5 | `APPROVED` | Spec PR is `merged` with `<project>` matching `main`, no open spec PR, no newer unapplied `outline_revise` or queued `adjust`, and no active build request/run. | Spec approved at `Specs@<sha>`. Wait for an explicit owner build request or approved-spec change request; never auto-starts `BUILD`. |
-| 6 | `OUTLINE_REVIEW` | `spec/index.md` exists without a confirmed `outline_approve` for the current outline; or any `outline_revise` is newer than the latest `outline_approve`, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer `outline_approve`, unless the owner answered the open page questions and the current page matches the approved page blob. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
+| 6 | `OUTLINE_REVIEW` | `spec/Outline.md` exists without a current approval (§4 Outline life cycle); or any `outline_revise` is newer than the latest approval, including an applied revision; or the latest cycle stopped on an `outline`-level finding with no newer approval, unless the owner answered the open Outline questions and the current Outline matches the approved blob. | Owner reviews `spec/` and directs revisions or approval via `blacksmith`. Confirmed `outline_revise` routes to Outline Work; `outline_approve` routes to Cycle Work. |
 | 7 | `READY` | Latest cycle ended `converged` and its review still meets §6, no newer queued `adjust` exists, and the spec PR is still draft (or not yet marked ready). | `blacksmith` pushes `<project>` if needed and marks the draft PR ready for review (entering `PENDING`). |
-| 8 | `HALTED` | Current outline is approved and the latest cycle stopped for a non-question, non-outline reason, with no newer queued `adjust`; or the owner kept the approved page after answering its questions but no ordinary cycle allowance remains (§5). | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
-| 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed (including page questions answered by keeping the page), the `spec/` digest or accepted ADRs changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation for a new proposal or following an unfinished returned or failed Work, regardless of the derived mode. |
-| 10 | `INTAKE` | No `spec/index.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
+| 8 | `HALTED` | Current outline is approved and the latest cycle stopped for a non-question, non-outline reason, with no newer queued `adjust`; or the owner kept the approved Outline after answering its questions but no ordinary cycle allowance remains (§5). | Report findings and kept task branches. Await owner direction (`adjust`, `outline_revise` or `park`), or an owner-confirmed full-mode continuation while budget remains or the latest integrated record qualifies for the free review (§5). |
+| 9 | `CYCLE` | Current outline is approved and at least one condition holds. No cycle has run under it, the latest cycle ended `continue`, the latest cycle stopped on questions that are now closed (including Outline questions answered by keeping the Outline), the `spec/` digest or accepted ADRs changed after convergence, or an `adjust` is queued. | Reconcile active Work first; its segments continue internally (§5). New Cycle Work requires owner confirmation for a new proposal or following an unfinished returned or failed Work, regardless of the derived mode. |
+| 10 | `INTAKE` | No `spec/Outline.md` exists yet (whether `brief.md` is absent or in progress). | Hold optional intake conversation writing `brief.md` (or record a sufficient source), then propose Outline Work. |
 
 See §11 for the workflow boundary before a mode transition or project switch. A slice uses these
 same stages, not a new project mode. Serialize slices for a canonical target: do not start the next
@@ -102,6 +125,7 @@ and its restored intent reviewed (§7). A plan amendment routes to an Outline wh
 | Start outline | `brief.md` or sufficient issue exists, no outline yet | Propose Outline Work |
 | Outline revision | Outline not approved, or outline-level change | Record `outline_revise` verbatim → propose Outline round |
 | Outline approval | Explicit owner approval words | Record `outline_approve` → run the next Cycle |
+| Outline sentence change | A few sentences of the approved Outline change and its feature list does not | Record an `outline_edit` draft → show the exact old and new text → apply it once the owner answers that change by its number (§4) |
 | Adjustment | Detail-level request during cycles or an owner-confirmed cycle budget extension | Queue `adjust` direction for the next Detail |
 | Question answer | Open blocking question | Record answer + ADR (`blacksmith` interviews directly) |
 | Status / explanation | Information request | Read records/STATUS and answer; run nothing |
@@ -128,11 +152,11 @@ choose the level without it:
 | Level | When | Path |
 |---|---|---|
 | No spec change (former lane 0) | Existing ACs already define the wanted behavior (bug), or observable behavior does not change (refactor, dependencies) | No spec work: admit a single-task BUILD Work citing the existing ACs (§5). |
-| Detail-level (absorbs former lanes 1–2) | Feature behavior, ACs, shared rules, terms or REQ bands change without changing the owner page or mapped feature list | Queue `adjust` and run Cycle Work under §5. |
-| Outline-level (former lane 3) | The owner page or mapped feature list changes (§4) | Record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
+| Detail-level (absorbs former lanes 1–2) | Feature behavior, ACs, shared rules, terms or REQ bands change without changing the Outline or mapped feature list | Queue `adjust` and run Cycle Work under §5. |
+| Outline-level (former lane 3) | The Outline or mapped feature list changes (§4) | For a few sentences, `outline_edit`. Otherwise record `outline_revise`, run Outline Work, then follow human outline review and `outline_approve` with a cycle using the scope rules in §5. |
 
 System 1 answers typed Noul questions over only
-the request, requirement titles and cited criteria (never target program output, nor criteria nobody cited); code maps answers
+the request, the project's terms, requirement titles and cited criteria (never target program output, nor criteria nobody cited); code maps answers
 via a truth table and returns a `change_level` of `none`, `detail` or `outline`. An unsettled answer
 (probability in `[0.3, 0.7]`) that can change the outcome yields the largest possible level and
 sets `ask_user`. The owner confirms the level. Any spec change needs fresh human approval on
@@ -140,7 +164,7 @@ GitHub. In a slice, apply this rule to behavior governed by an effective approve
 historical target change contracts. If every touched feature is already SpecHub-authoritative,
 proceed as an ordinary SpecHub-authoritative change in the slice envelope, with no promotion
 step. A pure fix cites the active pin and leaves references and trace unchanged. Otherwise apply
-authority per feature. The first slice needs a product-wide owner page, not a whole-product spec baseline.
+authority per feature. The first slice needs a product-wide Outline, not a whole-product spec baseline.
 
 ## 4. Specifications repository
 
@@ -152,10 +176,10 @@ Vaults/Specs/
   AGENTS.md                                layout, ID rules, Git via spec-git
   <project>/brief.md                       optional; Korean; written by blacksmith
   <project>/spec/
-    index.md                               owner page
+    Outline.md                             owner-approved product description
     map.md                                 machine feature map (## 기능 지도 table, REQ bands)
     choices.md                             design choices (## 설계 선택; 없음 allowed)
-    ontology.md                            terms and relations (## 용어, ## 관계)
+    용어.md                                terms, given to every model turn (§2)
     contracts/index.md                     shared facts (## 공유 계약)
     contracts/<name>.md                    optional supporting sections
     external.md                            pinned external rules and delegation
@@ -171,25 +195,47 @@ Vaults/Specs/
   <project>/STATUS.md                      generated by code (never hand-written)
 ```
 
-Outline owns the owner page and mapped feature list (IDs, links and destination authority), and writes feature skeletons. Cycles can repair other shared files under §5; feature writers edit only their assigned feature directory. Reviewers do not edit. The tree check enforces the allowed paths above and H1 titles, relative links and reachability from `index.md`, required sections and a feature map with one row per directory and disjoint REQ bands. A pinned commit without `map.md` supplies no reusable baseline.
+An Outline Work writes the Outline while it is open to change, the mapped feature list (IDs, links and destination authority) and feature skeletons. Cycles can repair other shared files under §5; feature writers edit only their assigned feature directory. Reviewers do not edit. The tree check enforces the allowed paths above and H1 titles, relative links and reachability from `Outline.md`, required sections and a feature map with one row per directory and disjoint REQ bands. A pinned commit without `map.md` supplies no reusable baseline.
 
 `levels/`, `steering/` and `changes/` records stay as history.
 
+### Outline life cycle
+
+1. **조정 (open):** before the first approval, and after the owner reopens it. An Outline Work may write
+   `spec/Outline.md`. Features are added, split, merged or renamed only here.
+2. **승인 (approved):** a confirmed `outline_approve`. From then on no model writes the file: Admission
+   refuses an Outline Work whose write set includes it, and the commit step compares its bytes with
+   the approved ones.
+3. **문장 수정 (sentence change):** a direction `outline_edit` holds pairs of exact old and new text.
+   `productforge.outline_change show` prints them; `apply` runs after the owner answers that change by
+   its number, and commits the record, with that answer, and the Outline together. Each old text
+   occurs exactly once, pairs do not overlap, the feature list stays the same, no new structure or
+   word problem appears, and every other byte is unchanged. It is refused unless the Outline equals the
+   approved one, the checkout holds no other change and every Work of the project has ended. That
+   confirmation is the approval of the new Outline wherever an approval counts: mode, Cycle base,
+   review pins, budgets and BUILD.
+4. **다시 조정 (reopened):** a confirmed `outline_revise` returns to 1 until the next `outline_approve`
+   of the whole Outline. A slice plan reopens it only when the plan itself edits or adds `spec/Outline.md`.
+
+Cycle, BUILD and planned BUILD start only when the pinned Outline equals the last approved one. Where
+the Outline and a feature disagree, the Outline wins. STATUS and the PR body list every sentence change
+since the first approval with its record, and each later approval of the whole Outline.
+
 ### Specification graph
 
-[`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns node forms, graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the owner-page form, overview style and writing modes.
+[`pf-spec-graph`](worker-skills/pf-spec-graph/SKILL.md) owns node forms, graph authoring and review. [`pf-spec-author`](worker-skills/pf-spec-author/SKILL.md) owns the Outline form, overview style and writing modes.
 
 Structural checks reject (a) broken links or fragments, unknown ADR numbers, duplicate IDs and out-of-band REQs; (b) ungrounded REQs, linked features without a covering REQ and, in unsliced projects, uncovered owner decisions or situations; (c) duplicate fact names or aliases; (d) a backticked alias without its fact link in the same item, row or paragraph; (e) backticked identifiers repeated across feature REQs or details without a fact alias, except JSON literals, feature IDs and names in pinned shared contracts (not in documents under `Operations/`, which describe the product itself); (f) external rows without a resolvable pointer or target node. The graph does not check ADR contents. Plain citations to known non-accepted ADRs do not form edges. Other uncovered owner items are review notes. `pf-spec-author` defines the forms of owner items; chapter numbers are not part of a name.
 
-`v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Only `v2_outline_check` checks the owner-page form against
-`pf-spec-author`, and only when `index.md` differs from the page of the latest Outline approval
-(always before the first approval). Report all page failures together with line numbers; an unchanged
-older page is not checked for the new form. Mermaid syntax is checked headlessly with the
+`v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. They do not judge meaning. Only `v2_outline_check` and a sentence change check the Outline form against
+`pf-spec-author`, and only when `Outline.md` differs from that of the latest approval
+(always before the first approval). Report all failures together with line numbers; an unchanged
+older Outline is not checked for the new form. Mermaid syntax is checked headlessly with the
 locked `pele` dependency in ProductForge's runtime, through stdin with a five-second limit.
 This does not check layout or meaning. A missing or unusable tool is an operational stop,
-not a request to rewrite the spec. Cycle preparation disallows pass reuse for features with graph findings. It sends shared graph problems to shared repair and returns page problems needing a page change to the Director.
+not a request to rewrite the spec. Cycle preparation disallows pass reuse for features with graph findings. It sends shared graph problems to shared repair and returns problems needing an Outline change to the Director.
 
-A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, shared contract and ontology sections, and accepted ADRs. An external rule that points at a feature's node also counts for that feature.
+A feature's graph pass basis is its directory plus the text of directly linked facts, external rules, shared contract and terms sections, and accepted ADRs. An external rule that points at a feature's node also counts for that feature.
 
 ### Opt-in sliced map and feature authority
 
@@ -198,14 +244,14 @@ projects and map readers remain unchanged unless explicitly opted in. The sliced
 appends a fifth column `목표 권위` (`specs` or `target`) to the existing four: it records destination,
 not activation. Map touched features as needed; unmapped continued behavior stays target-owned.
 Neither map coverage nor any project-level marker certifies whole-product coverage. The first
-slice's owner page covers the whole product using the configured pinned target documents. Do not
-map or create stubs for untouched features. Target documents can support the page directly without
+slice's Outline covers the whole product using the configured pinned target documents. Do not
+map or create stubs for untouched features. Target documents can support the Outline directly without
 an `external.md` file; rules used by graph nodes still need their ordinary graph links.
 
 For a `target` row, put one `## Target locator` fenced `json` block in its feature index:
 `{"path":"Operations/Example/SPEC.md","section":"Search"}` (use `symbol` instead of `section`
 for source/test evidence where undocumented). Paths are repository-relative. A target requirements
-file is either one title plus a link to `index.md` (no REQs), or current change-only terms under a
+file is either one title plus a link to its feature `index.md` (no REQs), or current change-only terms under a
 `## Change contract` label with the existing REQ/AC/Verify grammar. A `specs` row carries the full
 current norm and uses stable feature IDs and disjoint REQ bands. Do not copy shared rules or treat
 an old change contract as the current norm. Greenfield full-baseline projects still use their
@@ -218,13 +264,15 @@ approved Specs workflow. Effective authority and transfers for continued targets
   `## 범위 밖`, `## 열린 질문`, `## 대화 재개 지점`; or, for an issue source, the issue URL and a
   verbatim snapshot of its body.
 - **`directions/D-<n>.md`** (numeric `<n>` order, written by `blacksmith`): front matter `kind`
-  (`outline_revise`, `outline_approve`, `adjust`, `park`, `resume`), `status` (`draft`, `confirmed`,
+  (`outline_revise`, `outline_approve`, `outline_edit`, `adjust`, `park`, `resume`), `status` (`draft`, `confirmed`,
   `queued`, `applied`), `recorded_by: blacksmith`, `date` (ISO-8601 UTC); body `## User words`
   (verbatim, immutable) and `## Directives` (`- D<k>: ...` faithful restatement). `draft` preserves
   an outline-review conversation in progress; `confirmed` marks owner-confirmed
-  `outline_revise`/`outline_approve`/`park`/`resume`; `queued` marks waiting `adjust` directions;
+  `outline_revise`/`outline_approve`/`outline_edit`/`park`/`resume`; `queued` marks waiting `adjust` directions;
   `applied` marks workflow-consumed `outline_revise` or `adjust` directions. Both headings are
-  required; `## Directives` may be empty only for `outline_approve`, `park` and `resume`.
+  required; `## Directives` may be empty only for `outline_approve`, `outline_edit`, `park` and `resume`.
+  An `outline_edit` starts as `draft` and ends with one `## Outline edits` section: fenced `old` and `new`
+  blocks in turn, one pair per change; an empty `new` deletes. Only `outline_change apply` confirms it.
   A queued `adjust` can add `replaces: D-<n>` naming one earlier queued `adjust` not already
   in a replacement. Only the new direction is offered for work. When it is applied, both
   records are marked `applied` in the same cycle record commit.
@@ -238,8 +286,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
   - `edited_features[]`, `verify_only_features[]`, `transfers` (feature → `specs|target`),
     `spec_scope` (existing `{mode, edits, verify}` without `base_commit`), `spec_adds[]` (exact
     project-relative new paths), `target_paths[]` (exact repo-relative BUILD files; both sides of
-    a rename) and optional `page_rows` (edited or transferred feature ID → distinct readable name
-    in a `자세한 내용:` line of the page). `spec_scope.edits` and `spec_adds` name what the next Outline
+    a rename). `spec_scope.edits` and `spec_adds` name what the next Outline
     writes and apply only to it; line spans and new paths refer to the tree at the commit that
     confirmed the record. The `verify` map can select mapped neighbors with real criteria for
     read-only review. IDs, paths and entries must be distinct where applicable; verify-only gets no writes.
@@ -267,6 +314,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
     evidence manifests (repo-relative path → `{blob, lines}`). `specs_commit` stays the original
     Work admission pin; `base_commit` is the current segment's base. For slices, `integrated` and
     `final` include `preservation` (`obligation`, `status`, `path`, `line`, `note`) when judged.
+    `inputs.terms` lists the digest of every version of the terms that a turn of the Cycle received.
     `inputs.carried_from` may cross approvals; `inputs.adjustments` records first attempts for the
     budget. In the full-mode loop, `inputs.bootstrap: true` identifies the free review; `inputs.plan`
     records assignments, deferrals (including a deferred feature's own findings), summary, derived
@@ -281,7 +329,7 @@ approved Specs workflow. Effective authority and transfers for continued targets
     `question_id` for an owner question) and `integrated.previous` (earlier IDs, statuses and notes).
     `adjustments_status` records each supplied D's `status: applied|queued`, `features` (per-feature
     status) and, for a managed plan, `directives` (`D<k>` → `applied|not_needed|not_applied|deferred`).
-  - Direction `decided` records a choice made without changing the page. An applied `adjust`
+  - Direction `decided` records a choice made without changing the Outline. An applied `adjust`
     directive with `<I-ID> 대신` supersedes the resolved choice; a mere mention does not, and the
     original stays in history.
   - `inbox` contains `{id, feature, kind, text}` (`question|outline_proposal`). `inbox_rulings`
@@ -412,8 +460,8 @@ An exact `scope` sets the edit and verification boundaries:
 - **`base_commit`:** 40-hex commit pinned **after** owner record commits (`D-<n>.md`, `Q-<n>.md`,
   `ADR-<n>.md`, `STATUS.md`). Verify no intervening spec change before dispatch.
 - **`edits`:** planned hunks (`path` of an existing `spec/...md` file within the allowed
-  shared or feature paths — `spec/index.md`, `spec/map.md`, `spec/choices.md`,
-  `spec/ontology.md`, `spec/contracts/<name>.md` including `index.md`, `spec/background/<name>.md`,
+  shared or feature paths — `spec/Outline.md`, `spec/map.md`, `spec/choices.md`,
+  `spec/용어.md`, `spec/contracts/<name>.md` including `index.md`, `spec/background/<name>.md`,
   `spec/features/<fid>/index.md`, `spec/features/<fid>/requirements.md`, and
   `spec/features/<fid>/details/<name>.md` — 1-based `start` line, inclusive `end` line, `issue`
   text) derived from the pinned Markdown at `base_commit`. Cycle edits must be feature paths.
@@ -453,15 +501,13 @@ An exact `scope` sets the edit and verification boundaries:
   No target commands, writes, credentials, State/Vault reads or widening. Provisional edits stay
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
-- `specs page-unchanged` compares the page with the one at the last confirmed `outline_approve`, after an
-  Outline or after an amendment that needs none. The only permitted difference for page-neutral approval is
-  wrapping a feature name listed in `page_rows` in the link to that exact feature overview; all other
-  bytes must match. A page is never neutral before the first approval. If the owner confirmed this
-  consequence with the plan, record an ordinary `outline_approve` using those words; otherwise ask the
-  owner to review and approve the page.
+- `specs outline-unchanged` checks, after an Outline Work or after an amendment that needs none, that the
+  Outline equals the last approved one. If it does and the owner confirmed this consequence with the plan,
+  record an ordinary `outline_approve` using those words. Otherwise, as when the plan reopened the Outline
+  even for one link, ask the owner to review and approve it.
 - A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as
   other full Cycles. It can edit the whole directory of each edited/transferred feature and the
-  permitted shared files; the owner page, mapped IDs/links/destinations and verify-only directories
+  permitted shared files; the Outline, mapped IDs/links/destinations and verify-only directories
   stay unchanged. Do not change a read-only feature's REQ band. Reviews cover selected mapped
   obligations; preservation-only checks never synthesize passes. Pin both reviews to the merged
   digest, plan, source and evidence manifest. Reuse passes only with matching basis, plan, source
@@ -507,12 +553,12 @@ feature → `merge` (all-join) → `snapshot`. With no selected feature, `prepar
 more node for shared repair and room for every mapped feature; exact `scope.verify` bounds a scoped graph.
 
 1. **Prepare:** derive selection from the pinned project head, current approval and owner records
-   before instantiating the graph. Refuse to prepare if the `spec/index.md` blob at the Cycle base
-   differs from its blob at the approval commit; the Director obtains approval of the current page.
+   before instantiating the graph. Refuse to prepare unless the Outline at the Cycle base
+   equals the approved one (§4); the Director obtains approval of the current Outline.
    A full segment starts `shared` when an open direction names
    permitted shared edits and has no unanswered owner question, or when preparation finds shared
    graph repairs. The fixed `spec_feature_fixer` writes on one task branch from the pinned parent.
-   Check the exact changed paths, preserve the owner page and mapped feature list, keep bands
+   Check the exact changed paths, preserve the Outline and mapped feature list, keep bands
    disjoint and existing REQs inside their band, and refuse new outline structure failures.
    Band changes must name that feature in the same direction; verify it in the same segment.
    After one corrective turn, an invalid shared draft stops Work with its errors before feature
@@ -591,7 +637,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    the merged `spec/` digest against pinned approval `D-<n>`, its outline commit/digest and exact
    brief, direction and ADR blobs. Check intent (`## 설계 선택` included) and cross-feature
    conflicts; tag each finding `detail|outline` and give feature/REQ. No Outline pane transcripts or
-   summaries are inputs. In full mode, also review when a feature fails. The owner's page or
+   summaries are inputs. In full mode, also review when a feature fails. The Outline or
    feature list is an Outline stop; shared files and bands are Detail. Code uses the proposed paths
    and verifies the actual shared diff, not the model's level tag. Cover each high or medium finding
    with a direction or owner question, and judge every
@@ -612,16 +658,16 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
    IDs to the next review. A covered row points to a new direction. Reject only when existing
    authority already answers; send that reason back to the feature as an own item. Record a
-   reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the owner page writes
-   a blocking Q. A failed review never turns raw inbox entries into owner questions.
+   reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the Outline writes
+   a blocking Q; its first numbered choice keeps the Outline and says how the feature can follow it. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
    Accept `obsolete` if relevant text was removed, an answered owner question or newer Outline
    can supersede it, an applied `adjust` names it as `<I-ID> 대신`, or all assigned
    participants merged. A Cycle does not assign a direction that an applied `adjust`, or one it
    admits, replaces that way; the direction stays open until a review closes it. When code closes a direction because a path
    disappeared, its findings remain eligible for allocation and review. A newer approval or owner
-   answer can supersede an earlier direction. If an answer keeps the approved page, the
-   next integrated review rejudges the page direction and issues a new direction for any edits still
+   answer can supersede an earlier direction. If an answer keeps the approved Outline, the
+   next integrated review rejudges that direction and issues a new direction for any edits still
    needed before they can be dispatched. Open directions and outstanding deferrals prevent convergence.
    Admission pins the external excerpts configured for the project, reading config and sources at
    the same AgentFabric `main` commit. Stage them read-only for review, with JSON Pointer extraction
@@ -645,7 +691,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    allowance nor the approval's free failure. Provider limits and unknown outcomes follow the shared
    Work rules above. Compare to the last passing final review
    of this project, or read every node if none has passed or the owner requested a full read. Judge
-   current page items with changed requirements or dependencies, including changed page rows, or all
+   current Outline items with changed requirements or dependencies, including changed Outline rows, or all
    items in a full read. Check the result's citations and bind it to the exact checked digest.
    Both reviews use one graph bundle: changed and deleted nodes with old text, direct-neighbour
    excerpts, an index of those nodes, and a searchable full index with node files for further layers. A repeated integrated review compares to the
@@ -673,7 +719,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    The allowance is three non-converged cycles per Outline approval, since convergence or the first
    Cycle that takes or defers a newly queued `adjust` directive. List that D in `inputs.adjustments`
    only on the first attempt. The first failed final review per approval (per slice ID across
-   page-neutral approvals) does not consume ordinary allowance but still counts adjust attempts.
+   approvals of an unchanged Outline) does not consume ordinary allowance but still counts adjust attempts.
    Admission reserves one extra segment for each eligible exemption: that failure and the free
    bootstrap. STATUS shows ordinary allowance only. A partially applied D does not reset it again.
 8. **Post-step:** every cycle commits `cycles/C-<n>.md`, applied adjustment records and `STATUS.md`
@@ -987,7 +1033,7 @@ the project, and independent integrated review and exact digest/approval equalit
     committed history together in cycle order. Mark the PR ready only on convergence (§6), at the
     pushed head with no newer queued `adjust`; return it to draft before another revision.
     Generate the ready body from that clean pushed head via `productforge.status pr-body`:
-    the owner page's flowchart, recorded checks, remaining low findings, and (when recorded)
+    the Outline's flowchart and sentence changes, recorded checks, remaining low findings, and (when recorded)
     the final result, its item evidence and decisions made on the owner's behalf.
   - For a slice Cycle, check the cumulative diff at publication as specified in §5.
   - Outline approval is a direction record (§4), not GitHub approval. Only the owner's human

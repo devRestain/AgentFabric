@@ -10,15 +10,18 @@ from temporalio import activity
 
 from productforge import config, schemas, spec_graph, spec_manager
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, ComposeSpecCycleOutput
+from spec_tree import TERMS_DIGEST
+from test_spec_v2_workflows import git, project
 
 REF = "pi:gpt-6.2-sol:high"
 ITEM = "D-5/D2"
 
 
 @pytest.fixture
-def params():
+def params(tmp_path):
+    repo = project(tmp_path, ["reader"])
     return ComposeSpecCycleInput(
-        "pf-cycle-probe", "demo", 7,
+        "pf-cycle-probe", str(repo), "demo", git(repo, "rev-parse", "HEAD"), 7,
         {"directions": {}, "directives": {ITEM: "확인 절차를 명확히 한다."}, "own_items": {}},
         [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/reader/requirements.md": 256}, 2,
         REF, {"spec_manager": [REF]},
@@ -66,7 +69,8 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     assert hc.prepared[0].role == "spec_manager" and hc.prepared[0].executor == REF
     assert hc.killed == hc.removed == [hc.launched[0][0]]
     assert schemas.result_validator.get() is None
-    assert result == (ComposeSpecCycleOutput(plan=valid) if correction_succeeds else ComposeSpecCycleOutput(errors=refusals))
+    assert result == (ComposeSpecCycleOutput(plan=valid, terms=TERMS_DIGEST) if correction_succeeds
+                      else ComposeSpecCycleOutput(errors=refusals, terms=TERMS_DIGEST))
     if correction_succeeds:
         assert await spec_manager.run_compose_spec_cycle(params, root=tmp_path, hc=hc) == result
         assert len(hc.launched) == 1
