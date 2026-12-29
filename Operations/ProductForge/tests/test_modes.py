@@ -6,8 +6,8 @@ import pytest
 
 from productforge import modes, specs
 from productforge.gate import spec_digest
-from test_spec_v2_workflows import git, project as git_project
-from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
+from test_spec_v2_workflows import commit, git, project as git_project
+from test_specs import STAMP, cycle_record, decision, direction as write_direction, make_project, question, write, write_cycle
 
 
 T1 = "2026-12-04T01:00:00Z"
@@ -23,6 +23,19 @@ MERGED = {"state": "merged", "draft": False, "approved": True}
 @pytest.fixture
 def project(tmp_path):
     return make_project(tmp_path)
+
+
+def direction(project, n, kind, status=None, **kwargs):
+    path = write_direction(project, n, kind, status, **kwargs)
+    if kind in {"outline_approve", "outline_revise"} and status != "draft":
+        repo = project.parent
+        if not (repo / ".git").exists():
+            git(repo, "init", "-b", "demo")
+            git(repo, "config", "user.name", "Test Author")
+            git(repo, "config", "user.email", "test@example.invalid")
+            git(repo, "config", "commit.gpgsign", "false")
+        commit(repo, "demo/spec", f"demo/directions/D-{n}.md")
+    return path
 
 
 def approved(project, n=1):
@@ -77,8 +90,13 @@ def test_unapproved_outline_is_reviewed(project, pr):
 def test_unapplied_revision_after_approval(project, status, action, pr):
     approved(project)
     direction(project, 2, "outline_revise", status)
-    result = assert_mode(project, "OUTLINE_REVIEW", action, pr)
-    assert result["pending_directions"] == ["D-2"] and result["outline_approval"] is None
+    if status == "draft":
+        modes_by_pr = [("CYCLE", "cycle"), ("PENDING", "wait_for_approval"), ("APPROVED", "wait_for_build_request")]
+        mode, next_action = modes_by_pr[[NONE, OPEN, MERGED].index(pr)]
+        assert assert_mode(project, mode, next_action, pr)["outline_approval"] == "D-1"
+    else:
+        result = assert_mode(project, "OUTLINE_REVIEW", action, pr)
+        assert result["pending_directions"] == ["D-2"] and result["outline_approval"] is None
 
 
 def test_newest_pending_revision_decides_action(project):
@@ -123,14 +141,15 @@ def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatc
     monkeypatch.setattr(modes, "open_directions", lambda _cycles: {"I-1-1": {"outline": True, "question_id": "Q-1"}})
     assert_mode(project, "INTERVIEW", "interview")
     question(project, 1, status="answered", answer="그대로 둡니다.")
-    write(project, "spec/features/search/details/order.md", "## 동작\n\n먼저 찾습니다.\n")
+    write(project, "spec/features/1-search/기준/기준-1-01-순서.md",
+          "---\ntags: [층/기준]\n---\n# 기준-1-01: 순서\n\n먼저 찾습니다.\n")
     assert "다음 통합 검토" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
     monkeypatch.setattr(modes.registry, "spec_cycle_allowance", lambda: 1)
     assert "남은 사이클이 없습니다" in assert_mode(project, "HALTED", "report_halt")["reasons"][0]
     direction(project, 2, "adjust")
     assert_mode(project, "CYCLE", "cycle")  # A genuinely new adjust resets ordinary allowance.
-    page = project / "spec/index.md"
+    page = project / "spec/Outline.md"
     approved_page = page.read_bytes()
     page.write_bytes(approved_page + b"\nPage changed.\n")
     assert_mode(project, "OUTLINE_REVIEW", "outline_review")
@@ -170,7 +189,8 @@ def test_converged_current_digest_is_ready(project, pr):
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "STATUS.md", "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
-    write(project, "spec/features/search/details/order.md", "# 바뀜\n")
+    write(project, "spec/features/1-검색/기준/기준-1-02-순서.md",
+          "---\ntags: [층/기준]\n---\n# 기준-1-02: 바뀜\n")
     result = assert_mode(project, "CYCLE", "cycle", pr)
     assert "명세가 바뀌었습니다" in result["reasons"][0]
 
@@ -337,8 +357,8 @@ def test_invalid_project_and_links(tmp_path):
     (tmp_path / "demo").symlink_to(project)
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "demo")
-    (project / "spec/index.md").rename(project / "index.md")
-    (project / "spec/index.md").symlink_to(project / "index.md")
+    (project / "spec/Outline.md").rename(project / "Outline.md")
+    (project / "spec/Outline.md").symlink_to(project / "Outline.md")
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "real")
 
@@ -391,8 +411,8 @@ def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):
     assert capsys.readouterr().err
 
 
-def test_feature_map_must_not_be_a_link(project, tmp_path):
-    (project / "spec/map.md").rename(tmp_path / "map.md")
-    (project / "spec/map.md").symlink_to(tmp_path / "map.md")
+def test_feature_document_must_not_be_a_link(project, tmp_path):
+    (project / "spec/features/1-검색/1-검색.md").rename(tmp_path / "1-검색.md")
+    (project / "spec/features/1-검색/1-검색.md").symlink_to(tmp_path / "1-검색.md")
     with pytest.raises(ValueError, match="symbolic links"):
         modes.derive_mode(project.parent, project.name)

@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 import re
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 D_ID = re.compile(r"D-[1-9][0-9]*")
 FID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -25,7 +25,6 @@ class SlicePlan(TypedDict):
     spec_scope: dict
     spec_adds: list[str]
     target_paths: list[str]
-    page_rows: NotRequired[dict[str, str]]
 
 
 def _object(pairs: list[tuple[str, object]]) -> dict:
@@ -100,9 +99,10 @@ def normalize_scope(plan: SlicePlan, base: str) -> dict:
 
 
 def validate_plan(value: object) -> SlicePlan:
+    from productforge import spec_layout
     from productforge.spec_boundary import _parse_spec_path
 
-    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan", optional={"page_rows"})
+    plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
     if not _matches(D_ID, plan["slice_id"]):
         raise ValueError("slice_id must be D-<n>")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
@@ -121,11 +121,6 @@ def validate_plan(value: object) -> SlicePlan:
     changed = edited | transfers.keys()
     if not changed or changed & verify_only:
         raise ValueError("slice must edit or transfer a feature and cannot write verify-only features")
-
-    rows = plan.get("page_rows", {})
-    if (not isinstance(rows, dict) or rows.keys() - changed or any(not _text(name) for name in rows.values())
-            or len(set(rows.values())) != len(rows)):
-        raise ValueError("page_rows must map edited or transferred features to distinct owner-page feature names")
 
     def review_entry(value: object, *, preserve: bool) -> bool:
         text_key = "invariant" if preserve else "description"
@@ -155,10 +150,16 @@ def validate_plan(value: object) -> SlicePlan:
     adds = _list(plan["spec_adds"], relative_path, "spec_adds")
     if set(adds) & {edit["path"] for edit in scope["edits"]}:
         raise ValueError("spec_adds are distinct from paths edited by line span")
+    touched_feature_dirs: set[str] = set()
     for path in [*adds, *(edit["path"] for edit in scope["edits"])]:
-        _, fid = _parse_spec_path(path)
-        if fid is not None and fid not in changed:
-            raise ValueError(f"SPEC write {path} is not owned by an edited or transferring feature")
+        _parse_spec_path(path)
+        parsed = spec_layout.classify(path[5:]) if path.startswith("spec/") else None
+        if parsed is not None and parsed.feature_dir:
+            if parsed.feature_slug and parsed.feature_slug in verify_only:
+                raise ValueError(f"SPEC write {path} targets verify-only feature {parsed.feature_slug}")
+            touched_feature_dirs.add(parsed.feature_dir)
+    if len(touched_feature_dirs) > len(changed):
+        raise ValueError("SPEC writes touch more feature directories than edited or transferring features")
     return plan
 
 
@@ -187,8 +188,8 @@ def confirmed_at(tree, row: dict) -> str:
 
 def check_retained_changes(tree, row: dict) -> None:
     """Keep the feature and transfer obligations of every unshipped change in this slice."""
-    from productforge import source_pin, specs
-    from productforge.spec_admission import _ProjectTree
+    from productforge import source_pin, spec_layout
+    from productforge.spec_admission import _ProjectTree, project_spec_files
 
     plan = row["slice_plan"]
     sid = plan["slice_id"]
@@ -202,25 +203,51 @@ def check_retained_changes(tree, row: dict) -> None:
 
     def features(snapshot):
         result, authority = {}, {}
-        for path, entry in snapshot.files.items():
-            if path.startswith("spec/") and (fid := specs.feature_of_spec_path(path[5:])):
-                result.setdefault(fid, {})[path] = entry
-        if "spec/map.md" in snapshot.files:
-            # Compare rows even if a draft map currently fails its structure check.
-            lines = snapshot.blob("spec/map.md").decode().splitlines()
-            spans = specs._section_spans(lines, "기능 지도")
-            for number, line in specs._markdown(lines)[0]:
-                if spans and not any(start < number <= end for start, end in spans):
+        spec_files = dict(project_spec_files(snapshot))
+        if not spec_files:
+            return result, authority
+        # Read feature identities and authorities from feature document front matter even if Outline is mid-edit.
+        dir_to_fid: dict[str, str] = {}
+        for rel, raw in spec_files.items():
+            parsed = spec_layout.classify(rel)
+            if parsed is not None and parsed.kind == "feature" and parsed.feature_dir:
+                try:
+                    fm_raw, _, _ = spec_layout.split_front_matter(rel, raw.decode("utf-8"))
+                    fm = spec_layout.validate_front_matter(rel, "feature", fm_raw)
+                except (UnicodeDecodeError, ValueError):
                     continue
-                if match := re.match(rf"\s*\|\s*`({FID.pattern})`\s*\|", line):
-                    # As in a Cycle, a row's description is not part of the feature's obligation.
-                    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-                    result.setdefault(match[1], {})["map"] = cells[:3]
-                    authority[match[1]] = cells[4] if len(cells) > 4 else None
+                fid = str(fm["id"])
+                dir_to_fid[parsed.feature_dir] = fid
+                authority[fid] = fm["authority"]
+                result.setdefault(fid, {})["band"] = fm["band"]
+        for path, entry in snapshot.files.items():
+            if not path.startswith("spec/"):
+                continue
+            parsed = spec_layout.classify(path[5:])
+            if parsed is not None and parsed.feature_dir and (fid := dir_to_fid.get(parsed.feature_dir)):
+                if parsed.kind == "feature" and path[5:] in spec_files:
+                    try:
+                        fm_raw, body, _ = spec_layout.split_front_matter(path[5:], spec_files[path[5:]].decode("utf-8"))
+                        fm_no_auth = {k: v for k, v in fm_raw.items() if k != "authority"}
+                        result.setdefault(fid, {})[path] = (
+                            entry[0], json.dumps(fm_no_auth, sort_keys=True, ensure_ascii=False), body,
+                        )
+                        continue
+                    except (UnicodeDecodeError, ValueError):
+                        pass
+                result.setdefault(fid, {})[path] = entry
+        if spec_layout.OUTLINE_PATH in spec_files:
+            try:
+                for frow in spec_layout.parse_outline_features(spec_files[spec_layout.OUTLINE_PATH].decode("utf-8")):
+                    parsed = spec_layout.classify(frow.link)
+                    if parsed and parsed.feature_dir and (fid := dir_to_fid.get(parsed.feature_dir)):
+                        result.setdefault(fid, {})["outline"] = (frow.number, frow.title, frow.link)
+            except (UnicodeDecodeError, ValueError):
+                pass
         return result, authority
 
     (before, old), (after, new) = features(baseline), features(tree)
-    # A row that existed without the column only opts in; a new row starts target-owned.
+    # A row that existed without authority only opts in; a new feature starts target-owned.
     moved = {fid: dest for fid, dest in new.items() if dest != old.get(fid, "target") and (fid not in old or old[fid])}
     changed = {fid for fid in before.keys() | after.keys() if before.get(fid) != after.get(fid)} | moved.keys()
     if missing := changed - writable_features(plan):
@@ -231,19 +258,43 @@ def check_retained_changes(tree, row: dict) -> None:
         raise ValueError(f"Slice {sid} must retain changed transfers or restore them first: {', '.join(sorted(missing))}")
 
 
-def cycle_path(path: str, writable: set[str]) -> bool:
+def cycle_path(
+    path: str,
+    writable: set[str],
+    *,
+    layout=None,
+    feature_dirs: dict[str, str] | None = None,
+) -> bool:
+    from productforge import spec_layout
     from productforge.integration_plan import shared_path
-    from productforge.specs import SPEC_PATH_RE, feature_of_spec_path
 
-    return shared_path(path) or (path.startswith("spec/") and bool(SPEC_PATH_RE.fullmatch(path[5:]))
-                                 and feature_of_spec_path(path[5:]) in writable)
+    if shared_path(path):
+        return True
+    if not path.startswith("spec/") or not spec_layout.is_spec_path(path[5:]):
+        return False
+    if layout is not None:
+        return layout.feature_of_path(path) in writable
+    if feature_dirs:
+        rel = path[5:]
+        return any(rel.startswith(f"{directory}/") and fid in writable for fid, directory in feature_dirs.items())
+    parsed = spec_layout.classify(path[5:])
+    if parsed is not None and parsed.feature_slug and parsed.feature_slug in writable:
+        return True
+    return False
 
 
-def allows_direction(direction: dict, writable: set[str]) -> bool:
+def allows_direction(
+    direction: dict,
+    writable: set[str],
+    *,
+    layout=None,
+    feature_dirs: dict[str, str] | None = None,
+) -> bool:
     from productforge.integration_plan import affected_features
 
     return (set(affected_features(direction)) <= writable
-            and all(cycle_path(row["path"], writable) for row in direction["changes"]))
+            and all(cycle_path(row["path"], writable, layout=layout, feature_dirs=feature_dirs)
+                    for row in direction["changes"]))
 
 
 def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: SlicePlan) -> None:
@@ -251,9 +302,9 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
 
     Owner records and merges from Specs main may follow that record; readiness judges those.
     """
+    from productforge import spec_layout
     from productforge.source_pin import _git, changed_at
-    from productforge.spec_admission import _ProjectTree, project_directions
-    from productforge.specs import parse_feature_map_text
+    from productforge.spec_admission import _ProjectTree, project_directions, project_spec_files
 
     basis = latest["inputs"]["slice"]
     pin = basis["specs_commit"]
@@ -278,23 +329,21 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     reviewed, current = (root.spec_entries() for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
     if reviewed != current:
         raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
+    base_layout = spec_layout.parse(dict(project_spec_files(base)))
+    cur_layout = spec_layout.parse(dict(project_spec_files(tree)))
     raw = _git(tree.repo, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", pin, recorded, check=True).stdout
     prefix = f"{tree.project}/"
     unexpected = []
     for path in filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0")):
         rel = path.removeprefix(prefix)
-        if not path.startswith(prefix) or not (rel in allowed or cycle_path(rel, writes)):
+        if not path.startswith(prefix) or not (rel in allowed or cycle_path(rel, writes, layout=cur_layout)):
             unexpected.append(path)
     if unexpected:
         raise ValueError("Slice Cycle diff exceeds the admitted write scope: " + ", ".join(unexpected))
-    if base.files.get("spec/map.md") != tree.files.get("spec/map.md"):
-        old, new = (parse_feature_map_text(root.blob("spec/map.md").decode(), link_cells=True)["features"]
-                    for root in (base, tree))
-        def identity(rows):
-            return [(row["id"], row["link"], row.get("authority"),
-                     row["band"] if row["id"] not in writes else None) for row in rows]
-        if identity(old) != identity(new):
-            raise ValueError("Slice Cycle changed the feature list, destination authority or a read-only REQ band")
+    def identity(layout: spec_layout.SpecLayout):
+        return [(f.id, f.number, f.document, f.authority, f.band if f.id not in writes else None) for f in layout.features]
+    if identity(base_layout) != identity(cur_layout):
+        raise ValueError("Slice Cycle changed the feature list, destination authority or a read-only REQ band")
 
 
 def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePlan:

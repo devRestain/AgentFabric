@@ -50,7 +50,7 @@ def _plan(src, **updates):
 @pytest.mark.parametrize("investigate", [False, True])
 async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_adds(tmp_path, source, monkeypatch, investigate):
     wt = _init_v2_specs_repo(tmp_path / "specs")
-    _git(wt, "rm", "-r", "demo/spec")
+    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")  # nothing written or approved yet
     _git(wt, "commit", "-m", "empty project seed")
     base = _git(wt, "rev-parse", "HEAD")
     files = snapshot(make_project(tmp_path / "draft-fixture"))
@@ -83,32 +83,53 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
 
     monkeypatch.setattr(activities, "run_interactive_node", pane)
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
-                                  slice_plan=plan, source=source, executor_ref="pinned")
+                                  slice_plan=plan, source=source, executor_ref="pinned", admitted_commit=base)
     written = await activities.run_outline(params, root=tmp_path)
-    assert (wt / "demo/spec/map.md").is_file() and bool(written["investigations"]) == investigate
+    assert (wt / "demo/spec/Outline.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
                      else ["slice_outline-1"])
     assert _git(wt, "rev-parse", "HEAD") == base
     extra = wt / "demo/spec/extra.md"
     extra.write_text("outside the scope")
     with pytest.raises(ValueError, match="outside scope"):
-        await activities.commit_v2_spec_changes(wt, "demo", mode="outline", node="outline", round_num=1,
-                                                scope=scope, spec_adds=adds)
+        await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+                                                scope=scope, spec_adds=adds, slice_plan=plan)
     extra.unlink()
-    committed = await activities.commit_v2_spec_changes(wt, "demo", mode="outline", node="outline", round_num=1,
-                                                       scope=scope, spec_adds=adds)
+    committed = await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+                                                       scope=scope, spec_adds=adds, slice_plan=plan)
     assert committed["committed"] and set(committed["files"]) == {f"demo/{path}" for path in adds}
 
     # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
     (wt / "demo/STATUS.md").write_text("check failed\n")
     pin = _commit(wt, "demo/STATUS.md")
-    (wt / "demo/spec/choices.md").write_text(files["choices.md"].decode() + "\n다시 씁니다.\n")
-    again = dict(mode="outline", node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin)
-    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/choices.md"]
+    (wt / "demo/spec/용어.md").write_text(files["용어.md"].decode() + "\n- 검색: 다시 찾는 일.\n")
+    again = dict(node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin, slice_plan=plan)
+    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/용어.md"]
     extra.write_text("outside the scope")
     pin = _commit(wt, "demo/spec/extra.md")
     with pytest.raises(ValueError, match="outside scope"):
         await activities.commit_v2_spec_changes(wt, "demo", **{**again, "admitted_commit": pin})
+
+
+async def test_slice_skeletons_use_plan_authority_and_preservation(tmp_path, source):
+    from productforge import spec_layout
+    from spec_tree import owner_page, TERMS
+
+    wt = _init_v2_specs_repo(tmp_path / "specs")
+    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")
+    pin = _commit(wt, "demo")
+    draft = wt / "demo/spec"
+    draft.mkdir()
+    (draft / "Outline.md").write_text(owner_page({"search": "search", "preserve": "preserve"}))
+    (draft / "용어.md").write_text(TERMS)
+    adds = ["spec/Outline.md", "spec/용어.md", "spec/features/1-search/1-search.md", "spec/features/2-preserve/2-preserve.md"]
+    plan = _plan(source, spec_adds=adds, verify_only_features=["preserve"], transfers={"search": "specs"})
+    result = await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+        scope={**plan["spec_scope"], "base_commit": pin}, spec_adds=adds, slice_plan=plan)
+    assert set(result["files"]) == {f"demo/{path}" for path in adds}
+    layout = spec_layout.from_project_dir(wt / "demo")
+    assert layout.sliced and layout.feature("search").authority == "specs"
+    assert "기존 동작을 그대로" in (draft / layout.feature_doc("preserve")).read_text()
 
 
 async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):
@@ -151,7 +172,7 @@ async def test_first_cycle_limits_writes_and_readiness_to_admitted_features(tmp_
 
     integrated = {"verdict": "pass", "digest": spec_digest(wt / "demo")}
     requirement = ReadinessGateV2Input(str(wt), "demo", integrated, {"search": "pass", "save-note": "not_run"},
-                                       0, True, expected_commit=base, required_feature_passes=["search"])
+                                       0, expected_commit=base, required_feature_passes=["search"])
     assert (await activities.readiness_gate_v2_activity(requirement))["ready"]
     requirement.required_feature_passes = None
     assert not (await activities.readiness_gate_v2_activity(requirement))["ready"]
@@ -161,7 +182,7 @@ async def test_slice_review_requires_reconfirmation_for_neighbor_writes_or_missi
     writable = {"search", "promoted"}
     def direction(fid):
         return {"id": f"I-2-{fid}", "needs_owner": False, "changes": [
-            {"path": f"spec/features/{fid}/details/rules.md", "feature": fid}]}
+            {"path": f"spec/features/1-{fid}/기준/기준-1-01-rules.md", "feature": fid}]}
 
     preservation = {"preservation": [{"obligation": 1, "status": "supported"}]}
     assert _slice_review_gaps(writable, preservation, [direction("search"), direction("promoted")]) == []

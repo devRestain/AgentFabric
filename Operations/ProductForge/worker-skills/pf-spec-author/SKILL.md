@@ -1,6 +1,6 @@
 ---
 name: pf-spec-author
-description: Write or revise a ProductForge Outline, or detail one feature. Owns authoring modes, reporting and the owner-facing page style.
+description: Write or revise a ProductForge Outline, or detail one feature. Owns authoring modes, reporting and the Outline style.
 ---
 # Specification authoring
 
@@ -8,44 +8,50 @@ Follow `pf-spec-graph` for specification content. Write plain, friendly Korean, 
 
 ## `outline` (`spec_outline` method)
 
-Edit only `<project>/spec/` within the admitted scope. Apply confirmed `outline_revise` directives and report each in `directives_applied`. Fix the listed failures on a corrective round. Under `scope`, preserve unplanned files, sections and untouched bytes verbatim; report follow-up work in `proposals`. Write the owner page, shared files and affected feature skeletons; leave existing AC/Verify and `details/` intact. Leave new requirements without ACs for Detail. Read target behavior only from supplied pinned paths and report used repo-relative paths in `sources`, grouped by feature.
+Edit only `<project>/spec/` within the admitted scope. Apply confirmed `outline_revise` directives and report each in `directives_applied`. Fix the listed failures on a corrective round. Under `scope`, preserve unplanned files, sections and untouched bytes verbatim; report follow-up work in `proposals`. Write `Outline.md`, `용어.md`, `외부-규칙.md` (when external contracts are admitted), and affected feature documents (`features/<n>-<이름>/<n>-<이름>.md`); leave existing `REQ-*.md` and `기준/` intact. Missing feature documents linked from `## 기능` are created automatically by code at commit time. Read target behavior only from supplied pinned paths and report used repo-relative paths in `sources`, grouped by feature.
 
 ### Slice Outline (only with an admitted envelope)
 
-Use the supplied plan and effective default-branch snapshot, not the integration tree as norm. Draft only the reached change and preservation; keep unrelated behavior target-owned. Use the fifth `목표 권위` column as destination and follow `SPEC.md` §4 for `## Target locator` and the change contract or pointer stub. For a promotion, record the confirmed locator of the still-effective target behavior in its overview (§7). Do not edit a verify-only feature. Use only named additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}` once per attempt with paths inside the source envelope. Do not read target files directly. On resume use only structured findings, cite their exact Git evidence, and return a blocking question for contradictions or scope growth. If planned files already hold an earlier draft of this plan, revise that draft. Do not commit provisional edits yourself.
+Use the supplied plan and effective default-branch snapshot, not the integration tree as norm. Draft only the reached change and preservation; keep unrelated behavior target-owned. Put `authority: specs` or `authority: target` in each feature document's front matter as destination, and follow `SPEC.md` §4 for `## Target locator` and untouched target feature documents (stating existing behavior stays, with no REQ files). For a promotion, record the confirmed locator of the still-effective target behavior in its feature document (§7). Do not edit a verify-only feature. Use only named additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}` once per attempt with paths inside the source envelope. Do not read target files directly. On resume use only structured findings, cite their exact Git evidence, and return a blocking question for contradictions or scope growth. If planned files already hold an earlier draft of this plan, revise that draft. Do not commit provisional edits yourself.
 
-### B. Owner page (`spec/index.md`)
+### B. Outline (`spec/Outline.md`)
 
-Let the owner judge the product and its decisions without opening another file. Write from what the owner sees and does, flowing once from top to bottom without jumping ahead or repeating yourself.
+Start with YAML front matter `tags: [층/outline]`. The owner reads the Outline in a few minutes to follow the flow of the product, and to catch a contact or a scenario they do not want before it is built. They trust ProductForge with the technical choices and open a feature document when they want the detail. Write which situation leads to which flow, from top to bottom, without jumping ahead or repeating yourself. Never link `REQ-*` or `기준-*` from `Outline.md`.
 
 | Part, in this order | What to show |
 |---|---|
-| Opening, before the first H2 | Product title, what it does, whom it helps and why, in plain words. Give one concrete, clearly imaginary example (`예를 들어`) in two or three sentences—names the owner knows, one everyday event, what the product does with it and what the owner sees and chooses—so the whole product is clear before the diagram. Show only what this version really does, call a participant by its role when no known name fits, and add no value or choice the specification does not have. Outline what the owner decides and how far this version goes in short sentences, without packing all items into one list or using terms explained later. Until built, write `만듭니다`, never that it works now. |
+| Opening, before the first H2 | Product title (`# <이름>`), what it does, whom it helps and why, in plain words. Give one concrete, clearly imaginary example (`예를 들어`) in two or three sentences—names the owner knows, one everyday event, what the product does with it and what the owner sees and chooses—so the whole product is clear before the diagram. Show only what this version really does, call a participant by its role when no known name fits, and add no value or choice the specification does not have. Until built, write `만듭니다`, never that it works now. |
 | `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show only the main steps in chapter order, the owner decisions and what follows each answer, including no, using words clear at first glance. Leave out internal hand-offs. |
+| `## 기능` | One table with columns `기능 | 하는 일 | 위치`. Each row links one feature `[n. 이름](features/n-이름/n-이름.md)` (`n` numbered from 1), states what it does in 1–2 sentences, and notes which chapters use it (e.g. `1장`, `전체, 5장`). Feature numbers, names, links, summaries and locations stay fixed once approved. |
 | `## 1. <장 제목>` ... | One chapter per stage, in the order things happen. Work done only while building or operating goes in a last chapter. |
-| `## 이번 버전의 범위` | One table with the columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item; rows need not match across. Under `하지 않습니다`, list only what the owner might otherwise expect and no chapter has already ruled out. |
-| `## 다른 곳에서 만나는 이름` (optional) | A two-column table from a plain name on this page to the formal name in other documents, screens or messages. Omit proper nouns kept as-is. |
-| `## 더 읽을거리` | Link the map, choices, ontology, shared rules and any external rules or background, saying when to open each. |
+| `## 이번 버전의 범위` | One table with columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item. Under `하지 않습니다`, list only what the owner might otherwise expect and no chapter has already ruled out. |
+| `## 더 읽을거리` | Link `용어.md` and `외부-규칙.md` (when present), saying when to open each. |
 
 **Chapters.** Finish one stage in one chapter, written from the owner's view:
 
-1. Explain in prose what happens, when, and what the owner sees or gets. Introduce a place or concept where first needed—never refer forward to a term explained later. Pick up the opening example by name only where it makes a choice easier to picture.
-2. End the explanation with `자세한 내용: [<기능 이름>](features/<fid>/index.md), ...`, comma-separated, keeping map names. Each mapped feature appears once, in its chapter; an unlinked name means `기존 방식 유지`.
-3. For each owner decision, add `### 소유자가 정하는 것: <이름>`: how the owner learns of it, what they see on screen (and why any split status matters), and what each choice does including declining. For three or more choices, use a list (`- **보류:** ...`), stating any shared non-approval outcome once outside the bullets.
-4. For failures and exceptions, add `### 문제가 생기면` with one distinct failure per bullet (`- **받는 도중에 끊겼다면,** ...`), stating what the owner notices and whether they must act. Split a combined bullet even if its name is cited.
+1. Explain in prose what happens, when, and what the owner sees or gets. Name the feature responsible inline as `기능 n` (matching the `## 기능` table). Every `기능 n` named must exist in the table, and every table feature must be named in at least one chapter. Introduce a concept where first needed—never refer forward to a term explained later.
+2. For each owner decision, add `### 소유자가 정하는 것: <이름>`: how the owner learns of it and what each choice leads to, including declining. For three or more choices, use a list (`- **보류:** ...`), stating any shared non-approval outcome once outside the bullets.
+3. For failures and exceptions, add `### 문제가 생기면` with one bullet per response (`- **받는 도중에 끊겼다면,** ...`). Failures that end the same way for the owner share a bullet and one plain name; failures that need different responses never do.
 
-Order 3 and 4 as needed, and omit either when empty. Give every feature, decision, situation and scope item a distinct name. When you split or rename one, update every `근거:` line that cites it. In a narrow Outline, apply this style only to text the scope lets you change; if a needed rename or its `근거:` lines lie outside, keep the name and report it in `proposals`.
+Order 2 and 3 as needed, and omit either when empty. Give every decision, situation and scope item a distinct name. Keep chapter numbers; the detail Cycle checks that requirements cite new chapters.
 
-**Depth and negative guarantees.** The page is for deciding, not building. Shorten by leaving out what the owner cannot use for a decision, never by squeezing more into a sentence, and move internal enforcement (keys, signatures, locks, formats, internal parts, unseen states) to the linked feature. Never add claims the specification does not support.
+**Depth.** For every sentence ask: *if this were different, would the owner want to change the product?* If not, it belongs to a feature document, however true or carefully decided it is. Keep:
+
+- **Flow:** who does what, when, and what comes next, in a few plain sentences per chapter.
+- **Decisions:** what the owner chooses and what follows each choice.
+- **Situations:** what goes wrong, what the product then does, and what the owner has to do, in one or two sentences.
+- **Contact:** what leaves the machine and who receives it, who can open a screen or a repository, what keeps running, what costs money, and what reaches another product. State these even when they seem obvious; they are what the owner most needs to catch.
+
+Leave out how it is done: how something is checked, compared, recorded, retried, ordered, identified or shown on screen, the rare cases inside a decision, and what the owner would assume anyway. For example, not `대여 승인이 저장됐는지와 서가에 표시됐는지를 따로 보여 드립니다. 확인하지 못한 단계는 '확인되지 않음'으로 표시합니다.` but `빌려주기로 하면, 책 상태가 바뀝니다.` A complex product may need more chapters, not more detail in each. Shorten by leaving out, never by squeezing more into a sentence. Never add claims the specification does not support.
 
 - **Lead with what happens.** Prefer positive phrasing (`비공개 망에서만 엽니다`) over starting with what does not happen.
-- **Limit "will not" guarantees.** Keep every real owner promise—including what approving changes and does not change, stated once where the owner decides—but state each "will not" boundary at most once on the page, only where the owner could reasonably expect the opposite.
+- **Limit "will not" guarantees.** State a boundary once, only where the owner could reasonably expect the opposite.
 - **Say each thing once.** Do not restate chapter lists or rules in the opening, another chapter, or the scope table. Point back in one short sentence when a later chapter shares a rule or choice set.
 
 **Words (the friend-message check).** Use one name per thing and one verb per act across diagram, headings and prose.
 
 - Keep proper nouns the owner already uses (`Discord`, `PR`, `Skill Markdown`, `Operation`); explain at first use only if needed.
-- Check **every other word on the whole page**, not only headings: *would I type this in a message to a friend?* Rewrite stacked Sino-Korean nouns (`대여 확정 잠금`), stiff written words (`아울러`, `상시`, `전문`, `효력`) and ordinary-looking technical words (`복구 사유`, `확정`, `반영`, `대상`, `기준`, `처리 결과`, `이전`) into everyday words and verbs showing what happens.
+- Check **every other word in the Outline**, not only headings: *would I type this in a message to a friend?* Rewrite stacked Sino-Korean nouns (`대여 확정 잠금`), stiff written words (`아울러`, `상시`, `전문`, `효력`) and ordinary-looking technical words (`복구 사유`, `확정`, `반영`, `대상`, `기준`, `처리 결과`, `이전`) into everyday words and verbs showing what happens.
 - Never swap jargon for a vague, cryptic, or ambiguous label (such as `이전` for migration). Name decisions, situations and scope items as the owner would say them (`빌린 책을 더 오래 볼지`, not `대여 기간 연장 승인 여부`).
 
 **Flow, sentences and layout.** Write short paragraphs and start a new one when the subject changes; use numbered lists for steps, plain lists for parallel points, and tables only to compare a few short-word attributes (at most four columns). Do not mention retired tools or past designs unless asked.
@@ -54,46 +60,47 @@ Order 3 and 4 as needed, and omit either when empty. Give every feature, decisio
 - Ordinary Korean clause endings (`-고`, `-면`, `-지만`, `-어서`) are fine for two closely tied facts; ban only chains of three or more clauses, four-item list dumps, and nested modifiers. Unpack stacked nouns into verbs (`결과를 확인하지 못했다면, 자동으로 다시 보내지 않습니다`).
 - Rewording must never change what is compared, decided, refused or promised. Check each reworded sentence against the feature documents.
 
-Example:
+Example (chapter 4 of `outline-target.md`):
 
 ```markdown
-## 2. 책을 돌려받습니다
+## 4. 개선안을 적용합니다
 
-반납 예정일 전날 아침에 알림을 보냅니다. 예를 들어 내일이 반납일인 책이 두 권이면, 오늘 아침에 한 번만 묶어 알려 드립니다.
+공개한 개선안도 소유자가 한 번 더 승인해야 기능 5를 통해 적용됩니다. 적용할 곳마다 따로 승인합니다.
 
-자세한 내용: [반납 알림](features/notice/index.md)
+이번 버전에서 기능 5는 실제 Operation 대신 시험용 프로그램에 적용해, 흐름이 맞는지만 확인합니다.
 
-### 소유자가 정하는 것: 대여를 막을지
+### 소유자가 정하는 것: 어디에 적용할지
 
-일주일이 지나도 돌아오지 않은 책이 있으면 검토 화면에 띄워 드립니다. 막기로 하면 새 대여만 멈추고, 막지 않으면 알림만 계속 보냅니다.
+3장과 같은 웹 화면에서 개선안 전체를 읽고 정합니다. 승인하면 기능 5가 고른 곳에만 적용합니다. 승인하지 않으면 아무것도 바뀌지 않습니다. 승인은 나중에 취소할 수 있습니다.
 
 ### 문제가 생기면
 
-- **알림을 보내지 못했다면,** 다음 날 아침에 다시 보냅니다.
+- **승인한 뒤 내용이 바뀌었거나 공개가 취소됐다면,** 기능 5는 적용하지 않습니다. 새 내용을 보고 다시 승인하시면 됩니다.
 ```
 
 Use plain Markdown: no callouts, images, emoji, decorative symbols, circled numbers or HTML outside Mermaid (except `<br>`). Show no record, requirement or feature IDs, file paths or machine identifiers.
 
-On the first slice, use the supplied target documents to cover the whole product on the page. Keep untouched features unlinked with their existing behavior; do not make map rows or stubs for them, and say once before the first chapter that a name without a link keeps its existing behavior, not in each item. For a link-only revision, keep all other page text verbatim and wrap the confirmed item name in its feature overview link.
+On a sliced project, every feature in `## 기능` still links to its feature document; untouched features carry `authority: target` and say existing behavior stays, with no REQ files.
 
 Before reporting, read the page aloud as an owner who knows no other document:
 
 1. Does the opening's concrete example make the product clear before the diagram, and is the page no longer than needed?
 2. Would I actually say every word and connector aloud to a friend, with no term used before it is explained?
-3. Does every failure bullet cover one problem, and does every decision speak from what the owner sees and does?
-4. Is every real promise kept (with no unsupported additions), and is no negative guarantee or rule repeated twice?
-5. On a revision: do all owner-approved decisions, limits, promises and `pf-spec-graph` links/headings hold (including the `근거:` lines of every split or renamed item)?
+3. Can I retell the whole flow after one quick reading, and for each situation say what happens and what I do?
+4. Would I want to change the product if any one sentence were different? If not, is it gone from the page and held by a feature document?
+5. Is every contact with the outside, every running service and every cost on the page?
+6. Does every `기능 n` match the `## 기능` table, does every table row appear in a chapter, and do all links open without linking REQ or 기준 files?
 
-### Feature overviews
+### Feature documents (`features/<n>-<이름>/<n>-<이름>.md`)
 
-Explain what the feature does for the user, when it runs, what it receives and produces, what it does not do and which other features it relies on. Use readable names and the same plain Korean as the owner page. Keep the overview aligned with changed behavior and point readers to the requirements. In `choices.md`, give each reported non-blocking choice, its alternative, reason and affected features; write `없음` when there are none.
+Start with front matter (`id`, `reqs`, optional `authority`, `tags: [층/기능]`) and `# <n>. <이름>`. Explain what the feature does for the user, when it runs, what it receives and produces, what it does not do and which other features it relies on. Use the same plain Korean as `Outline.md`. Keep the feature document aligned with changed behavior and link its `REQ-<m>-<이름>.md` files (and `기준/` files when present).
 
 ## `detail` (`SpecFeatureWorkflow`)
 
 Edit only your feature under `work/`. Use the staged context in `ctx/` (in a slice, `ctx/slice.json` has the confirmed plan rows); do not consult unstaged files or Git history. Return needed changes outside your write scope in `outline_proposals`.
 
 - In Verify, follow `pf-spec-graph`: mark only an intended command with a leading `` `$ command` ``. It must exit 0; write expected failure as `` `$ ! cmd` ``. Leave observable instructions unmarked.
-- **First Detail:** complete every REQ, including error and edge flows. Ground current-behavior claims in supplied pinned `source/` evidence when a source is pinned. Report used repo-relative files in `sources` and missing files in `evidence_requests`; requests do not grant access.
+- **First Detail:** create `REQ-<m>-<이름>.md` files inside your feature's `reqs` band (with `# REQ-<m>: <제목>`, `근거: Outline <k>장`, behavior, error/edge flows, `- AC-<m>-<k>:` and `  - Verify:`), link them from `<n>-<이름>.md`, and extract shared rules used by two or more REQs to `기준/기준-<n>-<nn>-<이름>.md`. Ground current-behavior claims in supplied pinned `source/` evidence when a source is pinned. Report used repo-relative files in `sources` and missing files in `evidence_requests`; requests do not grant access.
 - **Improvement Detail:** first check carried findings against current files. Make the smallest changes for still-valid findings, mapped decisions and queued adjusts; fill listed AC/Verify gaps as secondary work. Report each finding in `findings_status` with a note: `applied`, `already_resolved`, `obsolete` or `deferred`.
 - **Managed Detail (`ctx/task.json`):** act only on the assigned goal, directions, own items and listed directive IDs. Use the read-only files in `ctx/references/`. Apply a direction's `answer` where it settles the rule, then the rule, verified predecessor text, base text and goal. When an answered direction lists no edits, use its answer and check to identify necessary edits in your feature only.
 - **Scoped Detail (`focused` / `micro`):** apply only planned edits in `ctx/scope.json`, in the exact 1-based inclusive line ranges (`start`..`end` from `scope.base_commit`) of files under `work/`. Preserve untouched `CR`/`LF` bytes. Out-of-range edits fail as `scope_violation`. Do not hunt for new issues or fill unrelated AC/Verify gaps. In `micro`, one edit is followed by one independent review with no fix loop.

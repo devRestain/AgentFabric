@@ -335,20 +335,28 @@ def prepare(example, case):
             text = f"AC-1-{i}: " + " ".join(["요구"] * 160)
             acceptance += f"- {text}\n  - Verify: {'확인 ' * 400}\n"
             example.draft["acceptance_criteria"].append({"criterion_id": f"ac-1-{i}"})
-        acceptance += "\n[rules](details/rules.md)\n"
-        (spec.parent / "details").mkdir()
-        (spec.parent / "details/rules.md").write_text(
-            "# Rules\n" + "".join(f"## Rule {i}\n{'규칙 ' * 4150}\n" for i in range(40)))
+        acceptance += "\n[rules](기준/기준-1-01-rules.md)\n"
+        (spec.parent / "기준").mkdir(exist_ok=True)
+        (spec.parent / "기준/기준-1-01-rules.md").write_text(
+            "---\ntags: [층/기준]\n---\n# 기준-1-01: Rules\n" + "".join(f"## Rule {i}\n{'규칙 ' * 4150}\n" for i in range(40)),
+            encoding="utf-8",
+        )
     if case == "single":
-        acceptance += "\n[Rule](facts.md#f-1) ADR-1 [detail](details/limit.md#limit)\n"
-        (spec.parent / "facts.md").write_text("# Facts\n### F-1\n**Limit.** Exactly seventeen. ADR-1\n")
-        details = spec.parent / "details"
-        details.mkdir(exist_ok=True)
-        (details / "limit.md").write_text("# Details\n## Limit\nUse inclusive bounds. [limit](../facts.md#f-1)\n")
+        acceptance += "\n[Rule](기준/기준-1-01-limit.md) ADR-1 [detail](기준/기준-1-02-bounds.md)\n"
+        rules_dir = spec.parent / "기준"
+        rules_dir.mkdir(exist_ok=True)
+        (rules_dir / "기준-1-01-limit.md").write_text(
+            "---\ntags: [층/기준]\n---\n# 기준-1-01: Limit\n\nExactly seventeen. ADR-1\n",
+            encoding="utf-8",
+        )
+        (rules_dir / "기준-1-02-bounds.md").write_text(
+            "---\ntags: [층/기준]\n---\n# 기준-1-02: Bounds\n\nUse inclusive bounds. [limit](기준-1-01-limit.md)\n",
+            encoding="utf-8",
+        )
         decisions = example.specs / PROJECT / "decisions"
         decisions.mkdir(exist_ok=True)
         (decisions / "ADR-1.md").write_text("---\nstatus: accepted\ndecision: Owner chose this limit.\n---\nOwner record.\n")
-    spec.write_text(f"# Example\n\n## REQ-1: A feature\n{acceptance}")
+    spec.write_text(f"---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: Outline 1장\n{acceptance}", encoding="utf-8")
     reviewed(example.specs / PROJECT)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")

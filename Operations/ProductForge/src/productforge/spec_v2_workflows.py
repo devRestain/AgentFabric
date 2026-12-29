@@ -72,6 +72,7 @@ class SpecFeatureWorkflow:
             "worktree": params.worktree,
             "branch": params.branch,
             "base_commit": params.base_commit,
+            "terms_commit": params.terms_commit,
             "review_budget": review_budget,
             "issue_cap": issue_cap,
             "reviews": 0,
@@ -116,7 +117,7 @@ class SpecFeatureWorkflow:
             initial_state["scope"] = dict(scope)
 
         for field in ("review_only", "goal", "slice_rows", "directions", "directives", "references", "contract_references",
-                      "graph_contract_references", "blocked_by", "defines", "defined_elsewhere"):
+                      "graph_contract_references", "blocked_by", "defines", "defined_elsewhere", "feature_dir"):
             if value := getattr(params, field):
                 initial_state[field] = value
 
@@ -191,6 +192,7 @@ class SpecFeatureWorkflow:
             "feature": params.feature,
             **({"references": params.references} if params.references and not params.blocked_by else {}),
             **({"directive_status": directives} if directives else {}),
+            **{"terms": entry["terms"] for entry in final_state.get("node_log", []) if "terms" in entry},
             "status": state_status,
             "result": result_status,
             "reviews": reviews,

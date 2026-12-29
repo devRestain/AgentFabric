@@ -10,7 +10,8 @@ import re
 from typing import Any
 
 from operationkit.canonical import canonical
-from productforge import gate, schemas, source_pin, spec_graph, spec_graph_inputs, spec_references, specs
+from productforge import gate, schemas, source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
+from productforge import terms as project_terms
 from productforge.config import final_run_id, operation_root, repo_root, validate_project_id
 from productforge.config import results_dir as state_results_dir
 from productforge.config import run_dir as state_run_dir
@@ -89,9 +90,16 @@ async def _review_answers(worktree: Path, params: IntegratedReviewActivityInput,
     return answers
 
 
+def _review_layout(files: Mapping[str, bytes]) -> spec_layout.SpecLayout | None:
+    spec = {path.removeprefix("spec/"): raw for path, raw in files.items() if path.startswith("spec/")}
+    if spec_layout.OUTLINE_PATH not in spec:
+        return None
+    return spec_layout.parse(spec)
+
+
 def _review_features(files: Mapping[str, bytes]) -> set[str]:
-    features = specs.parse_feature_map_text(files[f"spec/{specs.FEATURE_MAP_PATH}"].decode("utf-8"))
-    return {feature["id"] for feature in features["features"]}
+    layout = _review_layout(files)
+    return {feat.id for feat in layout.features} if layout is not None else set()
 
 
 def _headings(data: bytes) -> set[str]:
@@ -102,13 +110,26 @@ def _headings(data: bytes) -> set[str]:
     return result
 
 
+# The Outline wins over a feature, so its owner question first offers to keep it. No other numbered choice may come earlier.
+_KEEP_OUTLINE = re.compile(r"\A(?:(?!\b\d+\. ).)*?\b1\. Outline을 그대로 둡니다: \S", re.DOTALL)
+
+
 def _validate_review_directions(
     result: dict, files: Mapping[str, bytes], features: set[str], external: set[str], earlier: set[str],
-    *, inbox=(), final: bool = False, enforce_rulings: bool = False,
+    *, inbox=(), final: bool = False, enforce_rulings: bool = False, layout: spec_layout.SpecLayout | None = None,
 ) -> None:
     """Check a schema-valid packet against the exact reviewed inputs, not the mutable checkout."""
     errors: list[str] = []
     headings: dict[str, set[str]] = {}
+    resolved_layout = _review_layout(files) if layout is None else layout
+
+    def _owner_of(path: str) -> str | None:
+        if not path.startswith("spec/"):
+            return None
+        if resolved_layout is not None:
+            return resolved_layout.feature_of_path(path)
+        parts = path.removeprefix("spec/").split("/")
+        return parts[1] if len(parts) >= 3 and parts[0] == "features" else None
 
     def cite(row: dict, where: str) -> None:
         path, heading = row["path"], row["heading"]
@@ -118,7 +139,7 @@ def _validate_review_directions(
         elif path not in files:
             errors.append(f"{where}.path: no pinned project file {path!r}")
         else:
-            name = specs.feature_of_spec_path(path.removeprefix("spec/")) if path.startswith("spec/") else None
+            name = _owner_of(path)
             if name and name not in features:
                 errors.append(f"{where}.path: {path!r} belongs to unmapped feature {name!r}")
             if heading:
@@ -132,9 +153,12 @@ def _validate_review_directions(
         where = f"directions[{n}]"
         covered.update(row["resolves"])
         if enforce_rulings:
-            page_change = any(change["path"] == "spec/index.md" for change in row["changes"])
+            page_change = any(change["path"] == f"spec/{spec_layout.OUTLINE_PATH}" for change in row["changes"])
             if row["needs_owner"] != page_change:
-                errors.append(f"{where}: ask the owner only for a change to spec/index.md; name that path")
+                errors.append(f"{where}: ask the owner only for a change to spec/Outline.md; name that path")
+            if row["needs_owner"] and not _KEEP_OUTLINE.search(row["question"]):
+                errors.append(f"{where}.question: number the choices and start them with "
+                              "'1. Outline을 그대로 둡니다: <이 기능을 Outline에 맞추는 방법>'")
             if "decided" not in row or (row["needs_owner"] and row["decided"]):
                 errors.append(f"{where}: supply decided, empty for an owner question or settled authority")
         if row["authority"]["path"]:  # the frozen schema allows an empty authority only for an owner question
@@ -148,9 +172,9 @@ def _validate_review_directions(
                 errors.append(f"{target}.feature: unknown feature {feature!r}")
             if not path.startswith("spec/") or path not in files:
                 errors.append(f"{target}.path: no reviewed spec file {path!r}")
-            elif (owner := specs.feature_of_spec_path(path.removeprefix("spec/")) or "") != feature:
+            elif (owner := _owner_of(path) or "") != feature:
                 errors.append(f"{target}.feature: expected {owner!r} for {path!r}, got {feature!r}")
-            elif not owner and path != "spec/index.md" and not shared_path(path):
+            elif not owner and path != f"spec/{spec_layout.OUTLINE_PATH}" and not shared_path(path):
                 errors.append(f"{target}.path: not a permitted shared spec path: {path!r}")
 
     for n, finding in enumerate(result["findings"], 1):
@@ -178,45 +202,31 @@ def _selected_requirements_for_scope(
     project_dir: Path, scope: Mapping[str, Any]
 ) -> dict[str, dict[str, Any]]:
     """Extract selected requirement IDs and verify reasons for scoped integrated review."""
-    req_re = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b")
-    edits_by_fid: dict[str, list[dict[str, Any]]] = {}
-    # An overview or details edit cannot be placed in one REQ, so all of them stay selected.
+    layout = spec_layout.from_project_dir(project_dir)
+    edited_by_fid: dict[str, list[str]] = {}
+    # An overview or 기준 edit cannot be narrowed to one REQ, so all of the feature's REQs stay selected.
     unplaced: set[str] = set()
     for edit in scope["edits"]:
         rel = str(edit["path"]).removeprefix("spec/")
-        fid = specs.feature_of_spec_path(rel)
+        fid = layout.feature_of_path(f"spec/{rel}")
         if fid is None:
             continue
-        if rel == specs.feature_requirements_path(fid):
-            edits_by_fid.setdefault(fid, []).append(dict(edit))
+        parsed = spec_layout.classify(rel)
+        if parsed is not None and parsed.kind == "req" and parsed.req_id:
+            bucket = edited_by_fid.setdefault(fid, [])
+            if parsed.req_id not in bucket:
+                bucket.append(parsed.req_id)
         else:
             unplaced.add(fid)
 
     selected: dict[str, dict[str, Any]] = {}
     for fid, reason in scope["verify"].items():
-        feat_path = project_dir / "spec" / specs.feature_requirements_path(fid)
-        all_reqs: list[str] = []
-        sections: list[tuple[str, int, int]] = []
-        if feat_path.is_file():
-            lines = feat_path.read_text(encoding="utf-8").splitlines()
-            starts: list[tuple[str, int]] = []
-            for lineno, line in enumerate(lines, start=1):
-                match = req_re.match(line)
-                if match:
-                    req_id = match.group(1)
-                    all_reqs.append(req_id)
-                    starts.append((req_id, lineno))
-            for idx, (req_id, start_ln) in enumerate(starts):
-                end_ln = starts[idx + 1][1] - 1 if idx + 1 < len(starts) else len(lines)
-                sections.append((req_id, start_ln, end_ln))
-
-        edited_reqs: list[str] = []
-        for edit in edits_by_fid.get(fid, []):
-            e_start, e_end = int(edit["start"]), int(edit["end"])
-            for req_id, r_start, r_end in sections:
-                if r_start <= e_end and e_start <= r_end and req_id not in edited_reqs:
-                    edited_reqs.append(req_id)
-
+        all_reqs = [
+            parsed.req_id
+            for rpath in (layout.req_files(fid) if fid in layout.by_id else ())
+            if (parsed := spec_layout.classify(rpath)) is not None and parsed.req_id
+        ]
+        edited_reqs = edited_by_fid.get(fid, [])
         selected[fid] = {
             "reason": reason,
             "selected_requirements": all_reqs if fid in unplaced else edited_reqs or all_reqs,
@@ -244,30 +254,61 @@ async def _assert_review_snapshot(worktree: Path, project: str, params: Integrat
         _fail_fast(exc)
 
 
+def _page_item_text(files: Mapping[str, bytes], item: spec_graph.PageItem) -> str:
+    raw = files.get(spec_layout.OUTLINE_PATH)
+    if not raw:
+        return ""
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    if not (1 <= item.line <= len(lines)):
+        return ""
+    if item.table == spec_graph.DECISION:
+        end = item.line
+        while end < len(lines) and not re.match(r"^#{1,3}\s", lines[end]):
+            end += 1
+        return "\n".join(lines[item.line - 1:end])
+    return lines[item.line - 1]
+
+
 def _page_targets(base, head, changed, files):
     targets = {}
+    base_items = (
+        {item.key: _page_item_text(base._files, item) for item in spec_graph.page_items(base._files)}
+        if base is not None else {}
+    )
     for item in spec_graph.page_items(files):
         node_id = f"page:{item.key}"
-        relevant = {node_id}
+        relevant: set[str] = set()
+        if base is None or base_items.get(item.key) != _page_item_text(files, item):
+            relevant.add(spec_layout.OUTLINE_PATH)
         for graph in (head, base) if base else (head,):
-            if node_id not in graph.nodes:
-                continue
-            linked = set(graph.nodes[node_id].links) | set(graph.users(node_id))
+            linked: set[str] = set()
             if item.feature:
+                fnode_id = f"feature:{item.feature}"
+                if fnode_id in graph.nodes:
+                    linked.add(fnode_id)
                 linked.update(id for id, node in graph.nodes.items()
-                              if node.feature == item.feature and node.kind == "req")
+                              if node.feature == item.feature and node.kind in ("req", "rule"))
+            else:
+                # Chapter-scoped items (decisions, situations) track REQs citing that chapter.
+                chapter_num = next(
+                    (cnum for cnum, ch in graph.chapters.items() if ch.line <= item.line <= ch.end_line),
+                    None,
+                )
+                if chapter_num is not None:
+                    linked.update(
+                        rid for rid, chs in graph.req_chapters.items()
+                        if chapter_num in chs and rid in graph.nodes
+                    )
             relevant.update(linked)
-            # Follow decision dependencies, including a REQ's details, not navigation links in overviews.
             visited = set()
             pending = list(linked)
             while pending:
                 id = pending.pop()
-                node = graph.nodes[id]
-                if id in visited or not (node.kind in ("req", "fact")
-                                         or node.feature and node.path.startswith(f"features/{node.feature}/details/")):
+                node = graph.nodes.get(id)
+                if node is None or id in visited or node.kind not in ("req", "rule"):
                     continue
                 visited.add(id)
-                dependencies = graph.nodes[id].links
+                dependencies = node.links
                 relevant.update(dependencies)
                 relevant.update(user for user in graph.users(id) if graph.nodes[user].kind == "external")
                 pending.extend(dependencies - visited)
@@ -294,13 +335,19 @@ def _validate_items(result, targets, graph, files, *, target_documents=None):
     for row in items:
         id = row["id"]
         if row["status"] != "met" and id not in finding_ids:
-            raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the page ID")
+            raise ValueError(f"{id}: partial or missing needs a high or medium finding citing the Outline item ID")
         if row["status"] == "met" and not row["evidence"] and targets[id]["table"] != "하지 않습니다":
             raise ValueError(f"{id}: a met item requires evidence")
         passages = {cite for cite in row["evidence"] if _cites_passage(cite, files, target_documents or set())}
-        if (target_documents is not None and row["status"] == "met" and targets[id]["table"] == "기능"
-                and not targets[id]["feature"] and not passages):
-            raise ValueError(f"{id}: an unlinked feature marked met must cite path:line of a passage in a pinned target document")
+        untouched = (graph.layout.untouched_target_features() if graph.layout is not None else set())
+        needs_passage = (
+            target_documents is not None
+            and row["status"] == "met"
+            and targets[id]["table"] == "기능"
+            and (not targets[id]["feature"] or targets[id]["feature"] in untouched)
+        )
+        if needs_passage and not passages:
+            raise ValueError(f"{id}: an untouched target feature marked met must cite path:line of a passage in a pinned target document")
         for cite in row["evidence"]:
             if cite in passages or cite in graph.nodes and graph.nodes[cite].kind == "req":
                 continue
@@ -402,7 +449,8 @@ async def run_integrated_review(
                   or not await is_ancestor(worktree, scope["base_commit"], params.commit)):
         raise ValueError("Review does not descend from the exact scope base commit")
     files = await _direction_review_files(worktree, project, params)
-    features = _review_features(files)
+    review_layout = _review_layout(files)
+    features = {feat.id for feat in review_layout.features}
     answers = await _review_answers(worktree, params, files) if loop and params.directions else {}
     spec = {path.removeprefix("spec/"): raw for path, raw in files.items() if path.startswith("spec/")}
     adrs = {path: raw for path, raw in files.items() if path.startswith("decisions/")}
@@ -426,16 +474,13 @@ async def run_integrated_review(
         before, current = await excerpts(base_contracts), await excerpts(params.contract_references)
         edited = {id for id in before.keys() | current.keys() if before.get(id) != current.get(id)}
         if edited:
-            # X nodes compare their resolved passages. Delegated text outside X rows
-            # is represented by the external document's ordinary section nodes.
+            # Mark 외부-규칙.md and affected X rows when pinned contract excerpts change.
             for graph in (base, head):
-                for id, section in graph.nodes.items():
-                    if section.path == "external.md" and section.kind == "section":
+                for id, gnode in graph.nodes.items():
+                    if gnode.path == spec_layout.EXTERNAL_PATH:
                         changed.setdefault(id, "changed")
             if sliced and final:
-                for item in spec_graph.page_items(spec):
-                    if item.table == "기능" and not item.feature:
-                        changed.setdefault(f"page:{item.key}", "changed")
+                changed.setdefault(spec_layout.OUTLINE_PATH, "changed")
             previous_contracts = {id: before[id] for id in edited & before.keys()}
     if scope:
         changed = {id: status for id, status in changed.items()
@@ -458,6 +503,8 @@ async def run_integrated_review(
 
     def feature_packet(features):
         return next((i for i, packet in enumerate(bundles) if set(features) & set(packet.features)), 0)
+
+    terms = await asyncio.to_thread(project_terms.read, worktree, project, params.terms_commit or params.commit)
 
     async def review_packet(i, packet):
         name = node if len(bundles) == 1 else f"{node}-part-{i + 1}"
@@ -489,7 +536,7 @@ async def run_integrated_review(
                 "external_contracts": {id: str(path.relative_to(cwd)) for id, path in contracts.items()},
                 "earlier_contract_text": {id: f"before-contracts/{name}" for id, (name, _) in previous_contracts.items()}}
         assigned = {id: row for id, (row, ids) in targets.items()
-                    if i == next(j for j, part in enumerate(bundles) if ids.intersection(part.ids))}
+                    if i == next((j for j, part in enumerate(bundles) if ids.intersection(part.ids)), 0)}
         earlier = {id: row for id, row in params.directions.items()
                    if loop and i == feature_packet(affected_features(row))}
         inbox = [row for row in params.inbox if loop and i == feature_packet([row["feature"]])]
@@ -550,7 +597,7 @@ async def run_integrated_review(
                     validate_node_result(node, raw, expected_digest=params.digest)
                     if loop or final:
                         _validate_review_directions({**raw, **core}, files, features, set(contracts), set(earlier),
-                                                    inbox=inbox, final=final, enforce_rulings=True)
+                                                    inbox=inbox, final=final, enforce_rulings=True, layout=review_layout)
                     if final:
                         _validate_items(raw, assigned, head, item_evidence, target_documents=target_documents)
                         acceptable = (not raw["directions"] and all(row["status"] == "met" for row in raw["items"])
@@ -585,7 +632,7 @@ async def run_integrated_review(
                 role="spec_macro_review", node=name, prompt=_review_prompt(title, data, schema_json(node), result_path),
                 result_path=result_path, workflow_id=params.workflow_id, round_num=params.cycle, cwd=cwd, run_dir=r_dir,
                 project=project, expected_digest=params.digest, hc=hc, slot=True, slot_root=root,
-                executor_ref=params.executor_ref, role_bindings=params.role_bindings,
+                executor_ref=params.executor_ref, role_bindings=params.role_bindings, terms=terms,
             )
             validate(result)
             return result
@@ -638,8 +685,8 @@ async def run_integrated_review(
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))
     joined = _join_packets(packets)
     if final:
-        return {**joined, "base_commit": base_commit, "changed_nodes": sorted(changed),
+        return {**joined, "terms": terms.digest, "base_commit": base_commit, "changed_nodes": sorted(changed),
                 **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []
-    return {**joined, "pins": params.pins, **({"slice": sliced["pins"]} if sliced else {}),
+    return {**joined, "terms": terms.digest, "pins": params.pins, **({"slice": sliced["pins"]} if sliced else {}),
             **({"removed_directions": removed} if removed else {})}

@@ -24,10 +24,11 @@ from productforge import work_activities as actions
 from productforge.hc_client import make_pane_name
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, IntegratedReviewActivityInput
-from productforge.spec_v2_activities import commit_v2_records_activity, commit_v2_spec_activity, render_status_activity
+from productforge.spec_v2_activities import (commit_v2_records_activity, commit_v2_spec_activity,
+                                             mark_directions_applied_activity, render_status_activity)
 from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
-from spec_tree import feature_map, spec_tree, write_spec
+from spec_tree import spec_tree, write_spec
 from test_admission import PROJECT, assert_no_work, example, git
 from test_specs import cycle_record
 from stub_feature_workflow import StubFeatureWorkflow
@@ -53,7 +54,11 @@ def _direction(checkout, n, kind, status):
 
 
 def _feature_map(checkout, n):
-    _put(checkout, "spec/map.md", feature_map({f"f{i}": (i, i) for i in range(1, n + 1)}))
+    shutil.rmtree(checkout / PROJECT / "spec", ignore_errors=True)
+    write_spec(checkout / PROJECT, spec_tree({
+        f"f{i}": (i, i, f"# REQ-{i}: Demo\nEvidence.\n") for i in range(1, n + 1)
+    }))
+    _direction(checkout, specs.next_number(checkout / PROJECT, "D"), "outline_approve", "confirmed")
 
 
 def _commit(checkout):
@@ -69,11 +74,9 @@ def spec_project(example, monkeypatch):
     copy_core(example.root)
     checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
-    git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.pin)
-    shutil.rmtree(checkout / PROJECT / "spec")
-    # This fixture starts a fresh Cycle, not a BUILD from the reviewed example.
-    shutil.rmtree(checkout / PROJECT / "cycles")
-    write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# Feature\n\n## REQ-1: Demo\nEvidence.\n")}))
+    # Use the empty parent: a fresh SPEC project may not reuse the BUILD fixture's D-1.
+    git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.main)
+    write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# REQ-1: Demo\nEvidence.\n")}))
     _direction(checkout, 1, "outline_approve", "confirmed")
     _direction(checkout, 2, "adjust", "queued")
     example.spec_checkout = checkout
@@ -83,6 +86,10 @@ def spec_project(example, monkeypatch):
 
 def _draft(e, method="spec_outline", **overrides):
     outline = method == "spec_outline"
+    checkout = getattr(e, "spec_checkout", None)  # the slice test keeps its own directions
+    if outline and checkout and (checkout / PROJECT).is_dir() and not (checkout / PROJECT / "directions/D-3.md").exists():
+        _direction(checkout, 3, "outline_revise", "confirmed")  # only a reopened Outline takes a Work
+        e.head = _commit(e.spec_checkout)
     data = {"round": 1} if outline else {"cycle": 1}
     data.update({"mode": "full", **overrides})
     result = {"objective": "Refine the specification.", "target_kind": "team", "target_name": "spec",
@@ -171,7 +178,7 @@ def test_spec_draft_contract_refusals(spec_project, case, match):
     ("spec_cycle", {"cycle": 0}, "positive integer"),
     ("spec_cycle", {"cycle_budget": 3}, "fields not allowed"),
     ("spec_cycle", {"cycle": 2}, "next record number"),
-    ("spec_cycle", {"outline_approval": "D-2"}, "current outline"),
+    ("spec_cycle", {"outline_approval": "D-2"}, "current approval D-1"),
     ("spec_cycle", {"adjustments": ["D-1"]}, "queued adjust"),
     ("spec_cycle", {"features": ["f1"]}, "fields not allowed"),
     ("spec_cycle", {"mode": "micro"}, "micro scope"),
@@ -182,17 +189,17 @@ def test_invalid_spec_method_inputs(spec_project, method, data, match):
     assert_no_work(spec_project)
 
 
-def _scope(e, *, end=4, mode="micro"):
+def _scope(e, *, end=8, mode="micro"):
     return {"mode": mode, "base_commit": e.head,
-            "edits": [{"path": "spec/features/f1/requirements.md", "start": 4, "end": end, "issue": "Clarify"}],
+            "edits": [{"path": "spec/features/1-f1/REQ-1-Demo.md", "start": 4, "end": end, "issue": "Clarify"}],
             "verify": {"f1": "Confirm evidence"}}
 
 
 def test_scoped_cycle_reads_committed_range_and_adjustments(spec_project):
     e = spec_project
-    _put(e.spec_checkout, "spec/features/f1/requirements.md", "changed checkout text\n")
+    _put(e.spec_checkout, "spec/features/1-f1/REQ-1-Demo.md", "changed checkout text\n")
     with pytest.raises(ValueError, match="out of range"):
-        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=6)))
+        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=12)))
     draft = _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e))
     with pytest.raises(ValueError, match="does not allow continuation"):
         _admit(e, dict(draft, continuation_policy={"max_segments": 1}))
@@ -207,7 +214,7 @@ def test_scope_must_be_pinned_and_cycle_cannot_edit_shared_spec(spec_project):
     scope = _scope(e, mode="focused")
     with pytest.raises(ValueError, match="equal to the Specs pin"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=dict(scope, base_commit=e.pin)))
-    scope["edits"][0]["path"] = "spec/index.md"
+    scope["edits"][0]["path"] = "spec/Outline.md"
     with pytest.raises(ValueError, match="must target feature files"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=scope))
 
@@ -216,7 +223,7 @@ def test_newer_revise_invalidates_approval_and_reaches_the_outline(spec_project)
     e = spec_project
     _direction(e.spec_checkout, 3, "outline_revise", "confirmed")
     e.head = _commit(e.spec_checkout)
-    with pytest.raises(ValueError, match="current outline"):
+    with pytest.raises(ValueError, match="승인된 Outline이 없습니다"):
         _admit(e, _draft(e, "spec_cycle"))
     _, admitted = _admit(e, _draft(e))
     assert admitted["receipt"]["resolution"]["method_inputs"]["directions"] == ["D-3"]
@@ -339,7 +346,7 @@ def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(s
 
 def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
     e = spec_project
-    path = "spec/features/f1/requirements.md"
+    path = "spec/features/1-f1/REQ-1-Demo.md"
     finding = {"feature": "f1", "level": "detail", "severity": "medium", "requirement": "REQ-1", "text": "명확히 합니다."}
     record = _integration_record(e, 1, findings=[finding], directions=[{
         "id": "I-1-1", "resolves": [1], "rule": "기존 규칙을 명확히 합니다.", "check": "확인합니다.", "references": [],
@@ -365,14 +372,17 @@ def test_contract_references_are_pinned_for_outline_and_all_cycle_modes(spec_pro
         return pin if pin["items"] else None
 
     monkeypatch.setattr(spec_references, "pin_contract_references", references)
-    for draft in (_draft(e), _draft(e, "spec_cycle", mode="micro", scope=_scope(e)),
+    for draft in (_draft(e, "spec_cycle", mode="micro", scope=_scope(e)),
                   _draft(e, "spec_cycle", mode="scoped", scope=_scope(e, mode="focused")), _draft(e, "spec_cycle")):
         _, admitted = _admit(e, draft)
         assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
-    assert calls == [(e.root, PROJECT)] * 4
     pin["items"] = []
     _, admitted = _admit(e, _draft(e, "spec_cycle"))
     assert "contract_references" not in admitted["receipt"]["resolution"]["method_inputs"]
+    pin["items"] = [{"id": "example", "path": "Core/docs/OPERATION_RULES.md"}]
+    _, admitted = _admit(e, _draft(e))
+    assert admitted["receipt"]["resolution"]["method_inputs"]["contract_references"] == pin
+    assert calls == [(e.root, PROJECT)] * 5
 
 
 def test_contract_reference_pin_refusal_does_not_publish_a_work(spec_project, monkeypatch):
@@ -468,8 +478,8 @@ def test_composite_usage_requires_every_internal_executor_to_allow():
 @pytest.mark.asyncio(loop_scope="module")
 async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env, monkeypatch, capsys):
     e = spec_project
-    outline, _ = _admit(e, _draft(e))
     cycle, _ = _admit(e, _draft(e, "spec_cycle"))
+    outline, _ = _admit(e, _draft(e))
     monkeypatch.setattr(config, "repo_root", lambda: e.root)
     outline_work = _Work(outline, 1)
     first_has_lock, release_first, second_waits = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -509,7 +519,8 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
 
     queue = "spec-project-lock"
     registered = [notify, starting, lock, actions.load_work_admission, actions.write_work_state, actions.write_work_usage,
-                  usage, writer, check, commit_v2_spec_activity, render_status_activity, commit_v2_records_activity]
+                  usage, writer, check, mark_directions_applied_activity, commit_v2_spec_activity, render_status_activity,
+                  commit_v2_records_activity]
     async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow], activities=registered,
                       plugins=[LangGraphPlugin(graphs={})]):
         first = await temporal_env.client.start_workflow(WorkRunWorkflow.run, outline_work.input,
@@ -524,7 +535,8 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
         result = await asyncio.wait_for(first.result(), timeout=8)
         await outline_work.collect(temporal_env.client)
         collected = json.loads(capsys.readouterr().out)
-        assert collected["status"] == "outlined" and collected["commit"] == result["integration_head"]
+        assert collected["status"] == "outlined"
+        assert collected["commit"] == result["integration_head"]
         assert collected["failures"] == collected["question_ids"] == collected["proposals"] == []
         assert json.loads(outline_work.result_file.read_bytes()) == result
         await temporal_env.sleep(timedelta(minutes=2))
@@ -616,8 +628,9 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
     spec_project, temporal_env, monkeypatch, capsys, tmp_path, needs_continuation,
 ):
     e = spec_project
+    shutil.rmtree(e.spec_checkout / PROJECT / "spec", ignore_errors=True)
     write_spec(e.spec_checkout / PROJECT, spec_tree({
-        "f1": (1, 99, "# 기능\n\n## REQ-1: 기능\n- AC-1-1: 확인\n  - Verify: 테스트\n")}))
+        "f1": (1, 99, "# REQ-1: 기능\n- AC-1-1: 확인\n  - Verify: 테스트\n")}))
     e.head = _commit(e.spec_checkout)
     # The shared test namespace needs distinct child IDs across both cases.
     work_id, admitted = _admit(e, _draft(e, "spec_cycle"), work_id=f"pf.{PROJECT}.b{2 + needs_continuation}")

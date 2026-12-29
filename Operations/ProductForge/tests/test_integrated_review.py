@@ -11,16 +11,17 @@ from productforge.hc_client import PaneOutputError, ProviderLimitError
 from productforge.integrated_review import _validate_review_directions, run_integrated_review
 from productforge.spec_feature_graph import IntegratedReviewActivityInput
 from productforge.spec_references import pin_contract_references
+from spec_tree import TERMS_DIGEST
 from test_spec_references import config, repository  # noqa: F401 -- imported pytest fixture
 from test_spec_v2_workflows import commit, git, project, put
 
 FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
 FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
             "adoption-approval", "batch-operations", "operation-alignment"]
-EXPERIENCE = "spec/features/experience-synthesis/details/tier-classification-rules.md"
-RELEASE = "spec/features/release-review/details/skill-markdown-format.md"
-INTAKE = "spec/features/mailbox-intake/details/branch-and-contract-validation.md"
-RESILIENCE = "spec/features/intake-resilience/details/branch-fault-isolation.md"
+EXPERIENCE = "spec/features/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
+RELEASE = "spec/features/4-release-review/기준/기준-4-01-skill-markdown-format.md"
+INTAKE = "spec/features/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
+RESILIENCE = "spec/features/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
 EXPERIENCE_HEADING = "3. 필수 분류 메타데이터 및 저장 전 검증"
 INTAKE_HEADING = "송신자 서명 및 단일 부모 이력 검증 예외 처리"
 
@@ -43,10 +44,10 @@ def review(repository):
     root = repository
     checkout = project(root.parent, FEATURES)
     for path, text in {
-        EXPERIENCE: f"# 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
-        RELEASE: "# 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
-        INTAKE: f"# 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
-        RESILIENCE: "# 송신자 브랜치별 장애 격리\n",
+        EXPERIENCE: f"---\ntags: [층/기준]\n---\n# 기준-3-01: 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
+        RELEASE: "---\ntags: [층/기준]\n---\n# 기준-4-01: 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
+        INTAKE: f"---\ntags: [층/기준]\n---\n# 기준-1-01: 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
+        RESILIENCE: "---\ntags: [층/기준]\n---\n# 기준-2-01: 송신자 브랜치별 장애 격리\n",
     }.items():
         put(checkout, f"demo/{path}", text)
     sha = commit(checkout, "demo/spec")
@@ -157,7 +158,7 @@ async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(r
     invalid["directions"][1]["resolves"] = [2, 3]
     hc, run = _run(review, fake_hc_cls, invalid, good)
     result = await run
-    assert result == {**good, "pins": {}}
+    assert result == {**good, "terms": TERMS_DIGEST, "pins": {}}
     assert len(hc.launched) == 1 and len(hc.sent) == 2
     correction = hc.sent[1]
     assert "directions[1].authority.heading: no heading '존재하지 않는 절'" in correction
@@ -172,6 +173,18 @@ async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(r
     assert json.loads(result_path.read_bytes()) == ["contract_violation"]
     assert result_path.stat().st_mode & 0o777 == 0o444
     assert not git(checkout, "status", "--porcelain")
+
+
+@pytest.mark.asyncio
+async def test_integrated_review_reads_cycle_terms_not_merged_terms(review, fake_hc_cls):
+    _, checkout, params, good = review
+    path = "demo/spec/용어.md"
+    put(checkout, path, (checkout / path).read_text() + "\n새 판본입니다.\n")
+    params.terms_commit = params.commit
+    params.commit = commit(checkout, path)
+    params.digest = good["digest"] = gate.spec_digest(checkout / "demo")
+    _, run = _run(review, fake_hc_cls, good)
+    assert (await run)["terms"] == TERMS_DIGEST
 
 
 @pytest.mark.asyncio
@@ -201,11 +214,14 @@ async def test_owner_question_requires_an_owner_page_change(review, fake_hc_cls)
                             "changes": [], "needs_owner": True, "question": "인계 규칙을 어디에서 확정할까요?"}]
     valid["verdict"] = "pass"
     fixed = deepcopy(valid)
-    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/index.md", "requirement": "none",
-                                         "action": "소유자 답변에 맞게 제품 개요를 수정합니다."}]
+    fixed["directions"][0]["question"] += (" 1. Outline을 그대로 둡니다: 인계 문서를 지금 문장에 맞춥니다. "
+                                           "2. Outline에 인계 규칙을 더합니다.")
+    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/Outline.md", "requirement": "none",
+                                         "action": "소유자 답변에 맞게 Outline을 수정합니다."}]
     hc, run = _run(review, fake_hc_cls, valid, fixed)
-    assert await run == {**fixed, "verdict": "fail", "pins": {}}
+    assert await run == {**fixed, "terms": TERMS_DIGEST, "verdict": "fail", "pins": {}}
     assert len(hc.sent) == 2 and "ask the owner only for a change" in hc.sent[1]
+    assert "'1. Outline을 그대로 둡니다: <" in hc.sent[1]  # keeping the approved Outline comes first
 
 
 @pytest.mark.asyncio

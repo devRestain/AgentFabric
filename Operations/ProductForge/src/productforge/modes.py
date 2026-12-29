@@ -11,14 +11,14 @@ import json
 from pathlib import Path
 import sys
 
-from productforge import registry, spec_graph_inputs, spec_scope
+from productforge import registry, spec_admission, spec_graph_inputs, spec_layout, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.integration_plan import USAGE_LIMITED, open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
-    FEATURE_MAP_PATH, _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, parse_cycles, parse_decisions,
-    parse_directions, parse_questions, queued_adjustments,
+    _ordinary_text, _utc, final_review_gap, git_blob_id, parse_cycles,
+    parse_decisions, parse_directions, parse_questions, queued_adjustments,
 )
 
 
@@ -62,19 +62,25 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     cycles = parse_cycles(project_dir)
     questions = parse_questions(project_dir)
     spec = project_dir / "spec"
-    index = spec / "index.md"
-    feature_map = spec / FEATURE_MAP_PATH
-    if spec.is_symlink() or index.is_symlink() or feature_map.is_symlink():
-        raise ValueError("spec/, spec/index.md and the feature map must not be symbolic links")
+    outline = spec / spec_layout.OUTLINE_PATH
+    if spec.is_symlink() or outline.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
+        raise ValueError("spec/ must not contain symbolic links")
 
-    approvals = [item for item in directions if item["kind"] == "outline_approve"]
-    last_approval = approvals[-1] if approvals else None
-    approved_n = last_approval["n"] if last_approval else 0
-    # A revision recorded after the approval means the current outline is not approved.
-    approval = current_outline_approval(directions)
+    pin = _git(specs_root, "rev-parse", "--verify", "HEAD") if project_dir.exists() else None
+    approval = None
+    if pin and not pin.returncode:
+        tree = spec_admission._ProjectTree(specs_root, project, pin.stdout.decode().strip(), missing_ok=True)
+        try:
+            approval = spec_admission.require_approved_outline(tree)
+        except spec_admission.OutlineApprovalRequired:
+            pass
+    approved_n = approval["n"] if approval else 0
+    if approval and (not outline.is_file() or outline.read_bytes() != approval["outline"]):
+        approval = None
     from productforge.slice_plan import pending_outlines
 
-    pending = [item for item in pending_outlines(directions) if item["n"] > approved_n]
+    pending = [item for item in pending_outlines(directions)
+               if item["n"] > approved_n and (not approval or item["status"] == "confirmed")]
     queued = queued_adjustments(directions)
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
@@ -99,7 +105,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if blocking:
         return result("INTERVIEW", "interview", "Unanswered blocking questions: " + ", ".join(blocking))
 
-    if not pending and not queued:
+    if not pending and not queued and (approval or not outline.exists()):
         if pr["state"] == "open" and not pr["draft"]:
             return result("PENDING", "wait_for_approval", "Spec PR is ready for review and not merged")
         if pr["state"] == "merged":
@@ -115,14 +121,14 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
             return result("APPROVED", "wait_for_build_request",
                           "Spec PR is merged; BUILD requires an explicit owner request")
 
-    if not index.exists():
+    if not outline.exists():
         if any(item["status"] == "confirmed" and "slice_plan" in item for item in pending):
             return result("OUTLINE_REVIEW", "outline_round", "A confirmed slice can start without an existing outline")
         legacy = [name for name in ("levels", "steering") if (project_dir / name).exists()]
-        reasons = ["No spec/index.md outline yet"]
+        reasons = ["No spec/Outline.md outline yet"]
         if legacy:
             reasons.append(f"Legacy revision 1 layout ({', '.join(name + '/' for name in legacy)}) "
-                           "without spec/index.md")
+                           "without spec/Outline.md")
         return result("INTAKE", "intake_or_outline", *reasons)
 
     outline_stop = (under is not None and under["decision"] == "stop" and under["stop_reason"] == "outline")
@@ -130,17 +136,14 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if outline_stop and not under["detail"]["outline_proposals"]:
         # The owner answered without a page revision, so the approved page stays and the Cycle can go on.
         asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
-        approved_at = under["integrated"].get("pins", {}).get("outline_commit")
-        if approved_at and asked and asked <= {item["id"] for item in questions if item["status"] == "answered"}:
-            blob = _git(specs_root, "cat-file", "blob", f"{approved_at}:{project}/spec/index.md")
-            page_kept = blob.returncode == 0 and blob.stdout == index.read_bytes()
-    if approval is None or (outline_stop and not page_kept):
+        page_kept = bool(asked) and asked <= {item["id"] for item in questions if item["status"] == "answered"}
+    if approval is None or (outline_stop and not page_kept) or pending:
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"
         elif pending:
             reason = "Unapplied outline revisions: " + ", ".join(item["id"] for item in pending)
         else:
-            reason = "The current outline has no confirmed outline_approve"
+            reason = "The current Outline has no confirmed approval"
         confirmed = bool(pending) and pending[-1]["status"] == "confirmed"
         return result("OUTLINE_REVIEW", "outline_round" if confirmed else "outline_review", reason)
 
@@ -152,7 +155,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
         if consumed >= registry.spec_cycle_allowance():
             return result("HALTED", "report_halt",
                           f"{label}의 질문에는 답했지만 남은 사이클이 없습니다. 새 수정 방향을 정하기 전에는 다시 실행하지 않습니다.")
-        return result("CYCLE", "cycle", f"{label}의 질문에 답했고 제품 개요는 그대로입니다. "
+        return result("CYCLE", "cycle", f"{label}의 질문에 답했고 Outline은 그대로입니다. "
                       "다음 통합 검토에서 기존 수정 방향을 다시 판단하고, 아직 필요한 수정은 새 방향으로 내야 반영됩니다.")
     if queued:
         return result("CYCLE", "cycle", "Queued adjustments: " + ", ".join(item["id"] for item in queued))

@@ -93,7 +93,7 @@ def test_brief_binds_used_skills_and_lists_denied_ones() -> None:
     author_brief = ex.render_brief(reg, "spec_draft_full")
     assert "## Skill `pf-spec-author`" in author_brief
     assert "### Specification authoring" in author_brief  # skill headings demoted under the role
-    for token in ("outline", "detail", "fix", "REQ-<n>", "AC-<n>-<m>", "Verify:", "outline_proposals"):
+    for token in ("outline", "detail", "fix", "REQ-<m>", "AC-<m>-<k>", "Verify:", "outline_proposals"):
         assert token in author_brief
     assert "pf-dialogue" not in author_brief
     macro_brief = ex.render_brief(reg, "spec_macro_review")

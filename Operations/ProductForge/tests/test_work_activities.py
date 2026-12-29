@@ -9,11 +9,12 @@ from operationkit import core
 from operationkit.canonical import canonical, sha256
 
 from productforge import admission, build_method, config, evaluation, registry, work_activities, work_records
-from productforge.hc_client import make_pane_name
+from productforge.hc_client import append_launch_log, make_pane_name
 from test_admission import FakeGh, PROJECT, admit, example, git, reviewed  # pytest fixture
 from test_build_method import graph_output
 from test_specs import make_project, write
 from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
+from spec_tree import DEMO_TERMS
 
 
 @pytest.fixture
@@ -22,19 +23,23 @@ def compose_fixture(example):
     project = example.specs / PROJECT
     shutil.rmtree(project / "spec")
     make_project(example.specs, PROJECT)
-    write(project, "spec/features/search/requirements.md",
-          "# 검색\n\n## REQ-100: 검색\n\n- AC-100-1: [한도](details/limits.md)를 지킨다.\n  - Verify: 한도를 확인한다.\n")
-    write(project, "spec/features/search/details/limits.md", "# 한도\n\n25개로 제한한다. [정렬](order.md)\n")
-    write(project, "spec/features/search/details/order.md", "# 정렬\n\n최신부터 정렬한다.\n")
-    write(project, "spec/features/save-note/requirements.md",
-          "# 저장\n\n## REQ-200: 저장\n\n- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
+    write(project, "spec/features/1-검색/REQ-100-제목으로-찾기.md",
+          "---\ntags: [층/요구사항]\n---\n# REQ-100: 제목으로 찾기\n\n근거: Outline 1장\n\n"
+          "- AC-100-1: [한도](기준/기준-1-01-한도.md)를 지킨다.\n  - Verify: 한도를 확인한다.\n")
+    write(project, "spec/features/1-검색/기준/기준-1-01-한도.md",
+          "---\ntags: [층/기준]\n---\n# 기준-1-01: 한도\n\n25개로 제한한다. [정렬](기준-1-02-순서.md)\n")
+    write(project, "spec/features/1-검색/기준/기준-1-02-순서.md",
+          "---\ntags: [층/기준]\n---\n# 기준-1-02: 순서\n\n최신부터 정렬한다.\n")
+    write(project, "spec/features/2-메모-저장/REQ-200-저장.md",
+          "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n근거: Outline 2장\n\n"
+          "- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
     reviewed(project)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved demo project")
     merge = git(example.specs, "commit-tree", tree, "-p", example.main, "-p", pin, "-m", "Merge demo project")
     git(example.specs, "update-ref", "refs/heads/main", merge)
-    write(project, "spec/features/search/details/order.md", "mutable Specs text")
+    write(project, "spec/features/1-검색/기준/기준-1-02-순서.md", "mutable Specs text")
     example.gh = FakeGh(pin, merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
     example.draft["acceptance_criteria"] = [{"criterion_id": "ac-100-1"}, {"criterion_id": "ac-200-1"}]
@@ -289,6 +294,10 @@ async def test_reconcile_live_pane_and_target_only_remaining_work(compose_fixtur
         (directory / "compose/manager.json").write_bytes(canonical(valid))
         hc.panes[name].update(status={"state": "done"}, turn=1)
 
+    terms = work_activities._terms(shown["receipt"]["resolution"])
+    (directory / "compose").mkdir(parents=True, exist_ok=True)
+    append_launch_log(directory / "compose/launches.jsonl", pane=pane, attempt=1, workflow_id=f"pf-{RUN_ID}", node="build_graph_v1",
+                      round_num=2, role="build_manager", command=["pi"], cwd=directory / "compose", terms=terms.digest)
     hc = fake_hc_cls(initial_pane={"name": pane, "state": "live", "status": {"state": "working"}, "turn": 1}, on_wait=complete)
     out = await work_activities.run_compose_graph(segment, root=example.root, hc=hc)
     assert out["target_criterion_ids"] == ["ac-100-1"]
@@ -355,6 +364,7 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
     monkeypatch.setattr(work_activities, "_admitted_registry", lambda *_: SimpleNamespace(bindings=SimpleNamespace(roles={})))
     monkeypatch.setattr(work_activities, "_spec_context", lambda *_: {"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"})
     monkeypatch.setattr(work_activities, "_requirement_packet", lambda *_: ({}, {}))
+    monkeypatch.setattr(work_activities, "_terms", lambda _resolution: DEMO_TERMS)
     monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
     monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
     monkeypatch.setattr(work_activities.models, "resolve", lambda *_: ["worker"])

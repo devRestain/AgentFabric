@@ -85,7 +85,7 @@ finished, list the new Q and ADR IDs and agree on one route:
 | No outline yet | Carry it into the brief (§3) |
 | Nothing in the spec changes | None |
 | The merged spec changes | `productforge-mode` §3 |
-| Something the owner sees in the Outline changes | One `outline_revise` that cites the ADRs (§4) |
+| Something the owner sees in the Outline changes | Choose sentence change or reopening in §4; cite the ADRs |
 | Only detail changes | One `adjust` that cites the ADRs (§4) |
 
 Record the direction first, then answer the holding Q in the same commit with the
@@ -108,12 +108,7 @@ and leave a usable resume point. Apply §1 and hand off Outline proposals to
 
 ## 4. Outline review and directions
 
-For outline review, summarize what changed, starting with `spec/index.md`,
-design choices and their alternatives/reasons, the feature map, and shared
-contracts. Use the §4 paths. Read related ontology,
-background, feature files and the latest cycle/directives as needed. Report
-unapplied directives and outline findings. Share the observed draft PR link
-or say the result is local-only.
+For outline review, summarize what changed, starting with `spec/Outline.md` (including its `## 기능` table), `spec/용어.md`, and `spec/외부-규칙.md` if present. Use the §4 paths. Read related feature documents and the latest cycle/directives as needed. Report unapplied directives and outline findings. Share the observed draft PR link or say the result is local-only.
 
 Record the owner's direction in `$PW/$PROJECT/directions/D-$N.md`; for
 example:
@@ -147,11 +142,57 @@ its I-ID and the owner's replacement. In the new `adjust`, write the directive a
 `I-<cycle>-<n> 대신 <replacement>` and name the behavior and locations it affects. An I-ID
 without `대신` is only a mention and leaves the choice in effect.
 Do not use the D-only `replaces` field or rewrite the Cycle record. If the requested choice
-changes the page, record an `outline_revise` instead.
+changes the Outline, follow the choice below.
+
+### Choose a sentence change or reopen the Outline
+
+For a few sentences that leave all headings and the feature list alone, use the procedure below while no
+Work of the project is open. For changes to the feature list, headings, chapters or product flow, confirm an
+`outline_revise` instead and tell the owner the whole Outline will need approval again (`SPEC.md` §4).
+
+1. Open a fresh `reason` investigation window. It first reads the whole Outline, then the owner's words, and
+   returns every sentence that must change together, each as exact old and new text. Do not propose the
+   sentence the owner mentioned and find the others later.
+2. Write one `outline_edit` draft with all pairs, long enough that each old text occurs once:
+
+   ````markdown
+   ---
+   kind: outline_edit
+   status: draft
+   recorded_by: blacksmith
+   date: 2026-12-04T01:02:03Z
+   ---
+   ## User words
+   <verbatim owner words>
+
+   ## Directives
+
+   ## Outline edits
+
+   ```old
+   <exact current text>
+   ```
+
+   ```new
+   <exact new text>
+   ```
+   ````
+
+3. Run `"$PY" -m productforge.outline_change show "$PW/$PROJECT" D-<n>` and give the owner its whole output
+   unchanged (including the printed `확인 값: <digest>`). Do not summarize the text.
+4. Wait for `D-<n> 승인` (a final period is allowed), with no other words. Treat any other answer as
+   conversation, not approval. If the owner wants different text, revise the draft and show it again.
+5. Run `"$PY" -m productforge.outline_change apply "$PW/$PROJECT" D-<n> --digest <digest> --answer "<the owner's exact answer>"`.
+   It verifies the record and Outline match the shown digest, commits both together, and that is the approval;
+   do not also record an `outline_approve`.
+
+If the command refuses, follow its reason; never edit the approved Outline by hand.
+
+### Slice plans
 
 For opted-in work, run the S-D20 preflight in `spec-git` before writing slice records.
 Every `outline_revise` in a sliced project carries a plan. A new slice uses its own D ID as
-`slice_id`. Any later change to it (an owner's page change, an answered page question, a
+`slice_id`. Any later change to it (an owner's Outline change, an answered Outline question, a
 `slice_scope` stop) is a new D record with the same `slice_id`: put what the Outline must write
 now in `spec_scope.edits` and `spec_adds`, and leave both empty when only the Cycle or BUILD
 scope changes. An Outline that failed or did not finish needs no new record: propose it again
@@ -162,29 +203,29 @@ Confirm the canonical target, initiating source pin, changes, preserved invarian
 citations, exclusions, exact Outline/BUILD paths and REQ joins. For a promotion, confirm the
 current local path and heading or symbol for the writer's `Target locator` (`SPEC.md` §7).
 If the slice uses shared
-contracts configured for the project, include `spec/external.md` in `spec_adds` when it does not
-exist: a Cycle cannot create a missing shared file. Show the current owner page, when it exists,
-and name the existing feature items that may gain a link. If its text calls such an item
-`기존 방식 유지`, plan that wording as an edit too. Before asking for confirmation, explain the
+contracts configured for the project, include `spec/외부-규칙.md` in `spec_adds` when it does not
+exist: a Cycle cannot create a missing shared file. Show the current Outline, when it exists.
+After its approval, a plan that edits or adds `spec/Outline.md` reopens it: say so,
+and that the whole Outline needs a new approval afterwards. Before asking for confirmation, explain the
 exact feature directories and permitted shared files:
 
-> 이 계획을 확인해 주시면, 마지막으로 승인하신 제품 개요와 비교해 그대로이거나 정한 기능의 링크만 추가되었을 때 제품 개요도 승인한 것으로 기록하겠습니다. 처음 쓰는 개요이거나 링크 외에 바뀐 내용이 있으면 개요를 보여 드리고 따로 승인을 받겠습니다.
+> 이 계획을 확인해 주시면, 마지막으로 승인하신 Outline이 그대로일 때 Outline도 승인한 것으로 기록하겠습니다. 처음 쓰는 Outline이거나 바뀐 내용이 있으면 Outline을 보여 드리고 따로 승인을 받겠습니다.
 >
-> 상세 검증에서는 수정하거나 권위를 옮기기로 한 기능의 폴더 전체와 허용된 공통 문서를 고칠 수 있습니다. 허용된 공통 문서는 용어, 공통 규칙, 설계 선택, 배경 설명, 외부 규칙, 그리고 기능 지도의 번호 범위입니다. 검증만 하기로 한 기능은 파일을 바꾸지 않습니다. 그 밖의 수정이 필요하면 멈추고 범위를 다시 확인하겠습니다.
+> 상세 검증에서는 수정하거나 권위를 옮기기로 한 기능의 폴더 전체와 허용된 공통 문서(`용어.md`, `외부-규칙.md`)를 고칠 수 있습니다. 검증만 하기로 한 기능은 파일을 바꾸지 않습니다. 그 밖의 수정이 필요하면 멈추고 범위를 다시 확인하겠습니다.
 
 Embed the plan in the `outline_revise` using `SPEC.md` §4. When mode returns `outline_review`,
-after a successful Outline or after committing a plan that needs none, check the committed page
+after a successful Outline or after committing a plan that needs none, check the committed Outline
 against the last approved one:
 
 ```sh
-"$PY" -m productforge.specs page-unchanged "$(git -C "$PW" rev-parse "$PROJECT^{commit}")" \
-  --project-dir "$PW/$PROJECT" --scope-ref "$DIRECTION_ID"
+"$PY" -m productforge.specs outline-unchanged "$(git -C "$PW" rev-parse "$PROJECT^{commit}")" \
+  --project-dir "$PW/$PROJECT"
 ```
 
 If the check succeeds and the confirmation covered this approval, record an ordinary
 confirmed `outline_approve` with the verbatim plan confirmation in `## User words`.
-Otherwise show the current page and ask: `제품 개요를 확인해 주세요. 이 개요대로 상세 검증을 시작해도 될까요?`
-For a first page say `첫 제품 개요를 만들었습니다. 이 개요대로 상세 검증을 시작해도 될까요?`
+Otherwise show the current Outline and ask: `Outline을 확인해 주세요. 이대로 상세 검증을 시작해도 될까요?`
+For a first Outline say `첫 Outline을 만들었습니다. 이대로 상세 검증을 시작해도 될까요?`
 Do not record approval until the owner agrees. On cap overflow propose independently mergeable slices, not fewer required checks.
 For withdrawal, prove the candidate cannot land, then record the restoration as an
 abandonment Outline and follow its separate review (§7), not an `adjust`.
@@ -201,8 +242,8 @@ cycle evidence. Use only recorded questions: from spec workflows, from
 review packets into Q records. Leave unresolved questions open
 with `answer: null`. A `탐색 보류:` question belongs to §2.
 
-For an explicitly accepted answer to a page question, record any needed `outline_revise`
-(§4) before closing the question. If the owner keeps the page, say so in the answer.
+For an explicitly accepted answer to an Outline question, make the needed sentence change or record the
+`outline_revise` (§4) before closing the question. If the owner keeps the Outline, say so in the answer.
 Keep the question body and provenance unchanged; update only `status: answered` and `answer`. Use a one-line scalar;
 JSON-double-quote text containing colons, `#`, quotes or other special
 characters. Do not use YAML block scalars. Allocate an ADR ID and write

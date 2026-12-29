@@ -496,7 +496,9 @@ def _check_direction_fields(directions: list[dict], finding_count: int) -> None:
         elif not path:
             valid_authority = row["needs_owner"] and authority["kind"] == "shared" and not authority["heading"]
         else:
-            is_feature = bool(re.fullmatch(rf"spec/features/{FEATURE_ID}(?:\.md|/.+)", path))
+            from productforge import spec_layout
+
+            is_feature = spec_layout.is_feature_path_prefix(path)
             valid_authority = relative_path(path) and is_feature == (authority["kind"] == "feature")
         if not valid_authority:
             raise ValueError(f"{where}: authority kind does not match its path")

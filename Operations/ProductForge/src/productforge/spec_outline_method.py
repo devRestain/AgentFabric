@@ -32,12 +32,12 @@ def _write_inputs(segment, _node, assignment, _eid) -> dict:
     inputs = _inputs(run)
     # Carry unabridged mechanical failures, not the bounded RemainingWork prose.
     return {**_checkout(run), "workflow_id": workflow.info().workflow_id, "round": inputs["round"],
-            "attempt": run.segment, "directions": inputs["directions"], "scope": inputs["scope"],
+            "attempt": run.segment, "admitted_commit": run.initial_head, "directions": inputs["directions"], "scope": inputs["scope"],
             "prior_failures": run.method_data.get("mechanical_failures", []),
             "executor_ref": run.definition["executor_refs"][assignment["executor_id"]],
             "role_bindings": run.definition["role_bindings"],
             **({"contract_references": inputs["contract_references"]} if inputs.get("contract_references") else {}),
-            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"], "admitted_commit": run.initial_head,
+            **({"slice_plan": inputs["slice"]["plan"], "source": inputs["source"],
                 "authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})}
 
 
@@ -51,11 +51,12 @@ async def _write_start(segment) -> None:
 def _commit_inputs(segment, _node, _assignment, _eid) -> dict:
     run = segment.run
     inputs = _inputs(run)
-    return {**_checkout(run), "mode": "outline", "node": _write_key(run), "round": inputs["round"],
-            "scope": inputs["scope"], "base_commit": inputs["scope"].get("base_commit", ""),
-            **({"spec_adds": inputs["slice"]["plan"]["spec_adds"], "admitted_commit": run.initial_head, "discard": any(
+    plan = inputs.get("slice", {}).get("plan")
+    return {**_checkout(run), "node": _write_key(run), "round": inputs["round"], "admitted_commit": run.initial_head,
+            "scope": inputs["scope"],
+            **({"spec_adds": plan["spec_adds"], "slice_plan": plan, "discard": any(
                 q["blocking"] for q in segment.results["write"]["questions"]
-            )} if inputs.get("scope_ref") else {})}
+            )} if plan else {})}
 
 
 def _has_commit(result: dict) -> bool:
@@ -125,12 +126,11 @@ class OutlineMethod:
         await run.notice("outline", key=_write_key(run), step=1, status="needs_human" if needs_human else "running",
                          summary=summary, detail=summary, questions=len(questions), **note)
         evidence = [row["result_reference"] for row in segment.evidence if row["result_reference"]]
-        if needs_human:
-            mechanical = []
-        else:
+        mechanical = segment.results["commit"].get("failures", [])
+        if not needs_human:
             key = "outline_check" if run.segment == 1 else "outline_check-fix"
             await run.notice("outline_check", key=key, phase="start", step=2, **note)
-            payload = {**_checkout(run), "commit": run.head}
+            payload = {**_checkout(run), "commit": run.head, "base_commit": run.initial_head, "draft": bool(mechanical)}
             if scope_ref := _inputs(run).get("scope_ref"):
                 payload["scope_ref"] = scope_ref
             if references := _inputs(run).get("contract_references"):
@@ -138,7 +138,7 @@ class OutlineMethod:
             check, ref = await _effect(run, segment, "outline_check", payload,
                                        lambda result: result.get("commit") == run.head)
             evidence.append(ref)
-            mechanical = check["failures"]
+            mechanical = list(dict.fromkeys([*mechanical, *check["failures"]]))
             await run.notice("outline_check", key=key, step=2, status="check_failed" if mechanical else "pass",
                              verdict="fail" if mechanical else "pass", failures=len(mechanical), **note)
         unapplied = _unapplied_directions(run, writer)
@@ -189,7 +189,8 @@ class OutlineMethod:
         await _effect(run, segment, "render_status", {**checkout, "source_commit": run.head, "observed_at": observed_at,
                       **({"authority_snapshot": inputs["authority_snapshot"]} if "slice" in inputs else {})})
         result, _ = await _effect(run, segment, "commit_records", {**checkout, "label": "outline-records",
-                                                                  "round": inputs["round"]}, _has_commit)
+                                                                  "round": inputs["round"],
+                                                                  "keep_draft": bool(segment.results["commit"].get("failures"))}, _has_commit)
         run.head = result["commit"]
         status = "outlined" if outlined else "needs_human" if domain["needs_human"] else "check_failed"
         failures = domain["failures_by_criterion"][_CHECK]

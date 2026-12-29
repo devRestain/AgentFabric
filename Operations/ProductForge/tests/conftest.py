@@ -55,6 +55,9 @@ class FakeHc(HcClient):
         return dict(self.panes[pane]) if pane in self.panes else None
 
     async def prepare_launch(self, launch, cwd: Path) -> None:
+        # Every tested caller must reach the harness with its project's terms, or their recorded absence.
+        brief, text, _ = launch.files[0]
+        assert "\n# 이 프로젝트의 용어\n" in text or brief.parent.name.endswith("-none"), brief
         self.prepared.append(launch)
 
     async def run_bg(self, name: str, cwd: Path, command: list[str]) -> dict[str, Any]:

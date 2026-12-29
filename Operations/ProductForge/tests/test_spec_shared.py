@@ -33,8 +33,8 @@ def pane(monkeypatch, edit):
 @pytest.mark.asyncio
 async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_first(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
-    params = inputs(repo, "spec/ontology.md")
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
     calls = pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
     first = await spec_shared.run_shared_repair(params, root=tmp_path)
     # Lose the response after committing; retry and reconcile rather than launching or committing again.
@@ -49,8 +49,8 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
     child = prepared["worktrees"]["auth"]
     wt = Path(child["worktree"])
     assert git(wt, "rev-parse", "HEAD") == candidate and git(repo, "rev-parse", "HEAD") == params.base_commit
-    assert prepared["spec_inventory"]["spec/ontology.md"]["blob"] == git(repo, "rev-parse", f"{candidate}:{path}")
-    req = "demo/spec/features/auth/requirements.md"
+    assert prepared["spec_inventory"]["spec/용어.md"]["blob"] == git(repo, "rev-parse", f"{candidate}:{path}")
+    req = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
     put(wt, req, (wt / req).read_text() + "\n기능 내용 보완\n")
     verified = commit(wt, req)
     # Advance the task branch: merge uses the pinned SHA, not the moving branch name.
@@ -62,13 +62,43 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
     assert [line.split()[2] for line in chain] == [candidate, verified]
     assert await merge_passed_features_activity(merge) == result
     assert result["merged"] == ["auth"] and result["commit"] == git(repo, "rev-parse", "HEAD")
+    assert result["stale_passes"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [False, True])
+async def test_merge_invalidates_a_pass_if_shared_terms_change_its_basis(tmp_path, monkeypatch, fresh):
+    from productforge import spec_graph, spec_graph_inputs, spec_scope
+
+    repo = project(tmp_path, ["auth"])
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
+    files, adrs = spec_graph_inputs.committed(repo, "demo", params.base_commit)
+    graph = spec_graph_inputs.inputs(files, adrs, "demo").build()
+    basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
+                                    decisions={}, source_commit="", evidence=[])
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("| 기능 |", "| 기능 |", 1)
+                                    .replace("| 기능 |", "| 기능 | 새 뜻 ", 1)))
+    candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]
+    row, prior = [], {"auth": basis}
+    if fresh:  # Written and reviewed in this Cycle, still with the words at its base.
+        prepared = await prepare_cycle_worktrees_activity(PrepareCycleWorktreesInput(
+            str(repo), str(repo), "demo", 1, params.base_commit, ["auth"], candidate))
+        child = prepared["worktrees"]["auth"]
+        req = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
+        put(Path(child["worktree"]), req, (Path(child["worktree"]) / req).read_text() + "\n기능 내용 보완\n")
+        row, prior = [{"feature": "auth", "branch": child["branch"], "verified_commit": commit(Path(child["worktree"]), req)}], {}
+    result = await merge_passed_features_activity(MergePassedFeaturesInput(
+        str(repo), "demo", 1, row, base_commit=params.base_commit, shared_commit=candidate, prior_bases=prior,
+    ))
+    assert result["stale_passes"] == ["auth"]
 
 
 @pytest.mark.asyncio
 async def test_merge_refuses_moved_parent_before_integrating_shared_commit(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
-    params = inputs(repo, "spec/ontology.md")
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
     candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]
     git(repo, "commit", "--allow-empty", "-m", "different parent")
@@ -85,64 +115,50 @@ async def test_merge_refuses_moved_parent_before_integrating_shared_commit(tmp_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("features", "affected", "old", "new", "error"), [
-    (["auth"], [], "REQ-100..REQ-199", "REQ-100..REQ-198", "명시된 기능"),
-    (["auth"], ["auth"], "REQ-100..REQ-199", "REQ-101..REQ-199", "기존 REQ-100"),
-    (["auth", "search"], ["auth"], "REQ-100..REQ-199", "REQ-100..REQ-200", "overlap"),
-    (["auth"], ["auth"], "[features/auth/index.md]", "[인증]", "기능 목록의 ID"),
-    (["auth"], ["auth"], "REQ-100..REQ-199", "REQ-100..REQ-198", ""),
-])
-async def test_shared_map_diff_preserves_the_feature_list_and_checks_bands(tmp_path, monkeypatch, features, affected, old, new, error):
-    repo = project(tmp_path, features)
-    path = "demo/spec/map.md"
-    params = inputs(repo, "spec/map.md", affected=affected)
-
-    def edit(cwd):
-        file = cwd / path
-        text = file.read_text()
-        assert old in text
-        file.write_text(text.replace(old, new))
-
-    pane(monkeypatch, edit)
-    if error:
-        with pytest.raises(ValueError, match=error):
-            await spec_shared.run_shared_repair(params, root=tmp_path)
-    else:
-        result = await spec_shared.run_shared_repair(params, root=tmp_path)
-        assert new in git(repo, "show", f"{result['commit']}:{path}")
+async def test_shared_repair_edits_terms_and_refuses_outline_or_disallowed_paths(tmp_path, monkeypatch):
+    repo = project(tmp_path, ["auth"])
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md", affected=["auth"])
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text(encoding="utf-8") + "\n- 인증: 신원 확인.\n"))
+    result = await spec_shared.run_shared_repair(params, root=tmp_path)
+    assert "신원 확인" in git(repo, "show", f"{result['commit']}:{path}")
     assert git(repo, "rev-parse", "HEAD") == params.base_commit
+
+    # Outline.md cannot be edited via shared repair.
+    with pytest.raises(ValueError, match="허용되지 않는 경로"):
+        await spec_shared.run_shared_repair(inputs(repo, "spec/Outline.md"), root=tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_shared_draft_cannot_introduce_new_outline_failures(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    params = inputs(repo, "spec/ontology.md")
-    path = "demo/spec/ontology.md"
-    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("## 관계", "## 기타")))
-    with pytest.raises(ValueError, match="missing non-empty.*관계"):
+    params = inputs(repo, "spec/용어.md")
+    path = "demo/spec/용어.md"
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("## 헷갈리기", "## 기타")))
+    with pytest.raises(ValueError, match="헷갈리기 쉬운 말"):
         await spec_shared.run_shared_repair(params, root=tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_failed_shared_draft_does_not_block_the_next_work(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
-    path = "demo/spec/ontology.md"
+    path = "demo/spec/용어.md"
 
     async def refused(*, cwd, **_kwargs):
-        put(cwd, "demo/spec/index.md", "# 잘못 고친 페이지\n")
+        put(cwd, "demo/spec/Outline.md", "# 잘못 고친 페이지\n")
         raise PaneOutputError("shared_repair", "pane", "지정되지 않은 파일을 바꿨습니다")
 
     monkeypatch.setattr(spec_shared, "run_interactive_node", refused)
-    assert "errors" in await spec_shared.run_shared_repair(inputs(repo, "spec/ontology.md"), root=tmp_path)
+    assert "errors" in await spec_shared.run_shared_repair(inputs(repo, "spec/용어.md"), root=tmp_path)
     direction(repo, "D-3", "adjust", "queued")  # The owner's new direction moves the base of the same cycle number.
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text() + "\n공유 내용 보완\n"))
-    params = replace(inputs(repo, "spec/ontology.md"), workflow_id="pf.demo.next")
+    params = replace(inputs(repo, "spec/용어.md"), workflow_id="pf.demo.next")
     result = await spec_shared.run_shared_repair(params, root=tmp_path)
     assert git(repo, "rev-parse", result["commit"] + "^") == params.base_commit
 
 
 def test_direction_split_retains_only_owned_edits_and_waits_for_shared_answers():
-    changes = [{"path": "spec/map.md", "feature": ""}, {"path": "spec/features/auth/index.md", "feature": "auth"}]
+    changes = [{"path": "spec/용어.md", "feature": ""}, {"path": "spec/features/1-auth/1-auth.md", "feature": "auth"}]
     direction = {"outline": False, "status": "partial", "changes": changes, "affected_features": ["auth"],
                  "needs_owner": True, "question_id": "Q-1"}
     original = {"I-1-1": direction}

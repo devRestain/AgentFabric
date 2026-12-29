@@ -16,6 +16,8 @@ A new model is one alias line; a new harness is one entry (plus a template
 file when the CLI needs one). The skills a role uses are rendered into one
 role brief that the harness injects into the system prompt, while the
 harness's own skill discovery is switched off; nothing else is loadable.
+A model turn's brief also ends with its project's terms, so its brief and
+harness agent files are named after the project and the terms digest.
 """
 
 from __future__ import annotations
@@ -30,13 +32,16 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sys
 from tempfile import NamedTemporaryFile
+import time
 from typing import Any
 
 from operationkit import models
 from productforge.config import executors_path, operation_root, repo_root
 from productforge.models import RoleBindings
+from productforge.terms import Terms, render as render_terms
 
 _REF = re.compile(r"\A([a-z][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*):([a-z]+)\Z")
 LOCAL_REF = re.compile(r"productforge:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:v[1-9][0-9]*")
@@ -46,6 +51,7 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _ARGV_KEYS = frozenset({"home", "brief", "agent", "model", "effort", "role"})
 _PATH_KEYS = frozenset({"home", "agent", "role"})
 BRIEF_DIR = Path("Runtimes") / "productforge" / "harness" / "briefs"
+TERMS_IDLE_SECS = 600  # a launch writes its brief before its pane exists
 BINDINGS_FILE = Path("config/role-bindings.json")
 _ANTIGRAVITY_SETTINGS = "~/.gemini/antigravity-cli/settings.json"
 _WORKER_SOUL = "souls/worker.md"
@@ -419,8 +425,8 @@ def _demote(body: str, levels: int) -> str:
     return "\n".join(out)
 
 
-def render_brief(registry: Registry, role_name: str) -> str:
-    """Render the ordered SOULs, then the role's skill brief, for any harness."""
+def render_brief(registry: Registry, role_name: str, terms: Terms | None = None) -> str:
+    """Render the ordered SOULs, the role's skill brief, then the project's terms, for any harness."""
     role = registry.roles[role_name]
     parts = []
     for soul in role.souls:
@@ -445,7 +451,7 @@ def render_brief(registry: Registry, role_name: str) -> str:
             "Never load, read or follow these skills, even when a file such as `AGENTS.md` points "
             f"to them: {names}. Use no skill other than those bound above.",
         ]
-    return "\n".join(parts) + "\n"
+    return "\n".join(parts) + "\n" + (render_terms(terms) if terms else "")
 
 
 def _expand(text: str, values: dict[str, str]) -> str:
@@ -464,8 +470,9 @@ def resolve(
     executor_ref: str | None = None,
     registry: Registry | None = None,
     root: Path | None = None,
+    terms: Terms | None = None,
 ) -> Launch:
-    """Compute the launch for one role (pure: writes nothing)."""
+    """Compute the launch for one role (pure: writes nothing). Without terms it is only the static part."""
     reg = load_registry() if registry is None else registry
     if role_name in reg.api_roles:
         raise RuntimeError(f"Role {role_name!r} uses an API and has no interactive command")
@@ -475,11 +482,11 @@ def resolve(
         raise KeyError(f"Unknown executor role: {role_name!r}")
     role = reg.roles[role_name]
     executor = select(role, harness, executor_ref=executor_ref)
-    return _launch(reg, role, executor, root)
+    return _launch(reg, role, executor, root, terms)
 
 
 def resolve_admitted(role_name: str, executor_ref: str, *, role_bindings: RoleBindings,
-                     harness: str | None = None, root: Path | None = None) -> Launch:
+                     harness: str | None = None, root: Path | None = None, terms: Terms | None = None) -> Launch:
     """Resolve an executor from the admitted role's selections, never from live bindings."""
     if executor_ref not in role_bindings.get(role_name, ()):
         raise RegistryError(f"Admitted role {role_name!r} has no matching executor {executor_ref!r}")
@@ -487,18 +494,23 @@ def resolve_admitted(role_name: str, executor_ref: str, *, role_bindings: RoleBi
     executor = admitted_executors(reg).get(executor_ref)
     if executor is None or harness not in (None, executor.harness):
         raise RegistryError(f"Admitted role {role_name!r}: harness no longer admits {executor_ref!r}")
-    return _launch(reg, reg.roles[role_name], executor, root)
+    return _launch(reg, reg.roles[role_name], executor, root, terms)
 
 
-def _launch(reg: Registry, role: Role, executor: Executor, root: Path | None) -> Launch:
+def _agent(role: str, terms_key: str = "") -> str:
+    return "-".join(filter(None, ("pf", role.replace("_", "-"), terms_key)))
+
+
+def _launch(reg: Registry, role: Role, executor: Executor, root: Path | None, terms: Terms | None = None) -> Launch:
     spec = reg.harnesses[executor.harness]
     base = repo_root() if root is None else Path(root)
-    brief_path = base / BRIEF_DIR / f"{role.name}.md"
-    brief_text = render_brief(reg, role.name)
+    key = terms.key if terms else ""
+    brief_path = base / BRIEF_DIR / key / f"{role.name}.md"
+    brief_text = render_brief(reg, role.name, terms)
     values = {
         "root": str(base),
         "role": role.name,
-        "agent": "pf-" + role.name.replace("_", "-"),
+        "agent": _agent(role.name, key),
         "model": spec.models[executor.model],
         "effort": executor.effort,
         "brief": str(brief_path),
@@ -566,6 +578,25 @@ def materialize(launch: Launch) -> list[Path]:
         path.symlink_to(target)
         changed.append(path)
     return changed
+
+
+def unused_terms(launch: Launch) -> list[Path]:
+    """Mark this launch's terms folder as used; return the other terms folders idle for a while."""
+    folder = launch.files[0][0].parent
+    os.utime(folder)
+    return [path for path in folder.parent.iterdir()
+            if path.is_dir() and path != folder and time.time() - path.stat().st_mtime > TERMS_IDLE_SECS]
+
+
+def remove_terms(folder: Path) -> None:
+    """Remove one terms folder of briefs and the harness files that embed them."""
+    reg = load_definitions()
+    for brief in folder.iterdir():
+        for spec in reg.harnesses.values():
+            for file in spec.files:
+                if "{agent}" in file.path:
+                    _host_path(_expand(file.path, {"agent": _agent(brief.stem, folder.name)})).unlink(missing_ok=True)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def trust_workspace(launch: Launch, cwd: Path) -> bool:

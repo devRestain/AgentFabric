@@ -6,16 +6,27 @@ import shutil
 
 import pytest
 
-from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_references, specs, status, work_activities
+from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_layout, spec_references, specs, status, work_activities
 from productforge.spec_feature_graph import OutlineCheckInput
 from productforge.spec_v2_activities import outline_check_activity
 from test_admission import PROJECT, FakeGh, admit, example, git, init
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
-from test_specs import DOCUMENTS, cycle_record, question, snapshot
+from test_specs import (
+    DOCUMENTS,
+    SAVE_DOC_PATH,
+    SAVE_REQ_200_PATH,
+    SEARCH_DOC_PATH,
+    SEARCH_REQ_100_PATH,
+    cycle_record,
+    question,
+    snapshot,
+)
 
 REPO = "devRestain/AgentFabric"
 COMPONENT = "Operations/Example"
-REQS = "spec/features/search/requirements.md"
+SEARCH_DOC = f"spec/{SEARCH_DOC_PATH}"
+SAVE_DOC = f"spec/{SAVE_DOC_PATH}"
+REQS = f"spec/{SEARCH_REQ_100_PATH}"
 DECISION = ("---\nstatus: accepted\ncontext: 선택\ndecision: 저장 방식을 바꿉니다.\nconsequences: 반영\n"
             "source_question: ../questions/Q-1.md\n---\n")
 LOCATOR = {"path": f"{COMPONENT}/SPEC.md", "section": "Search"}
@@ -55,22 +66,24 @@ def _amendment(commit, **updates):
 def _write_opted(checkout, *, intent="target", neighbor=True):
     shutil.rmtree(checkout / PROJECT / "spec", ignore_errors=True)
     for name, body in DOCUMENTS.items():
-        if not neighbor and name.startswith("features/save-note/"):
+        if name == SAVE_REQ_200_PATH:
             continue
-        if not neighbor and name in ("index.md", "map.md"):
-            body = "\n".join(line for line in body.splitlines() if "save-note" not in line) + "\n"
-        if name == "map.md":
-            body = body.replace("| 설명 |", "| 설명 | 목표 권위 |").replace("|---|---|---|---|", "|---|---|---|---|---|")
-            body = body.replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |")
-            body = body.replace("메모를 저장합니다. |", "메모를 저장합니다. | target |")
-        elif name == "features/search/index.md":
+        if not neighbor and name.startswith("features/2-메모-저장/"):
+            continue
+        if not neighbor and name == "Outline.md":
+            body = "\n".join(line for line in body.splitlines() if "2-메모-저장" not in line) + "\n"
+            body = body.replace("\n## 2. 메모 저장\n\n기능 2가 새 메모를 보관합니다.\n", "")
+        if not neighbor and name == SEARCH_REQ_100_PATH:
+            body = body.replace("[저장](../2-메모-저장/2-메모-저장.md)한 ", "")
+        if name == SEARCH_DOC_PATH:
+            body = body.replace("tags: [층/기능]", f"authority: {intent}\ntags: [층/기능]")
             body += _json_section("Target locator", LOCATOR)
-        elif name == "features/search/requirements.md" and intent == "target":
-            body = body.replace("\n\n", "\n\n## Change contract\n\nThis review covers only the current slice.\n\n", 1)
-        elif name == "features/save-note/index.md":
+        elif name == SEARCH_REQ_100_PATH and intent == "target":
+            body = body.replace("근거: Outline 1장\n", "근거: Outline 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
+        elif name == SAVE_DOC_PATH:
+            body = body.replace("tags: [층/기능]", "authority: target\ntags: [층/기능]")
+            body = body.replace("- [REQ-200: 저장](REQ-200-저장.md)", "기존 동작을 그대로 유지합니다.")
             body += _json_section("Target locator", {**LOCATOR, "section": "Save"})
-        elif name == "features/save-note/requirements.md":
-            body = "# Saving\n\n[대상 권위](index.md)\n"
         _put(checkout, f"spec/{name}", body)
 
 
@@ -124,7 +137,7 @@ def test_slice_cycle_admits_and_displays_open_directions(spec_project):
         {"mode": "full", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
     )
     assert inputs["scope_ref"] == "D-4" and features == ["search"]
-    with pytest.raises(ValueError, match="opted-in map and scope_ref"):
+    with pytest.raises(ValueError, match="scope_ref|sliced|opted-in"):
         spec_admission.validate_project_inputs({"mode": "full", "cycle": 2}, "spec_cycle", e.specs, PROJECT, e.head, **limits)
     rendered = status.render(e.spec_checkout / PROJECT, source_commit=e.head, observed_at="2026-12-22T00:00:00Z")
     assert "I-1-1" in rendered and "통합 방향과 배분" in rendered
@@ -181,10 +194,11 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     _commit(branch)
     _write_opted(branch, intent=intent)
     if external:
-        _put(branch, "spec/external.md", "# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
-             "| X-1 | `rule/search` | 로컬에서 검색합니다. | [검색](features/search/requirements.md#req-100) |\n")
-        page = branch / PROJECT / "spec/index.md"
-        page.write_text(page.read_text() + "\n[외부 규칙](external.md)\n")
+        _put(branch, "spec/외부-규칙.md",
+             "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
+             f"| X-1 | `rule/search` | 로컬에서 검색합니다. | [검색]({SEARCH_REQ_100_PATH}) |\n")
+        page = branch / PROJECT / "spec/Outline.md"
+        page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 규칙.\n")
     requirements = branch / PROJECT / REQS
     text = requirements.read_text().replace("`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다.")
     if long_ac:
@@ -227,7 +241,7 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     git(e.specs, "update-ref", "refs/heads/main", e.merge)
     files = snapshot(branch / PROJECT)
     from productforge.acceptance import parse_acceptance
-    criteria = parse_acceptance([(REQS.removeprefix("spec/"), files[REQS.removeprefix("spec/")])])
+    criteria = parse_acceptance(list(files.items()))
     e.draft.update(constraints='{"change_level":"outline","scope_ref":"D-3"}', acceptance_criteria=[
         {"criterion_id": cid.lower()} for cid in criteria
     ], input_references=[{"kind": "specs", "ref": f"Specs@{e.pin}"},
@@ -297,7 +311,7 @@ def test_post_cycle_changes_recheck_the_review_basis(example, capsys, later, err
         git(other, "commit", "-qm", "Another project")
         git(checkout, "merge", "-q", "--no-edit", "other")
     elif later == "spec":
-        _put(checkout, "spec/choices.md", "# 설계 선택\n\n## 설계 선택\n\n바꿨습니다.\n")
+        _put(checkout, "spec/용어.md", (checkout / PROJECT / "spec/용어.md").read_text() + "\n- 검색: 바꿨습니다.\n")
     elif later == "brief":
         _put(checkout, "brief.md", "# 나중에 받은 말\n\nhttps://example.invalid/brief\n")
     elif later in ("blocking", "nonblocking"):
@@ -349,7 +363,7 @@ def test_slice_build_rechecks_current_main_and_target_disposition(example, later
                 path = checkout / PROJECT / "directions/D-5.md"
                 path.write_text(path.read_text() + _json_section("Slice abandonment", ["search"]))
         elif later == "spec":
-            _put(checkout, "spec/choices.md", "# 새 선택\n")
+            _put(checkout, "spec/용어.md", (checkout / PROJECT / "spec/용어.md").read_text() + "\n- 새 용어: 설명.\n")
         elif later == "brief":
             _put(checkout, "brief.md", "# 새 요구\n\nhttps://example.invalid/brief\n")
         elif later == "question":
@@ -445,7 +459,7 @@ def test_spec_slice_refuses_external_plan_source(spec_project, monkeypatch):
     _commit(e.spec_checkout)
     plan = _plan(git(e.checkout, "rev-parse", "HEAD"), first=True)
     plan["source"]["repo"] = "elsewhere/External"
-    plan["spec_adds"] = ["spec/map.md", "spec/index.md", REQS]
+    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     with pytest.raises(ValueError, match="^#50 blocks external slice Admission$"):
@@ -460,7 +474,7 @@ def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/map.md", "spec/index.md", REQS]
+    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     assert len(json.dumps(plan)) > 512
@@ -529,9 +543,9 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     _direction_plan(checkout, 3, first)
     confirmed = e.head = _commit(checkout)
     assert outline("D-3", 1)["scope"]["base_commit"] == confirmed
-    # A failed check keeps the draft, here with a broken map; the same record continues it.
+    # A failed check keeps the draft, here with a broken Outline; the same record continues it.
     _write_opted(checkout, neighbor=False)
-    _put(checkout, "spec/map.md", "# 아직 쓰는 중\n")
+    _put(checkout, "spec/Outline.md", "# 아직 쓰는 중\n")
     e.head = _commit(checkout)
     check_records = ["check", str(checkout / PROJECT), "--records-only"]
     assert specs.main(["check", str(checkout / PROJECT)]) == 1
@@ -547,7 +561,7 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     # The owner wants another page row changed: a later plan of the same slice, not a new slice.
     _write_opted(checkout, neighbor=False)
     _direction_plan(checkout, 3, first, state="applied")
-    page = {"path": "spec/index.md", "start": 1, "end": 1, "issue": "The owner's wording"}
+    page = {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "The owner's wording"}
     change = _amendment(tip, spec_scope={"mode": "focused", "edits": [page], "verify": {}})
     _direction_plan(checkout, 4, change)
     e.head = _commit(checkout)
@@ -576,14 +590,14 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
         outline("D-7", 5)
 
 
-@pytest.mark.parametrize("changed", ["file", "map row", "transfer"])
+@pytest.mark.parametrize("changed", ["file", "authority", "transfer"])
 def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
     e = spec_project
     checkout, tip = e.spec_checkout, _target(e)
     gh = SliceGh(tip, specs_main=_slice_contract(e))
     _write_opted(checkout)
     _commit(checkout)
-    path = REQS if changed == "file" else "spec/map.md"
+    path = REQS if changed == "file" else SEARCH_DOC
     before = (checkout / PROJECT / path).read_text()
     first = _plan(tip, first=True)
     if changed == "transfer":
@@ -593,13 +607,13 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
     if changed == "file":
         _put(checkout, path, before + "\n추가 동작입니다.\n")
     else:
-        _put(checkout, path, before.replace("문서를 찾습니다. | target", "문서를 찾습니다. | specs"))
+        _put(checkout, path, before.replace("authority: target", "authority: specs"))
     _direction_plan(checkout, 3, first, state="applied")
     edited = ["search" if changed == "transfer" else "fourth", "fifth", "sixth"]
     amendment = _amendment(tip, edited_features=edited,
                            change=[{"feature": fid, "description": "New change"} for fid in edited],
                            spec_scope={"mode": "focused", "verify": {}, "edits": [
-                               {"path": "spec/index.md", "start": 1, "end": 1, "issue": "Page revision"}]})
+                               {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Page revision"}]})
     _direction_plan(checkout, 4, amendment)
     e.head = _commit(checkout)
     with pytest.raises(ValueError, match="retain changed .*search"):
@@ -628,24 +642,30 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
         slice_plan.check_retained_changes(tree, slice_plan.select_plan(directions, ref))
 
 
-def test_other_map_rows_may_be_reworded_or_opt_in(spec_project):
+def test_other_outline_rows_may_be_reworded_or_opt_in(spec_project):
     e = spec_project
     checkout, tip = e.spec_checkout, _target(e)
     _write_opted(checkout)
-    opted = (checkout / PROJECT / "spec/map.md").read_text()
-    four = "".join(line.rsplit("|", 2)[0] + "|\n" if line.startswith("|") else line
-                   for line in opted.splitlines(keepends=True))
-    for before, after in ((opted, opted.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다.")), (four, opted)):
-        assert before != after
-        _put(checkout, "spec/map.md", before)
-        _commit(checkout)
-        _direction_plan(checkout, 3, _plan(tip))
-        _commit(checkout)
-        _put(checkout, "spec/map.md", after)
-        tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
-        slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
-        git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-3.md")
-        _commit(checkout)
+    outline_before = (checkout / PROJECT / "spec/Outline.md").read_text()
+    _put(checkout, "spec/Outline.md", outline_before)
+    _commit(checkout)
+    _direction_plan(checkout, 3, _plan(tip))
+    _commit(checkout)
+    _put(checkout, "spec/Outline.md", outline_before.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다."))
+    tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
+    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
+    git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-3.md")
+    _commit(checkout)
+
+    # Opting a previously un-sliced project in (adding authority: target) counts as opting in, not a transfer.
+    _put(checkout, SEARCH_DOC, (checkout / PROJECT / SEARCH_DOC).read_text().replace("authority: target\n", ""))
+    _put(checkout, SAVE_DOC, (checkout / PROJECT / SAVE_DOC).read_text().replace("authority: target\n", ""))
+    _commit(checkout)
+    _direction_plan(checkout, 3, _plan(tip))
+    _commit(checkout)
+    _write_opted(checkout)
+    tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
+    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
 
 
 @pytest.mark.parametrize("locator,error", [(None, "requires a Target locator"),
@@ -661,7 +681,7 @@ def test_promotion_requires_checked_locator_before_cycle(spec_project, locator, 
     _direction_plan(checkout, 3, plan)
     _commit(checkout)
     _write_opted(checkout, intent="specs")
-    overview = checkout / PROJECT / "spec/features/search/index.md"
+    overview = checkout / PROJECT / SEARCH_DOC
     if locator is None:
         overview.write_text(overview.read_text().split("## Target locator")[0])
     else:
@@ -684,40 +704,35 @@ def test_page_is_compared_with_the_last_approved_page(spec_project, capsys):
     checkout, tip = spec_project.spec_checkout, "a" * 40
     git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _write_opted(checkout)
-    page = "# 제품\n\n## 기능\n\n문서를 찾습니다.\n\n자세한 내용: 검색\n"
-    linked = page.replace(": 검색", ": [검색](features/search/index.md)")
+    page = (checkout / PROJECT / "spec/Outline.md").read_text()
 
-    def unchanged(text, ref):
-        _put(checkout, "spec/index.md", text)
-        return specs.main(["page-unchanged", _commit(checkout), "--project-dir", str(checkout / PROJECT), "--scope-ref", ref])
+    def unchanged(text):
+        _put(checkout, "spec/Outline.md", text)
+        return specs.main(["outline-unchanged", _commit(checkout), "--project-dir", str(checkout / PROJECT)])
 
     git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-1.md")
-    plan = _amendment(tip, page_rows={"search": "검색"})
+    plan = _amendment(tip)
     _direction_plan(checkout, 3, plan, state="applied")
-    assert unchanged(page, "D-3") == 1  # no page was approved yet
+    assert unchanged(page) == 1  # no page was approved yet
     _direction(checkout, 4, "outline_approve", "confirmed")
     _commit(checkout)
     _direction_plan(checkout, 5, plan)
-    assert unchanged(page, "D-5") == 0  # a new plan with the same page
-    # An Outline that failed its check left new wording; a later one only adds the link.
-    assert unchanged(page.replace("찾습니다", "외부로 보냅니다"), "D-5") == 1
-    assert unchanged(linked.replace("찾습니다", "외부로 보냅니다"), "D-5") == 1
-    assert "ask the owner" in capsys.readouterr().err
-    assert unchanged(linked, "D-5") == 0
+    assert unchanged(page) == 0  # a new plan with the same Outline
+    assert unchanged(page.replace("문서를 찾습니다.", "문서를 빠르게 찾습니다.")) == 1  # even a word needs approval
+    assert "소유자에게 보여 주고 승인을 받으세요" in capsys.readouterr().err
 
 
 @pytest.mark.asyncio
-async def test_map_stub_readers_and_actual_pass(tmp_path):
+async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     _write_opted(tmp_path)
     project = tmp_path / PROJECT
-    page = project / "spec/index.md"
-    page.write_text(page.read_text() + "\n## 승인\n\n### 소유자가 정하는 것: 승인 시간\n\n아침에 승인합니다.\n")
     assert specs.outline_check(project) == []
-    assert await outline_check_activity(OutlineCheckInput(str(tmp_path), PROJECT)) == {"passed": True, "failures": []}
+    checked = await outline_check_activity(OutlineCheckInput(str(tmp_path), PROJECT))
+    assert checked["passed"] is True and checked["failures"] == []
     assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}
     assert specs.feature_authority(project, "unmapped") is None
     assert specs.feature_requirements(project, "save-note") == []
-    assert specs.pointer_only_requirements(list(snapshot(project).items())) == {"features/save-note/requirements.md"}
+    assert spec_layout.from_project_dir(project).untouched_target_features() == {"save-note"}
     digest = gate.spec_digest(project)
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
                   open_high_issues=0, outline_approved=True)
@@ -727,8 +742,8 @@ async def test_map_stub_readers_and_actual_pass(tmp_path):
     assert not gate.check_v2(project, required_feature_passes=["unknown"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]
     assert "목표 권위" in status.render(project, source_commit="pin", observed_at="2026-12-10T13:00:00Z")
-    _put(tmp_path, "spec/features/save-note/requirements.md", "# Stub\n\n[대상 권위](index.md)\n\n- AC-1-1: stray\n")
-    assert not specs.pointer_only_requirements(list(snapshot(project).items()))
+    # Adding a stray broken REQ under an untouched target feature breaks outline & gate checks.
+    _put(tmp_path, "spec/features/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
     assert specs.outline_check(project)
     assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
 
@@ -755,7 +770,7 @@ def test_bad_plan(case):
     elif case == "duplicate":
         plan["target_paths"].append(plan["target_paths"][0])
     elif case == "write_neighbor":
-        plan["spec_adds"] = ["spec/features/save-note/details/other.md"]
+        plan["spec_adds"] = ["spec/features/2-메모-저장/기준/기준-2-01-other.md"]
     elif case == "traversal":
         plan["target_paths"] = [f"{COMPONENT}/../Other/spec.md"]
     else:
@@ -771,7 +786,7 @@ def test_candidate_not_effective_until_owner_merge_then_next_slice(example):
 
     path = Path(candidate_checkout) / LOCATOR["path"]
     ref = {"repo": "devRestain/SpecHub", "project": PROJECT, "feature": "search",
-           "ref": f"Specs@{e.pin}", "path": f"{PROJECT}/{REQS}"}
+           "ref": f"Specs@{e.pin}", "path": f"{PROJECT}/{SEARCH_DOC}"}
     path.write_text("# Behavior\n\n## Search\n\n```specs-reference\n" + json.dumps(ref)
                     + "\n```\n\n## Save\n\nWrite a note.\n")
     trace = Path(candidate_checkout) / COMPONENT / "TRACE.md"

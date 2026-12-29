@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import sys
 
-from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_scope, specs
+from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_layout, spec_scope, specs
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import _digest, spec_digest
 from productforge.modes import derive_mode
@@ -27,7 +27,7 @@ _MODES = {
     "INTERVIEW": "질문 답변 대기",
     "PENDING": "PR 승인 대기",
     "APPROVED": "명세 승인 완료",
-    "OUTLINE_REVIEW": "아웃라인 검토",
+    "OUTLINE_REVIEW": "Outline 검토",
     "READY": "승인 요청 준비 완료",
     "HALTED": "자동 진행 멈춤",
     "CYCLE": "상세 작성·검증 사이클",
@@ -39,12 +39,12 @@ _NEXT_ACTIONS = {
     "interview": "blacksmith와 대화하며 열린 질문에 답해 주세요.",
     "wait_for_approval": "GitHub에서 명세 PR을 검토하고 승인·병합해 주세요.",
     "wait_for_build_request": "구현을 시작하려면 직접 요청해 주세요. 명세 변경 요청도 할 수 있습니다.",
-    "outline_review": "`spec/`의 아웃라인을 읽고 수정 지시나 승인을 알려 주세요.",
-    "outline_round": "확정된 수정 지시를 반영하는 아웃라인 작성을 시작합니다.",
+    "outline_review": "`spec/`의 Outline을 읽고 수정 지시나 승인을 알려 주세요.",
+    "outline_round": "확정된 수정 지시를 반영하는 Outline 작성을 시작합니다.",
     "mark_ready": "초안 PR을 검토 대기 상태로 바꿉니다.",
-    "report_halt": "멈춘 이유를 확인하고 조정, 아웃라인 수정, 사이클 한도 연장, 보류 중에서 정해 주세요.",
+    "report_halt": "멈춘 이유를 확인하고 조정, Outline 수정, 사이클 한도 연장, 보류 중에서 정해 주세요.",
     "cycle": "다음 상세 작성·검증 사이클을 실행합니다.",
-    "intake_or_outline": "필요하면 아이디어를 더 정리한 뒤 아웃라인 작성을 시작합니다.",
+    "intake_or_outline": "필요하면 아이디어를 더 정리한 뒤 Outline 작성을 시작합니다.",
 }
 
 
@@ -84,26 +84,45 @@ def _approval_lines(mode: dict, directions: list[dict]) -> list[str]:
         approval = by_id[mode["outline_approval"]]
         lines = [f"- 승인됨: {approval['id']} ({approval['date']})"]
     else:
-        lines = ["- 현재 아웃라인은 아직 승인되지 않았습니다."]
+        lines = ["- 현재 Outline은 아직 승인되지 않았습니다."]
     for identifier in mode["pending_directions"]:
         item = by_id[identifier]
         state = "대화 중" if item["status"] == "draft" else "확정, 반영 전"
-        lines.append(f"- 아웃라인 수정 지시 {identifier} ({state})")
+        lines.append(f"- Outline 수정 지시 {identifier} ({state})")
         lines.extend(f"  - {specs._inline(directive)}" for directive in item["directives"])
+    return lines
+
+
+def _outline_edit_lines(tree) -> list[str]:
+    """List only approvals that actually approved an Outline, in record order."""
+    from productforge.spec_admission import approved_outline
+
+    approved = []
+    before = None
+    while row := approved_outline(tree, before=before, historical=True):
+        approved.append(row)
+        before = row["n"]
+    lines = []
+    for row in list(reversed(approved))[1:]:
+        if row["kind"] == "outline_approve":
+            lines.append(f"- {row['id']} ({row['date']}): Outline 전체를 다시 승인")
+            continue
+        lines.append(f"- {row['id']} ({row['date']})")
+        for old, new in row["outline_edits"]:
+            lines += [f"  - 이전: {specs._inline(old)}", f"    이후: {specs._inline(new) or '(지움)'}"]
     return lines
 
 
 def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict], *,
                    authority_snapshot: dict | None) -> list[str]:
-    if not (project_dir / "spec" / "index.md").exists():
-        return ["아직 아웃라인이 없습니다."]
+    if not (project_dir / "spec" / spec_layout.OUTLINE_PATH).exists():
+        return ["아직 Outline이 없습니다."]
     try:
-        index = specs.parse_index(project_dir)
-        # The product title is the overview's; map.md is titled as a map.
-        title = specs._title(specs._spec_file(project_dir, "index.md").splitlines()) or index["title"]
+        layout = spec_layout.from_project_dir(project_dir)
+        title = layout.title
     except ValueError as error:
-        return ["기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
-    sliced = bool(index.get("slice"))
+        return ["기능 목록을 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
+    sliced = layout.sliced
     lines = [f"제목: {specs._inline(title)}", "",
              "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |" + (" 목표 권위 |" if sliced else ""),
              "|---|---|---|---|---|" + ("---|" if sliced else "")]
@@ -115,8 +134,8 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
                     latest_slice[fid] = direction
     observed = authority_snapshot or {}
     states = []
-    for feature in index["features"]:
-        feature_id = feature["id"]
+    for feature in layout.features:
+        feature_id = feature.id
         try:
             count = str(len(specs.feature_requirements(project_dir, feature_id)))
         except ValueError:
@@ -129,9 +148,9 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
             elif outcome is not None and feature_id in cycle["detail"]["changed_features"]:
                 # Pre-cycle edits can invalidate verification even when Detail was skipped.
                 outcome = f"C-{cycle['cycle']} 재검증 대기"
-        low, high = feature["band"]
+        low, high = feature.band
         lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
-                     f"{_cell(feature['summary'])} |" + (f" `{feature['authority']}` |" if sliced else ""))
+                     f"{_cell(feature.summary)} |" + (f" `{feature.authority}` |" if sliced else ""))
         if sliced:
             active = observed.get("features", {}).get(feature_id, {})
             direction = latest_slice.get(feature_id, {})
@@ -142,10 +161,10 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
                 states.append(f"- `{feature_id}`: 현재 권위 `target` (기본 브랜치 `{observed['commit']}`)")
             else:
                 states.append(f"- `{feature_id}`: 기본 브랜치의 현재 권위가 확인되지 않았습니다.")
-            if approved and feature_id in direction.get("abandoned", ()) and active.get("authority") == feature["authority"]:
+            if approved and feature_id in direction.get("abandoned", ()) and active.get("authority") == feature.authority:
                 states.append(f"- `{feature_id}`: 권위 이전 철회 ({direction['id']})")
-            elif approved and active and active["authority"] != feature["authority"] == direction["slice_plan"]["transfers"][feature_id]:
-                pending = "승격" if feature["authority"] == "specs" else "강등"
+            elif approved and active and active["authority"] != feature.authority == direction["slice_plan"]["transfers"][feature_id]:
+                pending = "승격" if feature.authority == "specs" else "강등"
                 states.append(f"- `{feature_id}`: {pending} 대기 ({approved['merged_at']})")
     return lines + (["", *states] if states else [])
 
@@ -179,12 +198,12 @@ def _cycle_lines(cycles: list[dict]) -> list[str]:
     if latest["integrated"]["findings"]:
         lines += ["", "통합 검토 지적:", ""]
         for finding in latest["integrated"]["findings"]:
-            level = "아웃라인" if finding["level"] == "outline" else "상세"
+            level = "Outline" if finding["level"] == "outline" else "상세"
             where = " ".join(part for part in (finding["feature"], finding["requirement"]) if part)
             lines.append(f"- [{level}/{specs._inline(finding['severity'])}] {specs._inline(where)}: "
                          f"{specs._inline(finding['text'])}")
     if latest["detail"]["outline_proposals"]:
-        lines += ["", "아웃라인 변경 제안:", ""]
+        lines += ["", "Outline 변경 제안:", ""]
         lines.extend(f"- {specs._inline(proposal)}" for proposal in latest["detail"]["outline_proposals"])
     return lines
 
@@ -331,13 +350,13 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     except (OSError, ValueError):
         digest = "계산할 수 없음"
     brief, note = _brief_lines(project_dir)
-    legacy = (not (project_dir / "spec" / "index.md").exists()
+    legacy = (not (project_dir / "spec" / spec_layout.OUTLINE_PATH).exists()
               and any((project_dir / name).exists() for name in ("levels", "steering")))
 
     stage = [f"- 단계: {_MODES[mode['mode']]} (`{mode['mode']}`)",
              f"- 최근 사이클: {'C-' + str(mode['cycle']) if mode['cycle'] else '없음'}", *brief]
     if legacy:
-        stage.append("- 이전 방식(`levels/`, `steering/`)의 기록만 있고 `spec/index.md`가 없습니다. "
+        stage.append("- 이전 방식(`levels/`, `steering/`)의 기록만 있고 `spec/Outline.md`가 없습니다. "
                      "이전 기록은 이력으로 남겨 둡니다.")
 
     resume = [f"- 다음 할 일: {_NEXT_ACTIONS[mode['next_action']]} (`{mode['next_action']}`)"]
@@ -345,7 +364,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     if blocking:
         resume.append(f"- 답이 필요한 질문: {', '.join(blocking)}")
     if mode["pending_directions"]:
-        resume.append(f"- 반영 전 아웃라인 수정 지시: {', '.join(mode['pending_directions'])}")
+        resume.append(f"- 반영 전 Outline 수정 지시: {', '.join(mode['pending_directions'])}")
     if mode["queued_adjustments"]:
         resume.append(f"- 다음 사이클에 반영할 조정: {', '.join(mode['queued_adjustments'])}")
     if note and mode["mode"] in ("INTAKE", "PARKED"):
@@ -357,9 +376,16 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
     decided = _decided_lines(cycles, directions)
+    from productforge.spec_admission import _ProjectTree
+    from productforge.source_pin import _git
+
+    edited = []
+    if source_commit and not _git(project_dir.parent, "cat-file", "-e", f"{source_commit}^{{commit}}").returncode:
+        edited = _outline_edit_lines(_ProjectTree(project_dir.parent, project_dir.name, source_commit, missing_ok=True))
     sections = [
         ("현재 단계", stage),
-        ("아웃라인 승인", _approval_lines(mode, directions)),
+        ("Outline 승인", _approval_lines(mode, directions)),
+        *([("승인 뒤 바뀐 Outline 문장", edited)] if edited else []),
         ("기능 목록", _feature_lines(project_dir, cycles, directions, authority_snapshot=authority_snapshot)),
         ("사이클 결과", cycle_lines),
         *([("최종 검토", _final_lines(last_final))] if last_final else []),
@@ -383,16 +409,16 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     """Render review evidence from one immutable Specs tree."""
     from productforge import slice_plan
     from productforge.spec_admission import (_ProjectTree, project_cycles, project_directions, project_spec_files,
-                                             require_no_blocking_questions, review_gap)
+                                             require_approved_outline, require_no_blocking_questions, review_gap)
 
     tree = _ProjectTree(repo, project, head)
-    page = tree.blob("spec/index.md")
-    text = specs._decode("spec/index.md", page)
+    path = f"spec/{spec_layout.OUTLINE_PATH}"
+    approval = require_approved_outline(tree)
+    text = specs._decode(path, approval["outline"])
     directions = project_directions(tree)
-    approval = specs.current_outline_approval(directions)
     cycles = project_cycles(tree)
-    if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
-        raise ValueError("현재 제품 개요를 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
+    if not cycles or cycles[-1]["outline_approval"] != approval["id"]:
+        raise ValueError("현재 Outline을 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
     latest = cycles[-1]
     reached = None
     if binding := latest["inputs"].get("slice"):
@@ -407,14 +433,16 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
         sections.extend(["", "## 한눈에 보기", "", f"{fence}mermaid", flow, fence])
     if final := latest.get("final"):
         labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
-        by_id = {f"page:{item.key}": item for item in spec_graph.page_items({"index.md": page})}
+        by_id = {f"page:{item.key}": item for item in spec_graph.page_items(dict(project_spec_files(tree)))}
         if final["items"]:
-            sections.extend(["", "## 제품 개요와 근거", "", "| 항목 | 결과 | 근거 | 설명 |", "|---|---|---|---|"])
+            sections.extend(["", "## Outline과 근거", "", "| 항목 | 결과 | 근거 | 설명 |", "|---|---|---|---|"])
             for row in final["items"]:
                 item = by_id.get(row["id"])
                 name = f"{item.table}: {item.name}" if item else row["id"]
                 evidence = ", ".join(row["evidence"])
                 sections.append(f"| {_cell(name)} | {labels[row['status']]} | {_cell(evidence)} | {_cell(row['note'])} |")
+    if edited := _outline_edit_lines(tree):
+        sections.extend(["", "## 승인 뒤 바뀐 Outline 문장", "", *edited])
     # Choices of an earlier merged spec were already shown for its approval.
     main = _ProjectTree(repo, project, "refs/heads/main", missing_ok=True)
     merged = {n for n, _, _ in main.records("cycles", "C")}
@@ -426,7 +454,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     if lows:
         sections.extend(["", "## 남은 가벼운 지적", "", *(f"- {text}" for text in lows)])
     gap = review_gap(tree, latest, _digest(project_spec_files(tree)))
-    sections.extend(["", "## 확인한 것", "", f"- 제품 개요 승인: {approval['id']}",
+    sections.extend(["", "## 확인한 것", "", f"- Outline 승인: {approval['id']}",
                      f"- 상세 검증 기록: C-{latest['cycle']}",
                      f"- 통합 검토: {specs.VERDICT_LABELS[latest['integrated']['verdict']]}",
                      f"- 승인 요청 조건: {'미충족' if gap else '충족'}"])
