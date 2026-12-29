@@ -16,7 +16,7 @@ from operationkit import core, experience as kit, mailbox, work
 from operationkit.canonical import canonical
 from operationkit.mailbox import Origin
 
-from productforge import admission, config, experience_sources as sources, registry, work_records as records
+from productforge import acceptance, admission, config, experience_sources as sources, registry, work_records as records
 from productforge.build_method import CAPABILITIES
 from test_admission import example  # pytest fixture
 from test_work_records import WORK_ID, copy_core
@@ -61,14 +61,21 @@ def worktree(tmp_path):
 
 
 def fixture(root, resolution, *, work_id="pf.private-project.b1", revision=1, admitted=NOW, kind="failure",
-            prior=False, retries=0, end_state="unmet", continued=False, diagnostic=SENSITIVE, verify_rows=None):
+            prior=False, retries=0, end_state="unmet", continued=False, diagnostic=SENSITIVE, verify_rows=None, legacy=False):
     contract = records.load_core(root)
     pins = records.live_pins(contract)
     command_rows = {1: (-9, SENSITIVE, "")} if verify_rows is None else verify_rows
     criterion_numbers = sorted({1, 2, *command_rows}, reverse=True)
-    acs = [{"criterion_id": f"ac-1-{i}", "description": f"AC-1-{i}: {SENSITIVE}"} for i in criterion_numbers]
-    draft = dict(target_kind="team", target_name="build", objective=SENSITIVE, acceptance_criteria=acs)
-    spec = work.admit_draft(draft, work_id=work_id, work_spec_revision=revision, owner_operation_id="productforge",
+    def criterion(i):
+        command = f"printf {SENSITIVE!r}" if i in command_rows else None
+        return dict(id=f"AC-1-{i}", req="REQ-1", text=SENSITIVE, command=command,
+                    verify=f"`$ {command}` ok" if command else "Inspect.")
+
+    acs = [{"criterion_id": f"ac-1-{i}", "description": f"AC-1-{i}: {SENSITIVE}" if legacy
+            else acceptance.description(criterion(i))} for i in criterion_numbers]
+    draft = dict(target_kind="team", target_name="build", objective=SENSITIVE,
+                 acceptance_criteria=acs if legacy else [{"criterion_id": row["criterion_id"]} for row in acs])
+    spec = work.admit_draft(dict(draft, acceptance_criteria=acs), work_id=work_id, work_spec_revision=revision, owner_operation_id="productforge",
                             admission_receipt_id=core.core_id(f"{work_id}.r{revision}.admission", "pf-admission"), pins=pins)
     receipt = work.admission_receipt(spec, draft=draft, resolution=resolution, admitted_at=admitted, actor="productforge.admission")
     d = config.work_revision_dir(work_id, revision, root)
@@ -132,7 +139,7 @@ def fixture(root, resolution, *, work_id="pf.private-project.b1", revision=1, ad
                 observed.update(timed_out=True, runner_error=None)
             raw = dict(observed, workflow_id=base, segment=len(graphs), project=resolution["project"],
                        worktree=resolution["target"]["integration_worktree"],
-                       criterion={"id": ac, "req": "REQ-1", "text": SENSITIVE, "command": command})
+                       criterion=criterion(i))
             if command:
                 raw.update(stdout=stdout, stderr=stderr)
             data = json.dumps(raw, ensure_ascii=False, indent=2).encode() + b"\n"
@@ -551,7 +558,10 @@ def repin_verify(files, *, raw_changes, bundle_changes):
 @pytest.mark.parametrize("raw_changes,bundle_changes", [({"exit_code": False}, {"exit_code": 0}),
     ({"stdout_tail": "forged", "stdout": "forged"}, {}), ({"stdout": "other full output"}, {}),
     ({"stderr_tail": None}, {"stderr_tail": None}), ({"project": "other"}, {}),
-    ({"criterion": {"id": "AC-1-1", "command": f"printf {SENSITIVE!r}", "text": "not the admitted description"}}, {})])
+    ({"criterion": {"id": "AC-1-1", "req": "REQ-1", "command": f"printf {SENSITIVE!r}", "text": SENSITIVE,
+                    "verify": f"`$ printf {SENSITIVE!r}` changed expected result"}}, {}),
+    ({"criterion": {"id": "AC-1-1", "req": "REQ-1", "command": f"printf {SENSITIVE!r}",
+                    "text": "not the admitted description", "verify": f"`$ printf {SENSITIVE!r}` ok"}}, {})])
 def test_rehashed_verify_rows_cannot_bypass_typed_source_join(worktree, resolution, raw_changes, bundle_changes):
     adapter = sources.ProductForgeAdapter(worktree)
     files = fixture(worktree, resolution, kind="timeout")

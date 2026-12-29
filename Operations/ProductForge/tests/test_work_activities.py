@@ -10,7 +10,7 @@ from operationkit.canonical import canonical, sha256
 
 from productforge import admission, build_method, config, evaluation, registry, work_activities, work_records
 from productforge.hc_client import make_pane_name
-from test_admission import FakeGh, PROJECT, admit, example, git  # pytest fixture
+from test_admission import FakeGh, PROJECT, admit, example, git, reviewed  # pytest fixture
 from test_build_method import graph_output
 from test_specs import make_project, write
 from test_work_records import NOW, RUN_ID, WORK_ID, copy_core
@@ -28,6 +28,7 @@ def compose_fixture(example):
     write(project, "spec/features/search/details/order.md", "# 정렬\n\n최신부터 정렬한다.\n")
     write(project, "spec/features/save-note/requirements.md",
           "# 저장\n\n## REQ-200: 저장\n\n- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
+    reviewed(project)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Approved demo project")
@@ -36,10 +37,7 @@ def compose_fixture(example):
     write(project, "spec/features/search/details/order.md", "mutable Specs text")
     example.gh = FakeGh(pin, merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
-    example.draft["acceptance_criteria"] = [
-        {"criterion_id": "ac-100-1", "description": "AC-100-1: [한도](details/limits.md)를 지킨다."},
-        {"criterion_id": "ac-200-1", "description": "AC-200-1: 메모를 저장한다."},
-    ]
+    example.draft["acceptance_criteria"] = [{"criterion_id": "ac-100-1"}, {"criterion_id": "ac-200-1"}]
     write(example.checkout, "AGENTS.md", "Pinned target guidance")
     write(example.checkout, "src/file.py", "# target source")
     git(example.checkout, "add", "--", "AGENTS.md", "src/file.py")
@@ -149,7 +147,7 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
     assignment = next(row for row in result["assignments"] if row["node_id"] == "task1")
     node_params = dict(work_id=WORK_ID, work_spec_revision=1, node=node, assignment=assignment,
                        executor_ref=old_worker, effect_id="pf.example.impl", project=PROJECT, segment=1,
-                       target=loaded["target"], context=loaded["context"], base_commit=loaded["target_base"],
+                       target=loaded["target"], base_commit=loaded["target_base"],
                        dependencies={}, rework_findings=[])
     # The ref matches the assignment's ID and is a valid harness key, but isn't bound to this role.
     unbound = "pi:gpt-6.2-sol:max"
@@ -171,9 +169,9 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
     # Exercise the real evaluate Activity, including its admitted evaluator guard and launch.
     write(example.checkout, "AGENTS.md", "Pinned target guidance")
     eval_id = "pf.example.eval"
-    criteria = list(loaded["context"]["criteria"].values())
+    assert loaded["context"] == {"command_criteria": []}
     answer = {"summary": "검증 증거를 평가했습니다.", "findings": [],
-              "judgments": [{"ac": row["id"], "status": "not_run", "reason": "No implementation"} for row in criteria]}
+              "judgments": [{"ac": ac, "status": "not_run", "reason": "No implementation"} for ac in ("AC-100-1", "AC-200-1")]}
     judge = fake_hc_cls(boot_status={"state": "idle"}, on_send=lambda *_: (
         config.run_dir(eval_id, example.root) / "eval-officer.json").write_bytes(canonical(answer)))
     monkeypatch.setattr(config, "repo_root", lambda: example.root)
@@ -182,8 +180,7 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
         work_id=WORK_ID, work_spec_revision=1, target=loaded["target"], project=PROJECT, segment=1, effect_id=eval_id,
         executor_ref=old_evaluator, evaluator_role="build_eval", evaluator_role_digest=loaded["definition"]["evaluator_role_digest"],
         integration_head=loaded["target_base"], initial_head=loaded["target_base"], checkpoint_digest="sha256:" + "a" * 64,
-        graph_state="failed", graph_evidence=[], criteria=criteria, admitted_criteria=loaded["spec"]["acceptance_criteria"],
-        spec_sha=example.draft["input_references"][0]["ref"].removeprefix("Specs@"),
+        graph_state="failed", graph_evidence=[],
     ))
     assert assessed["judgments"] == answer["judgments"]
     assert judge.prepared[0].executor == old_evaluator
@@ -352,9 +349,11 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
                                                                    "criterion_ids": []})
     monkeypatch.setattr(work_activities, "_worker_slice", lambda handoff: handoff)
     async def admitted(*_):
-        return {}, SimpleNamespace(bindings=SimpleNamespace(roles={}))
+        return {}, {}
 
-    monkeypatch.setattr(work_activities, "_admitted_registry", admitted)
+    monkeypatch.setattr(work_activities, "_read_admission", admitted)
+    monkeypatch.setattr(work_activities, "_admitted_registry", lambda *_: SimpleNamespace(bindings=SimpleNamespace(roles={})))
+    monkeypatch.setattr(work_activities, "_spec_context", lambda *_: {"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"})
     monkeypatch.setattr(work_activities, "_requirement_packet", lambda *_: ({}, {}))
     monkeypatch.setattr(work_activities.registry, "profile_pins", lambda *_: {})
     monkeypatch.setattr(work_activities.registry, "executor_id", lambda ref: ref)
@@ -362,7 +361,7 @@ async def test_a_pure_fix_implementation_keeps_the_audited_scope(monkeypatch):
     monkeypatch.setattr(work_activities.build_activities, "run_worker_task", worker)
     result = await work_activities.run_work_node(dict(
         work_id="w", work_spec_revision=1, executor_ref="worker",
-        node={"node_id": "task1", "handler_id": "productforge.implement"}, context={"slice": {"pure_fix": True}, "criteria": {}, "pin": "Specs@x"}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
+        node={"node_id": "task1", "handler_id": "productforge.implement"}, target={}, assignment={"role_id": "build_implement", "executor_id": "worker"}, effect_id="e", project="p", segment=1, base_commit="b",
         dependencies={}, rework_findings=[]))
     assert result["scope_violations"] == ["other.py"]
 
@@ -377,7 +376,7 @@ async def test_page_changes_always_run_the_sites_check(monkeypatch, scope, pages
         {"check": "make unit", "scope": scope} if row["node_id"] == "task1" else {"check": "make all", "scope": []}))
     monkeypatch.setattr(work_activities.build_activities, "run_checks", run_checks)
     commands = await work_activities.run_work_node(dict(
-        node={"node_id": "check", "handler_id": "productforge.check"}, context={}, target={}, assignment=None,
+        node={"node_id": "check", "handler_id": "productforge.check"}, target={}, assignment=None,
         effect_id="e", project="p", segment=1, integration_head="h", implement_nodes=[{"node_id": "task1"}]))
     assert commands[:2] == [("task1", "make unit"), ("check", "make all")]
     assert commands[2:] == ([("check", "make -C Sites check")] if pages else [])

@@ -168,8 +168,8 @@ def _record_limit(contract: core.AdoptedCore, schema: dict) -> int:
     return min(schema["x-agentfabric-contract"].get("max_bytes", limit), limit)
 
 
-def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, assessor: str) -> None:
-    """Size the final assessment at the last admitted segment, before publishing the Work.
+def build_assessment_capacity(contract: core.AdoptedCore, spec: dict, assessor: str) -> int:
+    """Count the leading criteria whose final assessment fits at the last admitted segment.
 
     It outgrows RemainingWork (whose gap text is bounded) and RunEvaluation for any criteria.
     """
@@ -200,12 +200,19 @@ def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, as
         return len(canonical(assessment)) > limit
 
     criteria = spec["acceptance_criteria"]
-    if oversized(criteria):
-        keep = len(criteria) - 1
-        while keep and oversized(criteria[:keep]):
-            keep -= 1
+    keep = len(criteria)
+    while keep and oversized(criteria[:keep]):
+        keep -= 1
+    return keep
+
+
+def require_build_assessment_capacity(contract: core.AdoptedCore, spec: dict, assessor: str) -> None:
+    """Refuse a Work whose final assessment could not be recorded, before publishing it."""
+    count = len(spec["acceptance_criteria"])
+    if (keep := build_assessment_capacity(contract, spec, assessor)) < count:
+        limit = _record_limit(contract, contract.schema("CompletionAssessment"))
         raise ValueError(f"BUILD CompletionAssessment exceeds the Core {limit}-byte limit; "
-                         f"split off the last {len(criteria) - keep} of {len(criteria)} criteria")
+                         f"split off the last {count - keep} of {count} criteria")
 
 
 def require_cycle_assessment_capacity(contract: core.AdoptedCore, criteria: list[dict], revision: int, segments: int) -> None:

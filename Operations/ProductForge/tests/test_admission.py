@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ from operationkit import core, models, work
 from operationkit.canonical import canonical
 import pytest
 
-from productforge import admission, config, registry
+from productforge import admission, config, registry, work_activities
 from spec_tree import spec_tree, write_spec
 
 
@@ -48,8 +49,30 @@ class FakeGh:
         api = "repos/devRestain/SpecHub/pulls"
         if args[-1] == f"{api}/7":
             return deepcopy(self.pr)
+        if args[-1] == "repos/devRestain/SpecHub/branches/main":
+            return {"name": "main", "commit": {"sha": self.pr["merge_commit_sha"]}}
         assert api in args and f"head=devRestain:{PROJECT}" in args and "base=main" in args
-        return [[{"number": 7, "head": deepcopy(self.pr["head"])}]]
+        return [[{"number": 7, "head": deepcopy(self.pr["head"]), "merged_at": self.pr["merged_at"]}]]
+
+
+def reviewed(project):
+    from productforge import gate, specs, spec_graph_inputs
+    from stub_spec_review import final_pass
+    from test_specs import STAMP, cycle_record, write
+
+    digest = gate.spec_digest(project)
+    record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
+    record["integrated"]["pins"] = {"decisions": {Path(name).stem: specs.git_blob_id(raw)
+        for name, raw in spec_graph_inputs.decisions(project).items() if specs.decision_status(Path(name).name, raw) == "accepted"}}
+    if (project / "brief.md").exists():
+        record["integrated"]["pins"]["brief"] = specs.git_blob_id((project / "brief.md").read_bytes())
+    # Use the ordinary minimal proof shape unless owner records need pins.
+    if not any(record["integrated"]["pins"].values()):
+        del record["integrated"]["pins"]
+    else:
+        record["integrated"]["pins"].update(outline_approval="D-1", outline_commit="a" * 40, outline_digest=digest,
+                                                directions={}, brief=record["integrated"]["pins"].get("brief", ""))
+    write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
 
 
 @pytest.fixture
@@ -70,6 +93,7 @@ def example(tmp_path):
     main = init(specs, "main")
     write_spec(specs / PROJECT, spec_tree({"example": (
         1, 99, "# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
+    reviewed(specs / PROJECT)
     git(specs, "add", "--", PROJECT)
     tree = git(specs, "write-tree")
     pin = git(specs, "commit-tree", tree, "-p", main, "-m", "Approved project")
@@ -87,7 +111,7 @@ def example(tmp_path):
               "worktree_root": str(worktrees)}
     draft = {"objective": "Preserve behavior.", "target_kind": "team", "target_name": "build",
              "constraints": '{"change_level":"none","max_tasks":1}',
-             "acceptance_criteria": [{"criterion_id": "ac-1-1", "description": "AC-1-1: Keep 한글."}],
+             "acceptance_criteria": [{"criterion_id": "ac-1-1"}],
              "input_references": [{"kind": "specs", "ref": f"Specs@{pin}"},
                                   {"kind": "target", "repo": str(checkout), "commit": base}]}
     return SimpleNamespace(root=root, op=op, specs=specs, main=main, pin=pin, merge=merge,
@@ -147,9 +171,7 @@ def test_admit_and_verify_pinned_record(example):
 
 @pytest.mark.parametrize("later,error", [("brief", "프로젝트 브리프"), ("question", "차단 질문")])
 def test_unsliced_build_rechecks_owner_records(example, later, error):
-    from productforge import gate, specs
-    from stub_spec_review import final_pass
-    from test_specs import STAMP, cycle_record, question, write
+    from test_specs import question, write
 
     e = example
     checkout = e.root / "checkout"
@@ -164,18 +186,12 @@ def test_unsliced_build_rechecks_owner_records(example, later, error):
         git(e.specs, "update-ref", "refs/heads/main", merge)
         return head, merge
 
-    digest = gate.spec_digest(project)
-    record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
-    write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
-    head, merge = owner_merge(e.merge)
-    e.gh = FakeGh(head, merge)
-    e.draft["input_references"][0]["ref"] = f"Specs@{head}"
     assert admit(e)["work_id"]
     if later == "brief":
         write(project, "brief.md", "# Revised brief\n\nhttps://example.invalid/brief\n")
     else:
         question(project)
-    owner_merge(merge)
+    owner_merge(e.merge)
     with pytest.raises(ValueError, match=error):
         admit(e)
 
@@ -272,8 +288,10 @@ def test_failed_state_write_does_not_publish_a_partial_revision(example, monkeyp
      "Team limits"),
     ("continuation_policy", {"max_segments": 1, "max_repeated_gap_assessments": 3, "max_profile_invocations": 5},
      "Team limits"),
-    ("acceptance_criteria", [{"criterion_id": "ac-1-2", "description": "AC-1-2: Does not exist"}], "distinct AC"),
-    ("acceptance_criteria", [{"criterion_id": "ac-1-1", "description": "Keep 한글."}], "exact pinned AC text"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-2"}], "distinct AC"),
+    ("acceptance_criteria", [{"criterion_id": 1}], "distinct AC"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-1"}] * 2, "duplicate records"),
+    ("acceptance_criteria", [{"criterion_id": "ac-1-1", "description": "AC-1-1: Keep 한글."}], "criterion_id only"),
     ("input_references", [], "exactly one"),
 ])
 def test_draft_refusals(example, field, value, match):
@@ -414,25 +432,45 @@ def test_schema_refusal_does_not_write_work(example):
     assert_no_work(example)
 
 
-@pytest.mark.parametrize("count,text,error", [(14, "가" * 490, "size limit"),
-                                              (22, "short", r"CompletionAssessment.*split off the last \d+ of 22")])
-def test_live_size_limit_measured_in_serialized_bytes(example, count, text, error):
+@pytest.mark.parametrize("count", [14, 22])
+def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(example, count):
+    text = "가" * 1223
     spec_file = example.specs / PROJECT / REQUIREMENTS
     lines = ["# Large", "", "## REQ-1: Large"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    git(example.specs, "add", "--", str(spec_file.relative_to(example.specs)))
+    reviewed(example.specs / PROJECT)
+    git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
     pin = git(example.specs, "commit-tree", tree, "-p", example.main, "-m", "Large approved project")
     merge = git(example.specs, "commit-tree", tree, "-p", example.main, "-p", pin, "-m", "Merge large project")
     git(example.specs, "update-ref", "refs/heads/main", merge, example.merge)
     example.gh = FakeGh(pin, merge)
     example.draft["input_references"][0]["ref"] = f"Specs@{pin}"
-    example.draft["acceptance_criteria"] = [{"criterion_id": f"ac-1-{i}", "description": f"AC-1-{i}: {text}"}
-                                            for i in range(1, count + 1)]
-    with pytest.raises(ValueError, match=error):
-        admit(example)
-    assert_no_work(example)
+    ids = [f"ac-1-{i}" for i in range(1, count + 1)]
+    example.draft["acceptance_criteria"] = [{"criterion_id": cid} for cid in ids]
+    if count == 22:
+        with pytest.raises(ValueError, match=r"CompletionAssessment.*split off the last \d+ of 22"):
+            admit(example)
+        assert_no_work(example)
+        return
+
+    shown = admission.show(admit(example)["work_id"], root=example.root)
+    assert shown["draft"] == example.draft and not shown["verification_errors"]
+    spec, resolution = shown["workspec"], shown["receipt"]["resolution"]
+    for row in spec["acceptance_criteria"]:
+        ac = row["criterion_id"].upper()
+        digest = hashlib.sha256(f'["{ac}","{text}","Inspect."]'.encode()).hexdigest()
+        assert row["description"] == f"{ac}: sha256:{digest}"
+    restored = work_activities._spec_context(resolution, spec, ids)
+    assert all(ac["text"] == text and ac["verify"] == "Inspect." for ac in restored["criteria"].values())
+
+    spec_file.write_text(spec_file.read_text().replace("Verify: Inspect.", "Verify: Inspect again.", 1))
+    git(example.specs, "add", "--", str(spec_file.relative_to(example.specs)))
+    changed = git(example.specs, "commit-tree", git(example.specs, "write-tree"), "-p", pin, "-m", "Change only Verify")
+    resolution["input_pins"]["specs"]["ref"] = f"Specs@{changed}"
+    with pytest.raises(ValueError, match="ac-1-1: pinned AC/Verify"):
+        work_activities._spec_context(resolution, spec, ["ac-1-1"])
 
 
 def test_after_work_requires_earlier_verified_local_admission(example):

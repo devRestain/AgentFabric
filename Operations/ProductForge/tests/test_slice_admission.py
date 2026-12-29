@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_references, specs, status
+from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_references, specs, status, work_activities
 from productforge.spec_feature_graph import OutlineCheckInput
 from productforge.spec_v2_activities import outline_check_activity
 from test_admission import PROJECT, FakeGh, admit, example, git, init
@@ -161,7 +161,7 @@ class SliceGh:
         return self.approve(*args)
 
 
-def _merged_build(example, *, intent="target", early_write=None, findings=(), external=False):
+def _merged_build(example, *, intent="target", early_write=None, findings=(), external=False, long_ac=False):
     e = example
     tip = _target(e)
     if external:
@@ -186,8 +186,10 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
         page = branch / PROJECT / "spec/index.md"
         page.write_text(page.read_text() + "\n[외부 규칙](external.md)\n")
     requirements = branch / PROJECT / REQS
-    requirements.write_text(requirements.read_text().replace(
-        "`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다."))
+    text = requirements.read_text().replace("`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다.")
+    if long_ac:
+        text = text.replace("- AC-100-1: ", "- AC-100-1: " + "가" * 1200)
+    requirements.write_text(text)
     plan = _plan(tip)
     plan["target_paths"].append(f"{COMPONENT}/TRACE.md")
     if intent == "specs":
@@ -227,12 +229,25 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     from productforge.acceptance import parse_acceptance
     criteria = parse_acceptance([(REQS.removeprefix("spec/"), files[REQS.removeprefix("spec/")])])
     e.draft.update(constraints='{"change_level":"outline","scope_ref":"D-3"}', acceptance_criteria=[
-        {"criterion_id": cid.lower(), "description": f"{cid}: {record['text']}"} for cid, record in criteria.items()
+        {"criterion_id": cid.lower()} for cid in criteria
     ], input_references=[{"kind": "specs", "ref": f"Specs@{e.pin}"},
                          {"kind": "target", "repo": str(e.root), "commit": tip},
                          {"kind": "target_default", "repo": str(e.root), "branch": "main", "commit": tip}])
     e.gh = SliceGh(tip, FakeGh(e.pin, e.merge), specs_main=e.merge)
     return e, plan
+
+
+def test_long_slice_restores_the_exact_approved_set(example):
+    e, _ = _merged_build(example, long_ac=True)
+    shown = admission.show(admit(e)["work_id"], root=e.root)
+    spec, res = shown["workspec"], shown["receipt"]["resolution"]
+    ids = [row["criterion_id"] for row in spec["acceptance_criteria"]]
+    restored = work_activities._spec_context(res, spec, ids)
+    assert restored["criteria"]["ac-100-1"]["text"].startswith("가" * 1200)
+    assert restored["slice_criteria"] == {key.upper(): row for key, row in restored["criteria"].items()}
+    res["method_inputs"]["slice"]["criteria"]["AC-100-1"]["verify"] = "changed"
+    with pytest.raises(ValueError, match="AC/Verify"):
+        work_activities._spec_context(res, spec, [])
 
 
 def test_slice_build_pins_source_scope_criteria_and_effective_default(example):
@@ -398,7 +413,7 @@ def test_build_rejects_invalid_snapshot_or_criteria(example, case, error, monkey
         git(e.checkout, "update-ref", "refs/heads/main", external_pin["commit"])
         e.draft["input_references"][1:] = [external_pin, dict(external_pin, kind="target_default", branch="main")]
         if case == "external_pure_fix":
-            e.draft["constraints"] = '{"change_level":"none"}'
+            e.draft["constraints"] = '{"change_level":"none","max_tasks":1}'
         e.gh.specs_main = None  # #50 must refuse even before the contract lookup.
     elif case == "missing":
         e.draft["input_references"].pop()
