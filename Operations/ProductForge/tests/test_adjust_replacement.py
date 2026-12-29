@@ -28,7 +28,7 @@ async def test_replacement_schedules_only_successor_and_is_retry_safe(tmp_path):
                                                       "spec_cycle", repo, "demo", head,
                                                       graph_node_limit=64, criteria_limit=64, parallel_limit=4)
 
-    with pytest.raises(ValueError, match="queued adjust"):
+    with pytest.raises(ValueError, match="queued work-item stories"):
         admit("결정-003", "결정-004")
     assert admit("결정-004")[0]["adjustments"] == ["결정-004"]
     params = MarkDirectionsInput(str(repo), "demo", ["결정-004"])

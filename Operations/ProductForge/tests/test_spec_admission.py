@@ -181,7 +181,7 @@ def test_spec_draft_contract_refusals(spec_project, case, match):
     ("spec_cycle", {"cycle_budget": 3}, "fields not allowed"),
     ("spec_cycle", {"cycle": 2}, "next record number"),
     ("spec_cycle", {"outline_approval": "승인-2"}, "current approval 승인-1"),
-    ("spec_cycle", {"adjustments": ["결정-001"]}, "queued adjust"),
+    ("spec_cycle", {"adjustments": ["결정-001"]}, "queued work-item stories"),
     ("spec_cycle", {"features": ["f1"]}, "fields not allowed"),
     ("spec_cycle", {"mode": "micro"}, "micro scope"),
 ])

@@ -1,7 +1,7 @@
 """The four-level specification graph and its deterministic review inputs (no repository access).
 
 One file is one node (`개요.md`, `용어.md`, feature docs, `REQ-*.md`, `기준-*.md`,
-accepted `ADR-*.md`), except `외부-규칙.md` where each `X-<n>` table row is its own node.
+valid `결정-*.md` stories), except `외부-규칙.md` where each `X-<n>` table row is its own node.
 """
 
 from __future__ import annotations

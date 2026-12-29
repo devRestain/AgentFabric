@@ -352,7 +352,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if not plan and any(row["id"] in pending and "slice_plan" in row for row in directions):
             raise ValueError("confirmed slice Outline requires scope_ref")
         if "directions" in inputs and set(inputs["directions"]) != set(pending):
-            raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
+            raise ValueError("Outline directions must name the confirmed unapplied reopening stories (개요 다시 조정)")
         return {**inputs, "directions": pending}, [], 0
 
     approval = require_approved_outline(tree)
@@ -360,7 +360,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         raise ValueError(f"constraints.outline_approval must be the current approval {approval['id']}")
     queued = {row["id"] for row in records.Records.from_tree(tree).queued()}
     if set(inputs.get("adjustments", [])) - queued:
-        raise ValueError("Cycle adjustments must name queued adjust directions")
+        raise ValueError("Cycle adjustments must name queued work-item stories")
     cycles = project_cycles(tree)
     previous = max((row["cycle"] for row in cycles), default=0)
     if inputs["cycle"] != previous + 1:

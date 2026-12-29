@@ -81,8 +81,7 @@ limits in `SPEC.md` §5 again at admission.
 Number Outline rounds from 1, above retained admitted rounds for that project
 (reconcile unfinished work first). Use the next `C-<n>` number for Cycle. Omit
 Outline `directions` and Cycle `outline_approval` to have Admission resolve them
-at the pin; compare them to the confirmed records. Do not apply part of a mixed
-`adjust` without agreement on the whole direction. For owner-confirmed Cycle
+at the pin; compare them to the confirmed records. Do not apply part of a mixed work-item story without agreement on the whole story. For owner-confirmed Cycle
 bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or direct source pins to the draft.
 If Admission refuses an exhausted budget, follow `SPEC.md` §5 and the `HALTED`
 route in `productforge-mode`; do not change a running Work.

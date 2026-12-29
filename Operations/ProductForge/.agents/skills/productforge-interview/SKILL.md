@@ -42,9 +42,35 @@ Follow the Director SOUL, `SPEC.md` §§3–4 and `spec-git`. Use `PY`, `PW` and
    If a new story changes an earlier one, name it in the situation and run
    `records "$P" replace "$OLD" "$DECISION" [--part "$PART"]` to annotate it.
    To replace a choice under `대신 정한 것`, put `I-<c>-<n> 대신 <replacement>` in a task.
-   For a few Outline sentences, use fenced `old` and `new` pairs under the
-   story's tasks. Commit the story, run `outline_change show "$P" "$DECISION"`,
-   show that whole output, and apply with `--digest` and the exact numbered
-   approval via `--answer`. For a larger change record the reopening task
-   `개요 다시 조정`; attach the slice plan or abandonment block only as specified
-   in `SPEC.md` §4. Finish with `spec-git` step 2 and derive mode again.
+   For a few Outline sentences, put a numbered task line (`- 1: …`) together
+   with fenced `old` and `new` pairs under `tasks`. Commit the story, run
+   `outline_change show "$P" "$DECISION"`, show that whole output, and apply
+   with `--digest` and the exact numbered approval via `--answer`. For a larger
+   change record the reopening task `개요 다시 조정`; attach the slice plan or
+   abandonment block only as specified in `SPEC.md` §4. Finish with `spec-git`
+   step 2 and derive mode again.
+
+   Ordinary decision JSON example:
+
+   ```json
+   {
+     "title": "검색 결과는 최근 순으로 먼저 보여 준다",
+     "status": "유효",
+     "situation": "검색 결과 정렬 순서가 정해지지 않았다.",
+     "words": ["최근 순으로 먼저 보여 주세요."],
+     "decision": "검색 결과 기본 정렬을 최근 수정 시각 내림차순으로 둔다.",
+     "features": [1]
+   }
+   ```
+
+   Outline sentence change JSON example:
+
+   ```json
+   {
+     "title": "개요에서 사용 주기를 일 단위로 고친다",
+     "status": "반영-기다림",
+     "situation": "승인된 개요의 사용 주기 문장을 하루 단위로 바로잡는다.",
+     "words": ["하루에 한 번 쓰는 것으로 고쳐 주세요."],
+     "tasks": "- 1: 개요 사용 주기 문장을 고친다\n```old\n사용자가 기능을 씁니다.\n```\n```new\n사용자가 기능을 하루에 한 번 씁니다.\n```"
+   }
+   ```

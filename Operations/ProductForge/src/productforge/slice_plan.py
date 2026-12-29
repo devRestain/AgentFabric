@@ -106,7 +106,7 @@ def validate_plan(value: object) -> SlicePlan:
 
     plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
     if not _matches(D_ID, plan["slice_id"]):
-        raise ValueError("slice_id must be D-<n>")
+        raise ValueError("slice_id must be a story ID (or legacy D-<n>)")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
     if (not _matches(REPO, source["repo"]) or not _matches(SHA, source["commit"])
             or not relative_path(source["component_root"])):
@@ -357,7 +357,7 @@ def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePla
 
 
 def pending_outlines(directions: list[dict]) -> list[dict]:
-    """Return the unapplied outline_revise records that still need an Outline Work.
+    """Return the unapplied reopening stories (`개요 다시 조정`) that still need an Outline Work.
 
     A later plan of the same slice replaces an earlier one. After the slice's first Outline, a plan
     without Outline changes only sets the Cycle and BUILD scope.

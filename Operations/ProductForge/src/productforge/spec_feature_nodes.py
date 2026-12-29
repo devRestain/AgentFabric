@@ -120,7 +120,7 @@ def aggregate_adjustments(
 ) -> tuple[dict[str, str], list[dict[str, str]]]:
     """Per-direction status from per-directive reports; an unreported directive is not applied.
 
-    `directives` maps each given `D-<n>` to its directive ids (`D-<n>/D<k>`). A direction is
+    `directives` maps each given story ID (or legacy `D-<n>`) to its directive ids (`<id>/D<k>`). A direction is
     `not_applied` when any directive is, else `applied` when any was applied, else `not_needed`.
     """
     by_id = {str(item["directive"]): item for item in reported}
@@ -878,7 +878,7 @@ def build_detail_prompt(
     verify_reason: str = "",
 ) -> str:
     adjust_block = (
-        f"""## Queued owner adjustments (`adjust` directions, apply to this feature if relevant)
+        f"""## Queued owner work items (apply to this feature if relevant)
 {adjust_text}
 
 Report EVERY directive above in `"adjustments"` with `status`: `applied` (you changed the file

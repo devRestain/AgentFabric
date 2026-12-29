@@ -164,7 +164,7 @@ SharedNames = Mapping[str, Mapping[str, NameUse]]  # undefined identifier -> usi
 
 class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
-    directives: dict[str, str]  # full D-<n>/D<k> id -> restated text
+    directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
 
 
@@ -391,7 +391,7 @@ def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:
 
 
 def open_adjust_directives(directions: Iterable[dict], cycles: Iterable[dict]) -> dict[str, str]:
-    """Select unfinished directives from queued owner D records for prepare and the Manager."""
+    """Select unfinished directives from queued work-item stories for prepare and the Manager."""
     progress = directive_progress(cycles)
     result = {}
     for record in directions:

@@ -330,7 +330,7 @@ after confirming it is not held elsewhere. A project with unmerged commits is
 reported, never reset or merged into main. A merge commit has two parents
 (report squash/rebase merges). Do not push a sync-only project branch or open
 an empty PR; the next change publishes it. Return the observed pin to the
-calling skill; BUILD admission is governed by `SPEC.md` §3. For sliced STATUS on the clean,
+calling skill; BUILD admission is governed by `SPEC.md` §3. For sliced `현재-상태.md` on the clean,
 exact project head, use `productforge.status render --observe-authority` with the usual
 arguments. It observes the target default branch and exact approved directions; a missing
 or stale fact stops any authority claim. If not observing, leave authority unknown. Find the
@@ -389,7 +389,7 @@ or unknown workflow; keep its branch. Unmerged work, live workers and unknown
 effects stay available. Do not prune other runs' worktrees or recursively
 delete the shared worktree directory. Report project, commit, digest, PR state
 or missing configuration, checks, kept branches/worktrees and actual effects.
-Never claim approval or readiness from STATUS alone.
+Never claim approval or readiness from `현재-상태.md` alone.
 
 ## Never
 
