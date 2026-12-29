@@ -17,7 +17,7 @@ Follow `pf-spec-graph`. Read only your feature under `work/` and the staged cont
 - **Scoped diff (`focused` / `micro`):** no new issue hunt on unchanged text.
   Verify every approved plan item in `ctx/scope.json` even when `ctx/review.diff`
   is empty, check changed hunks for regressions, verify any stated shared
-  dependency or verification reason against the staged facts, external rules and ontology, and check whole-feature
+  dependency or verification reason against the staged facts, external rules and the project terms in your instructions, and check whole-feature
   gate format (markers, REQ band, non-empty AC/Verify). Report outside-scope
   blockers only (never expect edits outside admitted ranges); in review-only or
   `micro` runs, no follow-up `fix` runs and failures never broaden scope.

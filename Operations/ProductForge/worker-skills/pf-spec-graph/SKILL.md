@@ -23,9 +23,9 @@ An AC belongs to its REQ and is not a node. Keep REQ/AC IDs stable; do not reuse
 
 Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name as in the table above.
 
-**The owner page is the one exception to single definition.** The owner approves values there, so an item states the value the owner chose in
-plain words and links the node that owns it. The two must agree; changing such a value changes the page and needs the owner. Never put a
-number on the page that the owner did not choose.
+**The Outline is the one exception to single definition.** The owner approves values there, so an item states the value the owner chose in
+plain words and links the node that owns it. The two must agree; changing such a value changes the Outline and needs the owner. Never put a
+number in the Outline that the owner did not choose.
 
 ## What becomes a fact
 
@@ -36,9 +36,9 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 - **Name the decision, not the topic.** `거절 영수증의 내용` is a fact; `영수증 관련 규칙` is a folder.
 - **Keep it short:** about 400 characters or one small table. A longer one is usually several facts.
 - **The owner is the feature that would have to change its behaviour** if the decision changed. A consumer never owns it.
-- **Users are requirements that link to the fact.** Links from other facts, `external.md` or the owner page do not count. A hand-off between two
+- **Users are requirements that link to the fact.** Links from other facts, `external.md` or the Outline do not count. A hand-off between two
   features always counts as two users, even when only one requirement reads it.
-- **Used by one requirement only:** leave it in that requirement or its `details/`, also when the owner page shows the value.
+- **Used by one requirement only:** leave it in that requirement or its `details/`, also when the Outline shows the value.
 - **Avoid hubs.** A general principle that every feature would link to belongs once in `contracts/index.md`; link it only where a requirement tests
   it. Every change to a hub sends all its users back to review.
 - **`별명:` claims names.** List comma-separated aliases, with code identifiers in backticks. Names and aliases belong to one fact only. Elsewhere a backticked alias needs the link to its fact in the same list item, table row or paragraph. If REQs or details of two features use the same backticked identifier, give it an owning fact unless it is a JSON literal, feature ID or pinned external name. Drop the backticks instead of claiming an ordinary word or tool name, such as `status` or `pytest`.
@@ -54,8 +54,8 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
    sentence and do not repeat the value, even in Verify or in an example. Give a command-checkable or observable Verify with an expected result. Only a leading code span starting with `$ ` runs, e.g. ``Verify: `$ python3 -m unittest tests.test_x` passes.`` The command after `$ ` must exit 0. Express expected failure inside it (`` `$ ! cmd` ``); chain checks with `&&` so a failure cannot be masked, and avoid pipes, which hide it, or start with `set -o pipefail;`. All other spans are prose. Describe boundaries relative to the fact: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
 4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; that row is
    the only place the specification defines that rule. The node includes the row and the text resolved at the pinned commit. Write one `위임:` line per contract for all other rules. If an unstated case needs product behavior, handle it under step 5.
-5. When the inputs leave a case open, choose the simplest behaviour that keeps the owner page true and report the choice with its reason. If
-   the answer would change the owner page, do not choose; return the question.
+5. When the inputs leave a case open, choose the simplest behaviour that keeps the Outline true and report the choice with its reason. If
+   the answer would change the Outline, do not choose; return the question.
 6. Read your nodes alone, without the neighbours. A fact must make sense by itself; an AC must make sense with only the facts it links.
 
 ## Changing a specification
@@ -70,8 +70,8 @@ a limit, a period, an order, who may act, or what happens to an item in a given 
 
 Use only the listed directions and structural errors as your task. Read the project `spec/`,
 `brief.md`, accepted decisions and supplied external references as needed; do not use other projects
-or Git history. Read the approved page and relevant decisions before changing a shared rule.
-Edit only `editable_files`. Do not edit the owner page, feature list or any feature file, and do not
+or Git history. Read the approved Outline and relevant decisions before changing a shared rule.
+Edit only `editable_files`. Do not edit the Outline, feature list or any feature file, and do not
 stage or commit. Keep every existing REQ in its band; only change bands for features named by that
 map direction. Work on the owning node, keep its citations accurate, and leave feature edits to their
 writers. If you cannot make a listed repair, leave that text unchanged and explain the obstacle in
@@ -109,14 +109,14 @@ Single definition (right): one node decides, both requirements link to it.
 
 - In a change review, start with the changed and deleted nodes, then their incoming and outgoing neighbours before and after the change. Use the outline to spot possible conflicts with unlinked nodes. Open one when you can name a concern, and check the neighbours of any node that also needs a change.
 - Report as findings: a decision stated in two places, a value repeated beside its link, a link whose text claims something the fact does not
-  say, a missing link you can name, an external rule whose target does not act on it, a page value that differs from its node, and lost behaviour or
+  say, a missing link you can name, an external rule whose target does not act on it, an Outline value that differs from its node, and lost behaviour or
   an unreported merge after a rewrite.
 - A new node has never been reviewed. Read all of it, including its details.
 - A passing structure check proves that links exist, not that the statements are true.
 
 ## Before you report
 
-- Shared values, lists and codes are defined only in their owning nodes; any owner-page value agrees with its link.
+- Shared values, lists and codes are defined only in their owning nodes; any Outline value agrees with its link.
 - Each fact has one owner, one decision, and at least two users or a user in another feature.
 - Each AC can be read with only the facts it links.
 - The task result lists every merge of differing statements, every choice you made for an open case and every open question. The specification
