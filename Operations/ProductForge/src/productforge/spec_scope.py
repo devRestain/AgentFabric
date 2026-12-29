@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
 import json
-import re
 
 from productforge.integration_plan import USAGE_LIMITED, rejected_inbox, review_packet
 
@@ -165,10 +163,9 @@ def compute_detail_scope(*, all_features: Iterable[str], detail_done_before: boo
     return list(reasons), reasons
 
 
-def basis_digest(*, feature_basis: bytes, decisions: Mapping[str, str], source_commit: str,
-                 evidence: Iterable[str]) -> str:
-    """Hash the exact feature graph basis, mapped decisions, source and evidence membership."""
-    inputs = [sorted(decisions.items()), source_commit, sorted(set(evidence))]
+def basis_digest(*, feature_basis: bytes, source_commit: str, evidence: Iterable[str]) -> str:
+    """Hash the exact feature graph basis, source and evidence membership."""
+    inputs = [source_commit, sorted(set(evidence))]
     digest = sha256(b"spec-pass-graph-v1\0")
     digest.update(len(feature_basis).to_bytes(8, "big"))
     digest.update(feature_basis)

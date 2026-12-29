@@ -438,7 +438,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                     if graph.nodes[dep].kind == "story":
                         include(dep, "", key, scope=scope, named=False)
             elif node.kind == "story":
-                story = graph.story_basis[key]
+                story = graph.stories[key]
                 decision = story.sections.get("결정", "")
                 if decision:
                     add(key, f"### {key}: {story.title}\n\n{decision.strip()}", source, named=named)

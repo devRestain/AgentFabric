@@ -106,7 +106,7 @@ def validate_plan(value: object) -> SlicePlan:
 
     plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
     if not _matches(D_ID, plan["slice_id"]):
-        raise ValueError("slice_id must be a story ID (or legacy D-<n>)")
+        raise ValueError("slice_id must be a story ID (결정-<nnn>)")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
     if (not _matches(REPO, source["repo"]) or not _matches(SHA, source["commit"])
             or not relative_path(source["component_root"])):

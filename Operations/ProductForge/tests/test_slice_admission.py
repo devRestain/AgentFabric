@@ -724,7 +724,6 @@ async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     assert checked["passed"] is True and checked["failures"] == []
     assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}
     assert specs.feature_authority(project, "unmapped") is None
-    assert specs.feature_requirements(project, "save-note") == []
     assert spec_layout.from_project_dir(project).untouched_target_features() == {"save-note"}
     digest = gate.spec_digest(project)
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},

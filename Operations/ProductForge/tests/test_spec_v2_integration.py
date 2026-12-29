@@ -528,7 +528,7 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
     head = git(harness.repo, "rev-parse", "HEAD")
     graph = spec_graph.build(dict(specs._snapshot(harness.project)))
     basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
-                                   decisions={}, source_commit="", evidence=[])
+                                   source_commit="", evidence=[])
     legacy_cycle(harness.repo, 1, "승인-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1",
         "commit": head, "verified_commit": head, "basis": basis, "workflow_id": "pf-demo-1-f-auth",

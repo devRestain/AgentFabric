@@ -766,36 +766,40 @@ async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_
     git(repo, "add", "--", f"{PROJECT}/결정/결정-003-최신순으로-보여-준다.md")
     git(repo, "commit", "-m", "record sorting choice")
 
-    text = nodes.format_decisions_context(project, ["결정-001", "결정-003"], (200, 299))
+    text = nodes.format_decisions_context(project, ["결정-001", "결정-003"])
     for expected in ("결정-001: 로컬 저장", "> 로컬 저장소만 쓴다", "저장 위치", "최신순으로 정렬한다",
                      "검색 결과 정렬 기준은?", "정렬 기준 불명확", "인기순은 제공하지 않는다"):
         assert expected in text, expected
-    assert "비공개 요약" not in text
+    assert "비공개 요약" not in text and "not a task" not in text
 
-    records.write_story(project, "결정-004", "미고정 대기 결정", status="반영-기다림", situation="아직 미고정",
-                        words=["보류 중."], tasks="- 1: 나중에 반영", features=[2])
-    filtered = nodes.format_decisions_context(project, ["결정-001", "결정-003"], (200, 299))
-    assert "결정-004" not in filtered
-    included = nodes.format_decisions_context(project, ["결정-001", "결정-003", "결정-004"], (200, 299))
-    assert "결정-004: 미고정 대기 결정" in included
-
-    for node, run in (("detail", nodes.run_feature_detail), ("find_fix", nodes.run_feature_find_fix),
-                      ("feature_review", nodes.run_feature_review)):
-        extra = {"run_detail": True} if node == "detail" else {}
-        extra["issues"] = [issue(1, "medium", "fixed")] if node == "feature_review" else []
-        state = make_state(repo, workflow_id=f"wf-adr-{node}", decisions=["결정-003"], adjustments=["결정-004"], **extra)
-        result = {"detail": detail_result(), "find_fix": {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False,
-                                                             "questions": []},
-                  "feature_review": review_result()}[node]
+    for n, title in ((4, "맡은 결정"), (5, "참고할 결정")):
+        records.write_story(project, f"결정-00{n}", title, status="반영-기다림", situation="아직 반영하지 않음",
+                            words=["반영해 주세요."], tasks="- 1: 문구를 고친다.\n- 2: 이름을 고친다.", features=[2])
+    seen = set()
+    for node, run, result in (
+        ("detail", nodes.run_feature_detail, detail_result(adjustments=[
+            {"directive": "결정-004/D1", "status": "applied", "reason": "고침"}])),
+        ("find_fix", nodes.run_feature_find_fix, FIND_RESULT),
+        ("feature_review", nodes.run_feature_review, review_result()),
+        ("fix", nodes.run_feature_fix, FIX_RESULT),
+    ):
+        extra: dict[str, Any] = {"run_detail": True} if node == "detail" else {}
+        if node == "fix":
+            extra = {"reviews": 1, "findings": [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]}
+        state = make_state(repo, workflow_id=f"wf-story-{node}", goal="문구 정리", directives=["결정-004/D1"],
+                           decisions=["결정-003", "결정-004", "결정-005"], adjustments=["결정-004"], **extra)
         hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                          on_send=writer(root, state, node, 1, result, None))
         await run(state, hc=hc, root=root)
         ws = nodes.node_workspace(state["workflow_id"], node, 1, root=root)
         ctx_text = (ws.root / "ctx" / "decisions.md").read_text(encoding="utf-8")
         assert "최신순으로 정렬한다" in ctx_text and "인기순은 제공하지 않는다" in ctx_text
-        assert "결정-004: 미고정 대기 결정" in ctx_text
-        assert "최신순으로 정렬한다" in prompt_of(root, state, node, 1)
+        assert "[결정-004: this feature's work in this Cycle is 결정-004/D1." in ctx_text
+        assert "[결정-005: information, not a task." in ctx_text and "결정-005: 참고할 결정" in ctx_text
+        assert ctx_text.strip() in prompt_of(root, state, node, 1)
         assert not (ws.root / "decisions").exists()
+        seen.add(ctx_text)
+    assert len(seen) == 1  # every turn reads the same stories
 
 
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------

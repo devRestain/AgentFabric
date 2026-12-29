@@ -203,6 +203,10 @@ async def test_exhausted_correction_keeps_the_review_core(review, fake_hc_cls, l
     assert output["findings"] == (corrected if last == "invalid-directions" else good)["findings"]
     assert output["directions"] == []
     assert output["stop_reason"] == "invalid_directions" and output["verdict"] == "fail"
+    if last == "invalid-directions":
+        assert "a question is required exactly when needs_owner is true" in output["rejection"]
+    else:
+        assert output["rejection"]
     assert "previous" not in output
     assert schemas.result_validator.get() is None
 

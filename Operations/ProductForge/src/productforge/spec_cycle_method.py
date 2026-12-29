@@ -205,6 +205,18 @@ def _review_extensions(plan, contract_references=None):
             "contract_references": contract_references}
 
 
+def _assigned_adjustments(plan, fid) -> list[str]:
+    """The waiting stories of which this Cycle gives the feature an item."""
+    if row := plan.get("managed_assignments", {}).get(fid):
+        return list(dict.fromkeys(item.split("/")[0] for item in row["adjustments"]))
+    return plan["adjustments"] if fid in (plan["detail_scope"] if plan["scope"] else plan["detail_reasons"]) else []
+
+
+def _feature_stories(plan, fid) -> list[str]:
+    """One set for every turn of a feature and for its pass basis."""
+    return list(dict.fromkeys([*plan["feature_decisions"][fid], *_assigned_adjustments(plan, fid)]))
+
+
 def _feature_inputs(segment, nid, _assignment, _eid):
     fid = nid.removeprefix("feature.")
     plan, inputs = segment.data["plan"], segment.run.admitted["context"]["method_inputs"]
@@ -212,7 +224,6 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     wt = segment.results["prepare"]["worktrees"][fid]
     run_detail = fid in (plan["detail_scope"] if scope else plan["detail_reasons"])
     own = [f for f in plan["carried_findings"] if f.get("feature") == fid or (not scope and not f.get("feature"))]
-    adjustments = plan["adjustments"] if run_detail else []
     shared_basis = _candidate(segment) != plan["base_commit"] and fid in plan.get("shared_features", [])
     baseline = "" if shared_basis else plan["review_baselines"].get(fid, "")
     task = {}
@@ -232,7 +243,6 @@ def _feature_inputs(segment, nid, _assignment, _eid):
                 "defined_elsewhere": {name: other["feature"] for other in plan["allocation"]["assignments"]
                                       for name in other.get("defines", [])
                                       if other["feature"] != fid and fid in plan["shared_names"][name]}}
-        adjustments = list(dict.fromkeys(item.split("/")[0] for item in row["adjustments"]))
         if not baseline and fid in plan["passing_baselines"]:
             # Historical pass suppresses issue hunting, but the new Detail is still reviewed in full.
             baseline = _candidate(segment)
@@ -255,7 +265,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         issue_cap=inputs.get("issue_cap", 10), run_detail=run_detail,
         detail_reasons=plan["detail_reasons"].get(fid, []),
         first_detail=not scope and run_detail and not (plan["detail_done_before"] or plan.get("managed_rework")),
-        adjustments=adjustments, decisions=plan["feature_decisions"][fid],
+        adjustments=_assigned_adjustments(plan, fid), decisions=_feature_stories(plan, fid),
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid],
         scope=_project_child_scope(scope, fid, plan.get("feature_dirs")),
@@ -313,7 +323,7 @@ def _merge_inputs(segment, *_):
         order = [*allocation["order"], *(fid for fid in features if fid not in plan["managed_assignments"])]
     return cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
-        shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"], adjustments=plan["adjustments"],
+        shared_commit=segment.data.get("shared_commit", ""), decisions={fid: _feature_stories(plan, fid) for fid in plan["all_features"]},
         prior_bases=plan.get("prior_bases", {}),
         source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
         slice_writes=plan.get("slice_writes", []),
@@ -873,6 +883,9 @@ class CycleMethod:
             open_count = len(open_ids) + len(integrated["directions"])
             if open_count and not failures["gate-integrated-review"]:
                 failures["gate-integrated-review"].append("Integration directions remain open.")
+        if invalid:
+            failures["gate-integrated-review"].append(
+                f"The integrated review's directions were still invalid after one correction: {review['rejection']}")
         final, final_stop, failed_final, unusable = None, False, False, ""
         if not skipped and not any(failures.values()):
             decided = {id: text for id, text in plan.get("decided", {}).items() if id not in replaced}

@@ -57,7 +57,7 @@ async def _review_answers(worktree: Path, params: IntegratedReviewActivityInput,
         ident = row.get("question_id", "")
         if (story := data.stories.get(data.resolve(ident))) and story.words and story.status != "답-기다림":
             files[story.path] = story.authored.encode()
-            answers[ident] = {"path": story.path, "accepted_decisions": []}
+            answers[ident] = {"path": story.path}
     return answers
 
 
@@ -349,7 +349,8 @@ def _join_packets(parts):
             if key in part:
                 joined.setdefault(key, []).extend(part[key])
     if any(row.get("stop_reason") == "invalid_directions" for row in parts):
-        joined.update(directions=[], stop_reason="invalid_directions")
+        joined.update(directions=[], stop_reason="invalid_directions",
+                      rejection="; ".join(row["rejection"] for row in parts if "rejection" in row))
         joined.pop("previous", None)
         joined.pop("inbox_rulings", None)
     return joined
@@ -626,7 +627,8 @@ async def run_integrated_review(
                     core = review_core(json.loads(result_path.read_bytes()))
                 except (OSError, ValueError, TypeError, RecursionError):
                     core = review_core(json.loads(core_path.read_bytes()))
-                result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions"}
+                result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions",
+                          "rejection": " ".join(error.validation_error.split())[:1000]}
         finally:
             schemas.result_validator.reset(hook)
         if loop and (result["directions"] or any(row["status"] in ("partial", "unresolved") for row in result.get("previous", ()))

@@ -1329,11 +1329,6 @@ async def _git_blob(worktree: Path, commit: str, path: str) -> bytes | None:
     return None if code else out
 
 
-async def _blob_id(worktree: Path, commit: str, path: str) -> str:
-    code, out, _ = await _run_git(worktree, "rev-parse", "--verify", f"{commit}:{path}")
-    return "" if code else _decode(out)
-
-
 async def _spec_digest_at(worktree: Path, project: str, commit: str) -> str:
     prefix = f"{project}/spec/"
     code, raw, err = await _run_git(worktree, "ls-tree", "-r", "-z", commit, "--", prefix)
@@ -1571,15 +1566,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "stories": owner_records.review_stories(),
             "tasks": {row["id"]: row["digest"] for row in directions if row["id"] in {*adjustments, params.scope_ref}},
         }
-        # The waiting stories of this Cycle: the same set in what a feature reads and in its pass basis.
-        feature_decisions = {feat.id: [story.id for story in owner_records.valid(feat.number)
-                                       + [row for row in owner_records.waiting(feat.number)
-                                          if row.id in adjustments and row.sections.get("결정", "").strip()]]
+        # A bootstrap Cycle carries no items. Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
+        delivered = integration_plan.delivered_stories(cycles, owner_records)
+        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, () if bootstrap else adjustments, delivered)
                              for feat in layout.features}
         directive_features, story_features = integration_plan.named_features(
             [row for row in directions if row["id"] in adjustments], {feat.number: feat.id for feat in layout.features},
             [fid for fid in all_features if fid in writable])
-        decision_blobs = {fid: {} for fid in all_features}  # Included in the feature graph basis.
 
         files, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base_commit)
         graph_inputs = await asyncio.to_thread(spec_graph_inputs.inputs, files, story_files, project,
@@ -1664,7 +1657,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]):
                     return False
             if prior["basis"] != spec_scope.basis_digest(
-                feature_basis=spec_graph.feature_basis(graph, fid, adjustments), decisions=decision_blobs[fid],
+                feature_basis=spec_graph.feature_basis(graph, fid, feature_decisions[fid]),
                 source_commit=source.get("commit", ""), evidence=evidence[fid],
             ):
                 return False
@@ -1862,7 +1855,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "prior_bases": {fid: prior_bases[fid] for fid in valid_passed},
             "review_baselines": review_baselines,
             "feature_decisions": feature_decisions,
-            "decision_blobs": decision_blobs,
             "evidence": evidence,
         }
     except spec_admission.OutlineApprovalRequired:
@@ -1977,8 +1969,8 @@ async def merge_passed_features_activity(
             await abort_merge(wt)
             _fail_fast(ValueError("Could not merge the exact shared candidate: " + ", ".join(result["conflicted_files"])))
     def pass_basis(graph, fid):
-        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid, params.adjustments),
-                                      decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
+        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid, params.decisions.get(fid, ())),
+                                      source_commit=params.source_commit,
                                       evidence=params.evidence.get(fid, []))
 
     base_files, story_files = ({}, {})

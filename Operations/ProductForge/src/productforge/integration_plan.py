@@ -419,6 +419,15 @@ def named_features(directions: Iterable[dict], features: Mapping[int, str], ever
     return items, stories
 
 
+def delivered_stories(cycles: Iterable[dict], owner_records: records.Records) -> dict[str, set[str]]:
+    """The stories that recorded Cycles carried, each with the features that were given an item of it."""
+    result: dict[str, set[str]] = defaultdict(set)
+    for cycle in cycles:
+        for did, state in cycle.get("adjustments_status", {}).items():
+            result[owner_records.resolve(did)].update(state["features"])
+    return result
+
+
 def adjustment_completed(direction: dict, progress: Mapping[str, str]) -> bool:
     """Tell finalize whether every directive in the owner D has a cumulative completed status."""
     return bool(direction["directives"]) and all(

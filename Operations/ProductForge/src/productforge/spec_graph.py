@@ -106,7 +106,7 @@ class Graph:
     layout: spec_layout.SpecLayout | None = None
     req_chapters: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     chapters: Mapping[int, spec_layout.OutlineChapter] = field(default_factory=dict)
-    story_basis: Mapping[str, records.Story] = field(default_factory=dict)
+    stories: Mapping[str, records.Story] = field(default_factory=dict)
 
     def users(self, id: str) -> list[str]:
         return list(self._incoming.get(id, ()))
@@ -911,8 +911,7 @@ def _analyse(
         layout,
         req_chapters,
         chapters,
-        {sid: story for sid, story in known_stories.items()
-         if story.valid or (story.status == "반영-기다림" and story.sections.get("결정", "").strip())},
+        known_stories,
     )
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)
@@ -1151,14 +1150,14 @@ def stage_feature_dependency(graph: Graph, feature: str, node: Node, *, source_p
     return name, header + req_core_text(raw_target)
 
 
-def feature_basis(graph: Graph, feature: str, pinned: Iterable[str] = ()) -> bytes:
+def feature_basis(graph: Graph, feature: str, stories: Iterable[str] = ()) -> bytes:
     """Hash everything a feature's pass rests on:
     1. Its own directory files (exact bytes, without the generated decision list)
     2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and decision stories
     3. Terms rows whose preferred word, forbidden word or code name occurs in its own files
     4. Outline chapters cited by its requirements in `근거:`
     5. Its own row of the Outline `## 기능` table
-    6. Decision stories that are valid for it, or waiting and `pinned` by the Cycle
+    6. The `stories` its turns read (`Records.for_feature`)
     """
     from productforge import terms
 
@@ -1173,11 +1172,7 @@ def feature_basis(graph: Graph, feature: str, pinned: Iterable[str] = ()) -> byt
            if (prefix and path.startswith(prefix)) or (not prefix and path in {
                n.path for n in graph.nodes.values() if n.feature == feature
            })]
-    number = graph.layout.by_id[feature].number if graph.layout and feature in graph.layout.by_id else None
-    chosen = set(pinned)
-    stories = [story for story in graph.story_basis.values() if (story.valid or story.id in chosen)
-               and (not story.features or number in story.features)]
-    covered = {story.id for story in stories}
+    covered = sorted(set(stories))
     linked = [
         (node.id, (stage_feature_dependency(graph, feature, node)[1].partition("\n\n")[2] if node.kind == "req"
                    else _text(graph._content[node.id].lines)).encode("utf-8"),
@@ -1195,9 +1190,9 @@ def feature_basis(graph: Graph, feature: str, pinned: Iterable[str] = ()) -> byt
         (cnum, graph.chapters[cnum].text.encode("utf-8"))
         for cnum in cited_chapters if cnum in graph.chapters
     ]
-    parts = [b"spec-graph-feature-v3", b"stories", str(len(stories)).encode()]
-    for story in stories:
-        parts.extend((story.id.encode(), story.digest.encode()))
+    parts = [b"spec-graph-feature-v3", b"stories", str(len(covered)).encode()]
+    for sid in covered:
+        parts.extend((sid.encode(), graph.stories[sid].digest.encode()))
     parts.extend((b"directory", str(len(own)).encode()))
     for path, data in own:
         parts.extend((path.encode("utf-8"), data))

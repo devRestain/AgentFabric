@@ -9,7 +9,7 @@ import re
 from operationkit import core
 from productforge import gate, integration_plan, records, registry, slice_plan, spec_boundary, spec_layout, spec_scope, specs
 from productforge.models import OPERATION_ID
-from productforge.source_pin import REGULAR_FILE_MODES, _git, _text
+from productforge.source_pin import REGULAR_FILE_MODES, _git
 
 OUTLINE = f"spec/{spec_layout.OUTLINE_PATH}"
 

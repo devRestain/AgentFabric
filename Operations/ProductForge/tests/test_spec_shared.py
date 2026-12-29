@@ -76,7 +76,7 @@ async def test_merge_invalidates_a_pass_if_shared_terms_change_its_basis(tmp_pat
     files, story_files = spec_graph_inputs.committed(repo, "demo", params.base_commit)
     graph = spec_graph_inputs.inputs(files, story_files, "demo").build()
     basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
-                                    decisions={}, source_commit="", evidence=[])
+                                    source_commit="", evidence=[])
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("| 기능 |", "| 기능 |", 1)
                                     .replace("| 기능 |", "| 기능 | 새 뜻 ", 1)))
     candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]

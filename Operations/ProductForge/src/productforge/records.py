@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -408,6 +408,21 @@ class Records:
     def waiting(self, feature: int | None = None) -> list[Story]:
         return sorted((story for story in self.stories.values() if story.status in {"답-기다림", "반영-기다림"}
                        and (feature is None or not story.features or feature in story.features)), key=lambda s: s.number)
+
+    def for_feature(self, number: int, fid: str, pinned: Collection[str], delivered: Mapping[str, Collection[str]]) -> list[str]:
+        """The stories that every turn of a feature reads and its pass rests on.
+
+        These are its valid decisions and the waiting stories `pinned` for this Cycle that name it, as a whole or in
+        one item, or gave it an item. `delivered` maps the stories of earlier Cycles to the features with an item:
+        such a story stays after it is applied, so closing it does not undo the pass that carried it out.
+        """
+        def concerns(story: Story) -> bool:
+            return (not story.features or number in story.features or fid in delivered.get(story.id, ())
+                    or any(not named or number in named for n, named in story.task_features.items() if n not in story.dropped))
+
+        return [story.id for story in sorted(self.stories.values(), key=lambda s: s.number) if concerns(story) and (
+            story.valid or story.status == "반영-기다림" and story.id in pinned
+            or story.status == "반영됨" and story.id in delivered)]
 
     def blocking(self, features: set[int] | None = None) -> list[Story]:
         return [story for story in self.waiting() if story.blocking and

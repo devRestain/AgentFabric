@@ -113,7 +113,7 @@ def test_feature_decision_basis_and_generated_lists(project):
                         words=["입력부터 확인해요."], decision="확인 뒤에 진행한다.", features=[1])
     raw = records.directory_files(project)
     graph = spec_graph.build(graph_files, story_files=raw)
-    assert spec_graph.feature_basis(graph, "auth") != base
+    assert spec_graph.feature_basis(graph, "auth", ["결정-001"]) != base
     paths = records.refresh_feature_lists(project)
     assert len(paths) == 1 and "입력을 확인한다" in (project / paths[0]).read_text()
     assert records.refresh_feature_lists(project) == []

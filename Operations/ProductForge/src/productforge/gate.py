@@ -21,7 +21,6 @@ _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"# (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
-_FIELDS = {"blocking", "requirement", "raised_by", "status", "answer"}
 
 
 def _files(directory: Path) -> list[tuple[str, bytes]]:

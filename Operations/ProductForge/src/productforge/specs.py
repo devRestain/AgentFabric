@@ -324,32 +324,6 @@ def feature_files(project_dir: Path, fid: str) -> list[tuple[str, bytes]]:
     return [(feat.prefix + name, content) for name, content in _files(directory)]
 
 
-def feature_requirements(project_dir: Path, fid: str) -> list[str]:
-    """Return the REQ ids of the feature's REQ files in numeric order."""
-    _check_feature_id(fid)
-    layout = spec_layout.from_project_dir(project_dir)
-    feat = layout.feature(fid)
-    requirements: list[str] = []
-    for name in feat.req_files:
-        lines = _spec_file(project_dir, name).splitlines()
-        visible, unclosed = _markdown(lines)
-        if unclosed:
-            raise ValueError(f"spec/{name}: unclosed code fence")
-        found_in_file: list[str] = []
-        for number, line in visible:
-            match = _REQ.fullmatch(line)
-            if match:
-                if match[1] in requirements:
-                    raise ValueError(f"spec/{name}:{number}: duplicate {match[1]}")
-                found_in_file.append(match[1])
-                requirements.append(match[1])
-            elif _MALFORMED_REQ.match(line):
-                raise ValueError(f"spec/{name}:{number}: malformed REQ heading; use '# REQ-<n>: <title>'")
-        if len(found_in_file) != 1:
-            raise ValueError(f"spec/{name}: expected exactly one '# REQ-<n>: <title>' heading")
-    return requirements
-
-
 def _link_targets(visible: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
     for number, line in visible:
         # Links quoted as inline code are examples, not relations.

@@ -221,7 +221,7 @@ Structural checks treat one file as one node (with external rules as table rows 
 
 `v2_outline_check` runs a, b (except uncited chapters), c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks, including uncited chapters after Detail. Only `v2_outline_check` and a sentence change check the Outline form against `pf-spec-author` (`기능 n` numbers exist, every table feature is named in a chapter, table links open, no REQ or `기준` links, Mermaid syntax), and only when `개요.md` differs from that of the latest approval. Mermaid syntax is checked headlessly with the locked `pele` dependency in ProductForge's runtime, through stdin with a five-second limit. Cycle preparation disallows pass reuse for features with graph findings, sends shared graph problems (`용어.md`, `외부-규칙.md`) to shared repair, and returns problems needing an Outline change to the Director.
 
-A feature's pass basis hashes everything its pass rests on: its own directory files (without the generated decision list), directly linked `기준` and sections of other requirements supplied to the feature, external rules (plus pinned contract excerpts and `위임:`), terms rows whose preferred word, forbidden word or code name occurs in the feature's files, valid stories and the waiting ones admitted to this Cycle, the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after a sentence-change approval and after a reopened whole-Outline approval (`개요 전체`), only features whose basis changed (and neighbours as before) re-check, while final review always runs.
+A feature's pass basis hashes everything its pass rests on: its own directory files (without the generated decision list), directly linked `기준` and sections of other requirements supplied to the feature, external rules (plus pinned contract excerpts and `위임:`), terms rows whose preferred word, forbidden word or code name occurs in the feature's files, its decision stories (§5), the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after a sentence-change approval and after a reopened whole-Outline approval (`개요 전체`), only features whose basis changed (and neighbours as before) re-check, while final review always runs.
 
 ### Opt-in sliced authority
 
@@ -408,8 +408,17 @@ Definite failures can take failure edges; an unknown outcome stays unresolved, n
   executor. The Cycle EvalOfficer is gated separately and must be independent of the graph and of
   every internal composite executor. Internal provider launches stay Operation-local (`launches.jsonl`).
 
-Outline receives accepted owner decisions. Feature nodes receive the full text of mapped accepted
-the relevant stories. An invalid declared Outline file list gets a corrective
+Outline receives every valid and waiting story. All turns of a feature (Detail, `find_fix`, review and `fix`)
+receive the full text of one set of stories, which its pass basis (§4) also uses:
+
+- the valid stories that concern the feature;
+- of the waiting stories admitted to this Cycle, those that name the feature, as a whole or in one item, and
+  those with an item assigned to it;
+- such a story after a Cycle has applied it, with or without `## 결정`, so that closing it does not
+  invalidate the pass.
+
+For a waiting story the text says which items are the feature's work in this Cycle. Without one, the story is
+information, not a task. An invalid declared Outline file list gets a corrective
 prompt. Outline and feature nodes returning `needs_human: true` must include a blocking question.
 
 ### Scoped execution contract (`scope`)
@@ -524,8 +533,8 @@ One Work is one Outline round. Each segment runs `write` → `commit`. The write
    `check_failed`. After a passing check the status is `outlined`; the Work is `complete` if both
    criteria are met and otherwise returns to the Director without another correction. Technical
    or unresolved effect stops can yield `failed`.
-4. **Post-step:** write all returned questions, mark the non-declined confirmed reopening stories (`개요 다시 조정`)
-   directions applied only after a passing check, regenerate `현재-상태.md`, commit records and
+4. **Post-step:** write all returned questions, mark the confirmed reopening stories (`개요 다시 조정`) whose directives were not
+   declined applied, only after a passing check, regenerate `현재-상태.md`, commit records and
    send the Outline round notice. The result carries status, final commit, mechanical failures,
    question IDs, unapplied directions and proposals.
 
@@ -607,8 +616,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    Failed/conflicted, out-of-scope, question-blocked and outline-proposal drafts are kept, not
    merged; cycle records name their branches (worktree paths derive from them). Serialize returned
    questions before gating for inline focused and micro Cycles. Full Cycles instead
-   send questions and Outline proposals to integrated review as an inbox. Features that submit them
-   do not pass. Mark a work-item story applied only if every recipient Detail reports
+   send questions and Outline proposals to integrated review as an inbox. A feature
+   with a blocking question does not pass; one with only proposals can (see `spec_feature`).
+   Mark a work-item story applied only if every recipient Detail reports
    `applied` or `not_needed` with reasons and every recipient passes and merges. Managed plans
    record that evidence cumulatively per directive; the story remains queued until every directive
    is done. Snapshot the merged commit and its exact `spec/` digest.
@@ -731,7 +741,7 @@ A passing review returns `verified_commit`. Full and writable focused runs may r
 `fix → commit_fix → review` within `review_budget` (`5` by default). Micro and review-only runs do
 not route to `fix`.
 `needs_human` and scope violations go to `finalize` without a pass. So do Detail outline proposals,
-except in a managed Cycle: there the feature's own files still get their review and can merge, while
+except in the first Detail and in a managed Cycle: there the feature's own files still get their review and can merge, while
 the proposals reach the integrated review through the `inbox`.
 Never widen scope on failure.
 
@@ -762,7 +772,7 @@ Never widen scope on failure.
   feature directory otherwise; unstaged files are preserved automatically on commit), `ctx/` (the read-only
   graph outline and only linked nodes—with foreign REQs narrowed to linked `#anchor` sections or core above
   `## 세부`—feature metadata, applicable tasks and decision stories, findings and diff), optional `source/` evidence
-  and `result/`. Do not stage unrelated feature files, Git data or the brief.
+  and `result/`. Do not stage unrelated feature files, Git data or the intake story.
 - **Scope checks:** apart from the node's result in `result/`, writers may create, edit, rename or delete
   files only under `work/` (`<n>-<이름>.md`, `REQ-<m>-<이름>.md`, `기준/기준-<n>-<nn>-<이름>.md`); the reviewer
   may change nothing. Trusted Activities check the folder, reject out-of-scope changes or extra files

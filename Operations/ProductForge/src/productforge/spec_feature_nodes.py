@@ -487,47 +487,50 @@ def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def format_adjust_context(
     project_dir: Path, direction_ids: list[str], *, only: set[str] | None = None,
 ) -> tuple[str, dict[str, list[str]]]:
-    """Adjust directions (full text) and the directive ids each must report on."""
+    """The items a feature must report on, by story; `ctx/decisions.md` has the stories themselves."""
     if not direction_ids:
         return "(none)", {}
-    data = records.Records.from_dir(project_dir)
-    all_dirs = {item["id"]: item for item in data.work_items()}
+    rows = {item["id"]: item for item in records.Records.from_dir(project_dir).work_items()}
     sections: list[str] = []
     directive_ids: dict[str, list[str]] = {}
     for d_id in direction_ids:
-        item = all_dirs.get(d_id)
+        item = rows.get(d_id)
         if item is None:
             raise ValueError(f"Direction {d_id!r} not found in {project_dir / records.DIRECTORY}")
-        if item.get("kind") != "adjust":
-            raise ValueError(f"Direction {d_id!r} has kind {item.get('kind')!r}, expected 'adjust'")
-        lines = ([data.stories[d_id].authored, "Items to report:"] if only is None
-                 else [f"### {d_id}: assigned items only"])
-        ids: list[str] = []
-        for idx, raw in enumerate(item.get("directives", []), start=1):
-            match = re.match(r"^(D[1-9][0-9]*):\s*(.*)$", str(raw).strip())
-            label, body = (match.group(1), match.group(2).strip()) if match else (f"D{idx}", str(raw))
-            item_id = f"{d_id}/{label}"
-            if only is None or item_id in only:
-                ids.append(item_id)
-                lines.append(f"- {item_id}: {body}")
-        if ids or only is None:
-            directive_ids[d_id] = ids
-            sections.append("\n".join(lines))
+        if item["kind"] != "adjust":
+            raise ValueError(f"Direction {d_id!r} has kind {item['kind']!r}, expected 'adjust'")
+        chosen = [text for text in item["directives"] if only is None or f"{d_id}/{text.partition(': ')[0]}" in only]
+        if chosen:
+            directive_ids[d_id] = [f"{d_id}/{text.partition(': ')[0]}" for text in chosen]
+            sections.append("\n".join([f"### {d_id}: items to report", *(f"- {d_id}/{text}" for text in chosen)]))
     if only is not None and only != {item for ids in directive_ids.values() for item in ids}:
         raise ValueError("Assigned directive missing from its owner record")
     return "\n\n".join(sections) or "(none)", directive_ids
 
 
-def format_decisions_context(
-    project_dir: Path, ids: list[str], band: tuple[int, int]
-) -> str:
-    """Give a feature its valid decisions and only the waiting stories pinned for this turn."""
-    data = records.Records.from_dir(project_dir)
-    layout = spec_layout.from_project_dir(project_dir)
-    feature = next((feat.number for feat in layout.features if feat.band == band), None)
-    pinned = set(ids)
-    selected = {story.id: story for story in data.valid(feature) + [s for s in data.waiting(feature) if s.id in pinned]}
-    return "\n\n".join(story.authored for story in selected.values()) or "(없음)"
+def format_decisions_context(project_dir: Path, ids: list[str], assigned: Mapping[str, list[str]] = {}) -> str:
+    """The full text of a feature's stories; a waiting one says which of its items are this feature's work."""
+    stories = records.Records.from_dir(project_dir).stories
+    sections = []
+    for sid in ids:
+        if sid not in stories:
+            raise ValueError(f"{sid}: decision story not found in {project_dir / records.DIRECTORY}")
+        note = ""
+        if stories[sid].status == "반영-기다림":
+            note = (f"[{sid}: this feature's work in this Cycle is {', '.join(assigned[sid])}. Any other item is information, not a task.]\n"
+                    if assigned.get(sid) else
+                    f"[{sid}: information, not a task. This Cycle gives this feature none of its items: "
+                    "do not carry them out here or report them as missing.]\n")
+        sections.append(note + stories[sid].authored)
+    return "\n\n".join(sections) or "(없음)"
+
+
+def _story_context(ctx: FeatureContext, state: SpecFeatureState) -> tuple[str, str, dict[str, list[str]]]:
+    """What every turn of the feature reads: its items, its stories and the item ids by story."""
+    project_dir = ctx.worktree / ctx.project
+    items, assigned = format_adjust_context(project_dir, list(state.get("adjustments", [])),
+                                            only=set(state.get("directives", [])) if state.get("goal") else None)
+    return items, format_decisions_context(project_dir, list(state.get("decisions", [])), assigned), assigned
 
 
 @dataclass(frozen=True)
@@ -856,10 +859,7 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths. "
-        "If a direction or requirement needs another feature's `기준` file that is not visible under `ctx/references/`, "
-        "do not guess its path, duplicate its rule, fail review, or ask the owner (`needs_human`): link that feature's "
-        "`<n>-<이름>.md` document and list the missing `기준` in `evidence_requests` so the integrated review requests "
-        "the exact link after both features are merged. "
+        "The temporary link rule of `pf-spec-graph` also holds for directions. "
         "`defines` lists the shared code names this feature must define via `코드 이름:` in a `기준/` file; other features rely on them. "
         "`defined_elsewhere` maps each other name to the feature that defines it: link that 기준 when it is supplied, "
         "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
@@ -1434,9 +1434,7 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
                                     **{key: state[key] for key in ("defines", "defined_elsewhere") if state.get(key)},
                                     **({"contract_references": state["contract_references"]} if state.get("contract_references") else {})})
         if directives:
-            files["directions.md"], _ = format_adjust_context(
-                ctx.worktree / ctx.project, list(state.get("adjustments", [])), only=set(directives),
-            )
+            files["directions.md"] = _story_context(ctx, state)[0]
     return files
 
 
@@ -1463,12 +1461,7 @@ async def run_feature_detail(
     """Detail one feature (`spec_draft_full`): first write-up, improvement mode, or scoped edit."""
     try:
         ctx = await load_context(state)
-        project_dir = ctx.worktree / ctx.project
-        adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get("adjustments", [])),
-                                                          only=set(state.get("directives", [])) if state.get("goal") else None)
-        decisions_text = format_decisions_context(
-            project_dir, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
-        )
+        adjust_text, decisions_text, directive_ids = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
@@ -1595,9 +1588,7 @@ async def run_feature_find_fix(
         if is_scoped(state) or state.get("review_only") or (state.get("goal") and state.get("review_baseline")):
             raise ValueError("find_fix is not permitted for this feature task")
         ctx = await load_context(state)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1694,9 +1685,7 @@ async def run_feature_review(
     review_num = int(state["reviews"]) + 1
     try:
         ctx = await load_context(state, include_findings=review_num > 1)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
@@ -1900,9 +1889,7 @@ async def run_feature_fix(
         if state.get("review_only"):
             raise ValueError("fix is not permitted in a review-only task")
         ctx = await load_context(state, include_findings=True)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, [*state.get("decisions", []), *state.get("adjustments", [])], ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""

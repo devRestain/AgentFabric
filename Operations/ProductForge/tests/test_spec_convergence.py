@@ -492,6 +492,8 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             if scenario == "bad-directions":
                 assert run.calls.count(("integrated_review", 1)) == 2
                 assert rows[-1]["integrated"]["directions"] == [] and rows[-1]["integrated"]["findings"] == first_findings
+                [why] = [text for text in rows[-1]["gate"]["failures"] if "still invalid after one correction: " in text]
+                assert why.partition("correction: ")[2]
 
 
 async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
@@ -722,7 +724,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
         path.write_text(path.read_text() + "\n`batch_id`를 기록합니다.\n")
     commit(run.checkout, "demo")
     direction(run.checkout, "결정-003", "adjust", "queued")
-    before = {fid: specs.feature_requirements(run.directory, fid) for fid in ("alpha", "bravo", "charlie")}
+    before = {feat.id: feat.req_files for feat in specs.parse_index(run.directory).features}
     fnum = {"alpha": 1, "bravo": 2, "charlie": 3}
 
     def feature(_wf, fid, node, cwd, task):
@@ -773,7 +775,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     assert [row["text"] for row in first["inbox"]] == ["기록 방식을 확인해 주세요."]
     assert result["outcome"] == "complete", [(c["stop_reason"], c["gate"]["failures"]) for c in run.cycles()]
     assert [path.parent.parent.name for path in run.directory.glob("spec/기능/*/기준/기준-*.md")] == ["2-bravo"]
-    assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before
+    assert {feat.id: feat.req_files for feat in specs.parse_index(run.directory).features} == before
 
 
 @pytest.mark.parametrize("status, later", [("obsolete", ""), ("unresolved", "obsolete"), ("unresolved", "resolved")])

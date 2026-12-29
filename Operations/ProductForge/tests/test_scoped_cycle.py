@@ -145,7 +145,7 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
     if old_basis:
         return "sha256:" + sha256(f"evidence-set-v1:{fid}:{source_commit}".encode()).hexdigest()
     return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
-                                   decisions={}, source_commit=source_commit, evidence=evidence or [])
+                                   source_commit=source_commit, evidence=evidence or [])
 
 
 def _outline_reopening_repo(path):

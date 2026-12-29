@@ -57,13 +57,13 @@ def sentence_change(raw: bytes, row: dict) -> bytes:
 
     if headings(old) != headings(new):
         raise ValueError("문장 수정으로는 제목을 바꿀 수 없습니다. 개요를 다시 조정하세요.")
-    if spec_layout.parse_outline_features(old) != spec_layout.parse_outline_features(new):
-        # Number, links and meaning must stay fixed; physical row numbers can move.
-        def rows(text):
-            return [(row.number, row.title, row.link, row.summary, row.location)
-                    for row in spec_layout.parse_outline_features(text)]
-        if rows(old) != rows(new):
-            raise ValueError("문장 수정으로는 기능 목록을 바꿀 수 없습니다. 개요를 다시 조정하세요.")
+
+    def features(text):  # A row may move to another line, but not change.
+        return [(row.number, row.title, row.link, row.summary, row.location)
+                for row in spec_layout.parse_outline_features(text)]
+
+    if features(old) != features(new):
+        raise ValueError("문장 수정으로는 기능 목록을 바꿀 수 없습니다. 개요를 다시 조정하세요.")
     return new.encode("utf-8")
 
 
@@ -138,7 +138,6 @@ def apply(project_dir: Path, sid: str, answer: str, *, digest: str, root: Path |
         paths = [f"{project}/{story.path}", f"{project}/{spec_admission.OUTLINE}"]
         return records.commit_files(repo, base, dict(zip(paths, (text, outline), strict=True)),
                                     f"spec({project}): 개요 문장 수정 {sid}")
-
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -316,7 +316,6 @@ class _Work:
         return [{"question_index": index, "story_ids": records.match_questions(data, question)}
                 for index, question in enumerate(questions, 1)]
 
-
     def cleanup_tasks(self, final: dict, contract: core.AdoptedCore, target: dict, head: str) -> list[dict]:
         tasks, receipts = [], {}
         for path in sorted((self.records / "ExecutionReceipt").glob("*.json")):

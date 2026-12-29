@@ -214,8 +214,7 @@ def test_valid_outline_passes_and_layout_is_typed(project):
         (1, "search", SEARCH_DOC_PATH, (100, 199), "문서를 찾습니다."),
         (2, "save-note", SAVE_DOC_PATH, (200, 299), "메모를 저장합니다."),
     ]
-    assert specs.feature_requirements(project, "search") == ["REQ-100", "REQ-101"]
-    assert specs.feature_requirements(project, "save-note") == ["REQ-200"]
+    assert layout.by_id["search"].req_files == (SEARCH_REQ_100_PATH, SEARCH_REQ_101_PATH)
 
 
 @pytest.mark.parametrize("band", ["REQ-100..REQ-199", "REQ-100–REQ-199", "REQ-100 — REQ-199",
@@ -374,13 +373,6 @@ def test_day1_skeleton_feature_without_reqs_passes_outline_check(project):
     assert specs.outline_check(project) == []
 
 
-@pytest.mark.parametrize("damage", ["## REQ-100 제목", "# REQ-101: 중복", "```"])
-def test_feature_requirements_fail_closed(project, damage):
-    write(project, f"spec/{SEARCH_REQ_100_PATH}", SEARCH_REQ_100 + damage + "\n")
-    with pytest.raises(ValueError):
-        specs.feature_requirements(project, "search")
-
-
 @pytest.mark.parametrize(("text", "gap"), [
     (SEARCH_REQ_101, False),
     (SEARCH_REQ_101.replace("- AC-101-1: 없으면 빈 목록이 나옵니다.\n  - Verify: 목록 길이가 0입니다.\n", ""), True),
@@ -417,16 +409,8 @@ def test_reads_reject_symlinked_directories(project, tmp_path):
     (project / f"spec/{SEARCH_DIR}").rename(outside)
     (project / f"spec/{SEARCH_DIR}").symlink_to(outside)
     with pytest.raises(ValueError, match="link or special file"):
-        specs.feature_requirements(project, "search")
-    with pytest.raises(ValueError):
         specs.feature_files(project, "search")
     assert_outline_failure(project, "found link or special file")
-
-
-def test_feature_requirements_rejects_unknown_ids(project):
-    for fid in ("../Outline", "missing", "Search"):
-        with pytest.raises(ValueError):
-            specs.feature_requirements(project, fid)
 
 
 # --- Owner records --------------------------------------------------------------

@@ -243,11 +243,10 @@ class MergePassedFeaturesInput:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
     prior_bases: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
-    decisions: dict[str, dict[str, str]] = field(default_factory=dict)
+    decisions: dict[str, list[str]] = field(default_factory=dict)  # stories in the pass basis per feature
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_writes: list[str] = field(default_factory=list, metadata={"omit_empty": True})
-    adjustments: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     shared_commit: str = field(default="", metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 
@@ -308,6 +307,7 @@ class IntegratedReviewOutput(TypedDict):
     previous: NotRequired[list[Previous]]
     inbox_rulings: NotRequired[list[dict[str, Any]]]  # packet positions, not recorded I-IDs
     removed_directions: NotRequired[list[str]]
+    rejection: NotRequired[str]  # why the directions of an `invalid_directions` stop were refused
     stop_reason: NotRequired[Literal["invalid_directions", "error"]]
     base_commit: NotRequired[str]
     changed_nodes: NotRequired[list[str]]

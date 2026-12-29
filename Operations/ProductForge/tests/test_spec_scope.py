@@ -114,20 +114,11 @@ def test_detail_scope():
 
 
 BASIS_INPUT = {"feature_basis": "기능\r\n".encode(),
-               "decisions": {"ADR-2": "blob-2", "ADR-1": "blob-1"},
                "source_commit": BASE, "evidence": ["src/a.py", "src/b.py"]}
-
-
-def test_basis_is_stable_across_adr_mapping_order():
-    digest = spec_scope.basis_digest(**BASIS_INPUT)
-    assert digest.startswith("sha256:") and len(digest) == 71
-    assert digest == spec_scope.basis_digest(**{**BASIS_INPUT, "decisions": {"ADR-1": "blob-1", "ADR-2": "blob-2"}})
 
 
 @pytest.mark.parametrize(("key", "value"), [
     ("feature_basis", "기능\n".encode()),
-    ("decisions", {"ADR-2": "blob-2", "ADR-1": "new-blob"}),
-    ("decisions", {"ADR-3": "blob-2", "ADR-1": "blob-1"}),
     ("source_commit", "b" * 40), ("evidence", ["src/a.py"]),
     ("evidence", ["src/a.py", "src/b.py", "src/c.py"]), ("evidence", ["src/a.py", "src/c.py"]),
 ])

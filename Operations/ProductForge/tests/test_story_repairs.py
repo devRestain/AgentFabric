@@ -162,7 +162,33 @@ async def test_preparation_gives_the_manager_and_the_features_the_same_stories(r
                                                           adjustments=["결정-001"], mode="full"), root=repo.parent)
     assert prepared["rework"]["directive_features"] == {"결정-001/D2": ["alpha", "beta"]}
     assert prepared["rework"]["story_features"] == {"결정-001": ["beta"]}
-    assert prepared["feature_decisions"] == {"alpha": [], "beta": ["결정-001"]}
+    # An item can name a feature that the story as a whole does not.
+    assert prepared["feature_decisions"] == {"alpha": ["결정-001"], "beta": ["결정-001"]}
+
+
+@pytest.mark.parametrize("decision", ["하루 단위.", ""])
+def test_a_feature_keeps_one_set_of_stories_when_a_story_is_applied(repo, decision):
+    demo = repo / "demo"
+    fx.story(demo, 1, status="반영-기다림", features=(1,), words=["x"], decision=decision, tasks=["고친다."])
+    fx.story(demo, 2, status="반영-기다림", features=(1,), words=["y"], tasks=["나중에 한다."])
+    commit(repo, "demo/결정")
+    numbers = {"alpha": 1, "beta": 2, "gamma": 3}
+
+    def stories(pinned, delivered):
+        return {fid: read(repo).for_feature(n, fid, pinned, delivered) for fid, n in numbers.items()}
+
+    # The Manager gives the item to beta, which the story does not name; alpha is named but gets none.
+    plan = {"feature_decisions": stories(["결정-001"], {}), "adjustments": ["결정-001"], "scope": {},
+            "managed_assignments": {"beta": {"adjustments": ["결정-001/D1"]}}, "detail_reasons": {"beta": ["x"]}}
+    used = {fid: spec_cycle_method._feature_stories(plan, fid) for fid in numbers}
+    assert used == {"alpha": ["결정-001"], "beta": ["결정-001"], "gamma": []}
+    before = {fid: basis(repo, fid, used[fid]) for fid in ("alpha", "beta")}
+    cycle(repo, decision="continue", adjustments={"결정-001": {
+        "status": "applied", "features": {"beta": "applied"}, "directives": {"D1": "applied"}}})
+    records.apply_work_items(demo, ["결정-001"])
+    commit(repo, "demo")
+    after = stories([], integration_plan.delivered_stories(specs.parse_cycles(demo), read(repo)))
+    assert after == used and {fid: basis(repo, fid, after[fid]) for fid in before} == before
 
 
 def test_a_named_feature_without_a_verdict_keeps_an_unmanaged_item_open():
@@ -196,7 +222,9 @@ def test_a_replaced_item_is_withdrawn_and_the_rest_closes_the_story(repo):
     items = read(repo).queued()
     assert integration_plan.open_adjust_directives(items, []) == {
         "결정-001/D1": "최근 순으로 정렬한다.", "결정-002/D1": "한 쪽에 50건을 보여 준다."}
-    shown, _ = spec_feature_nodes.format_adjust_context(demo, ["결정-001"])
+    items_shown, assigned = spec_feature_nodes.format_adjust_context(demo, ["결정-001"])
+    assert "20건" not in items_shown and assigned == {"결정-001": ["결정-001/D1"]}
+    shown = spec_feature_nodes.format_decisions_context(demo, ["결정-001"], assigned)
     assert "20건을" not in shown and "- 2: 이제 결정-002에서 정합니다." in shown
     assert "20건을" in read(repo).stories["결정-001"].sections["할 일"]  # the record keeps the text
     assert integration_plan.adjustment_completed(items[0], {"결정-001/D1": "applied"})
@@ -228,9 +256,9 @@ def test_whole_replacement_reads_naturally_for_every_number(repo):
 # --- digest, basis and the generated list -------------------------------------------
 
 
-def basis(repo, fid, pinned=()):
+def basis(repo, fid, stories_read=()):
     files, stories = spec_graph_inputs.committed(repo, "demo", git(repo, "rev-parse", "HEAD"))
-    return spec_graph.feature_basis(spec_graph.build(files, story_files=stories), fid, pinned)
+    return spec_graph.feature_basis(spec_graph.build(files, story_files=stories), fid, stories_read)
 
 
 @pytest.mark.asyncio
@@ -239,7 +267,8 @@ async def test_the_record_step_refreshes_lists_without_undoing_convergence(repo)
     fx.story(demo, 1, status="반영-기다림", features=(1,), words=["x"], decision="하루 단위.", tasks=["고친다."])
     base = commit(repo, "demo")
     digest = spec_digest(demo)
-    before = {fid: basis(repo, fid, ["결정-001"]) for fid in ("alpha", "beta")}
+    sets = {"alpha": ["결정-001"], "beta": []}
+    before = {fid: basis(repo, fid, sets[fid]) for fid in sets}
     out = cycle_record(1, decision="converged", digest=digest, approval="승인-1", results={"alpha": "pass", "beta": "pass"})
     out["integrated"]["pins"] = fx.review_pins(demo, approval_id="승인-1", tasks=["결정-001"])
     out["final"] = final_pass(digest)
@@ -254,7 +283,7 @@ async def test_the_record_step_refreshes_lists_without_undoing_convergence(repo)
     assert "시험 이야기 1" in (repo / document).read_text()
     assert records.refresh_feature_lists(demo) == []
     assert spec_digest(demo) == digest and modes.derive_mode(repo, "demo")["mode"] == "READY"
-    assert {fid: basis(repo, fid) for fid in before} == before
+    assert {fid: basis(repo, fid, sets[fid]) for fid in sets} == before
     assert await _diff_changed_features(repo, "demo", base, done["commit"]) == []
     path = repo / document
     path.write_text(path.read_text().replace("\n## 지금", "\n글을 고쳤다.\n\n## 지금", 1))
@@ -263,20 +292,11 @@ async def test_the_record_step_refreshes_lists_without_undoing_convergence(repo)
         await commit_v2_records_activity(CommitV2RecordsInput(worktree=str(repo), project="demo", label="cycle-records", round=2))
 
 
-def test_only_waiting_stories_of_this_cycle_are_in_a_basis(repo):
-    demo, before = repo / "demo", basis(repo, "beta")
-    fx.story(demo, 1, status="반영-기다림", features=(2,), words=["x"], decision="하루 단위.", tasks=["고친다."])
-    commit(repo, "demo/결정")
-    pinned = basis(repo, "beta", ["결정-001"])
-    assert basis(repo, "beta") == before != pinned
-    assert basis(repo, "alpha", ["결정-001"]) == basis(repo, "alpha")
-    band = (200, 299)
-    assert "하루 단위." not in spec_feature_nodes.format_decisions_context(demo, [], band)
-    assert "하루 단위." in spec_feature_nodes.format_decisions_context(demo, ["결정-001"], band)
-    story = read(repo).stories["결정-001"]
-    (demo / story.path).write_bytes(records.revise_state(story, "반영됨", changes="- C-1"))
-    commit(repo, "demo/결정")
-    assert basis(repo, "beta") == pinned
+def test_only_waiting_stories_of_this_cycle_are_read(repo):
+    fx.story(repo / "demo", 1, status="반영-기다림", features=(2,), words=["x"], decision="하루 단위.", tasks=["고친다."])
+    data = read(repo)
+    assert data.for_feature(2, "beta", [], {}) == [] and data.for_feature(2, "beta", ["결정-001"], {}) == ["결정-001"]
+    assert data.for_feature(1, "alpha", ["결정-001"], {}) == []
 
 
 # --- exact words and questions -------------------------------------------------------

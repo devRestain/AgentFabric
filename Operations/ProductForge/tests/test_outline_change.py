@@ -396,8 +396,8 @@ async def test_pass_reuse_follows_basis_across_outline_edit_and_reopened_approva
     # Compute exact bases for alpha and beta at C-1 and record C-1 as passed & merged.
     files_map, adrs_map = spec_graph_inputs.committed(r, "demo", c1_head)
     g = spec_graph_inputs.inputs(files_map, adrs_map, "demo").build()
-    b_alpha = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(g, "alpha"), decisions={}, source_commit="", evidence=[])
-    b_beta = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(g, "beta"), decisions={}, source_commit="", evidence=[])
+    b_alpha = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(g, "alpha"), source_commit="", evidence=[])
+    b_beta = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(g, "beta"), source_commit="", evidence=[])
     c1 = {
         "cycle": 1, "workflow_id": "wf-1", "base_commit": c1_head, "final_commit": c1_head,
         "outline_approval": "승인-2", "digest": "sha256:" + "0" * 64,
