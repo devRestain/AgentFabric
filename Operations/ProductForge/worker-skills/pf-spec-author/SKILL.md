@@ -20,8 +20,8 @@ Let the owner judge the product and its decisions without opening another file. 
 
 | Part, in this order | What to show |
 |---|---|
-| Opening, before the first H2 | Product title, what it does, whom it helps and why, in plain words. Give one concrete, clearly imaginary example (`예를 들어`) in two or three sentences—names the owner knows, one everyday event, what the product does with it and what the owner sees and chooses—so the whole product is clear before the diagram; never suggest a feature or limit that does not exist. Outline what the owner decides and how far this version goes in short sentences, without packing all items into one list or using terms explained later. Until built, write `만듭니다`, never that it works now. |
-| `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show only the main steps in chapter order, the owner decisions and what follows each answer, using words clear at first glance. Leave out internal hand-offs. |
+| Opening, before the first H2 | Product title, what it does, whom it helps and why, in plain words. Give one concrete, clearly imaginary example (`예를 들어`) in two or three sentences—names the owner knows, one everyday event, what the product does with it and what the owner sees and chooses—so the whole product is clear before the diagram. Show only what this version really does, call a participant by its role when no known name fits, and add no value or choice the specification does not have. Outline what the owner decides and how far this version goes in short sentences, without packing all items into one list or using terms explained later. Until built, write `만듭니다`, never that it works now. |
+| `## 한눈에 보기` | One fenced `mermaid` diagram starting with `flowchart` or `graph`. Show only the main steps in chapter order, the owner decisions and what follows each answer, including no, using words clear at first glance. Leave out internal hand-offs. |
 | `## 1. <장 제목>` ... | One chapter per stage, in the order things happen. Work done only while building or operating goes in a last chapter. |
 | `## 이번 버전의 범위` | One table with the columns `이번에 만듭니다`, `소유자가 승인하면 켭니다`, `다음에 합니다`, `하지 않습니다`; omit an empty middle column. Each cell is one short item; rows need not match across. Under `하지 않습니다`, list only what the owner might otherwise expect and no chapter has already ruled out. |
 | `## 다른 곳에서 만나는 이름` (optional) | A two-column table from a plain name on this page to the formal name in other documents, screens or messages. Omit proper nouns kept as-is. |
@@ -32,9 +32,9 @@ Let the owner judge the product and its decisions without opening another file. 
 1. Explain in prose what happens, when, and what the owner sees or gets. Introduce a place or concept where first needed—never refer forward to a term explained later. Pick up the opening example by name only where it makes a choice easier to picture.
 2. End the explanation with `자세한 내용: [<기능 이름>](features/<fid>/index.md), ...`, comma-separated, keeping map names. Each mapped feature appears once, in its chapter; an unlinked name means `기존 방식 유지`.
 3. For each owner decision, add `### 소유자가 정하는 것: <이름>`: how the owner learns of it, what they see on screen (and why any split status matters), and what each choice does including declining. For three or more choices, use a list (`- **보류:** ...`), stating any shared non-approval outcome once outside the bullets.
-4. For failures and exceptions, add `### 문제가 생기면` with one distinct failure per bullet (`- **받는 도중에 끊겼다면,** ...`), stating what the owner notices and whether they must act. Never keep a combined failure bullet just to protect old `근거:` lines—split the bullet and update the matching `근거:` names in the features in the same Outline.
+4. For failures and exceptions, add `### 문제가 생기면` with one distinct failure per bullet (`- **받는 도중에 끊겼다면,** ...`), stating what the owner notices and whether they must act. Split a combined bullet even if its name is cited.
 
-Order 3 and 4 as needed, and omit either when empty. Give every feature, decision, situation and scope item a distinct name.
+Order 3 and 4 as needed, and omit either when empty. Give every feature, decision, situation and scope item a distinct name. When you split or rename one, update every `근거:` line that cites it. In a narrow Outline, apply this style only to text the scope lets you change; if a needed rename or its `근거:` lines lie outside, keep the name and report it in `proposals`.
 
 **Depth and negative guarantees.** The page is for deciding, not building. Shorten by leaving out what the owner cannot use for a decision, never by squeezing more into a sentence, and move internal enforcement (keys, signatures, locks, formats, internal parts, unseen states) to the linked feature. Never add claims the specification does not support.
 
@@ -52,7 +52,7 @@ Order 3 and 4 as needed, and omit either when empty. Give every feature, decisio
 
 - Give each sentence one main job with commas at natural pauses. Use a connector only when it names a real cause, contrast, order, or example; otherwise order the sentences so none is needed, or join two small facts naturally.
 - Ordinary Korean clause endings (`-고`, `-면`, `-지만`, `-어서`) are fine for two closely tied facts; ban only chains of three or more clauses, four-item list dumps, and nested modifiers. Unpack stacked nouns into verbs (`결과를 확인하지 못했다면, 자동으로 다시 보내지 않습니다`).
-- Rewording must never change what is compared, decided or refused.
+- Rewording must never change what is compared, decided, refused or promised. Check each reworded sentence against the feature documents.
 
 Example:
 
@@ -82,7 +82,7 @@ Before reporting, read the page aloud as an owner who knows no other document:
 2. Would I actually say every word and connector aloud to a friend, with no term used before it is explained?
 3. Does every failure bullet cover one problem, and does every decision speak from what the owner sees and does?
 4. Is every real promise kept (with no unsupported additions), and is no negative guarantee or rule repeated twice?
-5. On a revision: do all owner-approved decisions, limits, promises and `pf-spec-graph` links/headings hold (with any split failure names ready to update matching `근거:` lines)?
+5. On a revision: do all owner-approved decisions, limits, promises and `pf-spec-graph` links/headings hold (including the `근거:` lines of every split or renamed item)?
 
 ### Feature overviews
 

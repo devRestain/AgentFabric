@@ -73,8 +73,12 @@ KEEP = "D1: 정렬은 그대로 두고 빈 검색 안내만 고칩니다."
     (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {}, "directives": {"D1": "applied"}}}}, False),
     (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {}, "directives": {
         "D1": "not_applied", "D2": "applied"}}}}, True),  # Only its other directive ran.
-    (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {}}}}, False),  # Older evidence cannot tell.
-    (KEEP, {"inputs": {"adjustments": ["D-3"]}}, False),
+    # Bootstrap, failed, unmerged and merged Cycles that record only features.
+    (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {}}}, "merged": []}, True),
+    (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {"search": "not_applied"}}}, "merged": ["search"]}, True),
+    (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {"search": "applied"}}}, "merged": []}, True),
+    (KEEP, {"adjustments_status": {"D-3": {"status": "queued", "features": {"search": "applied"}}}, "merged": ["search"]}, False),
+    (KEEP, {"inputs": {"adjustments": ["D-3"]}}, False),  # Older evidence cannot tell.
     ("D1: I-1-1 대신 오래된 순으로 보여 줍니다.", {}, False),
 ])
 async def test_a_replacement_cancelled_before_it_ran_keeps_the_choice_on_show(tmp_path, new, earlier, kept):
