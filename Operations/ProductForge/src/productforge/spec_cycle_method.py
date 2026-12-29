@@ -305,7 +305,7 @@ def _feature_record(out: dict, *, managed: bool = False) -> dict:
 def _merge_inputs(segment, *_):
     plan = segment.data["plan"]
     outputs = {fid: segment.results[f"feature.{fid}"] for fid in plan["verify_scope"]}
-    features = {fid: _feature_record(result, managed=fid in plan.get("managed_assignments", ()))
+    features = {fid: _feature_record(result, managed=not plan["scope"] and (fid in plan.get("managed_assignments", ()) or result["detail_ran"]))
                 for fid, result in outputs.items()}
     segment.data.update(outputs=outputs, features=features)
     order = list(features)

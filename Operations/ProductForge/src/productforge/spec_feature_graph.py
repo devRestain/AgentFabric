@@ -677,8 +677,8 @@ async def commit_fix_node(state: SpecFeatureState) -> dict[str, Any]:
 
 
 def _proposal_stops(state: SpecFeatureState) -> bool:
-    """A managed Cycle passes proposals to the integrated review; the feature's own files still get theirs."""
-    return bool(state.get("outline_proposals")) and not state.get("goal")
+    """A full Cycle (first Detail or managed) passes proposals to the integrated review; the feature's own files still get theirs."""
+    return bool(state.get("outline_proposals")) and not (state.get("goal") or state.get("first_detail"))
 
 
 def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -> str:

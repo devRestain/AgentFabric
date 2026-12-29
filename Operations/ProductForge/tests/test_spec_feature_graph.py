@@ -392,6 +392,17 @@ async def test_managed_detail_with_a_proposal_still_gets_its_review(temporal_env
 
 
 @pytest.mark.asyncio
+async def test_first_detail_with_a_proposal_still_gets_its_review(temporal_env, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
+    script = Script(repo, reviews=[PASS])
+    script.detail = {"proposals": ["기능 2의 요구사항에서 이 기준을 연결해 주세요."]}
+    result, _ = await run_child(temporal_env, repo, script, run_detail=True, first_detail=True)
+    assert script.calls[-1][0] == "review" and result["result"] == "pass"
+    assert result["verified_commit"] == git(repo, "rev-parse", "HEAD")
+    assert result["outline_proposals"] == ["기능 2의 요구사항에서 이 기준을 연결해 주세요."]
+
+
+@pytest.mark.asyncio
 async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(temporal_env, tmp_path: Path) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
