@@ -344,10 +344,10 @@ def classify_trust_dialog(status: PaneStatus, screen: str) -> list[str] | None:
     if "bypass permissions" in low and "yes, i accept" in low and "no, exit" in low:
         return ["down", "enter"]
 
-    # Claude's folder trust check also lists "No, exit" before "Yes, I trust this folder";
+    # Claude's trust check also lists "No, exit" before "Yes, I trust this folder" (or "repository");
     # Enter alone would choose No and end the session.
-    if "no, exit" in low and "yes, i trust this folder" in low and (
-        low.index("no, exit") < low.index("yes, i trust this folder")
+    if "no, exit" in low and "yes, i trust this" in low and (
+        low.index("no, exit") < low.index("yes, i trust this")
     ):
         return ["down", "enter"]
 
