@@ -116,7 +116,7 @@ approval changes. For a story, stage only the exact created or changed paths
 (including the old name if answered); inspect all staged paths before commit.
 If the Outline parses, regenerate feature lists with `records features` and
 review and commit only those generated sections (a Cycle refreshes them in its
-own record commit; they are outside the spec digest and every pass basis). Then regenerate the owner
+own record commit). Then regenerate the owner
 view from the resulting commit, with the observed PR facts:
 
 ```sh

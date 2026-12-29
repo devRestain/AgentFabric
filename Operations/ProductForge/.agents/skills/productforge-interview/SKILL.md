@@ -38,11 +38,11 @@ Follow the Director SOUL, `SPEC.md` §§3–4 and `spec-git`. Use `PY`, `PW` and
    ```
 
    Use `결정` for product choices, not instructions to edit the spec; put
-   those instructions in `할 일`. `features` says whom the decision concerns; an
-   item that must be done in certain features names them: `- 2 (기능 1, 3): …` or `- 2 (모든 기능): …`.
+   those instructions in `할 일`. Name the features of an
+   item that must be done in certain features (`SPEC.md` §4 has the form and its effect).
    If a new story changes an earlier one, name it in the situation and run
-   `records "$P" replace "$OLD" "$DECISION" [--part "$PART"]` to annotate it.
-   `--part "할 일 <n>"` withdraws that waiting item; any other part text is only a note.
+   `records "$P" replace "$OLD" "$DECISION" [--part "$PART"]` to annotate it;
+   only `--part "할 일 <n>"` withdraws a waiting item.
    To replace a choice under `대신 정한 것`, put `I-<c>-<n> 대신 <replacement>` in a task.
    For a few Outline sentences, put one numbered task line (`- 1: …`) together
    with fenced `old` and `new` pairs under `tasks`; any other task needs its own story. Commit the story, run

@@ -17,16 +17,18 @@ Every file under `<project>/spec/` uses NFC Hangul, ASCII letters, digits and hy
 | Requirement | `기능/<n>-<이름>/REQ-<m>-<이름>.md` | `tags: [층/요구사항]`. `# REQ-<m>: <제목>` inside its feature's `reqs` band, one intent sentence, `근거: 개요 <k>장` (and optional `결정-<nnn>`), `- AC-<m>-<k>: <기준>`, `  - Verify: <검증 방법>`, optional `## 세부`. |
 | Rule (`기준`) | `기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md` | `tags: [층/기준]`. `# 기준-<n>-<nn>: <제목>`, short rule statement or small table, optional `코드 이름:` line claiming backticked identifiers. |
 | Terms | `용어.md` | `tags: [층/용어]`. ≤ 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` and `## 헷갈리기 쉬운 말`. |
+| External rule | a row of `외부-규칙.md` | `tags: [층/외부-규칙]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
+| Decision | valid `결정/결정-<nnn>-<제목>.md`, beside `spec/` and not inside it | `결정-<nnn>`; cite it in plain text (including on `근거:` lines). |
 
 Keep the numbers, titles and file names of requirements and `기준` once written. Give a different meaning a new number; do not rename or renumber the old one.
 
 The word check matches a `쓰지 않는 말` only at the start of an 어절, with nothing or a particle after it. It skips code, fenced text and quotations. Put words with multiple meanings in `## 헷갈리기 쉬운 말`, not in the forbidden column.
-| External rule | a row of `외부-규칙.md` | `tags: [층/외부-규칙]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
-| Decision | valid `결정/결정-<nnn>-<제목>.md` | `결정-<nnn>`; cite it in plain text (including on `근거:` lines). |
 
 An AC belongs to its REQ and is not a separate node. Keep REQ, AC and 기준 IDs stable; do not reuse retired IDs. A single REQ file over **30 KB** is reported as a soft-limit note to split at the next Outline adjustment—never an automatic failure.
 
 Use relative links with readable text: `[전체 대상 인계 표기](../3-경험-종합/기준/기준-3-04-전체-대상-인계-표기.md)`, `REQ-21-중단-복구.md`, `../../외부-규칙.md#x-1` (from a feature directory). Write `근거: 개요 <k>장` (or comma-separated `개요 <k>장, 결정-<nnn>`) in every REQ file.
+
+**Temporary link.** When the `기준` you need belongs to another feature and its file is not staged in `ctx/`, link that feature's `<n>-<이름>.md` and say so in the result. Do not guess the path, copy the rule or ask the owner, and do not use `evidence_requests`, which only asks for target source files. A feature review accepts such a link. The integrated review asks for the exact link once the `기준` exists on the merged branch.
 
 **The Outline is the one exception to single definition.** The owner approves values there, so `개요.md` states owner-chosen values in plain words while the owning node defines the exact contract. The two must agree; never put a number in `개요.md` that the owner did not choose.
 
@@ -45,7 +47,7 @@ Create a `기준` file when **two or more REQs** (in the same feature or across 
 
 ## Writing a new specification
 
-1. Ground every REQ in `근거: 개요 <k>장` (plus any accepted `결정-<nnn>`). Every Outline chapter must be cited by at least one REQ. Report missing authority or coverage instead of inventing it.
+1. Ground every REQ in `근거: 개요 <k>장` (plus any valid `결정-<nnn>`). Every Outline chapter must be cited by at least one REQ. Report missing authority or coverage instead of inventing it.
 2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns it. Write shared rules as `기준` files first. Reuse existing `기준` from `ctx/outline.md`. When `defines` in `ctx/task.json` assigns a code name to your feature, define it via `코드 이름:` in a `기준` file under `work/기준/`.
 3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the `기준` file in that sentence and do not repeat the value, even in Verify or an example. Give a command-checkable or observable Verify with an expected result. Only a leading code span starting with `$ ` runs, e.g. ``Verify: `$ python3 -m unittest tests.test_x` passes.`` The command after `$ ` must exit 0. Express expected failure inside it (`` `$ ! cmd` ``); chain checks with `&&` and avoid unguarded pipes (or start with `set -o pipefail;`). Describe boundaries relative to the `기준`: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
 4. Read each supplied external contract rule by rule. Add an `외부-규칙.md` row for a rule the product states, narrows or departs from; write one `위임: <contract-id>` line per contract for all other rules.
