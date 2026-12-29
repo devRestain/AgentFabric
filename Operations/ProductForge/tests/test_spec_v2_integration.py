@@ -334,8 +334,6 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
     before = owner_page({"auth": "auth"})
-    put(harness.repo, "demo/spec/Outline.md", before)
-    commit(harness.repo, "demo/spec/Outline.md")
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
     head = git(harness.repo, "rev-parse", "HEAD")
     # The failed outline is valid as an edit to line 1, but its new links are broken.

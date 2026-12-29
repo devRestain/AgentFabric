@@ -309,9 +309,34 @@ def test_sections_inline_named_subsection_of_neighbour_req_and_omit_uncited_sibl
         },
     )
     sections, refs = packet(files, "REQ-100")
+    assert "# REQ-200: API" in sections["REQ-100"]
     assert "17 items." in sections["REQ-100"]
     assert "Not cited." not in sections["REQ-100"]
     assert "Not cited." not in "\n".join(refs.values())
+
+
+def test_linked_req_contributes_criteria_and_rule_but_does_not_expand_links():
+    files = mapped({
+        "REQ-100-First.md": req_doc("REQ-100", "First", "[next](REQ-101-Second.md) [spec](#selected)\n"
+                                   "\n## 세부\n\n### Selected\nNeeded here.\n\n### Omitted\nUnlinked detail.\n"),
+        "REQ-101-Second.md": req_doc("REQ-101", "Second", "[later](REQ-102-Third.md)\n"
+                                     "- AC-101-1: Follow the [rule](기준/기준-1-01-Rule.md).\n  - Verify: Check.\n"
+                                     "\n## 세부\n\nNever linked.\n"),
+        "REQ-102-Third.md": req_doc("REQ-102", "Third", "Later behaviour.\n"),
+    }, search_rules={
+        "기준-1-01-Rule.md": rule_doc("기준-1-01", "Rule", "Needed rule. [other](기준-1-02-Other.md)\n"),
+        "기준-1-02-Other.md": rule_doc("기준-1-02", "Other", "Later rule.\n"),
+    })
+    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={})
+    sections, refs = select_requirements(material, ["REQ-100"])
+    text = sections["REQ-100"] + "\n".join(refs.values())
+    for kept in ("Needed here.", "# REQ-101: Second", "- AC-101-1:", "- Verify: Check.", "Needed rule."):
+        assert kept in text
+    for omitted in ("Unlinked detail.", "Never linked.", "Later behaviour.", "Later rule."):
+        assert omitted not in text
+    sections, refs = select_requirements(material, ["REQ-101"])
+    assert "Later behaviour." in sections["REQ-101"]
+    assert "Later rule." in "\n".join(refs.values())
 
 
 def test_sections_carry_only_reachable_rules_once_per_prompt():

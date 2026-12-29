@@ -312,18 +312,29 @@ def test_feature_basis_tracks_cited_chapter_own_row_rules_terms_decisions_not_ot
     assert feature_basis(g_rule, "loan") != b_loan
     assert feature_basis(g_rule, "notice") != b_notice
 
-    # Editing 용어.md changes both.
-    terms_edit = {**base_spec, "용어.md": base_spec["용어.md"].replace("한 가지 일".encode(), "하나의 일".encode())}
-    g_terms = build(terms_edit, adrs=ADR)
-    assert feature_basis(g_terms, "loan") != b_loan
-    assert feature_basis(g_terms, "notice") != b_notice
-
     # Editing external contract excerpt pinned by X-1 changes notice (user), NOT loan!
     ext_spec = with_external(base_spec)
     ext_a = build(ext_spec, adrs=ADR, contracts={PIN: b"three"})
     ext_b = build(ext_spec, adrs=ADR, contracts={PIN: b"four"})
     assert feature_basis(ext_a, "notice") != feature_basis(ext_b, "notice")
     assert feature_basis(ext_a, "loan") == feature_basis(ext_b, "loan")
+
+
+def test_feature_basis_tracks_only_terms_its_files_use(spec):
+    files = append(spec, LOAN_REQ, "\n반출을 기록하고 인계표를 출력합니다. `return_at`도 저장합니다.\n")
+    base = build(files)
+    loan = feature_basis(base, "loan")
+    notice = feature_basis(base, "notice")
+    for row, affects_loan in [
+        ("| 영수증 | 증빙 | | | |", False),
+        ("| 인계표 | 인계 내용 | | | |", True),
+        ("| 빌려줌 | 밖으로 내줌 | 반출 | | |", True),
+        ("| 반환일 | 돌려준 날 | | | `return_at` |", True),
+    ]:
+        terms = files["용어.md"].replace(b"\n\n## ", f"\n{row}\n\n## ".encode(), 1)
+        head = build({**files, "용어.md": terms})
+        assert (feature_basis(head, "loan") != loan) is affects_loan
+        assert feature_basis(head, "notice") == notice
 
 
 def test_bundle_and_stage_feature_dependency_compact_foreign_req(spec):

@@ -344,7 +344,7 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
     except (OSError, ValueError):
         digest = "계산할 수 없음"
     brief, note = _brief_lines(project_dir)
-    legacy = (not (project_dir / "spec" / "Outline.md").exists()
+    legacy = (not (project_dir / "spec" / spec_layout.OUTLINE_PATH).exists()
               and any((project_dir / name).exists() for name in ("levels", "steering")))
 
     stage = [f"- 단계: {_MODES[mode['mode']]} (`{mode['mode']}`)",
@@ -401,8 +401,8 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
                                              require_no_blocking_questions, review_gap)
 
     tree = _ProjectTree(repo, project, head)
-    page = tree.blob("spec/Outline.md")
-    text = specs._decode("spec/Outline.md", page)
+    path = f"spec/{spec_layout.OUTLINE_PATH}"
+    text = specs._decode(path, tree.blob(path))
     directions = project_directions(tree)
     approval = specs.current_outline_approval(directions)
     cycles = project_cycles(tree)

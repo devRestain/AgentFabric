@@ -170,21 +170,23 @@ def test_hints_and_authority_break_cycles_without_widening_blockers():
     dirs = {row["id"]: row for row in (ab, bc)}
     checked = plan([assignment(a, directions=[ab["id"]]), assignment(b, directions=list(dirs)),
                     assignment(c, directions=[bc["id"]])])
-    assert [s.feature for s in derive_chains(checked, dirs, [a, b, c])] == [b, a, c]
+    feature_dirs = {fid: f"features/1-{fid}" for fid in (a, b, c)}
+    assert [s.feature for s in derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs)] == [b, a, c]
     checked["assignments"][2]["after"] = [a]
     checked["assignments"][1]["after"] = [a]
-    steps = derive_chains(checked, dirs, [a, b, c])
+    steps = derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs)
     assert [s.feature for s in steps] == [a, b, c] and steps[-1].predecessors == [b]
     assert steps[-1].references[:2] == [{"kind": "feature", "feature": a}, {"kind": "feature", "feature": b}]
     checked["assignments"][0]["after"] = [b]  # cyclic hints still yield acyclic edges
-    compose_graph(derive_chains(checked, dirs, [a, b, c]))
+    compose_graph(derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs))
 
 
 def test_mutual_authority_orders_distinct_directions():
     a, b = "alpha", "bravo"
     first, second = direction(a, authority=b), direction(b, authority=a, n=2)
     checked = plan([assignment(a, directions=[first["id"]]), assignment(b, directions=[second["id"]])])
-    steps = derive_chains(checked, {d["id"]: d for d in (first, second)}, [a, b])
+    steps = derive_chains(checked, {d["id"]: d for d in (first, second)}, [a, b],
+                          feature_dirs={fid: f"features/1-{fid}" for fid in (a, b)})
     assert [step.feature for step in steps] == [a, b]
     assert steps[0].references == [{"kind": "spec", "path": second["changes"][0]["path"]}]
     assert steps[1].predecessors == [a] and steps[1].references[-1]["feature"] == a
@@ -369,7 +371,8 @@ def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_d
 
 def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan):
     checked, req, features = valid_plan
-    steps = derive_chains(checked, req["directions"], features)
+    steps = derive_chains(checked, req["directions"], features,
+                          feature_dirs={fid: f"features/1-{fid}" for fid in features})
     row = next_record(cycle(6), 7)
     row["inputs"]["plan"] = record_plan(checked, steps, req["own_items"])
     stored = round_trip(row)["inputs"]["plan"]

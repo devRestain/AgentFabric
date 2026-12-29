@@ -172,26 +172,16 @@ def direction_id(cycle: int, position: int) -> str:
     return f"I-{cycle}-{position}"
 
 
-def _legacy_feature_path(path: str) -> str | None:
-    match = re.fullmatch(rf"spec/features/({FEATURE_ID})(?:\.md|/.+)", path)
-    return match[1] if match else None
-
-
 def _feature_path(path: str, *, layout: spec_layout.SpecLayout | None = None,
                   feature_dirs: Mapping[str, str] | None = None) -> str | None:
     if layout is not None:
         if fid := layout.feature_of_path(path):
             return fid
-    if feature_dirs and path.startswith("spec/"):
-        rel = path[5:]
-        for fid, directory in feature_dirs.items():
-            if rel.startswith(f"{directory}/"):
-                return fid
-    if path.startswith("spec/"):
-        parsed = spec_layout.classify(path[5:])
-        if parsed is not None and parsed.feature_slug and spec_layout.FEATURE_ID_RE.fullmatch(parsed.feature_slug):
-            return parsed.feature_slug
-    return _legacy_feature_path(path)
+    parsed = spec_layout.classify(spec_layout.strip_spec_prefix(path) or "")
+    if parsed and parsed.feature_dir:
+        return next((fid for fid, directory in (feature_dirs or {}).items()
+                     if directory == parsed.feature_dir), None)
+    return spec_layout.legacy_feature_id(path)
 
 
 def affected_features(direction: Direction | AssignedDirection, findings: Sequence[dict] = ()) -> list[str]:
@@ -228,7 +218,7 @@ def split_directions(
             return False
         if layout is not None or feature_dirs:
             return _feature_path(change["path"], layout=layout, feature_dirs=feature_dirs) == fid
-        return spec_layout.is_feature_spec_path(change["path"]) or _legacy_feature_path(change["path"]) == fid
+        return spec_layout.is_feature_spec_path(change["path"]) or spec_layout.legacy_feature_id(change["path"]) == fid
 
     for did, row in opened.items():
         if row["outline"] or (row["needs_owner"] and row.get("question_id") not in answered):

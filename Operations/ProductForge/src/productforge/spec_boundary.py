@@ -60,8 +60,7 @@ def _parse_spec_path(
     """Validate an exact project-relative spec Markdown path and extract feature id or dir if any."""
     if not isinstance(value, str):
         raise ValueError(f"edit.path must be a string: {value!r}")
-    if value.startswith("spec/"):
-        rel = value[len("spec/"):]
+    if rel := spec_layout.strip_spec_prefix(value):
         parsed = spec_layout.classify(rel)
         if parsed is not None:
             if parsed.feature_dir is None:

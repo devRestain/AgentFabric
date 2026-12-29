@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import sys
 
-from productforge import registry, spec_graph_inputs, spec_scope
+from productforge import registry, spec_graph_inputs, spec_layout, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.integration_plan import USAGE_LIMITED, open_directions
@@ -62,8 +62,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     cycles = parse_cycles(project_dir)
     questions = parse_questions(project_dir)
     spec = project_dir / "spec"
-    index = spec / "Outline.md"
-    if spec.is_symlink() or index.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
+    outline = spec / spec_layout.OUTLINE_PATH
+    if spec.is_symlink() or outline.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
         raise ValueError("spec/ must not contain symbolic links")
 
     last_approval = last_outline_approval(directions)
@@ -113,7 +113,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
             return result("APPROVED", "wait_for_build_request",
                           "Spec PR is merged; BUILD requires an explicit owner request")
 
-    if not index.exists():
+    if not outline.exists():
         if any(item["status"] == "confirmed" and "slice_plan" in item for item in pending):
             return result("OUTLINE_REVIEW", "outline_round", "A confirmed slice can start without an existing outline")
         legacy = [name for name in ("levels", "steering") if (project_dir / name).exists()]
@@ -130,8 +130,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
         asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
         approved_at = under["integrated"].get("pins", {}).get("outline_commit")
         if approved_at and asked and asked <= {item["id"] for item in questions if item["status"] == "answered"}:
-            blob = _git(specs_root, "cat-file", "blob", f"{approved_at}:{project}/spec/Outline.md")
-            page_kept = blob.returncode == 0 and blob.stdout == index.read_bytes()
+            blob = _git(specs_root, "cat-file", "blob", f"{approved_at}:{project}/spec/{spec_layout.OUTLINE_PATH}")
+            page_kept = blob.returncode == 0 and blob.stdout == outline.read_bytes()
     if approval is None or (outline_stop and not page_kept):
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"

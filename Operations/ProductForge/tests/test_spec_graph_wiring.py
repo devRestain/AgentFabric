@@ -158,7 +158,8 @@ async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, mo
     ctx = await spec_feature_nodes.load_context({"project": "demo", "feature": "auth", "worktree": str(repo),
                                                  "base_commit": base, "graph_contract_references": pin}, root=root)
     assert "\n3" in ctx.graph_files["nodes/X-1.md"]
-    assert "- X-1: 다시 보냅니다." in ctx.graph_files["outline.md"]
+    assert "다시 보냅니다." in ctx.graph_files["nodes/X-1.md"]
+    assert "- X-1: gateway/retry" in ctx.graph_files["outline.md"]
     put(root, "contract.json", '{"rules":{"retry":3,"rate":99},"not_admitted":true}')
     commit(root, "contract.json")
     assert (await reuse(spec_references.pin_contract_references(root, "demo")))["valid_passed_features"] == ["auth", "search"]

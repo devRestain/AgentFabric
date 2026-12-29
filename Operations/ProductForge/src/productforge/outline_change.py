@@ -130,7 +130,7 @@ def apply(
     if not re.search(rf"(?<!\d){did.removeprefix('D-')}(?!\d)", answer):
         raise ValueError(f"소유자의 답에 {did}의 번호가 없습니다. 이 변경을 번호로 확인받으세요.")
     _, outline, actual_digest = prepare(project_dir, did, root=root)
-    if not isinstance(digest, str) or digest.strip().lower() != actual_digest:
+    if digest != actual_digest:
         raise ValueError(
             f"확인 값이 맞지 않습니다(전달값: {digest!r}, 현재: {actual_digest}). "
             "show로 보여 준 뒤 기록이나 Outline이 바뀌었습니다. show를 다시 실행해 확인받으세요."
@@ -172,7 +172,8 @@ def main(argv: list[str] | None = None) -> int:
               else apply(project_dir, args.direction, args.answer, digest=args.digest))
         return 0
     except (OSError, RuntimeError, ValueError) as error:
-        print(f"outline_change {args.command} failed: {error}", file=sys.stderr)
+        action = "보여 주지" if args.command == "show" else "반영하지"
+        print(f"Outline 문장 수정을 {action} 못했습니다: {error}", file=sys.stderr)
         return 1
 
 

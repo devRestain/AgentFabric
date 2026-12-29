@@ -444,17 +444,12 @@ def _matches_feature_path(
     rel = path
     if project and rel.startswith(f"{project}/"):
         rel = rel[len(project) + 1:]
-    if not rel.startswith("spec/"):
-        return False
-    spec_rel = rel[5:]
-    parsed = spec_layout.classify(spec_rel)
+    parsed = spec_layout.classify(spec_layout.strip_spec_prefix(rel) or "")
     if parsed is None or parsed.feature_dir is None:
         return False
     if feature_dir:
         return parsed.feature_dir == feature_dir
-    if projected:
-        return True
-    return False
+    return projected
 
 
 def feature_scope_edits(

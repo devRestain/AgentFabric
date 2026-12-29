@@ -254,7 +254,7 @@ async def _diff_changed_features(
         return []
     code, raw, err = await _run_git(
         worktree, "diff", "--no-renames", "--name-only", "-z",
-        base_commit, head, "--", f"{project}/spec/features/"
+        base_commit, head, "--", f"{project}/spec/{spec_layout.FEATURES_DIR}/"
     )
     if code != 0:
         raise RuntimeError(
@@ -658,7 +658,7 @@ async def commit_v2_spec_changes(
                 f"Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}"
             )
 
-    outline = f"{project}/spec/Outline.md"
+    outline = f"{project}/spec/{spec_layout.OUTLINE_PATH}"
     if outline in changed_paths and not discard:
         tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, await head_commit(wt), missing_ok=True)
         locked = _load_specs_module().outline_locked(await asyncio.to_thread(spec_admission.project_directions, tree))
@@ -1036,7 +1036,7 @@ async def _slice_outline_result(params, prompt, result_path, *, source, expected
                "The approved additions are exact paths. Do not add or delete any other path; honor each edit span. "
                "If planned text is already there, it is the unfinished draft of this same plan: continue from it. "
                "Use the opted-in map with 목표 권위 and distinguish target change contracts from Specs norms. "
-               f"This Work creates the Outline file: {'spec/Outline.md' in spec_adds}. "
+               f"This Work creates the Outline file: {f'spec/{spec_layout.OUTLINE_PATH}' in spec_adds}. "
                "Do not read target source directly or execute target code. If needed before or during drafting, "
                "request one bounded investigation instead of a final result (feature, question, exact file paths). "
                "Provisional edits stay uncommitted; use a blocking owner question if scope or evidence must widen.\n")
@@ -1331,7 +1331,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
             failures.append(f"spec/{spec_layout.EXTERNAL_PATH}:1: Add a document for the admitted external contracts.")
         # Feature writers repair missing code-name links in their own files; only Outline can repair the others.
         failures.extend(spec_graph_inputs.location(p) for p in problems
-                        if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith("features/"))
+                        if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith(f"{spec_layout.FEATURES_DIR}/"))
         page = files.get(spec_layout.OUTLINE_PATH)
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
         if tree and params.scope_ref and not failures:
@@ -2145,7 +2145,7 @@ async def merge_passed_features_activity(
             code, raw, err = await _run_git(wt, "diff", "--name-only", "--no-renames", "-z", candidate, verified)
             if code:
                 _fail_fast(ValueError(f"Could not check slice feature diff: {_decode(err)}"))
-            prefix = f"{project}/spec/{fdir}/" if fdir else f"{project}/spec/features/"
+            prefix = f"{project}/spec/{fdir or spec_layout.FEATURES_DIR}/"
             if raw and (fid not in params.slice_writes or any(not path.startswith(prefix.encode())
                         for path in raw.split(b"\0") if path)):
                 conflicts[fid] = ["Reviewed commit widens the admitted slice feature writes"]

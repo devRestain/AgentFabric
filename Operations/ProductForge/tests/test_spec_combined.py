@@ -447,8 +447,8 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
         put(
             rig.repo,
             shared,
-            (rig.repo / shared).read_text(encoding="utf-8")
-            + "\n- 인증 토큰 규칙: 만료 토큰은 거부합니다.\n",
+            (rig.repo / shared).read_text(encoding="utf-8").replace(
+                "\n\n## 헷갈리기 쉬운 말", "\n| 인증 토큰 규칙 | 만료 토큰은 거부합니다. | | | |\n\n## 헷갈리기 쉬운 말", 1),
         )
         commit(rig.repo, shared)
         direction(rig.repo, "D-4", "outline_approve", "confirmed")

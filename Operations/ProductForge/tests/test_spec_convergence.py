@@ -104,10 +104,7 @@ class Run:
                 page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n")
                 put(self.directory, "spec/외부-규칙.md",
                     "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
-                    + "\n".join(
-                        f"| X-{idx} | `{item['id']}` | {item['id']}의 세부 사항은 외부 계약을 따른다. | [REQ-100](features/1-mailbox-intake/REQ-100-기본-요구.md) |"
-                        for idx, item in enumerate(entries, 1)
-                    ) + "\n")
+                    "| X-1 | `core-git-mailbox/streams/writers` | 쓰기 권한은 외부 계약을 따른다. | [REQ-100](features/1-mailbox-intake/REQ-100-기본-요구.md) |\n")
                 for path, rule_id, title, body, fdoc_rel in (
                     (EXPERIENCE, "기준-3-01", "등급 분류", "affected_operations는 비워 둘 수 있습니다.",
                      "spec/features/3-experience-synthesis/3-experience-synthesis.md"),
@@ -347,22 +344,19 @@ async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(e
 
 async def test_cycle_repairs_ownerless_graph_problem_before_first_detail(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "shared-graph")
-    path = "spec/용어.md"
-    put(run.directory, path, (
-        "---\ntags: [층/용어]\n---\n# 용어\n\n"
-        "| 쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드 |\n"
-        "|---|---|---|---|---|\n"
-        "| 기능 | 한 가지 일 | 피처 | 여러 기능을 조합함 | `feature` |\n"
-        "| 배치 | 묶음 작업 | 배치잡 | 한 번에 처리 | `feature` |\n\n"
-        "## 헷갈리기 쉬운 말\n\n- 저장: 나누어 적습니다.\n"
-    ))
-    commit(run.checkout, f"demo/{path}")
+    path = "spec/외부-규칙.md"
+    outline = "spec/Outline.md"
+    put(run.directory, outline, (run.directory / outline).read_text() + "\n- [외부 규칙](외부-규칙.md)\n")
+    put(run.directory, path, "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n[용어](없는-파일.md)\n")
+    commit(run.checkout, f"demo/{outline}", f"demo/{path}")
+    direction(run.checkout, "D-3", "outline_approve", "confirmed")
+    run.approval = "D-3"
     def repair(cwd, data):
         assert data["directions"] == {}
         [error] = data["graph_repairs"][path]
-        assert f"{path}:9:" in error and "duplicate claim" in error
+        assert f"{path}:6:" in error and "broken link" in error
         file = cwd / "demo" / path
-        file.write_text(file.read_text().replace("| `feature` |\n\n", "| `batch` |\n\n"))
+        file.write_text(file.read_text().replace("없는-파일.md", "용어.md"))
         return {"summary": SUMMARY}
 
     run.shared, run.reviews[1] = repair, review
@@ -758,7 +752,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
         if "[`batch_id`]" in path.read_text():
             return reply
         peers = [p for p in (cwd / "ctx/references").glob("spec/features/*/기준/기준-*.md")]
-        owner_match = re.findall(r"Link to (기준-(\d+)-01)", json.dumps(task.get("own_items", [])))
+        owner_match = re.findall(r"Link to (기준-(\d+)-01)", json.dumps(task.get("own_items", []), ensure_ascii=False))
         if fid == "alpha" and len(run.cycles()) == 1:
             return {**reply, "outline_proposals": ["기록 방식을 확인해 주세요."]}  # This non-pass must not stop the others.
         if peers:

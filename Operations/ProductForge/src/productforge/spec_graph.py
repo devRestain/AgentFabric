@@ -994,10 +994,6 @@ def neighbours(base: Graph, head: Graph, ids: Iterable[str]) -> list[str]:
     return sorted(adjacent - selected)
 
 
-def _first_line(record: _Content) -> str:
-    return next((line.strip() for _, line in record.lines[1:] if line.strip()), "")
-
-
 def outline(graph: Graph) -> str:
     outline_raw = graph._files.get(spec_layout.OUTLINE_PATH, b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
     if outline_raw.startswith("---\n"):
@@ -1008,17 +1004,10 @@ def outline(graph: Graph) -> str:
     lines = [outline_raw.strip(), "", "## 요구사항"]
     for id, node in sorted(graph.nodes.items(), key=lambda item: (item[1].path, item[1].line)):
         if node.kind == "req":
-            intent = _first_line(graph._content[id])
-            if intent.startswith(("근거:", "- AC-", "```", "~~~", "##")):
-                intent = ""
-            lines.append(f"- {id}: {node.title}" + (f" — {intent}" if intent else ""))
+            lines.append(f"- {id}: {node.title}")
     lines += ["", "## 기준"]
-    for id, node in sorted(graph.nodes.items(), key=lambda item: item[0]):
-        if node.kind == "rule":
-            first = _first_line(graph._content[id])
-            sentence = re.split(r"(?<=[.!?])\s+", first, maxsplit=1)[0] if first else ""
-            lines.append(f"- {id}: {node.title}" + (f" — {sentence}" if sentence else ""))
-    external = [f"- {id}: {node.title}" for id, node in sorted(graph.nodes.items()) if node.kind == "external"]
+    lines.extend(f"- {id}: {node.title}" for id, node in sorted(graph.nodes.items()) if node.kind == "rule")
+    external = [f"- {id}: {pointer}" for id, pointer in sorted(graph.pointers.items())]
     if external:
         lines += ["", "## 외부 규칙", *external]
     return "\n".join(lines).strip() + "\n"
@@ -1113,15 +1102,6 @@ def feature_dependencies(
         own.extend(graph.nodes[rid] for rid in sorted(own_rule_ids))
     targets = {target for node in own for target in node.links}
     targets.update(user for node in own for user in graph.users(node.id) if graph.nodes[user].kind == "external")
-    # Include transitive external 기준 dependencies for staged context.
-    if not for_basis:
-        pending = [t for t in targets if t in graph.nodes and graph.nodes[t].kind == "rule" and graph.nodes[t].feature != feature]
-        while pending:
-            cur = pending.pop()
-            for dep in graph.nodes[cur].links:
-                if dep not in targets and dep in graph.nodes and graph.nodes[dep].kind == "rule" and graph.nodes[dep].feature != feature:
-                    targets.add(dep)
-                    pending.append(dep)
     return [
         node for node in (graph.nodes[id] for id in sorted(targets))
         if node.feature != feature and (
@@ -1186,10 +1166,12 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
     """Hash everything a feature's pass rests on:
     1. Its own directory files (exact bytes)
     2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and accepted ADRs
-    3. Project terms (용어.md, exact bytes when present)
+    3. Terms rows whose preferred word, forbidden word or code name occurs in its own files
     4. Outline chapters cited by its requirements in `근거:`
     5. Its own row of the Outline `## 기능` table
     """
+    from productforge import terms
+
     if graph.layout is not None and feature in graph.layout.by_id:
         feat = graph.layout.by_id[feature]
         prefix = feat.prefix
@@ -1206,7 +1188,7 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
          graph._content[node.id].pinned or b"", graph._content[node.id].delegation)
         for node in feature_dependencies(graph, feature, for_basis=True)
     ]
-    terms_bytes = graph._files.get(spec_layout.TERMS_PATH, b"")
+    terms_bytes = terms.used_rows(graph._files.get(spec_layout.TERMS_PATH, b""), (data for _, data in own))
     cited_chapters = sorted({
         cnum
         for node in graph.nodes.values()

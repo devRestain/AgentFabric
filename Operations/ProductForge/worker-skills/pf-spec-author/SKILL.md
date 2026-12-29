@@ -1,6 +1,6 @@
 ---
 name: pf-spec-author
-description: Write or revise a ProductForge Outline, or detail one feature. Owns authoring modes, reporting and the owner-facing page style.
+description: Write or revise a ProductForge Outline, or detail one feature. Owns authoring modes, reporting and the Outline style.
 ---
 # Specification authoring
 
@@ -14,9 +14,9 @@ Edit only `<project>/spec/` within the admitted scope. Apply confirmed `outline_
 
 Use the supplied plan and effective default-branch snapshot, not the integration tree as norm. Draft only the reached change and preservation; keep unrelated behavior target-owned. Put `authority: specs` or `authority: target` in each feature document's front matter as destination, and follow `SPEC.md` §4 for `## Target locator` and untouched target feature documents (stating existing behavior stays, with no REQ files). For a promotion, record the confirmed locator of the still-effective target behavior in its feature document (§7). Do not edit a verify-only feature. Use only named additions or spans. If evidence is missing, return `{investigate:{feature,question,paths},summary}` once per attempt with paths inside the source envelope. Do not read target files directly. On resume use only structured findings, cite their exact Git evidence, and return a blocking question for contradictions or scope growth. If planned files already hold an earlier draft of this plan, revise that draft. Do not commit provisional edits yourself.
 
-### B. Owner page (`spec/Outline.md`)
+### B. Outline (`spec/Outline.md`)
 
-Start with YAML front matter `tags: [층/outline]`. The owner reads this page in a few minutes to follow the flow of the product, and to catch a contact or a scenario they do not want before it is built. They trust ProductForge with the technical choices and open a feature document when they want the detail. Write which situation leads to which flow, from top to bottom, without jumping ahead or repeating yourself. Never link `REQ-*` or `기준-*` from `Outline.md`.
+Start with YAML front matter `tags: [층/outline]`. The owner reads the Outline in a few minutes to follow the flow of the product, and to catch a contact or a scenario they do not want before it is built. They trust ProductForge with the technical choices and open a feature document when they want the detail. Write which situation leads to which flow, from top to bottom, without jumping ahead or repeating yourself. Never link `REQ-*` or `기준-*` from `Outline.md`.
 
 | Part, in this order | What to show |
 |---|---|
@@ -51,7 +51,7 @@ Leave out how it is done: how something is checked, compared, recorded, retried,
 **Words (the friend-message check).** Use one name per thing and one verb per act across diagram, headings and prose.
 
 - Keep proper nouns the owner already uses (`Discord`, `PR`, `Skill Markdown`, `Operation`); explain at first use only if needed.
-- Check **every other word on the whole page**, not only headings: *would I type this in a message to a friend?* Rewrite stacked Sino-Korean nouns (`대여 확정 잠금`), stiff written words (`아울러`, `상시`, `전문`, `효력`) and ordinary-looking technical words (`복구 사유`, `확정`, `반영`, `대상`, `기준`, `처리 결과`, `이전`) into everyday words and verbs showing what happens.
+- Check **every other word in the Outline**, not only headings: *would I type this in a message to a friend?* Rewrite stacked Sino-Korean nouns (`대여 확정 잠금`), stiff written words (`아울러`, `상시`, `전문`, `효력`) and ordinary-looking technical words (`복구 사유`, `확정`, `반영`, `대상`, `기준`, `처리 결과`, `이전`) into everyday words and verbs showing what happens.
 - Never swap jargon for a vague, cryptic, or ambiguous label (such as `이전` for migration). Name decisions, situations and scope items as the owner would say them (`빌린 책을 더 오래 볼지`, not `대여 기간 연장 승인 여부`).
 
 **Flow, sentences and layout.** Write short paragraphs and start a new one when the subject changes; use numbered lists for steps, plain lists for parallel points, and tables only to compare a few short-word attributes (at most four columns). Do not mention retired tools or past designs unless asked.

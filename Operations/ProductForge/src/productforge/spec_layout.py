@@ -57,7 +57,7 @@ _FEATURE_LINK_RE = re.compile(rf"\A\[({NUMBER})\.\s+([^\]]+)\]\(([^()\s]+)\)\Z")
 _H1_RE = re.compile(r"\A# (\S.*?)\s*\Z")
 _FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _LEGACY_TOP = {"index": OUTLINE_PATH, "ontology": TERMS_PATH, "external": EXTERNAL_PATH}
-_LEGACY_FEATURE_RE = re.compile(rf"\Aspec/features/({FEATURE_ID_PATTERN})/(.+)\Z")
+_LEGACY_FEATURE_RE = re.compile(rf"\Aspec/{FEATURES_DIR}/({FEATURE_ID_PATTERN})(?:\.md|/.+)\Z")
 _LEGACY_FACT_ID_RE = re.compile(rf"\A({FEATURE_ID_PATTERN})/F-({NUMBER})\Z")
 
 
@@ -899,10 +899,16 @@ def ensure_feature_skeletons(
 
 
 def is_outline_path_or_legacy(path: str) -> bool:
-    """True for `spec/Outline.md` or the pre-four-level Outline path in old cycle records."""
-    return path == f"spec/{OUTLINE_PATH}" or (
-        path.startswith("spec/") and path.endswith(".md") and path[5:-3] == "index"
-    )
+    """True for the Outline, including its path in historical cycle records."""
+    rel = strip_spec_prefix(path)
+    return rel == OUTLINE_PATH or (rel is not None and _LEGACY_TOP.get(rel.removesuffix(".md")) == OUTLINE_PATH
+                                   and rel.endswith(".md"))
+
+
+def legacy_feature_id(path: str) -> str | None:
+    """Read the feature ID embedded in a historical cycle path."""
+    match = _LEGACY_FEATURE_RE.fullmatch(path)
+    return match[1] if match else None
 
 
 def map_legacy_id(layout: SpecLayout, node_id: str) -> str:
@@ -930,10 +936,7 @@ def map_legacy_path(
         return path
     if "/" not in rel and rel.endswith(".md") and (mapped := _LEGACY_TOP.get(rel[:-3])):
         return f"spec/{mapped}"
-    match = _LEGACY_FEATURE_RE.fullmatch(path)
-    if not match:
-        return path
-    feat = layout.by_id.get(match[1])
+    feat = layout.by_id.get(legacy_feature_id(path) or "")
     if feat is None:
         return path
     if fact := re.fullmatch(rf"F-({NUMBER})", heading.strip()):

@@ -226,7 +226,7 @@ Structural checks treat one file as one node (with external rules as table rows 
 
 `v2_outline_check` runs a, b, c, f and, outside feature directories, d; feature review takes its own feature's findings; readiness applies all checks. Only `v2_outline_check` and a sentence change check the Outline form against `pf-spec-author` (`기능 n` numbers exist, every table feature is named in a chapter, table links open, no REQ or `기준` links, Mermaid syntax), and only when `Outline.md` differs from that of the latest approval. Mermaid syntax is checked headlessly with the locked `pele` dependency in ProductForge's runtime, through stdin with a five-second limit. Cycle preparation disallows pass reuse for features with graph findings, sends shared graph problems (`용어.md`, `외부-규칙.md`) to shared repair, and returns problems needing an Outline change to the Director.
 
-A feature's pass basis hashes everything its pass rests on: its own directory files, directly linked `기준`, external rules (plus pinned contract excerpts and `위임:`), `용어.md`, accepted ADRs, the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after `outline_edit` and after a reopened whole-Outline `outline_approve`, only features whose basis changed (and neighbours as before) re-check, while final review always runs.
+A feature's pass basis hashes everything its pass rests on: its own directory files, directly linked `기준`, external rules (plus pinned contract excerpts and `위임:`), terms rows whose preferred word, forbidden word or code name occurs in the feature's files, accepted ADRs, the Outline chapters cited by its REQs, and its own row in the Outline `## 기능` table. Pass reuse follows this basis rather than approval number—both after `outline_edit` and after a reopened whole-Outline `outline_approve`, only features whose basis changed (and neighbours as before) re-check, while final review always runs.
 
 ### Opt-in sliced authority
 
@@ -890,13 +890,12 @@ not an Officer. `productforge-build` supplies the Director procedure.
    the exact admitted base for its first segment; continuations use the recorded accepted head.
    For each segment the Team's bound Manager receives the admitted objective, target summary,
    eligible executors, usage decisions and any carried gaps/findings.
-   Manager, implementers, reviewers and evaluator receive their cited REQ sections, ACs and Verify
-   text from the Specs pin. Include directly linked detail sections, facts (and their fact dependencies),
-   external rows and accepted ADR decisions, plus directly linked REQs of other features and their
-   direct facts. With an external row, include its contract's `위임:` line. Whole-document links never
-   expand inline. Supply all other reachable material, including contract excerpts and the remaining
-   sections of each linked detail file, once in read-only files indexed by item, file and referring item.
-   Open those files when a rule depends on them. An external row's user links are backlinks.
+   Manager, implementers, reviewers and evaluator receive the assigned REQ statements, criteria and
+   Verify text from the Specs pin, with only the explicitly linked `## 세부` sections. A directly linked
+   REQ supplies its statement, criteria, linked detail sections and their immediate `기준`, but does not
+   open another REQ. Include the assigned material's shared rules, external rows with `위임:` and pinned
+   excerpts, and accepted decisions. References are deduplicated. Material that is not inline is read-only
+   and indexed by item, file and referring item. External row backlinks do not expand the material.
    Each Activity builds its recipient's text from the pins and checks the AC/Verify digest before
    dispatch. Workflow payloads carry IDs and bounded record data, not the full criterion text.
    References never add assignments or write

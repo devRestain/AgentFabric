@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from hashlib import sha256
@@ -57,8 +57,8 @@ def _body_with_offset(text: str) -> tuple[list[str], int]:
     return raw.splitlines(), 0
 
 
-def parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int]]:
-    """Parse terms table, returning (used_word -> unused_words, code_name -> 1-based line)."""
+def _parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int], list[tuple[str, tuple[str, ...], list[str], str]]]:
+    """Parse the table once, retaining the original rows for pass reuse."""
     source = f"spec/{spec_layout.TERMS_PATH}"
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise ValueError(f"{source}: 5 KB를 넘습니다. 뜻을 짧게 줄여 주세요.")
@@ -80,6 +80,7 @@ def parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int]]:
     problems: list[str] = []
     words: dict[str, tuple[str, ...]] = {}
     codes: dict[str, int] = {}
+    rows: list[tuple[str, tuple[str, ...], list[str], str]] = []
     for number, line in blocks[0][2:]:
         file_line = number + offset
         cells = specs._cells(line, source)
@@ -89,10 +90,9 @@ def parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int]]:
         if cells[0] in words:
             problems.append(f"{source}:{file_line}: '{cells[0]}'을(를) 두 번 적었습니다.")
         words[cells[0]] = tuple(word for part in cells[2].split(",") if (word := part.strip()))
-        for match in specs._INLINE_CODE.finditer(cells[4]):
-            name = match[2].strip()
-            if not name:
-                continue
+        row_codes = [name for match in specs._INLINE_CODE.finditer(cells[4]) if (name := match[2].strip())]
+        rows.append((cells[0], words[cells[0]], row_codes, line))
+        for name in row_codes:
             if name in codes:
                 problems.append(f"{source}:{file_line}: 코드 이름 '{name}'을(를) 두 번 적었습니다.")
             else:
@@ -101,18 +101,29 @@ def parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int]]:
         problems.append(f"{source}: '{word}'이(가) 쓰는 말과 쓰지 않는 말에 모두 있습니다.")
     if problems:
         raise ValueError("\n".join(problems))
-    return words, codes
+    return words, codes, rows
+
+
+def used_rows(content: bytes, feature_files: Iterable[bytes]) -> bytes:
+    """Return just the rows whose words or code names occur in the feature's files."""
+    if not content:
+        return b""
+    _, _, rows = _parse_rows(content.decode("utf-8"))
+    text = "\n".join(data.decode("utf-8", "replace") for data in feature_files)
+    return "\n".join(sorted(line for word, unused, codes, line in rows
+                            if any(_pattern(w).search(text) for w in (word, *unused))
+                            or any(re.search(rf"(?<![{_ALNUM}_]){re.escape(code)}(?![{_ALNUM}_])", text) for code in codes))).encode()
 
 
 def parse(text: str) -> dict[str, tuple[str, ...]]:
     """Return each used word with its unused words, or raise ValueError with every problem."""
-    return parse_rows(text)[0]
+    return _parse_rows(text)[0]
 
 
 def code_names(text: str) -> dict[str, int]:
     """Return {code_name: 1-based line} declared in the terms table, or {} when malformed."""
     try:
-        return parse_rows(text)[1]
+        return _parse_rows(text)[1]
     except ValueError:
         return {}
 

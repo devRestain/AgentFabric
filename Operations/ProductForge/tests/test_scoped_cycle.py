@@ -466,10 +466,11 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         merged=["auth", "search", "billing"],
     )
 
-    # Edit shared prose that none of the features links to and record a new approval.
+    # Add a term none of the reviewed features uses and record a new approval.
     terms_path = repo / "demo" / "spec" / "용어.md"
     terms_path.write_text(
-        terms_path.read_text(encoding="utf-8") + "\n- 감사 로그: 별도 기록을 남깁니다.\n",
+        terms_path.read_text(encoding="utf-8").replace(
+            "\n\n## 헷갈리기 쉬운 말", "\n| 감사 로그 | 별도 기록을 남깁니다. | | | |\n\n## 헷갈리기 쉬운 말", 1),
         encoding="utf-8",
     )
     (repo / "demo" / "directions" / "D-5.md").write_text(
