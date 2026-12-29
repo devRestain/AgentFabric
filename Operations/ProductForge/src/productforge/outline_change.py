@@ -119,7 +119,7 @@ def apply(project_dir: Path, sid: str, answer: str, *, digest: str, root: Path |
         base = _text(_git(repo, "rev-parse", "HEAD", check=True).stdout)
         tree = spec_admission._ProjectTree(repo, project, base)
         existing = records.Records.from_tree(tree).stories.get(sid)
-        if existing and existing.status == "반영됨" and existing.outline_edits and existing.words[-1:] == (answer,):
+        if existing and existing.status == "반영됨" and existing.outline_edits and existing.words and existing.words[-1].strip() == answer.strip():
             tip = records.story_commit(tree, existing, applied=True)
             before = spec_admission._ProjectTree(repo, project, f"{tip}^")
             draft = records.Records.from_tree(before).stories[sid]

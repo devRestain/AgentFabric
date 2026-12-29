@@ -191,6 +191,32 @@ def test_valid_story_after_convergence_needs_another_final_review(project):
     assert "결정 이야기" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
 
+def test_waiting_sentence_edit_blocks_ready_but_not_cycle(project):
+    approved(project)
+    from stub_spec_review import final_pass
+    from productforge import spec_admission
+
+    digest = spec_digest(project)
+    record = dict(cycle_record(1, decision="converged", digest=digest), final=final_pass(digest))
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
+    assert_mode(project, "READY", "mark_ready")
+    fixtures.story(
+        project, 2, status="반영-기다림", words=["고쳐 주세요."],
+        tasks=["개요 문장 수정\n```old\n이전\n```\n```new\n이후\n```"],
+    )
+    commit(project.parent, "demo/결정", "demo/cycles")
+    result = assert_mode(project, "OUTLINE_REVIEW", "outline_review")
+    assert "결정-002" in result["reasons"][0]
+    assert result["queued_adjustments"] == []
+    # Does not stop a new Cycle admission.
+    spec_admission.validate_project_inputs(
+        {"cycle": 2, "mode": "full"}, "spec_cycle", project.parent, project.name,
+        git(project.parent, "rev-parse", "HEAD"),
+        graph_node_limit=50, criteria_limit=50, parallel_limit=2,
+    )
+
+
 def test_latest_cycle_wins_numerically(project):
     approved(project)
     write_cycle(project, 9, decision="stop", stop_reason="error")

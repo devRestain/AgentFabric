@@ -162,3 +162,62 @@ def test_local_pr_body_does_not_invent_convergence(project):
     result = status.render_pr_body(project.parent, project.name, tree(project).pin)
     assert "승인 요청 조건: 미충족" in result
     assert "아직 초안" in result
+
+
+def test_revise_state_and_feature_list_ignore_fenced_headings():
+    situation = "예시:\n```markdown\n## 결정\n예시 결정\n```"
+    tasks = "- 1: 문장 수정\n```old\n이전 문장\n```\n```new\n새 문장\n```"
+    path, raw = records.render_story(
+        "결정-004", "코드 블록 예시", status="반영-기다림", situation=situation, tasks=tasks
+    )
+    story = records.parse(path, raw)
+    updated = records.parse(path, records.revise_state(story, "반영됨", changes="변경 기록", confirmation="결정-004 승인"))
+    assert updated.words == ("결정-004 승인",)
+    assert updated.sections["상황"].strip("\n") == situation
+    assert updated.sections["바뀐 것"].strip("\n") == "변경 기록"
+
+    situation2 = "예시:\n```markdown\n## 소유자의 말\n> 동의\n```"
+    path2, raw2 = records.render_story(
+        "결정-005", "중복 인용 예시", status="반영-기다림", situation=situation2, words=["원래 말"], tasks=tasks
+    )
+    story2 = records.parse(path2, raw2)
+    updated2 = records.parse(path2, records.revise_state(story2, "반영됨", changes="변경 기록", confirmation="결정-005 승인"))
+    assert updated2.words == ("원래 말", "결정-005 승인")
+    assert updated2.sections["상황"].strip("\n") == situation2
+
+    doc = "# 기능\n\n## 설명\n\n```markdown\n## 지금 유효한 결정\n\n- 가짜\n```\n"
+    out = records.feature_list(doc, "spec/기능/1-auth/1-auth.md", [updated])
+    assert "```markdown\n## 지금 유효한 결정\n\n- 가짜\n```" in out
+    assert out.count("\n## 지금 유효한 결정\n") == 2  # one fenced, one real
+    assert out.endswith(f"- [코드 블록 예시](../../../{updated.path})\n")
+
+
+def test_record_question_reopens_replaced_and_joins_open_with_stricter_blocking(project):
+    q1 = records.record_question(project, "어느 쪽으로 할까요?", "REQ-1", "reviewer", blocking=True)
+    assert q1 == "결정-001"
+    story1 = records.Records.from_dir(project).stories[q1]
+    records.write_story(
+        project, q1, "첫 번째 선택", status="유효",
+        situation=story1.sections["상황"].strip("\n"),
+        question=story1.sections["질문"].strip("\n"),
+        words=["첫 번째로 해요."], decision="첫 번째로 정한다.", features=story1.features,
+    )
+    q2 = records.write_story(project, "결정-002", "새 선택", status="유효", situation="바꾸기로 했다.", words=["바꿉니다."], decision="바뀐다.")
+    assert q2.startswith("결정/결정-002-")
+    records.annotate_replacement(project, q1, "결정-002")
+
+    reopened = records.record_question(project, "어느 쪽으로 할까요?", "REQ-1", "reviewer", blocking=True)
+    assert reopened == "결정-003"
+    assert records.Records.from_dir(project).stories[reopened].status == "답-기다림"
+
+    # Asking the same open question with a looser blocking joins it and keeps blocking=True.
+    assert records.record_question(project, "어느 쪽으로 할까요?", "REQ-1", "reviewer", blocking=False) == reopened
+    assert records.Records.from_dir(project).stories[reopened].blocking is True
+
+    # Asking an open non-blocking question with blocking=True joins it and tightens to blocking=True.
+    soft = records.record_question(project, "알림을 보낼까요?", "none", "reviewer", blocking=False)
+    assert soft == "결정-004"
+    assert records.Records.from_dir(project).stories[soft].blocking is False
+    assert records.record_question(project, "알림을 보낼까요?", "none", "reviewer", blocking=True) == soft
+    assert records.Records.from_dir(project).stories[soft].blocking is True
+    assert set(records.Records.from_dir(project).stories) == {"결정-001", "결정-002", "결정-003", "결정-004"}

@@ -121,6 +121,68 @@ def test_review_is_not_ready_while_new_tasks_wait(tmp_path):
     assert "반영을 기다리는 결정이 있습니다." in status.render_pr_body(repo, "demo", head)
 
 
+def test_review_is_not_ready_while_sentence_edit_waits(tmp_path):
+    repo = init_git_project(tmp_path, ["search"])
+    project = repo / "demo"
+    inspected(project, 1, "converged")
+    fixtures.story(
+        project, 1, status="반영-기다림", words=["바꾸겠습니다."],
+        tasks=["문장 수정\n```old\n이전\n```\n```new\n이후\n```"],
+    )
+    head = commit(repo, "demo")
+    body = status.render_pr_body(repo, "demo", head)
+    assert "승인 요청 조건: 미충족" in body
+    assert "승인을 기다리는 개요 문장 수정이 있습니다" in body
+    assert "결정-001" in body
+
+
+def test_new_sentence_change_after_converted_approval_is_shown(tmp_path):
+    repo = init_git_project(tmp_path, ["search"])
+    project = repo / "demo"
+    outline_path = project / "spec/개요.md"
+    outline_path.write_bytes(outline_path.read_bytes().replace(
+        "제품이 정리해 보여 줍니다.".encode(), "정리해 보여 줍니다.".encode()
+    ))
+    earlier_changes = "이전\n```text\n제품이 정리해 보여 줍니다.\n```\n이후\n```text\n정리해 보여 줍니다.\n```"
+    earlier_path, earlier_raw = records.render_story(
+        "결정-001", "승인 전 문장 수정", status="반영됨", situation="변환 승인 전 수정.",
+        words=["결정-001 승인"], tasks="- 1: 아주 옛 수정\n```old\n제품이 정리해 보여 줍니다.\n```\n```new\n정리해 보여 줍니다.\n```",
+        changes=earlier_changes,
+    )
+    (project / earlier_path).write_bytes(earlier_raw)
+    commit(repo, "demo")
+
+    approval_row = records.Approval("승인-3", "2026-12-08T01:00:00Z", "개요 전체", "승인합니다.", "D-1")
+    approvals_path = project / records.APPROVALS
+    approvals_path.write_bytes(approvals_path.read_bytes() + approval_row.line().encode())
+    converted_changes = "이전\n```text\n옛 문장\n```\n이후\n```text\n바뀐 옛 문장\n```\n- 원래 반영 시각: 2026-12-09T00:00:00Z"
+    old_path, old_raw = records.render_story(
+        "결정-002", "변환 문장 수정", status="반영됨", situation="변환 전 수정.",
+        words=["네"], tasks="- 1: 옛 수정\n```old\n옛 문장\n```\n```new\n바뀐 옛 문장\n```",
+        changes=converted_changes, old=["D-33"],
+    )
+    (project / old_path).write_bytes(old_raw)
+    commit(repo, "demo")
+
+    outline_path = project / "spec/개요.md"
+    outline_path.write_bytes(outline_path.read_bytes().replace("사용자가 기능을 씁니다.".encode(), "사용자가 기능을 매주 씁니다.".encode()))
+    new_changes = "이전\n```text\n사용자가 기능을 씁니다.\n```\n이후\n```text\n사용자가 기능을 매주 씁니다.\n```"
+    new_path, new_raw = records.render_story(
+        "결정-003", "새 문장 수정", status="반영됨", situation="변환 뒤 수정.",
+        words=["결정-003 승인"], tasks="- 1: 새 수정\n```old\n사용자가 기능을 씁니다.\n```\n```new\n사용자가 기능을 매주 씁니다.\n```",
+        changes=new_changes,
+    )
+    (project / new_path).write_bytes(new_raw)
+    head = commit(repo, "demo")
+
+    shown = status.render(project, source_commit=head, observed_at=STAMP)
+    body = status.render_pr_body(repo, "demo", head)
+    assert "승인 전 문장 수정" not in shown and "승인 전 문장 수정" not in body
+    assert "변환 문장 수정" in shown and "새 문장 수정" in shown
+    assert "변환 문장 수정" in body and "새 문장 수정" in body
+    assert "사용자가 기능을 매주 씁니다." in body
+
+
 @pytest.mark.parametrize("changes", [
     {"source_commit": ""}, {"source_commit": "a b"}, {"observed_at": "now"},
     {"pr": {"state": "open"}}, {"pr": []},

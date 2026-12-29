@@ -57,29 +57,46 @@ def _path(sid: str, title: str) -> str:
     return f"{DIRECTORY}/{sid}-{_slug(title)}.md"
 
 
-def _split_sections(body: str) -> dict[str, str]:
-    """Split only top-level headings, not text in quotes or fences."""
-    sections: dict[str, str] = {}
-    current, start, fence, offset = "", 0, None, 0
-    for line in body.splitlines(keepends=True):
+def _split_markdown_sections(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split top-level '## ' sections outside fenced code blocks."""
+    sections: list[tuple[str, str]] = []
+    prefix = text
+    current: str | None = None
+    start, fence, offset = 0, None, 0
+    for line in text.splitlines(keepends=True):
         if match := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line):
             if fence is None:
                 fence = match[1]
             elif match[1].startswith(fence) and not match[2].strip():
                 fence = None
         elif fence is None and (match := re.fullmatch(r"## (.+)\n?", line)):
-            if current:
-                sections[current] = body[start:offset]
-            elif body[:offset].strip():
-                raise ValueError("제목 다음에는 상황부터 적으세요.")
+            if current is None:
+                prefix = text[:offset]
+            else:
+                sections.append((current, text[start:offset]))
             current, start = match[1], offset + len(line)
-            if current not in _SECTIONS or current in sections:
-                raise ValueError(f"결정 이야기의 절이 아니거나 중복됩니다: {current}")
         offset += len(line)
     if fence is not None:
         raise ValueError("닫지 않은 코드 블록이 있습니다.")
-    if current:
-        sections[current] = body[start:]
+    if current is not None:
+        sections.append((current, text[start:]))
+    return prefix, sections
+
+
+def _join_markdown_sections(prefix: str, sections: Iterable[tuple[str, str]]) -> str:
+    return prefix + "".join(f"## {heading}\n{content}" for heading, content in sections)
+
+
+def _split_sections(body: str) -> dict[str, str]:
+    """Split only top-level headings, not text in quotes or fences."""
+    prefix, pairs = _split_markdown_sections(body)
+    if prefix.strip():
+        raise ValueError("제목 다음에는 상황부터 적으세요.")
+    sections: dict[str, str] = {}
+    for current, content in pairs:
+        if current not in _SECTIONS or current in sections:
+            raise ValueError(f"결정 이야기의 절이 아니거나 중복됩니다: {current}")
+        sections[current] = content
     if "상황" not in sections or not sections["상황"].strip() or list(sections) != sorted(sections, key=_SECTIONS.index):
         raise ValueError("상황을 먼저 적고 정해진 순서로 절을 적으세요.")
     return sections
@@ -395,6 +412,11 @@ class Records:
     def queued(self) -> list[dict]:
         return [row for row in self.work_items() if row["kind"] == "adjust" and row["status"] == "queued"]
 
+    def pending_outline_edits(self) -> list[Story]:
+        return sorted((story for story in self.stories.values()
+                       if story.status == "반영-기다림" and story.outline_edits),
+                      key=lambda story: story.number)
+
     def review_stories(self) -> dict[str, str]:
         return {story.id: story.digest for story in self.valid()}
 
@@ -433,38 +455,61 @@ def tree_files(tree) -> dict[str, bytes]:
 
 def feature_list(text: str, feature_path: str, stories: Iterable[Story]) -> str:
     """Replace the generated section without changing the authored sections around it."""
+    heading_name = VALID_DECISIONS.removeprefix("## ")
     rows = [f"- [{story.title}]({posixpath.relpath(story.path, posixpath.dirname(feature_path))})"
             for story in stories]
-    section = f"{VALID_DECISIONS}\n\n" + "\n".join(rows or ["- 없음"])
-    pattern = rf"(?ms)^{re.escape(VALID_DECISIONS)}[ \t]*\n.*?(?=^## |\Z)"
-    if re.search(pattern, text):
-        return re.sub(pattern, lambda match: section + ("\n\n" if match.end() < len(text) else "\n"), text)
-    return f"{text.rstrip()}\n\n{section}\n"
+    body = "\n" + "\n".join(rows or ["- 없음"])
+    prefix, pairs = _split_markdown_sections(text)
+    for index, (heading, _) in enumerate(pairs):
+        if heading.rstrip(" \t") == heading_name:
+            trailing = "\n\n" if index + 1 < len(pairs) else "\n"
+            pairs[index] = (heading_name, body + trailing)
+            return _join_markdown_sections(prefix, pairs)
+    if pairs:
+        last_heading, last_content = pairs[-1]
+        pairs[-1] = (last_heading, last_content.rstrip("\n") + "\n\n")
+    else:
+        prefix = prefix.rstrip() + "\n\n"
+    pairs.append((heading_name, body + "\n"))
+    return _join_markdown_sections(prefix, pairs)
 
 
 def revise_state(story: Story, status: str, *, changes: str | None = None, replaced_by: str | None = None,
-                 confirmation: str | None = None) -> bytes:
+                 confirmation: str | None = None, blocking: bool | None = None) -> bytes:
     """Keep authored bytes intact, appending a separately supplied confirmation if present."""
+    is_blocking = story.blocking if blocking is None else blocking
     head = [f"status: {status}", f"features: [{', '.join(map(str, story.features))}]"]
-    if story.blocking and status == "답-기다림":
+    if is_blocking and status == "답-기다림":
         head.append("blocking: true")
     if story.old:
         head.append(f"old: [{', '.join(story.old)}]")
     if replaced_by or story.replaced_by:
         head.append(f"replaced_by: {replaced_by or story.replaced_by}")
-    body = story.body
+    heading, _, rest = story.body.partition("\n")
+    prefix, pairs = _split_markdown_sections(rest)
+    sections = dict(pairs)
+    touched: set[str] = set()
     if changes is not None:
-        if generated := story.sections.get("바뀐 것"):
-            body = body.removesuffix(f"## 바뀐 것\n{generated}")
-        body = f"{body.rstrip(chr(10))}\n\n## 바뀐 것\n{changes}\n"
+        sections["바뀐 것"] = f"{changes}\n"
+        touched.add("바뀐 것")
     if confirmation is not None:
-        old_words = story.sections.get("소유자의 말")
-        if old_words is None:
-            body = re.sub(r"(?m)^## (결정|할 일)\n", lambda m: f"## 소유자의 말\n{quote(confirmation)}\n\n{m[0]}", body, count=1)
+        addition = quote(confirmation)
+        if "소유자의 말" in sections:
+            sections["소유자의 말"] = f"{sections['소유자의 말'].rstrip(chr(10))}\n\n{addition}"
         else:
-            section = f"## 소유자의 말\n{old_words}"
-            addition = quote(confirmation)
-            body = body.replace(section, f"{section.rstrip(chr(10))}\n\n{addition}\n\n", 1)
+            sections["소유자의 말"] = addition
+        touched.add("소유자의 말")
+    ordered = [(name, sections[name]) for name in _SECTIONS if name in sections]
+    if touched:
+        for index, (name, content) in enumerate(ordered):
+            next_name = ordered[index + 1][0] if index + 1 < len(ordered) else None
+            if name in touched:
+                trailing = "\n\n" if next_name is not None else "\n"
+                if name == "소유자의 말":
+                    ordered[index] = (name, content.rstrip("\n") + trailing)
+            elif next_name in touched and not content.endswith("\n\n"):
+                ordered[index] = (name, content.rstrip("\n") + "\n\n")
+    body = f"{heading}\n" + _join_markdown_sections(prefix, ordered)
     raw = f"---\n{chr(10).join(head)}\n---\n{body}".replace("\n", story.newline).encode()
     parse(story.path, raw)
     return raw
@@ -546,9 +591,10 @@ def _question_situation(requirement: str, role: str) -> str:
 
 def match_questions(data: Records, question: dict) -> list[str]:
     situation = _question_situation(question["requirement"], question.get("raised_by") or "ProductForge")
-    return [story.id for story in data.stories.values() if story.sections["상황"].strip("\n") == situation
-            and story.sections.get("질문", "").strip("\n") == question["text"].strip()
-            and (story.status != "답-기다림" or story.blocking == question.get("blocking", True))]
+    return [story.id for story in data.stories.values()
+            if story.status != "바뀜"
+            and story.sections["상황"].strip("\n") == situation
+            and story.sections.get("질문", "").strip("\n") == question["text"].strip()]
 
 
 def record_question(project: Path, text: str, requirement: str, role: str, *, blocking: bool) -> str:
@@ -566,7 +612,10 @@ def record_question(project: Path, text: str, requirement: str, role: str, *, bl
     data = Records.from_dir(project)
     existing = match_questions(data, {"requirement": requirement, "raised_by": role, "text": text, "blocking": blocking})
     if existing:
-        return existing[-1]
+        story = data.stories[existing[-1]]
+        if story.status == "답-기다림" and blocking and not story.blocking:
+            _write(project / story.path, revise_state(story, story.status, blocking=True))
+        return story.id
     situation = _question_situation(requirement, role)
     sid = f"결정-{data.next_number():03}"
     title = " ".join(text.split())[:60].rstrip() or "검토에서 물을 것"
@@ -626,6 +675,8 @@ def annotate_replacement(project: Path, previous: str, successor: str, *, part: 
         return story.path
     if story.replaced_by:
         raise ValueError(f"{previous}: 이미 {story.replaced_by}로 바뀌었습니다.")
+    if not part and story.status == "반영됨" and story.outline_edits:
+        raise ValueError("이미 반영한 개요 문장 수정은 통째로 바꿀 수 없습니다. --part로 바뀐 부분만 적거나 새 문장 수정 또는 개요 다시 조정을 쓰세요.")
     if not part and story.status == "반영-기다림":
         from productforge.integration_plan import performed_items
 

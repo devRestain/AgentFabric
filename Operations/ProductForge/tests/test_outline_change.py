@@ -450,3 +450,20 @@ def test_owner_question_puts_keeping_the_outline_first():
     assert integrated_review._KEEP_OUTLINE.search(ok)
     for bad in ("어떻게 할까요?", "1. 문장을 바꿉니다. 2. Outline을 그대로 둡니다: 뺍니다.", "1. Outline을 그대로 둡니다:"):
         assert not integrated_review._KEEP_OUTLINE.search(bad), bad
+
+
+def test_applied_sentence_change_cannot_be_replaced_whole(repo):
+    edit(repo, "결정-003", (OLD, NEW))
+    digest = shown_digest(outline_change.show(repo / "demo", "결정-003"))
+    outline_change.apply(repo / "demo", "결정-003", "결정-003 승인", digest=digest)
+    edit(repo, "결정-004", (NEW, "사용자가 기능을 매주 씁니다."))
+    with pytest.raises(ValueError, match="--part"):
+        records.annotate_replacement(repo / "demo", "결정-003", "결정-004")
+    assert spec_admission.require_approved_outline(tree(repo))["id"] == "결정-003"
+
+
+def test_apply_retry_ignores_trailing_whitespace_or_newline(repo):
+    edit(repo, "결정-003", (OLD, NEW))
+    digest = shown_digest(outline_change.show(repo / "demo", "결정-003"))
+    first = outline_change.apply(repo / "demo", "결정-003", "결정-003 승인\n", digest=digest)
+    assert outline_change.apply(repo / "demo", "결정-003", "결정-003 승인", digest=digest) == first

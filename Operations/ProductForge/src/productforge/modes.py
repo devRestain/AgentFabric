@@ -159,6 +159,9 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if under["decision"] == "converged":
         if gap := final_review_gap(under, spec_digest(project_dir), data.review_stories()):
             return result("CYCLE", "cycle", gap)
+        if waiting_edits := data.pending_outline_edits():
+            return result("OUTLINE_REVIEW", "outline_review",
+                          "승인을 기다리는 개요 문장 수정이 있습니다: " + ", ".join(story.id for story in waiting_edits))
         return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
         return result("CYCLE", "cycle", f"{label} ended with continue")

@@ -32,7 +32,7 @@ _STATE = {"INTAKE": "처음 요청", "INTERVIEW": "답을 기다리는 중", "OU
 
 
 def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset(), since: str = "") -> dict[str, str]:
-    """Choices still in effect: judged resolved, not replaced by an adjust, outside the merged cycles."""
+    """Choices still in effect: judged resolved, not replaced by a task story, outside the merged cycles."""
     candidates: dict[str, tuple[str, str]] = {}
     resolved: dict[str, str] = {}
     for cycle in cycles:
@@ -93,16 +93,17 @@ def _first_sentence(text: str) -> str:
 
 
 def _outline_changes(data: records.Records, tree, cutoff):
-    commit = (records.approval_commit(tree.repo, tree.project, tree.pin, cutoff)
-              if cutoff and not cutoff.old and tree else None)
+    commit = records.approval_commit(tree.repo, tree.project, tree.pin, cutoff) if cutoff and tree else None
     for story in data.stories.values():
         if not (pairs := story.changed_sentences()):
             continue
         if cutoff:
-            if commit:
-                applied = records.story_commit(tree, story, applied=True)
-                if not applied or applied == commit or _git(tree.repo, "merge-base", "--is-ancestor", commit, applied).returncode:
+            applied = records.story_commit(tree, story, applied=True) if tree else ""
+            if commit and applied and applied != commit:
+                if _git(tree.repo, "merge-base", "--is-ancestor", commit, applied).returncode:
                     continue
+            elif cutoff.old and not story.old:
+                pass
             elif not _after(story.change_date, cutoff.date):
                 continue
         yield story, pairs
@@ -219,8 +220,13 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
             gap = str(error)
         if not gap and data.queued():
             gap = "반영을 기다리는 결정이 있습니다."
-    mode = {"mode": "READY" if not gap else "CYCLE" if approval else "OUTLINE_REVIEW",
-            "next_action": "mark_ready" if not gap else "cycle" if approval else "outline_review",
+        waiting_edits = data.pending_outline_edits()
+        if not gap and waiting_edits:
+            gap = "승인을 기다리는 개요 문장 수정이 있습니다: " + ", ".join(story.id for story in waiting_edits)
+    else:
+        waiting_edits = []
+    mode = {"mode": "READY" if not gap else "OUTLINE_REVIEW" if not approval or waiting_edits else "CYCLE",
+            "next_action": "mark_ready" if not gap else "outline_review" if not approval or waiting_edits else "cycle",
             "outline_approval": approval["id"] if approval else None}
     title = specs._title(files[spec_layout.OUTLINE_PATH].decode().splitlines()) or project
     lines = [f"# {title}", "", f"명세 커밋: `Specs@{head}`", "",
@@ -322,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             sys.stdout.write(text)
     except (OSError, ValueError) as error:
-        print(f"STATUS render failed: {error}", file=sys.stderr)
+        print(f"현재-상태 render failed: {error}", file=sys.stderr)
         return 1
     return 0
 
