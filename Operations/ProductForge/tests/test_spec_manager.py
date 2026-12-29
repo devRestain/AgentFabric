@@ -23,7 +23,7 @@ def params(tmp_path):
     return ComposeSpecCycleInput(
         "pf-cycle-probe", str(repo), "demo", git(repo, "rev-parse", "HEAD"), 7,
         {"directions": {}, "directives": {ITEM: "확인 절차를 명확히 한다."}, "own_items": {}},
-        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/1-reader/REQ-100-기본-요구.md": 256}, 2,
+        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/기능/1-reader/REQ-100-기본-요구.md": 256}, 2,
         REF, {"spec_manager": [REF]},
     )
 
@@ -41,7 +41,7 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     op = tmp_path / "Operations/ProductForge"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, op / directory)
-    spec = tmp_path / "Vaults/Specs/demo/spec/features/1-reader/REQ-100-기본-요구.md"
+    spec = tmp_path / "Vaults/Specs/demo/spec/기능/1-reader/REQ-100-기본-요구.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("PRIVATE WHOLE SPEC")
     invalid = {"assignments": [], "deferred": [], "summary": "아직 배분하지 않았습니다."}
@@ -77,7 +77,7 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
 
 
 def test_manager_reads_each_undefined_name_once_with_its_uses(params):
-    use = {fid: {"at": f"spec/features/1-{fid}/REQ-100-기본-요구.md:3", "text": f"- AC: `state`를 {fid}에서 읽는다."}
+    use = {fid: {"at": f"spec/기능/1-{fid}/REQ-100-기본-요구.md:3", "text": f"- AC: `state`를 {fid}에서 읽는다."}
            for fid in ("reader", "writer")}
     named = [{"feature": fid, "kind": "gate", "text": f"{row['at']}: {spec_graph.undefined_name('state')}"}
              for fid, row in use.items()]

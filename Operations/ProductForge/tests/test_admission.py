@@ -17,7 +17,7 @@ from spec_tree import spec_tree, write_spec
 
 
 PROJECT = "example"
-REQUIREMENTS = "spec/features/1-example/REQ-1-A-feature.md"
+REQUIREMENTS = "spec/기능/1-example/REQ-1-A-feature.md"
 SAMPLE_ID = f"pf.{PROJECT}.b1"
 
 
@@ -63,7 +63,7 @@ def reviewed(project):
     digest = gate.spec_digest(project)
     record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
     record["integrated"]["pins"] = {"decisions": {Path(name).stem: specs.git_blob_id(raw)
-        for name, raw in spec_graph_inputs.decisions(project).items() if specs.decision_status(Path(name).name, raw) == "accepted"}}
+        for name, raw in spec_graph_inputs.stories(project).items() if specs.decision_status(Path(name).name, raw) == "accepted"}}
     if (project / "brief.md").exists():
         record["integrated"]["pins"]["brief"] = specs.git_blob_id((project / "brief.md").read_bytes())
     # Use the ordinary minimal proof shape unless owner records need pins.
@@ -440,7 +440,7 @@ def test_schema_refusal_does_not_write_work(example):
 def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(example, count):
     text = "가" * 1223
     spec_file = example.specs / PROJECT / REQUIREMENTS
-    lines = ["---", "tags: [층/요구사항]", "---", "# REQ-1: Large", "", "근거: Outline 1장"]
+    lines = ["---", "tags: [층/요구사항]", "---", "# REQ-1: Large", "", "근거: 개요 1장"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     reviewed(example.specs / PROJECT)

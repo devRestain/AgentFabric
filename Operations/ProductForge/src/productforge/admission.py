@@ -20,7 +20,7 @@ from typing import Any
 import jsonschema
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_layout, spec_references, spec_scope, work_records
+from productforge import records, config, gate, registry, slice_plan, source_pin, spec_admission, spec_layout, spec_references, spec_scope, work_records
 from productforge import specs as spec_format
 from productforge.acceptance import description, load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
@@ -456,7 +456,7 @@ def _reference_merge(repo: Path, default: str, path: str, ref: dict, gh: Gh) -> 
             raise ValueError("invalid PR facts for target reference activation")
         merger, base, body = pr.get("merged_by"), pr.get("base"), pr.get("body")
         markers = [line for line in body.splitlines() if line.startswith("ProductForge-Slice:")] if isinstance(body, str) else []
-        citation = rf"ProductForge-Slice: {re.escape(_SPECS_REMOTE)}/{re.escape(ref['project'])}/D-[1-9][0-9]*@{ref['ref'].removeprefix('Specs@')}"
+        citation = rf"ProductForge-Slice: {re.escape(_SPECS_REMOTE)}/{re.escape(ref['project'])}/{records.STORY_ID}@{ref['ref'].removeprefix('Specs@')}"
         if (len(markers) == 1 and re.fullmatch(citation, markers[0]) and pr.get("merged") is True and pr.get("merge_commit_sha") == introduced
                 and isinstance(merger, dict) and merger.get("type") == "User"
                 and str(merger.get("login", "")).casefold() == _HUMAN_OWNER.casefold()
@@ -539,21 +539,19 @@ def _check_slice_owner(spec_repo: Path, project: str, plan: slice_plan.SlicePlan
         # On a project branch only its project subtree can establish ownership.
         paths = _tree_entries(spec_repo, f"refs/heads/{ref}", *(() if ref == "main" else (ref,)), recursive=True)
         for path, (mode, oid) in paths.items():
-            match = re.fullmatch(r"([^/]+)/directions/(D-([1-9][0-9]*))\.md", path)
-            if not match or match[1] == project:
+            owner, _, relative = path.partition("/")
+            if owner == project or not relative.startswith(f"{records.DIRECTORY}/") or not records.STORY_FILE.fullmatch(Path(relative).name):
                 continue
             if mode not in {"100644", "100755"}:
-                raise ValueError(f"expected an ordinary Specs direction: {path}")
+                raise ValueError(f"expected an ordinary Specs story: {path}")
             blob = _git(spec_repo, "--no-replace-objects", "cat-file", "blob", oid, check=True).stdout
-            if b"## Slice plan" not in blob:
+            story = records.parse(relative, blob)
+            if not story.reopens or story.status not in {"반영-기다림", "반영됨"} or not (claim := story.fenced_json("slice")):
                 continue
-            record = spec_format._parse_direction(match[2] + ".md", int(match[3]), spec_format._decode(path, blob))
-            if record["status"] not in {"confirmed", "applied"} or "slice_plan" not in record:
-                continue
-            src = record["slice_plan"]["source"]
+            src = slice_plan.validate_plan(claim)["source"]
             if (src["repo"].casefold(), src["component_root"]) == (
                     plan["source"]["repo"].casefold(), plan["source"]["component_root"]):
-                raise ValueError(f"slice target already belongs to Specs project {match[1]}")
+                raise ValueError(f"slice target already belongs to Specs project {owner}")
 
 
 def _direction_approval(repo: Path, project: str, path: str, oid: str, gh: Gh) -> dict:
@@ -591,7 +589,7 @@ def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, basis, gh)
     approvals = {}
     for row in planned:
-        path = f"directions/{row['id']}.md"
+        path = row["path"]
         if row["slice_plan"]["transfers"] and tree.files[path] == main.files.get(path):
             approvals[row["id"]] = _direction_approval(spec_repo, project, f"{project}/{path}", tree.files[path][1], gh)
     return dict(snapshot, specs_approvals=approvals)
@@ -642,12 +640,12 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
     directions = spec_admission.project_directions(tree)
     prior = [row for row in directions if "slice_plan" in row and row["status"] in {"confirmed", "applied"}
              and (row["slice_plan"]["slice_id"] == plan["slice_id"] and row["n"] < abandonment["n"] if abandonment else
-                  int(row["slice_plan"]["slice_id"][2:]) < int(plan["slice_id"][2:]))]
+                  int(row["slice_plan"]["slice_id"].rsplit("-", 1)[1]) < int(plan["slice_id"].rsplit("-", 1)[1]))]
     if not prior:
         if abandonment:
             raise ValueError("abandonment must name a previously approved transfer")
         return
-    previous = max(prior, key=lambda row: (int(row["slice_plan"]["slice_id"][2:]), row["n"]))
+    previous = max(prior, key=lambda row: (int(row["slice_plan"]["slice_id"].rsplit("-", 1)[1]), row["n"]))
     previous_plan = previous["slice_plan"]
     old_id = previous_plan["slice_id"]
     component = plan["source"]["component_root"]
@@ -655,7 +653,7 @@ def _previous_slice(repo: Path, default: str, spec_repo: Path, project: str, tre
             or previous_plan["source"]["repo"].casefold() != plan["source"]["repo"].casefold()):
         raise ValueError("slice project cannot switch its canonical target")
     approved_tree = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main")
-    direction_path = f"directions/{previous['id']}.md"
+    direction_path = previous["path"]
     if direction_path not in approved_tree.files or approved_tree.blob(direction_path) != tree.blob(direction_path):
         raise ValueError(f"previous slice {old_id} has no matching approved disposition record")
     matching = _slice_prs(spec_repo, project, old_id, gh)
@@ -719,17 +717,16 @@ def _converged_slice(tree: spec_admission._ProjectTree, main: spec_admission._Pr
     latest = max(cycles, key=lambda rec: rec["cycle"], default=None)
     basis = latest.get("inputs", {}).get("slice", {}) if latest else {}
     plan = row["slice_plan"]
-    direction_path = f"directions/{row['id']}.md"
     review = latest.get("integrated", {}).get("pins", {}) if latest else {}
     final = latest.get("final_commit") if latest else None
     if (not latest or latest["decision"] != "converged"
             or latest["integrated"]["verdict"] != "pass" or latest["outline_approval"] != current["id"]
             or latest["integrated"]["digest"] != latest["digest"]
             or basis.get("slice_id") != plan["slice_id"] or basis.get("direction_id") != row["id"]
-            or basis.get("plan_blob") != tree.files[direction_path][1] or basis.get("source") != plan["source"]
+            or basis.get("plan_blob") != row["digest"] or basis.get("source") != plan["source"]
             or review.get("outline_approval") != current["id"]
-            or any(review.get("directions", {}).get(did) != tree.files[f"directions/{did}.md"][1]
-                   for did in (row["id"], current["id"]))
+            or review.get("tasks", {}).get(row["id"]) != row["digest"]
+            or review.get("outline_commit") != current["commit"]
             or latest.get("final", {}).get("digest") != latest["digest"] or not final
             or not _ancestor(tree.repo, latest["base_commit"], final) or not _ancestor(tree.repo, final, pin)):
         raise ValueError("slice BUILD requires exact scoped convergence at the approved Specs head")
@@ -772,7 +769,7 @@ def _converged_slice(tree: spec_admission._ProjectTree, main: spec_admission._Pr
 
 
 def _require_current_slice(tree: spec_admission._ProjectTree, main: spec_admission._ProjectTree, row: dict) -> None:
-    path = f"directions/{row['id']}.md"
+    path = row["path"]
     # The selector rejects both a superseded plan and a later withdrawal of the same slice.
     slice_plan.select_plan(spec_admission.project_directions(main), row["id"], stage="build")
     if main.files.get(path) != tree.files[path] or main.spec_entries() != tree.spec_entries():
@@ -839,7 +836,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_r
     all_files = spec_admission.project_spec_files(tree)
     failures = spec_format._outline_failures(all_files)
     from productforge import spec_graph_inputs
-    graph = spec_graph_inputs.inputs(dict(all_files), spec_graph_inputs.committed_adrs(spec_repo, project, pin), project)
+    graph = spec_graph_inputs.inputs(dict(all_files), spec_graph_inputs.committed_stories(spec_repo, project, pin), project)
     failures.extend(spec_graph_inputs.location(p) for p in graph.check()[0] if p.rule == "a")
     gate._check_specs(all_files, failures)
     if failures:

@@ -100,16 +100,16 @@ class Run:
             git(example.specs, "worktree", "add", "-b", name, str(checkout), example.main)
             shutil.copytree(mini / "demo", self.directory)
             if c6:
-                page = self.directory / "spec/Outline.md"
+                page = self.directory / "spec/개요.md"
                 page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n")
                 put(self.directory, "spec/외부-규칙.md",
                     "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
-                    "| X-1 | `core-git-mailbox/streams/writers` | 쓰기 권한은 외부 계약을 따른다. | [REQ-100](features/1-mailbox-intake/REQ-100-기본-요구.md) |\n")
+                    "| X-1 | `core-git-mailbox/streams/writers` | 쓰기 권한은 외부 계약을 따른다. | [REQ-100](기능/1-mailbox-intake/REQ-100-기본-요구.md) |\n")
                 for path, rule_id, title, body, fdoc_rel in (
                     (EXPERIENCE, "기준-3-01", "등급 분류", "affected_operations는 비워 둘 수 있습니다.",
-                     "spec/features/3-experience-synthesis/3-experience-synthesis.md"),
+                     "spec/기능/3-experience-synthesis/3-experience-synthesis.md"),
                     (RELEASE, "기준-4-01", "배포 형식", "affected_operations는 null이어야 합니다.",
-                     "spec/features/4-release-review/4-release-review.md"),
+                     "spec/기능/4-release-review/4-release-review.md"),
                 ):
                     put(self.directory, path, rule_doc(rule_id, title, body))
                     fdoc = self.directory / fdoc_rel
@@ -303,7 +303,7 @@ async def test_c6_bootstrap_and_verified_handoff(example, monkeypatch, fake_hc_c
 async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(example, monkeypatch,
                                                                           fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "graph-alias")
-    relative = "spec/features/2-bravo/REQ-200-기본-요구.md"
+    relative = "spec/기능/2-bravo/REQ-200-기본-요구.md"
     bravo_path = run.directory / relative
     bravo_path.write_text(bravo_path.read_text() + "\n`batch_id`를 기록합니다.\n")
     base = commit(run.checkout, f"demo/{relative}")
@@ -336,7 +336,7 @@ async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(e
     first, second = run.cycles()
     assert first["features"]["bravo"]["result"] == "pass" and not first["gate"]["ready"]
     assert any("Link to 기준-1-01" in message for message in first["gate"]["failures"])
-    assert git(run.checkout, "diff", base, first["final_commit"], "--", "demo/spec/features/2-bravo") == ""
+    assert git(run.checkout, "diff", base, first["final_commit"], "--", "demo/spec/기능/2-bravo") == ""
     assert second["detail"]["scope"] == second["merged"] == ["bravo"]
     assert second["features"]["bravo"]["result"] == "pass" and second["gate"]["ready"]
     assert spec_graph.check(dict(specs._snapshot(run.directory)))[0] == []
@@ -345,7 +345,7 @@ async def test_cycle_reopens_unchanged_feature_when_new_alias_breaks_its_graph(e
 async def test_cycle_repairs_ownerless_graph_problem_before_first_detail(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "shared-graph")
     path = "spec/외부-규칙.md"
-    outline = "spec/Outline.md"
+    outline = "spec/개요.md"
     put(run.directory, outline, (run.directory / outline).read_text() + "\n- [외부 규칙](외부-규칙.md)\n")
     put(run.directory, path, "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n[용어](없는-파일.md)\n")
     commit(run.checkout, f"demo/{outline}", f"demo/{path}")
@@ -370,7 +370,7 @@ async def test_cycle_repairs_ownerless_graph_problem_before_first_detail(example
 async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, temporal_env, scenario):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, scenario)
     alpha, bravo, charlie = [
-        f"spec/features/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
+        f"spec/기능/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
         for i, fid in enumerate(("alpha", "bravo", "charlie"), 1)
     ]
     first = row(1, "bravo", bravo, authority=alpha, also=("alpha", alpha, "none"))
@@ -378,7 +378,7 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
     own = finding("charlie", "독립 검증 항목을 보존합니다.", "low")
     blocked_own = finding("bravo", "선행 작업과 별도로 검증을 보완합니다.", "low")
     featureless = finding("", "공통 설명의 일관성을 재확인합니다.", "low")
-    optional_path = "spec/features/1-alpha/기준/기준-1-09-참고.md"
+    optional_path = "spec/기능/1-alpha/기준/기준-1-09-참고.md"
     optional_link = "\n- [기준-1-09: 참고](기준/기준-1-09-참고.md)\n"
     first_findings = [finding("bravo")]
     directions = [first]
@@ -388,7 +388,7 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
             second = row(2, "bravo", bravo, authority=charlie, also=("charlie", charlie, "none"))
             first_findings.extend([own, featureless])
             put(run.directory, optional_path, rule_doc("기준-1-09", "참고", "참고 기준입니다."))
-            index = run.directory / "spec/features/1-alpha/1-alpha.md"
+            index = run.directory / "spec/기능/1-alpha/1-alpha.md"
             index.write_text(index.read_text() + optional_link)
             commit(run.checkout, "demo/spec")
             first["references"] = [{"path": optional_path, "heading": ""}]
@@ -398,7 +398,7 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
     if scenario.startswith("question"):
         if scenario == "question-mapped":
             first["changes"][-1]["requirement"] = "REQ-200"
-        first["changes"].append({"feature": "", "path": "spec/Outline.md", "requirement": "none",
+        first["changes"].append({"feature": "", "path": "spec/개요.md", "requirement": "none",
                                  "action": "Outline에 소유자가 고른 값을 적습니다."})
         directions = [{**first, "rule": "값의 형식은 소유자 결정이 필요합니다.",
                        "needs_owner": True, "question": "어느 값을 사용할까요? 1. Outline을 그대로 둡니다: 기능의 값을 고칩니다. 2. 값을 바꿉니다."}]
@@ -511,13 +511,13 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
 
 async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
-    path = "spec/features/2-bravo/기준/기준-2-09-추가.md"
-    index = run.directory / "spec/features/2-bravo/2-bravo.md"
+    path = "spec/기능/2-bravo/기준/기준-2-09-추가.md"
+    index = run.directory / "spec/기능/2-bravo/2-bravo.md"
     before = index.read_text()
     put(run.directory, path, rule_doc("기준-2-09", "추가", "값을 다시 정합니다."))
     index.write_text(before + "\n- [기준-2-09: 추가](기준/기준-2-09-추가.md)\n")
     commit(run.checkout, "demo/spec")
-    authority = "spec/features/1-alpha/REQ-100-기본-요구.md"
+    authority = "spec/기능/1-alpha/REQ-100-기본-요구.md"
     issue = finding("bravo", "bravo와 alpha의 인계 규칙이 여전히 어긋납니다.")
     run.reviews[1] = lambda: review([issue], [row(1, "bravo", path, authority=authority)])
     assert (await run.execute(1, limit=1))["outcome"] == "return_to_director"
@@ -543,7 +543,7 @@ async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(ex
 
 async def test_mixed_direction_repairs_shared_first_and_pins_feature_references(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "mixed-direction")
-    path, shared_path = "spec/features/2-bravo/REQ-200-기본-요구.md", "spec/용어.md"
+    path, shared_path = "spec/기능/2-bravo/REQ-200-기본-요구.md", "spec/용어.md"
     mixed = row(1, "bravo", path, also=("", shared_path, "none"), references=[{"path": shared_path, "heading": ""}])
     run.reviews[1] = lambda: review([{**finding("bravo"), "level": "outline"}], [mixed])
 
@@ -597,14 +597,14 @@ async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direc
     path = "spec/용어.md"
     packet = {**row(1, "", path), "authority": {"kind": "shared", "path": path, "heading": ""}}
     if invalid:
-        packet["changes"].append({"feature": "bravo", "path": "spec/features/2-bravo/REQ-200-기본-요구.md", "requirement": "none",
+        packet["changes"].append({"feature": "bravo", "path": "spec/기능/2-bravo/REQ-200-기본-요구.md", "requirement": "none",
                                   "action": "기능 설명을 보완합니다."})
         run.allocations[2] = lambda _: allocation(("bravo", ["I-1-1"]))
     run.reviews[1] = lambda: review([finding("")], [packet])
     run.reviews[2] = lambda: review(previous=[judged("I-1-1", "unresolved")])
 
     def shared(cwd, data):
-        target = "spec/Outline.md" if invalid else path
+        target = "spec/개요.md" if invalid else path
         put(cwd, f"demo/{target}", (cwd / "demo" / target).read_text() + "\n새 설명\n")
         return {"summary": SUMMARY}
 
@@ -616,7 +616,7 @@ async def test_shared_only_attempt_skips_manager_and_stops_without_closing_direc
     assert all(".s2." not in wf for wf, *_ in run.feature_tasks)
     assert run.calls.count(("shared_repair", 2)) == (2 if invalid else 1)
     if invalid:
-        assert "spec/Outline.md" in result["summary"] and "지정되지 않은 파일" in result["summary"]
+        assert "spec/개요.md" in result["summary"] and "지정되지 않은 파일" in result["summary"]
         assert len(run.cycles()) == 1 and ("integrated_review", 2) not in run.calls
         assert git(run.checkout, "rev-parse", "HEAD") == result["integration_head"]
     else:
@@ -697,7 +697,7 @@ async def test_answered_release_question_without_change_paths_converges_in_c8(ex
 
 async def test_first_final_failure_reenters_loop_and_second_stops(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "second-final")
-    path = "spec/features/1-alpha/REQ-100-기본-요구.md"
+    path = "spec/기능/1-alpha/REQ-100-기본-요구.md"
     repair = row(1, "alpha", path)
     run.reviews.update({1: review, 2: lambda: review(previous=[judged("I-1-1", "resolved")])})
     run.allocations[2] = lambda data: allocation(("alpha", ["I-1-1"]))
@@ -736,7 +736,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     record = run.directory / "cycles/C-1.md"
     record.write_text(record.read_text().replace('"verdict": "fail"', '"verdict": "pass"'))
     for i, fid in enumerate(("alpha", "bravo", "charlie"), 1):
-        path = run.directory / f"spec/features/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
+        path = run.directory / f"spec/기능/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
         path.write_text(path.read_text() + "\n`batch_id`를 기록합니다.\n")
     commit(run.checkout, "demo")
     direction(run.checkout, "D-3", "adjust", "queued")
@@ -751,7 +751,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
         path = next((cwd / "work").glob("REQ-*.md"))
         if "[`batch_id`]" in path.read_text():
             return reply
-        peers = [p for p in (cwd / "ctx/references").glob("spec/features/*/기준/기준-*.md")]
+        peers = [p for p in (cwd / "ctx/references").glob("spec/기능/*/기준/기준-*.md")]
         owner_match = re.findall(r"Link to (기준-(\d+)-01)", json.dumps(task.get("own_items", []), ensure_ascii=False))
         if fid == "alpha" and len(run.cycles()) == 1:
             return {**reply, "outline_proposals": ["기록 방식을 확인해 주세요."]}  # This non-pass must not stop the others.
@@ -790,7 +790,7 @@ async def test_one_adjust_moves_every_feature_to_shared_facts_without_blocking(e
     assert first["features"]["alpha"]["result"] == "budget_exhausted" and first["merged"] == ["bravo", "charlie"]
     assert [row["text"] for row in first["inbox"]] == ["기록 방식을 확인해 주세요."]
     assert result["outcome"] == "complete", [(c["stop_reason"], c["gate"]["failures"]) for c in run.cycles()]
-    assert [path.parent.parent.name for path in run.directory.glob("spec/features/*/기준/기준-*.md")] == ["2-bravo"]
+    assert [path.parent.parent.name for path in run.directory.glob("spec/기능/*/기준/기준-*.md")] == ["2-bravo"]
     assert {fid: specs.feature_requirements(run.directory, fid) for fid in before} == before
 
 
@@ -799,7 +799,7 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     from stub_spec_review import review_data
 
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"replaced-{status}-{later}")
-    path = "spec/features/2-bravo/REQ-200-기본-요구.md"
+    path = "spec/기능/2-bravo/REQ-200-기본-요구.md"
     run.reviews[1] = lambda: review([finding("bravo")], [{**row(1, "bravo", path), "decided": "옛 선택입니다."}])
     assert (await run.execute(1, limit=1))["outcome"] == "return_to_director"
     direction(run.checkout, "D-3", "adjust", "queued")

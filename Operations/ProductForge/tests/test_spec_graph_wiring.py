@@ -38,14 +38,14 @@ def pin_repository(tmp_path):
 
 
 def add_external(repo):
-    path = "demo/spec/Outline.md"
+    path = "demo/spec/개요.md"
     put(repo, path, (repo / path).read_text(encoding="utf-8") + "- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n")
     put(
         repo,
         "demo/spec/외부-규칙.md",
         "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
-        "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](features/1-auth/REQ-100-기본-요구.md) |\n"
-        "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](features/1-auth/REQ-100-기본-요구.md) |\n"
+        "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
+        "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
         "위임: gateway — 나머지 규칙을 따릅니다.\n위임: handbook — 나머지 규칙을 따릅니다.\n",
     )
     return commit(repo, "demo/spec")
@@ -58,7 +58,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     repo = project(tmp_path, ["auth", "search"])
     monkeypatch.setattr(specs, "owner_page_failures", lambda *_, **__: [])  # The page form has its own tests.
     good = add_external(repo)
-    path = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
+    path = "demo/spec/기능/1-auth/REQ-100-기본-요구.md"
     text = (repo / path).read_text(encoding="utf-8")
     put(repo, path, text + "\nADR-1에 따릅니다.\n")
     adr = "demo/decisions/ADR-1.md"
@@ -101,19 +101,19 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     assert not result["ready"] and result["criterion_failures"]["gate-structure"] == check["failures"]
 
     put(repo, external, original)
-    page = "demo/spec/Outline.md"
+    page = "demo/spec/개요.md"
     before_page = (repo / page).read_text(encoding="utf-8")
     put(repo, page, before_page.replace("- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n", ""))
     unreachable = commit(repo, page, external)
     assert (await outline(unreachable))["failures"] == [
-        "spec/Outline.md: must link to 외부-규칙.md",
-        "spec/외부-규칙.md: not reachable from spec/Outline.md",
+        "spec/개요.md: must link to 외부-규칙.md",
+        "spec/외부-규칙.md: not reachable from spec/개요.md",
     ]
 
     # Uncited chapters and rule d in feature files are checked at readiness,
     # while rule d in shared files (용어.md) is checked at outline too.
     put(repo, page, before_page.replace("## 이번 버전의 범위", "## 2. 승인\n\n기능 1이 아침에 승인합니다.\n\n## 이번 버전의 범위"))
-    rule_path = "demo/spec/features/1-auth/기준/기준-1-01-승인-시간.md"
+    rule_path = "demo/spec/기능/1-auth/기준/기준-1-01-승인-시간.md"
     put(repo, rule_path, rule_doc("기준-1-01", "승인 시간", "아침에 승인합니다.", code_names=("start_at",)))
     put(repo, path, text + "\n[승인](기준/기준-1-01-승인-시간.md)합니다.\n\n`start_at`을 기록합니다.\n")
     uncovered = commit(repo, "demo/spec")
@@ -122,7 +122,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     result = await readiness()
     assert not result["ready"]
     assert any("Link to 기준-1-01" in p for p in result["criterion_failures"]["gate-structure"])
-    assert any("Outline 2장" in p for p in result["criterion_failures"]["gate-structure"])
+    assert any("개요 2장" in p for p in result["criterion_failures"]["gate-structure"])
     ontology = "demo/spec/용어.md"
     put(repo, ontology, (repo / ontology).read_text(encoding="utf-8") + "\n`start_at`은 승인 시각입니다.\n")
     shared = (await outline(commit(repo, ontology)))["failures"]
@@ -180,7 +180,7 @@ async def test_prepare_routes_shared_graph_problems_but_does_not_repair_the_owne
     root, pin = pin_repository(tmp_path)
     repo = project(tmp_path, ["auth"], approval="")
     if page_problem:
-        names = ["Outline.md"]
+        names = ["개요.md"]
     else:
         add_external(repo)
         names = ["용어.md", "외부-규칙.md"]
@@ -192,7 +192,7 @@ async def test_prepare_routes_shared_graph_problems_but_does_not_repair_the_owne
     plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-2", mode="full", contract_references=pin),
                                     root=root)
     if page_problem:
-        assert plan["owner_graph_failures"][0].startswith("spec/Outline.md:") and "graph_repairs" not in plan
+        assert plan["owner_graph_failures"][0].startswith("spec/개요.md:") and "graph_repairs" not in plan
     else:
         assert set(plan["graph_repairs"]) == {f"spec/{name}" for name in names}
         assert not plan["shared_directions"]

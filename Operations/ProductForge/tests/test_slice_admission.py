@@ -68,9 +68,9 @@ def _write_opted(checkout, *, intent="target", neighbor=True):
     for name, body in DOCUMENTS.items():
         if name == SAVE_REQ_200_PATH:
             continue
-        if not neighbor and name.startswith("features/2-메모-저장/"):
+        if not neighbor and name.startswith("기능/2-메모-저장/"):
             continue
-        if not neighbor and name == "Outline.md":
+        if not neighbor and name == "개요.md":
             body = "\n".join(line for line in body.splitlines() if "2-메모-저장" not in line) + "\n"
             body = body.replace("\n## 2. 메모 저장\n\n기능 2가 새 메모를 보관합니다.\n", "")
         if not neighbor and name == SEARCH_REQ_100_PATH:
@@ -79,7 +79,7 @@ def _write_opted(checkout, *, intent="target", neighbor=True):
             body = body.replace("tags: [층/기능]", f"authority: {intent}\ntags: [층/기능]")
             body += _json_section("Target locator", LOCATOR)
         elif name == SEARCH_REQ_100_PATH and intent == "target":
-            body = body.replace("근거: Outline 1장\n", "근거: Outline 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
+            body = body.replace("근거: 개요 1장\n", "근거: 개요 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
         elif name == SAVE_DOC_PATH:
             body = body.replace("tags: [층/기능]", "authority: target\ntags: [층/기능]")
             body = body.replace("- [REQ-200: 저장](REQ-200-저장.md)", "기존 동작을 그대로 유지합니다.")
@@ -197,7 +197,7 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
         _put(branch, "spec/외부-규칙.md",
              "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
              f"| X-1 | `rule/search` | 로컬에서 검색합니다. | [검색]({SEARCH_REQ_100_PATH}) |\n")
-        page = branch / PROJECT / "spec/Outline.md"
+        page = branch / PROJECT / "spec/개요.md"
         page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 규칙.\n")
     requirements = branch / PROJECT / REQS
     text = requirements.read_text().replace("`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다.")
@@ -459,7 +459,7 @@ def test_spec_slice_refuses_external_plan_source(spec_project, monkeypatch):
     _commit(e.spec_checkout)
     plan = _plan(git(e.checkout, "rev-parse", "HEAD"), first=True)
     plan["source"]["repo"] = "elsewhere/External"
-    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
+    plan["spec_adds"] = ["spec/개요.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     with pytest.raises(ValueError, match="^#50 blocks external slice Admission$"):
@@ -474,7 +474,7 @@ def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
+    plan["spec_adds"] = ["spec/개요.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     assert len(json.dumps(plan)) > 512
@@ -545,7 +545,7 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     assert outline("D-3", 1)["scope"]["base_commit"] == confirmed
     # A failed check keeps the draft, here with a broken Outline; the same record continues it.
     _write_opted(checkout, neighbor=False)
-    _put(checkout, "spec/Outline.md", "# 아직 쓰는 중\n")
+    _put(checkout, "spec/개요.md", "# 아직 쓰는 중\n")
     e.head = _commit(checkout)
     check_records = ["check", str(checkout / PROJECT), "--records-only"]
     assert specs.main(["check", str(checkout / PROJECT)]) == 1
@@ -561,7 +561,7 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     # The owner wants another page row changed: a later plan of the same slice, not a new slice.
     _write_opted(checkout, neighbor=False)
     _direction_plan(checkout, 3, first, state="applied")
-    page = {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "The owner's wording"}
+    page = {"path": "spec/개요.md", "start": 1, "end": 1, "issue": "The owner's wording"}
     change = _amendment(tip, spec_scope={"mode": "focused", "edits": [page], "verify": {}})
     _direction_plan(checkout, 4, change)
     e.head = _commit(checkout)
@@ -613,7 +613,7 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
     amendment = _amendment(tip, edited_features=edited,
                            change=[{"feature": fid, "description": "New change"} for fid in edited],
                            spec_scope={"mode": "focused", "verify": {}, "edits": [
-                               {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Page revision"}]})
+                               {"path": "spec/개요.md", "start": 1, "end": 1, "issue": "Page revision"}]})
     _direction_plan(checkout, 4, amendment)
     e.head = _commit(checkout)
     with pytest.raises(ValueError, match="retain changed .*search"):
@@ -646,12 +646,12 @@ def test_other_outline_rows_may_be_reworded_or_opt_in(spec_project):
     e = spec_project
     checkout, tip = e.spec_checkout, _target(e)
     _write_opted(checkout)
-    outline_before = (checkout / PROJECT / "spec/Outline.md").read_text()
-    _put(checkout, "spec/Outline.md", outline_before)
+    outline_before = (checkout / PROJECT / "spec/개요.md").read_text()
+    _put(checkout, "spec/개요.md", outline_before)
     _commit(checkout)
     _direction_plan(checkout, 3, _plan(tip))
     _commit(checkout)
-    _put(checkout, "spec/Outline.md", outline_before.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다."))
+    _put(checkout, "spec/개요.md", outline_before.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다."))
     tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
     slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
     git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-3.md")
@@ -704,10 +704,10 @@ def test_page_is_compared_with_the_last_approved_page(spec_project, capsys):
     checkout, tip = spec_project.spec_checkout, "a" * 40
     git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _write_opted(checkout)
-    page = (checkout / PROJECT / "spec/Outline.md").read_text()
+    page = (checkout / PROJECT / "spec/개요.md").read_text()
 
     def unchanged(text):
-        _put(checkout, "spec/Outline.md", text)
+        _put(checkout, "spec/개요.md", text)
         return specs.main(["outline-unchanged", _commit(checkout), "--project-dir", str(checkout / PROJECT)])
 
     git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-1.md")
@@ -743,7 +743,7 @@ async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]
     assert "목표 권위" in status.render(project, source_commit="pin", observed_at="2026-12-10T13:00:00Z")
     # Adding a stray broken REQ under an untouched target feature breaks outline & gate checks.
-    _put(tmp_path, "spec/features/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
+    _put(tmp_path, "spec/기능/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
     assert specs.outline_check(project)
     assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
 
@@ -770,7 +770,7 @@ def test_bad_plan(case):
     elif case == "duplicate":
         plan["target_paths"].append(plan["target_paths"][0])
     elif case == "write_neighbor":
-        plan["spec_adds"] = ["spec/features/2-메모-저장/기준/기준-2-01-other.md"]
+        plan["spec_adds"] = ["spec/기능/2-메모-저장/기준/기준-2-01-other.md"]
     elif case == "traversal":
         plan["target_paths"] = [f"{COMPONENT}/../Other/spec.md"]
     else:

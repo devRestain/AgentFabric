@@ -175,10 +175,10 @@ def test_pass_digest_tracks_own_files_but_not_unlinked_other_feature_prose(tmp_p
 
     before = digest()
     # Unlinked change in another feature's REQ does not invalidate search's basis.
-    save_req = project / "spec/features/2-메모-저장/REQ-200-저장.md"
+    save_req = project / "spec/기능/2-메모-저장/REQ-200-저장.md"
     save_req.write_text(save_req.read_text(encoding="utf-8") + "\n추가 메모\n", encoding="utf-8")
     assert digest() == before
-    rule = project / "spec/features/1-검색/기준/기준-1-01-한도.md"
+    rule = project / "spec/기능/1-검색/기준/기준-1-01-한도.md"
     original = rule.read_bytes()
     rule.write_text(rule.read_text(encoding="utf-8") + "\n변경됨\n", encoding="utf-8")
     assert digest() != before

@@ -37,7 +37,7 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import executors as pf_executors
+from productforge import records, executors as pf_executors
 from productforge import provider_slots as pf_slots
 from productforge import source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
 from productforge import terms as project_terms
@@ -85,7 +85,7 @@ DEFAULT_ISSUE_CAP = 10
 IMPROVEMENT_OPENING = "이 cycle의 Detail은 과거 지적을 개선하기 위한 작업이다."
 AC_GAP_REASON = "AC/Verify 보완"
 _REQ_HEADING = re.compile(r"^#\s+(REQ-[1-9][0-9]*):", re.MULTILINE)
-_DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
+_DIRECTIVE_ID = re.compile(rf"^(?:D-[1-9][0-9]*|{records.STORY_ID})/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _REGULAR_GIT_MODES = ("100644", "100755")
 # Marks the findings that code, not a reviewer, raises and re-checks.
@@ -415,12 +415,12 @@ async def load_context(
     feat, tree = await _feature_tree_with_layout(wt, head, project, fid)
     for content in tree.values():
         content.decode("utf-8")
-    before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
+    before, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
     terms = await asyncio.to_thread(project_terms.read, wt, project, state.get("terms_commit") or base)
     prefix = feat.prefix
     view = await asyncio.to_thread(spec_graph_inputs.feature_view, before, wt, project, base, fid, tree,
                                    state.get("references", ()))
-    graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project,
+    graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, story_files, project,
                                           state.get("graph_contract_references"), root=root)
     graph = graph_input.build()
     problems, notes = graph_input.check()
@@ -490,17 +490,18 @@ def format_adjust_context(
     """Adjust directions (full text) and the directive ids each must report on."""
     if not direction_ids:
         return "(none)", {}
-    all_dirs = {str(item["id"]): item for item in specs.parse_directions(project_dir)}
+    data = records.Records.from_dir(project_dir)
+    all_dirs = {item["id"]: item for item in data.work_items()}
     sections: list[str] = []
     directive_ids: dict[str, list[str]] = {}
     for d_id in direction_ids:
         item = all_dirs.get(d_id)
         if item is None:
-            raise ValueError(f"Direction {d_id!r} not found in {project_dir / 'directions'}")
+            raise ValueError(f"Direction {d_id!r} not found in {project_dir / records.DIRECTORY}")
         if item.get("kind") != "adjust":
             raise ValueError(f"Direction {d_id!r} has kind {item.get('kind')!r}, expected 'adjust'")
-        lines = ([f"### {d_id}", "User words:", str(item.get("user_words", "")).strip(), "Directives:"]
-                 if only is None else [f"### {d_id}: assigned directives only"])
+        lines = ([data.stories[d_id].authored, "Items to report:"] if only is None
+                 else [f"### {d_id}: assigned items only"])
         ids: list[str] = []
         for idx, raw in enumerate(item.get("directives", []), start=1):
             match = re.match(r"^(D[1-9][0-9]*):\s*(.*)$", str(raw).strip())
@@ -520,59 +521,12 @@ def format_adjust_context(
 def format_decisions_context(
     project_dir: Path, ids: list[str], band: tuple[int, int]
 ) -> str:
-    """Mapped ADR/Q records plus accepted ADRs whose question lies in this feature's band."""
-    questions = {str(item["id"]): item for item in specs.parse_questions(project_dir)}
-    decisions = {str(item["id"]): item for item in specs.parse_decisions(project_dir)}
-
-    def in_band(requirement: str) -> bool:
-        match = re.fullmatch(r"REQ-([1-9][0-9]*)", requirement)
-        return bool(match) and band[0] <= int(match.group(1)) <= band[1]
-
-    wanted: list[str] = []
-    for item in ids:
-        if item not in wanted:
-            wanted.append(item)
-    for d_id, decision in decisions.items():
-        question = questions.get(str(decision["source_question"]))
-        if (
-            decision["status"] == "accepted"
-            and question is not None
-            and in_band(str(question["requirement"]))
-            and d_id not in wanted
-        ):
-            wanted.append(d_id)
-    sections: list[str] = []
-    for ref in wanted:
-        if ref.startswith("ADR-"):
-            decision = decisions.get(ref)
-            if decision is None or decision["status"] != "accepted":
-                continue
-            question = questions[str(decision["source_question"])]
-            # The working folder holds no decisions/ directory: carry the record's own text, never a pointer.
-            lines = [
-                f"### {ref} (answers {question['id']}, {question['requirement']})",
-                f"Question: {question['text']}",
-            ]
-            if question["answer"]:
-                lines.append(f"Owner answer: {question['answer']}")
-            lines += [
-                f"Decision context: {decision['context']}",
-                f"Decision: {decision['decision']}",
-                f"Consequences: {decision['consequences']}",
-            ]
-            sections.append("\n".join(lines))
-        elif ref.startswith("Q-"):
-            question = questions.get(ref)
-            if question is None or question["status"] != "answered":
-                continue
-            sections.append(
-                f"### {ref} ({question['requirement']})\n"
-                f"Question: {question['text']}\nOwner answer: {question['answer']}"
-            )
-    return "\n\n".join(sections) or "(none)"
-
-
-# --- Node workspace -----------------------------------------------------------------------
+    """Give a feature its valid decisions and relevant waiting stories."""
+    data = records.Records.from_dir(project_dir)
+    layout = spec_layout.from_project_dir(project_dir)
+    feature = next((feat.number for feat in layout.features if feat.band == band), None)
+    selected = {story.id: story for story in data.valid(feature) + data.waiting(feature)}
+    return "\n\n".join(story.authored for story in selected.values()) or "(없음)"
 
 
 @dataclass(frozen=True)
@@ -691,7 +645,7 @@ async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: 
         path, commit = ref["path"], ref["commit"]
         if (source_pin.clean_relpath(path) != path or ".git" in path.lower().split("/")
                 or not (path.startswith("spec/") or (commit == state["base_commit"] and (
-                    path == "brief.md" or re.fullmatch(r"(?:directions/D|decisions/ADR|questions/Q)-[1-9][0-9]*\.md", path))))
+                    path.startswith(f"{records.DIRECTORY}/") and records.STORY_FILE.fullmatch(Path(path).name))))
                 or not _FULL_SHA_RE.fullmatch(commit)):
             raise ReferenceWorkspaceError(f"Invalid pinned spec reference: {path}")
         rel = f"{ctx.project}/{path}"
@@ -844,7 +798,7 @@ its ID and source path. Use original spec-relative links, not workspace paths.{s
 Report missing context or needed edits outside your feature.
 Feature `{ctx.fid}` (#{ctx.feat.number}, `{ctx.feat.directory}`) owns `{ctx.band_label}` ({ctx.summary}).
 Put each requirement in its own `work/REQ-<m>-<이름>.md` file with `# REQ-<m>: <제목>` inside `{ctx.band_label}`
-and a `근거: Outline <k>장` line; extract shared rules used by two or more REQs to `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`."""
+and a `근거: 개요 <k>장` line; extract shared rules used by two or more REQs to `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`."""
 
 
 _SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
@@ -995,7 +949,7 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
 `work/{ctx.doc_name}` is an outline skeleton. Create one `work/REQ-<m>-<이름>.md` file per requirement
-in `{ctx.band_label}` (with `# REQ-<m>: <제목>`, `근거: Outline <k>장`, behavior, edge cases,
+in `{ctx.band_label}` (with `# REQ-<m>: <제목>`, `근거: 개요 <k>장`, behavior, edge cases,
 boundary/error flows, `- AC-<m>-<k>:` and `  - Verify:`), link them from `work/{ctx.doc_name}`, and
 extract shared rules used by two or more REQs into `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`.
 Preserve the source for claims about current implementation."""

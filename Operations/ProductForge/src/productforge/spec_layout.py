@@ -1,10 +1,10 @@
 """Single authority for the four-level specification layout under `<project>/spec/`.
 
 Layout:
-  Outline.md                                 tags: [층/outline]
+  개요.md                                 tags: [층/개요]
   용어.md                                    tags: [층/용어]
   외부-규칙.md                               tags: [층/외부-규칙]
-  features/<n>-<이름>/
+  기능/<n>-<이름>/
     <n>-<이름>.md                            id, reqs, [authority], tags: [층/기능]
     REQ-<m>-<이름>.md                        tags: [층/요구사항]
     기준/기준-<n>-<nn>-<이름>.md             tags: [층/기준]
@@ -23,10 +23,10 @@ import re
 import unicodedata
 from urllib.parse import unquote
 
-OUTLINE_PATH = "Outline.md"
+OUTLINE_PATH = "개요.md"
 TERMS_PATH = "용어.md"
 EXTERNAL_PATH = "외부-규칙.md"
-FEATURES_DIR = "features"
+FEATURES_DIR = "기능"
 RULES_SUBDIR = "기준"
 
 NUMBER = r"[1-9][0-9]*"
@@ -40,7 +40,7 @@ OUTLINE_FEATURE_HEADER = ("기능", "하는 일", "위치")
 SOFT_REQ_LIMIT_BYTES = 30 * 1024
 
 TAGS = {
-    "outline": "층/outline",
+    "outline": "층/개요",
     "terms": "층/용어",
     "external": "층/외부-규칙",
     "feature": "층/기능",
@@ -55,8 +55,8 @@ _CHAPTER_HEADING_RE = re.compile(rf"\A## ({NUMBER})\.\s+(\S.*?)\s*\Z")
 _FEATURE_MENTION_RE = re.compile(rf"(?<![0-9가-힣A-Za-z_-])기능\s+({NUMBER})(?![0-9])")
 _FEATURE_LINK_RE = re.compile(rf"\A\[({NUMBER})\.\s+([^\]]+)\]\(([^()\s]+)\)\Z")
 _H1_RE = re.compile(r"\A# (\S.*?)\s*\Z")
-_LEGACY_TOP = {"index": OUTLINE_PATH, "ontology": TERMS_PATH, "external": EXTERNAL_PATH}
-_LEGACY_FEATURE_RE = re.compile(rf"\Aspec/{FEATURES_DIR}/({FEATURE_ID_PATTERN})(?:\.md|/.+)\Z")
+_LEGACY_TOP = {"index": OUTLINE_PATH, "Outline": OUTLINE_PATH, "ontology": TERMS_PATH, "external": EXTERNAL_PATH}
+_LEGACY_FEATURE_RE = re.compile(rf"\Aspec/features/({FEATURE_ID_PATTERN})(?:\.md|/.+)\Z")
 _LEGACY_LOCAL_FACT = re.compile(rf"(?<![\w/-])F-({NUMBER})(?![0-9])")
 
 
@@ -254,7 +254,7 @@ def is_spec_path(rel_path: str) -> bool:
 
 
 def is_shared_spec_path(project_rel_path: str) -> bool:
-    """Editable shared files outside Outline.md and feature directories: 용어.md and 외부-규칙.md."""
+    """Editable shared files outside 개요.md and feature directories: 용어.md and 외부-규칙.md."""
     rel = strip_spec_prefix(project_rel_path)
     return rel in (TERMS_PATH, EXTERNAL_PATH)
 
@@ -420,7 +420,7 @@ def _body_lines_with_numbers(text: str) -> tuple[list[tuple[int, str]], int]:
 
 
 def parse_outline_features(text: str) -> list[OutlineFeatureRow]:
-    """Read the `## 기능` table from Outline.md (`기능 | 하는 일 | 위치`)."""
+    """Read the `## 기능` table from 개요.md (`기능 | 하는 일 | 위치`)."""
     source = f"spec/{OUTLINE_PATH}"
     visible, _ = _body_lines_with_numbers(text)
     headings = [(n, line.rstrip()) for n, line in visible if re.match(r"#{1,2}\s", line)]
@@ -460,7 +460,7 @@ def parse_outline_features(text: str) -> list[OutlineFeatureRow]:
         link_match = _FEATURE_LINK_RE.fullmatch(cells[0])
         if not link_match:
             raise ValueError(
-                f"{source}:{line_no}: feature cell must be '[<n>. <이름>](features/<n>-<이름>/<n>-<이름>.md)': {cells[0]}"
+                f"{source}:{line_no}: feature cell must be '[<n>. <이름>](기능/<n>-<이름>/<n>-<이름>.md)': {cells[0]}"
             )
         fnum = int(link_match[1])
         title = link_match[2].strip()
@@ -468,7 +468,7 @@ def parse_outline_features(text: str) -> list[OutlineFeatureRow]:
         parsed = classify(target)
         if parsed is None or parsed.kind != "feature" or parsed.feature_number != fnum:
             raise ValueError(
-                f"{source}:{line_no}: feature {fnum} link must target features/{fnum}-<이름>/{fnum}-<이름>.md, got {link_match[3]!r}"
+                f"{source}:{line_no}: feature {fnum} link must target 기능/{fnum}-<이름>/{fnum}-<이름>.md, got {link_match[3]!r}"
             )
         if fnum in seen_numbers:
             raise ValueError(f"{source}:{line_no}: duplicate feature number {fnum}")
@@ -482,7 +482,7 @@ def parse_outline_features(text: str) -> list[OutlineFeatureRow]:
 
 
 def parse_outline_chapters(text: str) -> dict[int, OutlineChapter]:
-    """Return numbered chapters (`## <k>. <제목>`) from Outline.md with full text and `기능 n` mentions."""
+    """Return numbered chapters (`## <k>. <제목>`) from 개요.md with full text and `기능 n` mentions."""
     raw_lines = text.replace("\r\n", "\n").split("\n")
     visible, _ = _body_lines_with_numbers(text)
     h2s = [(n, line.rstrip()) for n, line in visible if re.match(r"#{1,2}\s", line)]
@@ -504,7 +504,7 @@ def parse_outline_chapters(text: str) -> dict[int, OutlineChapter]:
 
 
 def outline_feature_mentions(text: str) -> list[tuple[int, int]]:
-    """Return (1-based line, feature_number) for every `기능 <n>` mention outside fences in Outline.md."""
+    """Return (1-based line, feature_number) for every `기능 <n>` mention outside fences in 개요.md."""
     visible, _ = _body_lines_with_numbers(text)
     found: list[tuple[int, int]] = []
     for line_no, line in visible:
@@ -576,7 +576,7 @@ def parse(files: Mapping[str, bytes] | Iterable[tuple[str, bytes]]) -> SpecLayou
     for row in rows:
         doc_path = row.link
         if doc_path not in contents:
-            raise ValueError(f"spec/{doc_path}: listed in Outline.md but missing")
+            raise ValueError(f"spec/{doc_path}: listed in 개요.md but missing")
         try:
             doc_text = contents[doc_path].decode("utf-8")
         except UnicodeDecodeError:
@@ -733,7 +733,7 @@ def layout_failures(files: Iterable[tuple[str, bytes]]) -> list[str]:
             if name.startswith(f"{FEATURES_DIR}/") and name.count("/") >= 2
         }
         for extra_dir in sorted(actual_dirs - listed_dirs):
-            failures.append(f"spec/{extra_dir}/: not listed in Outline.md")
+            failures.append(f"spec/{extra_dir}/: not listed in 개요.md")
         for feat in layout.features:
             if feat.document in documents:
                 try:
@@ -795,7 +795,7 @@ def ensure_feature_skeletons(
     plan: dict | None = None,
     allowed_adds: set[str] | None = None,
 ) -> list[str]:
-    """Create missing feature documents linked by Outline.md; return spec/-relative created paths."""
+    """Create missing feature documents linked by 개요.md; return spec/-relative created paths."""
     spec_dir = Path(project_dir) / "spec"
     outline_file = spec_dir / OUTLINE_PATH
     if outline_file.resolve() != outline_file or not outline_file.is_file():
@@ -890,6 +890,9 @@ def map_legacy_path(
     rel = path[5:]
     if is_spec_path(rel):
         return path
+    renamed = rel.replace("features/", f"{FEATURES_DIR}/", 1)
+    if rel.startswith("features/") and is_spec_path(renamed):
+        return f"spec/{renamed}"
     if "/" not in rel and rel.endswith(".md") and (mapped := _LEGACY_TOP.get(rel[:-3])):
         return f"spec/{mapped}"
     feat = layout.by_id.get(legacy_feature_id(path) or "")

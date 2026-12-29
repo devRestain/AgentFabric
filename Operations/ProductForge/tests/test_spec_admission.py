@@ -191,13 +191,13 @@ def test_invalid_spec_method_inputs(spec_project, method, data, match):
 
 def _scope(e, *, end=8, mode="micro"):
     return {"mode": mode, "base_commit": e.head,
-            "edits": [{"path": "spec/features/1-f1/REQ-1-Demo.md", "start": 4, "end": end, "issue": "Clarify"}],
+            "edits": [{"path": "spec/기능/1-f1/REQ-1-Demo.md", "start": 4, "end": end, "issue": "Clarify"}],
             "verify": {"f1": "Confirm evidence"}}
 
 
 def test_scoped_cycle_reads_committed_range_and_adjustments(spec_project):
     e = spec_project
-    _put(e.spec_checkout, "spec/features/1-f1/REQ-1-Demo.md", "changed checkout text\n")
+    _put(e.spec_checkout, "spec/기능/1-f1/REQ-1-Demo.md", "changed checkout text\n")
     with pytest.raises(ValueError, match="out of range"):
         _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=12)))
     draft = _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e))
@@ -214,7 +214,7 @@ def test_scope_must_be_pinned_and_cycle_cannot_edit_shared_spec(spec_project):
     scope = _scope(e, mode="focused")
     with pytest.raises(ValueError, match="equal to the Specs pin"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=dict(scope, base_commit=e.pin)))
-    scope["edits"][0]["path"] = "spec/Outline.md"
+    scope["edits"][0]["path"] = "spec/개요.md"
     with pytest.raises(ValueError, match="must target feature files"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=scope))
 
@@ -346,7 +346,7 @@ def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(s
 
 def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
     e = spec_project
-    path = "spec/features/1-f1/REQ-1-Demo.md"
+    path = "spec/기능/1-f1/REQ-1-Demo.md"
     finding = {"feature": "f1", "level": "detail", "severity": "medium", "requirement": "REQ-1", "text": "명확히 합니다."}
     record = _integration_record(e, 1, findings=[finding], directions=[{
         "id": "I-1-1", "resolves": [1], "rule": "기존 규칙을 명확히 합니다.", "check": "확인합니다.", "references": [],

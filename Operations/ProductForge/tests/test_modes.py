@@ -141,7 +141,7 @@ def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatc
     monkeypatch.setattr(modes, "open_directions", lambda _cycles: {"I-1-1": {"outline": True, "question_id": "Q-1"}})
     assert_mode(project, "INTERVIEW", "interview")
     question(project, 1, status="answered", answer="그대로 둡니다.")
-    write(project, "spec/features/1-search/기준/기준-1-01-순서.md",
+    write(project, "spec/기능/1-search/기준/기준-1-01-순서.md",
           "---\ntags: [층/기준]\n---\n# 기준-1-01: 순서\n\n먼저 찾습니다.\n")
     assert "다음 통합 검토" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
@@ -149,7 +149,7 @@ def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatc
     assert "남은 사이클이 없습니다" in assert_mode(project, "HALTED", "report_halt")["reasons"][0]
     direction(project, 2, "adjust")
     assert_mode(project, "CYCLE", "cycle")  # A genuinely new adjust resets ordinary allowance.
-    page = project / "spec/Outline.md"
+    page = project / "spec/개요.md"
     approved_page = page.read_bytes()
     page.write_bytes(approved_page + b"\nPage changed.\n")
     assert_mode(project, "OUTLINE_REVIEW", "outline_review")
@@ -189,7 +189,7 @@ def test_converged_current_digest_is_ready(project, pr):
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "STATUS.md", "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
-    write(project, "spec/features/1-검색/기준/기준-1-02-순서.md",
+    write(project, "spec/기능/1-검색/기준/기준-1-02-순서.md",
           "---\ntags: [층/기준]\n---\n# 기준-1-02: 바뀜\n")
     result = assert_mode(project, "CYCLE", "cycle", pr)
     assert "명세가 바뀌었습니다" in result["reasons"][0]
@@ -357,8 +357,8 @@ def test_invalid_project_and_links(tmp_path):
     (tmp_path / "demo").symlink_to(project)
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "demo")
-    (project / "spec/Outline.md").rename(project / "Outline.md")
-    (project / "spec/Outline.md").symlink_to(project / "Outline.md")
+    (project / "spec/개요.md").rename(project / "개요.md")
+    (project / "spec/개요.md").symlink_to(project / "개요.md")
     with pytest.raises(ValueError, match="symbolic"):
         modes.derive_mode(tmp_path, "real")
 
@@ -412,7 +412,7 @@ def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):
 
 
 def test_feature_document_must_not_be_a_link(project, tmp_path):
-    (project / "spec/features/1-검색/1-검색.md").rename(tmp_path / "1-검색.md")
-    (project / "spec/features/1-검색/1-검색.md").symlink_to(tmp_path / "1-검색.md")
+    (project / "spec/기능/1-검색/1-검색.md").rename(tmp_path / "1-검색.md")
+    (project / "spec/기능/1-검색/1-검색.md").symlink_to(tmp_path / "1-검색.md")
     with pytest.raises(ValueError, match="symbolic links"):
         modes.derive_mode(project.parent, project.name)

@@ -18,10 +18,10 @@ from test_spec_v2_workflows import commit, git, project, put
 FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
 FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
             "adoption-approval", "batch-operations", "operation-alignment"]
-EXPERIENCE = "spec/features/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
-RELEASE = "spec/features/4-release-review/기준/기준-4-01-skill-markdown-format.md"
-INTAKE = "spec/features/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
-RESILIENCE = "spec/features/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
+EXPERIENCE = "spec/기능/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
+RELEASE = "spec/기능/4-release-review/기준/기준-4-01-skill-markdown-format.md"
+INTAKE = "spec/기능/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
+RESILIENCE = "spec/기능/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
 EXPERIENCE_HEADING = "3. 필수 분류 메타데이터 및 저장 전 검증"
 INTAKE_HEADING = "송신자 서명 및 단일 부모 이력 검증 예외 처리"
 
@@ -216,7 +216,7 @@ async def test_owner_question_requires_an_owner_page_change(review, fake_hc_cls)
     fixed = deepcopy(valid)
     fixed["directions"][0]["question"] += (" 1. Outline을 그대로 둡니다: 인계 문서를 지금 문장에 맞춥니다. "
                                            "2. Outline에 인계 규칙을 더합니다.")
-    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/Outline.md", "requirement": "none",
+    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/개요.md", "requirement": "none",
                                          "action": "소유자 답변에 맞게 Outline을 수정합니다."}]
     hc, run = _run(review, fake_hc_cls, valid, fixed)
     assert await run == {**fixed, "terms": TERMS_DIGEST, "verdict": "fail", "pins": {}}

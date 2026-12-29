@@ -107,7 +107,7 @@ def owner_page(
     title: str = "데모",
     extra_links: str = "",
 ) -> str:
-    """An Outline.md in the four-level authoring format."""
+    """An 개요.md in the four-level authoring format."""
     if isinstance(features, Mapping):
         rows = [(idx, fid, name) for idx, (fid, name) in enumerate(features.items(), 1)]
     else:

@@ -11,7 +11,7 @@ import subprocess
 from typing import TypedDict
 from urllib.parse import unquote
 
-from productforge import spec_graph, spec_layout, specs
+from productforge import records, spec_graph, spec_layout, specs
 from productforge.config import validate_project_id
 from productforge.specs import (
     _DEFINITION, _INLINE_CODE, _INLINE_LINK, _definitions, _link_targets, _markdown, _resolve_link,
@@ -64,7 +64,7 @@ def authority_layout(files: list[tuple[str, bytes]]) -> spec_layout.SpecLayout |
 
 
 def acceptance_sources(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
-    """For a spec tree with Outline.md, only mapped feature REQ files define acceptance."""
+    """For a spec tree with 개요.md, only mapped feature REQ files define acceptance."""
     contents = dict(files)
     if spec_layout.OUTLINE_PATH not in contents:
         return files
@@ -268,11 +268,11 @@ def _section_targets(section: str, document: list[str]) -> list[str]:
 
 
 def _linked_path(source: str, target: str) -> str | None:
-    # Relative ADR links land beside spec/, not inside it.
+    # Story links land beside spec/, not inside it.
     path = _resolve_link(f"spec/{source}", target)
     if path is None:
         return source if target.strip("<>").startswith("#") else None
-    if not path.startswith("spec/") and not re.fullmatch(rf"decisions/ADR-{_ID}\.md", path):
+    if not path.startswith("spec/") and not (path.startswith(f"{records.DIRECTORY}/") and records.STORY_FILE.fullmatch(Path(path).name)):
         raise ValueError(f"spec/{source}: link leaves spec/: {target}")
     return path.removeprefix("spec/")
 
@@ -330,11 +330,11 @@ def _requirement_parts(text: str) -> tuple[str, dict[str, tuple[int, int]]]:
 
 
 def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
-                         adrs: dict[str, bytes], contracts: dict[str, bytes]) -> dict:
+                         story_files: dict[str, bytes], contracts: dict[str, bytes]) -> dict:
     """Build a bounded reference packet per assigned REQ, without expanding linked REQs."""
     contents = dict(files)
     sections = mapped_sections(files, req_ids)
-    graph, problems, _ = spec_graph._analyse(contents, adrs, contracts)
+    graph, problems, _ = spec_graph._analyse(contents, story_files, contracts)
     by_path = {node.path: key for key, node in graph.nodes.items() if node.kind != "external"}
     delegations = spec_graph._external_delegations(contents)
     documents = {path: data.decode("utf-8", errors="replace").splitlines() for path, data in files}
@@ -353,7 +353,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                 continue
             _, mark, fragment = target.strip("<>").partition("#")
             anchor = unquote(fragment)
-            if resolved.startswith("decisions/"):
+            if resolved.startswith(f"{records.DIRECTORY}/"):
                 adr = by_path.get(resolved)
                 if adr:
                     yield adr, ""
@@ -366,7 +366,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
         for _, line in _markdown(text.splitlines())[0]:
             spans = [span for _, span in spec_graph._code(line)]
             spans += [(start, end) for start, end, _, _ in spec_graph._links(line)]
-            for m in spec_graph._ADR.finditer(spec_graph._mask(line, spans)):
+            for m in spec_graph._STORY.finditer(spec_graph._mask(line, spans)):
                 if m[0] in graph.nodes:
                     yield m[0], ""
 
@@ -420,7 +420,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                 add(key, f"### {path}\n\n{text}", source, named=named and text == node.text)
                 if scope == "assigned":
                     for dep, _ in citations(key, node.text):
-                        if graph.nodes[dep].kind in ("rule", "external", "adr"):
+                        if graph.nodes[dep].kind in ("rule", "external", "story"):
                             include(dep, "", key, scope=scope, named=False)
             elif node.kind == "external":
                 pointer = graph.pointers[key]
@@ -435,9 +435,9 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                     add(f"delegation:{contract}", f"### {path} ({contract})\n\n" + "\n".join(delegations[contract]),
                         key, named=named)
                 for dep in sorted(node.links):
-                    if graph.nodes[dep].kind == "adr":
+                    if graph.nodes[dep].kind == "story":
                         include(dep, "", key, scope=scope, named=False)
-            elif node.kind == "adr":
+            elif node.kind == "story":
                 lines, end, fields, _ = specs._decision_frontmatter(f"{key}.md", node.text.encode())
                 if "decision" in fields:
                     start = next(i for i, line in enumerate(lines) if line.startswith("decision:"))
@@ -451,7 +451,7 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
             kind = graph.nodes[key].kind
             if kind == "req" and scope == "assigned":
                 include(key, anchor, source, scope=scope if key == req else "reference")
-            elif kind == "rule" or (scope == "assigned" and kind in ("external", "adr")):
+            elif kind == "rule" or (scope == "assigned" and kind in ("external", "story")):
                 include(key, "", source, scope=scope)
 
         include(req, "", req, scope="assigned")

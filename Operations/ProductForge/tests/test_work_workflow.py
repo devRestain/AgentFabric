@@ -356,7 +356,7 @@ def prepare(example, case):
         decisions = example.specs / PROJECT / "decisions"
         decisions.mkdir(exist_ok=True)
         (decisions / "ADR-1.md").write_text("---\nstatus: accepted\ndecision: Owner chose this limit.\n---\nOwner record.\n")
-    spec.write_text(f"---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: Outline 1장\n{acceptance}", encoding="utf-8")
+    spec.write_text(f"---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n{acceptance}", encoding="utf-8")
     reviewed(example.specs / PROJECT)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")

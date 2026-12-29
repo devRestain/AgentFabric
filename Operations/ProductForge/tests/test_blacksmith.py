@@ -198,7 +198,7 @@ const layouts = [
   "Tmp/worktrees/Vaults/Specs/wt/demo/F1-c2/demo",
 ];
 for (const layout of layouts) {
-  for (const path of [`${layout}/spec/Outline.md`, resolve(layout, "spec/a b.md")]) {
+  for (const path of [`${layout}/spec/개요.md`, resolve(layout, "spec/a b.md")]) {
     for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
     for (const redirect of [">>", ">&", "&>", "&>>"]) {
       const command = `echo probe ${redirect}'${path}'`;
@@ -217,7 +217,7 @@ for (const path of ["@Vaults/Specs/demo/../demo/spec/change.md",
   for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
 
 const project = layouts[1];
-const spec = `${project}/spec/Outline.md`;
+const spec = `${project}/spec/개요.md`;
 for (const command of [
   "git add -A", "git add --all", "git add -- .", "git -C project add ./",
   "git add -u", "git add --update", "git add *", "git add :/", "git add -- :/",
@@ -233,14 +233,14 @@ for (const command of [
 for (const command of [
   'printf probe > "$PW/$PROJECT/spec/x"', 'touch "${TW}/${PROJECT}/spec/x"',
   'cp note "$PW/spec/x"', 'rm -rf "$PW/spec"',
-  'cd "$PW/$PROJECT" && tee spec/Outline.md', 'git -C "$PW/$PROJECT" restore -- spec/Outline.md',
+  'cd "$PW/$PROJECT" && tee spec/개요.md', 'git -C "$PW/$PROJECT" restore -- spec/개요.md',
   `cd ${project} && echo probe | tee -a spec/extra.md`,
   `sed -i.bak 's/a/b/' ${spec}`, `perl -pi -e 's/a/b/' ${spec}`,
   `touch ${spec}`, `truncate -s 0 ${spec}`, `ln -s note ${spec}`, `rsync note ${spec}`,
   `cp note ${spec} 2>/dev/null`, `cp -t ${project}/spec note`,
   `mv ${spec} note`, `mv note ${spec}`, `rm -rf ${project}/spec`, `dd if=note of=${spec}`,
   `git checkout HEAD -- ${spec}`, `git restore ${spec}`, `git rm ${spec}`, `git mv note ${spec}`,
-  `git -C ${project} restore -- spec/Outline.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
+  `git -C ${project} restore -- spec/개요.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
   `rm -r scratch; touch ${spec}`, `sudo rm -rf ${project}/spec`,
   `if false; then true; else touch ${spec}; fi`, `time touch ${spec}`, `nohup touch ${spec}`,
   `echo probe 2>&1 > ${spec}`,

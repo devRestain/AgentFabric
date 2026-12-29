@@ -142,7 +142,7 @@ def test_v2_schema_validation_all_nodes() -> None:
         "outline",
         {
             "summary": "개요와 기능 지도를 작성했습니다.",
-            "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/1-search/REQ-1-검색.md"],
+            "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/1-search/REQ-1-검색.md"],
             "needs_human": False,
             "questions": [],
             "directives_applied": [
@@ -156,13 +156,13 @@ def test_v2_schema_validation_all_nodes() -> None:
         "outline-fix",
         {
             "summary": "개요 점검 오류를 수정했습니다.",
-            "files": ["demo/spec/Outline.md"],
+            "files": ["demo/spec/개요.md"],
             "needs_human": False,
             "questions": [],
             "directives_applied": [],
             "proposals": [],
         },
-    )["files"] == ["demo/spec/Outline.md"]
+    )["files"] == ["demo/spec/개요.md"]
 
     assert validate_node_result(
         "detail",
@@ -331,7 +331,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     # outline may write spec/** only.
     res_file.write_text(json.dumps({
         "summary": "개요를 작성했습니다.",
-        "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/1-search/REQ-1-검색.md"],
+        "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/1-search/REQ-1-검색.md"],
         "needs_human": False,
         "questions": [],
         "directives_applied": [],
@@ -357,7 +357,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
         assert "files" not in NODE_SCHEMAS[node]["properties"]
         res_file.write_text(json.dumps({
             "summary": "범위를 선언했습니다.",
-            "files": ["demo/spec/features/1-search/REQ-1-검색.md"],
+            "files": ["demo/spec/기능/1-search/REQ-1-검색.md"],
             "issues": [],
             "needs_human": False,
             "questions": [],

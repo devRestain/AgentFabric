@@ -22,7 +22,7 @@ from productforge.spec_v2_activities import commit_v2_spec_activity, outline_che
 from spec_tree import owner_page
 from test_spec_v2_workflows import commit, direction, git, project, put
 
-OUTLINE = "demo/spec/Outline.md"
+OUTLINE = "demo/spec/개요.md"
 OLD, NEW = "사용자가 기능을 씁니다.", "사용자가 기능을 하루에 한 번 씁니다."
 
 
@@ -206,7 +206,7 @@ async def test_confirmed_sentence_change_starts_a_cycle_with_a_new_budget(repo, 
     ([("없는 문장", "x")], "1번 이전 글이 Outline에 없습니다"),
     ([("기능", "x")], "여러 번"),
     ([(OLD, NEW), (OLD[2:], "x")], "겹칩니다"),
-    ([("[1. alpha](features/1-alpha/1-alpha.md)", "[1. beta](features/1-alpha/1-alpha.md)")], "기능 목록"),
+    ([("[1. alpha](기능/1-alpha/1-alpha.md)", "[1. beta](기능/1-alpha/1-alpha.md)")], "기능 목록"),
     ([("alpha 일을 맡습니다.", "다른 일을 맡습니다.")], "기능 목록"),
     ([("| 1장 |", "| 2장 |")], "기능 목록"),
     ([(OLD, "사용자가 피처를 씁니다.")], "피처"),
@@ -307,7 +307,7 @@ def test_admission_locks_outline_work_and_cycle_needs_the_approved_bytes(repo):
         "mode": "focused",
         "base_commit": git(repo, "rev-parse", "HEAD"),
         "verify": {},
-        "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "제목"}],
+        "edits": [{"path": "spec/개요.md", "start": 1, "end": 1, "issue": "제목"}],
     }
     with pytest.raises(ValueError, match="승인된 Outline은 바꿀 수 없습니다"):
         validate(repo, "spec_outline", round=1, mode="scoped", scope=scope)
@@ -346,7 +346,7 @@ async def test_outline_allows_new_chapter_before_detail(repo, tmp_path):
 @pytest.mark.asyncio
 async def test_words_added_by_an_outline_work_are_checked(repo):
     base = git(repo, "rev-parse", "HEAD")
-    fdoc = "demo/spec/features/1-alpha/1-alpha.md"
+    fdoc = "demo/spec/기능/1-alpha/1-alpha.md"
     put(repo, fdoc, (repo / fdoc).read_text(encoding="utf-8") + "\n피처를 나눕니다.\n")
     head = commit(repo, fdoc)
     result = await outline_check_activity(OutlineCheckInput(str(repo), "demo", head, base_commit=base))
@@ -376,22 +376,22 @@ async def test_pass_reuse_follows_basis_across_outline_edit_and_reopened_approva
     monkeypatch.setattr(config, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(mermaid, "check_syntax", lambda diagrams: [None] * len(diagrams))
     r = project(tmp_path, ["alpha", "beta"], approval="")
-    # Give alpha Outline 1장 and beta Outline 2장 so editing chapter 1 only invalidates alpha!
+    # Give alpha 개요 1장 and beta 개요 2장 so editing chapter 1 only invalidates alpha!
     two_ch_outline = (
-        "---\ntags: [층/outline]\n---\n# 데모\n\n사용자가 기능을 씁니다.\n\n"
+        "---\ntags: [층/개요]\n---\n# 데모\n\n사용자가 기능을 씁니다.\n\n"
         "예를 들어 사용자가 기록을 남기면 처리합니다.\n\n"
         "## 한눈에 보기\n\n```mermaid\nflowchart LR\n  A[1] --> B[2]\n```\n\n"
         "## 기능\n\n| 기능 | 하는 일 | 위치 |\n| --- | --- | --- |\n"
-        "| [1. alpha](features/1-alpha/1-alpha.md) | 알파 일을 맡습니다. | 1장 |\n"
-        "| [2. beta](features/2-beta/2-beta.md) | 베타 일을 맡습니다. | 2장 |\n\n"
+        "| [1. alpha](기능/1-alpha/1-alpha.md) | 알파 일을 맡습니다. | 1장 |\n"
+        "| [2. beta](기능/2-beta/2-beta.md) | 베타 일을 맡습니다. | 2장 |\n\n"
         "## 1. 첫 단계\n\n기능 1이 하루에 한 번 돌립니다.\n\n"
         "## 2. 둘째 단계\n\n기능 2가 결과를 정리합니다.\n\n"
         "## 이번 버전의 범위\n\n| 이번에 만듭니다 | 하지 않습니다 |\n| --- | --- |\n| 전체 | 기타 |\n\n"
         "## 더 읽을거리\n\n- [용어](용어.md): 말 뜻.\n"
     )
     put(r, OUTLINE, two_ch_outline)
-    beta_req = "demo/spec/features/2-beta/REQ-200-기본-요구.md"
-    put(r, beta_req, (r / beta_req).read_text(encoding="utf-8").replace("근거: Outline 1장", "근거: Outline 2장"))
+    beta_req = "demo/spec/기능/2-beta/REQ-200-기본-요구.md"
+    put(r, beta_req, (r / beta_req).read_text(encoding="utf-8").replace("근거: 개요 1장", "근거: 개요 2장"))
     commit(r, OUTLINE, beta_req)
     direction(r, "D-2", "outline_approve", "confirmed")
     c1_head = git(r, "rev-parse", "HEAD")

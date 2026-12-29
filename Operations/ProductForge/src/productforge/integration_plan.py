@@ -10,13 +10,13 @@ import json
 import re
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
-from productforge import spec_layout
+from productforge import records, spec_layout
 from productforge.spec_layout import path_feature as _feature_path
 
 NUMBER = r"[1-9][0-9]*"
 FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 DIRECTION_ID = rf"I-{NUMBER}-{NUMBER}"
-ADJUST_DIRECTIVE_ID = rf"D-{NUMBER}/D{NUMBER}"
+ADJUST_DIRECTIVE_ID = rf"(?:D-{NUMBER}|{records.STORY_ID})/D{NUMBER}"
 PREVIOUS_STATUSES = ("resolved", "partial", "unresolved", "obsolete")
 DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
@@ -365,20 +365,6 @@ def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[st
         if direction["id"] not in obsolete:
             covered.update(_covered_findings(direction, findings))
     return [item for n, item in enumerate(findings, 1) if n not in covered]
-
-
-def attach_direction_answers(directions: dict[str, OpenDirection], questions: Sequence[dict],
-                             decisions: Sequence[dict]) -> None:
-    """Project answered Qs and the latest accepted ADR per Q from the pinned records."""
-    by_question = {q["id"]: q for q in questions}
-    accepted = {row["source_question"]: row for row in decisions if row["status"] == "accepted"}
-    for direction in directions.values():
-        qid = direction.get("question_id", "")
-        question = by_question.get(qid)
-        adr = accepted.get(qid)
-        if question and (question["status"] == "answered" or adr):
-            direction["answer"] = {"question_id": qid, "question": question["text"], "answer": question["answer"] or "",
-                                   "adr": adr["id"] if adr else "", "decision": adr["decision"] if adr else ""}
 
 
 def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:

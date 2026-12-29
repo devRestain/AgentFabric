@@ -167,68 +167,6 @@ def _text_scalar(value: str) -> str:
     return value
 
 
-def _check_question(name: str, content: bytes, failures: list[str], *, unrelated: set[str] = frozenset()) -> None:
-    location = f"questions/{name}"
-    try:
-        if not re.fullmatch(rf"Q-{_ID}\.md", name):
-            raise ValueError("expected filename Q-<n>.md directly under questions/")
-        lines = content.decode("utf-8").splitlines()
-        if not lines or lines[0] != "---":
-            raise ValueError("missing front matter opening ---")
-        try:
-            end = lines.index("---", 1)
-        except ValueError:
-            raise ValueError("missing front matter closing ---") from None
-        fields = {}
-        for line in lines[1:end]:
-            if not line.strip():
-                continue
-            match = re.fullmatch(r"([a-z_]+):\s*(.*?)\s*", line)
-            if not match:
-                raise ValueError("expected flat 'key: value' front matter")
-            key, value = match.groups()
-            if key not in _FIELDS:
-                raise ValueError(f"unknown front matter field {key}")
-            if key in fields:
-                raise ValueError(f"duplicate front matter field {key}")
-            fields[key] = value
-        if fields.keys() != _FIELDS:
-            raise ValueError("missing front matter fields: " + ", ".join(sorted(_FIELDS - fields.keys())))
-        if fields["blocking"] not in {"true", "false"}:
-            raise ValueError("blocking must be true or false")
-        if fields["status"] not in {"open", "answered"}:
-            raise ValueError("status must be open or answered")
-        # 'none' marks a question raised before any related requirement exists.
-        if not re.fullmatch(rf"REQ-{_ID}|none", _text_scalar(fields["requirement"])):
-            raise ValueError("requirement must be REQ-<n> or none")
-        if not _text_scalar(fields["raised_by"]).strip():
-            raise ValueError("raised_by must be non-empty")
-        if fields["status"] == "open":
-            if fields["answer"] != "null":
-                raise ValueError("open question answer must be null")
-        elif not _text_scalar(fields["answer"]).strip():
-            raise ValueError("answered question needs a non-empty answer")
-        if not any(line.strip() for line in lines[end + 1:]):
-            raise ValueError("missing question text")
-    except (ValueError, UnicodeDecodeError) as error:
-        failures.append(f"{location}: {error}")
-        return
-    if (fields["blocking"] == "true" and fields["status"] == "open"
-            and _text_scalar(fields["requirement"]) not in unrelated):
-        failures.append(f"{location}: open blocking question ({fields['requirement']})")
-
-
-def unrelated_requirements(files: dict[str, bytes], reached: set[str]) -> set[str]:
-    """Only a REQ defined by a mapped feature outside the slice can exclude a question."""
-    from productforge import spec_layout, specs
-
-    layout = spec_layout.parse(files)
-    return {match[1] for feat in layout.features if feat.id not in reached
-            for rpath in feat.req_files
-            for _, line in specs._markdown(files[rpath].decode().splitlines())[0]
-            if (match := _REQ.fullmatch(line))}
-
-
 def feature_criterion_id(feature: str) -> str:
     return f"feature-{feature}-pass"
 
@@ -236,13 +174,13 @@ def feature_criterion_id(feature: str) -> str:
 def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dict[str, str],
              open_high_issues: int, outline_approved: bool, include_criteria: bool = False,
              required_feature_passes: list[str] | None = None, reached_features: list[str] | None = None,
-             contract_references=None, adrs: dict[str, bytes] | None = None) -> dict:
+             contract_references=None, story_files: dict[str, bytes] | None = None) -> dict:
     """Check readiness prerequisites before the Cycle method runs final review.
 
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
     """
-    from productforge import spec_graph_inputs, spec_layout, specs
+    from productforge import records, spec_graph_inputs, spec_layout, specs
 
     project_dir = Path(project_dir)
     questions_failures: list[str] = []
@@ -254,7 +192,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     digest = ""
     features: list[str] | None = None
     untouched_features: set[str] = set()
-    unrelated: set[str] = set()
+    story_scope: set[int] | None = None
     if project_dir.is_symlink():
         message = f"{project_dir.name}: project directory must not be a symbolic link"
         structure_failures.append(message)
@@ -271,7 +209,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             digest = _digest(files)
             structure_failures.extend(specs._outline_failures(files))
             try:
-                graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
+                graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.stories(project_dir) if story_files is None else story_files,
                                                  project_dir.name, contract_references)
                 problems, _ = graph.check()
                 if contract_references and not spec_layout.is_sliced(graph.files) and spec_layout.EXTERNAL_PATH not in graph.files:
@@ -295,18 +233,16 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
                             or not set(required_feature_passes) <= set(reached_features)):
                         project_failures.append("invalid admitted question reach")
                     elif not structure_failures:
-                        unrelated = unrelated_requirements(contents, set(reached_features))
+                        story_scope = {feat.number for feat in layout.features if feat.id in reached_features}
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks
             _check_specs(files, verify_failures,
                          allow_empty=bool(untouched_features) and untouched_features == set(features or ()))
-        questions = project_dir / "questions"
-        if questions.exists() or questions.is_symlink():
-            try:
-                for name, content in _files(questions):
-                    _check_question(name, content, questions_failures, unrelated=unrelated)
-            except (OSError, ValueError) as error:
-                questions_failures.append(f"questions/: {error}")
+        try:
+            data = records.Records.from_dir(project_dir) if story_files is None else records.Records(story_files)
+            questions_failures.extend(f"{story.path}: 답을 기다려 작업을 시작할 수 없습니다." for story in data.blocking(story_scope))
+        except (OSError, ValueError) as error:
+            questions_failures.append(str(error))
     if features is None:
         project_failures.append("feature results cannot be matched without a valid Outline feature table")
     elif not isinstance(feature_results, dict):

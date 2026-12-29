@@ -11,15 +11,12 @@ import json
 from pathlib import Path
 import sys
 
-from productforge import registry, spec_admission, spec_graph_inputs, spec_layout, spec_scope
+from productforge import records, registry, spec_admission, spec_layout, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.integration_plan import USAGE_LIMITED, open_directions
 from productforge.source_pin import _git
-from productforge.specs import (
-    _ordinary_text, _utc, final_review_gap, git_blob_id, parse_cycles,
-    parse_decisions, parse_directions, parse_questions, queued_adjustments,
-)
+from productforge.specs import _utc, final_review_gap, parse_cycles
 
 
 _PR_KEYS = {"state", "draft", "approved"}
@@ -51,16 +48,16 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     specs_root is a Specs checkout holding <project>/. spec_pr describes the
     current spec PR; report 'merged' only while <project> matches main. An
     optional merged_at lets a merge newer than a park direction lift the park.
-    Directions are ordered by D-<n>. Malformed records raise ValueError.
+    Malformed stories or approval rows raise ValueError.
     """
     project_dir = Path(specs_root) / validate_project_id(project)
     if project_dir.is_symlink():
         raise ValueError("project must not be a symbolic link")
     pr = _pr_state(spec_pr)
     # Read every record first so a malformed one is never skipped by priority.
-    directions = parse_directions(project_dir)
+    data = records.Records.from_dir(project_dir)
+    directions = data.work_items()
     cycles = parse_cycles(project_dir)
-    questions = parse_questions(project_dir)
     spec = project_dir / "spec"
     outline = spec / spec_layout.OUTLINE_PATH
     if spec.is_symlink() or outline.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
@@ -74,16 +71,14 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
             approval = spec_admission.require_approved_outline(tree)
         except spec_admission.OutlineApprovalRequired:
             pass
-    approved_n = approval["n"] if approval else 0
     if approval and (not outline.is_file() or outline.read_bytes() != approval["outline"]):
         approval = None
     from productforge.slice_plan import pending_outlines
 
-    pending = [item for item in pending_outlines(directions)
-               if item["n"] > approved_n and (not approval or item["status"] == "confirmed")]
-    queued = queued_adjustments(directions)
+    pending = pending_outlines(directions)
+    queued = data.queued()
     latest = cycles[-1] if cycles else None
-    under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
+    under = latest if latest and approval and data.resolve(latest["outline_approval"]) == approval["id"] else None
 
     def result(mode: str, action: str, *reasons: str) -> dict:
         return {"mode": mode, "next_action": action, "reasons": list(reasons),
@@ -92,18 +87,16 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
                 "pending_directions": [item["id"] for item in pending],
                 "queued_adjustments": [item["id"] for item in queued]}
 
-    switches = [item for item in directions if item["kind"] in ("park", "resume")]
-    if switches and switches[-1]["kind"] == "park":
+    switches = [row for row in data.approvals if row.kind in ("보류", "다시 시작")]
+    if switches and switches[-1].kind == "보류":
         park = switches[-1]
-        newer_cycle = any(_after(cycle["date"], park["date"]) for cycle in cycles)
-        newer_merge = (pr["state"] == "merged" and pr["merged_at"] is not None
-                       and _after(pr["merged_at"], park["date"]))
+        newer_cycle = any(_after(cycle["date"], park.date) for cycle in cycles)
+        newer_merge = (pr["state"] == "merged" and pr["merged_at"] is not None and _after(pr["merged_at"], park.date))
         if not (newer_cycle or newer_merge):
-            return result("PARKED", "resume_or_switch", f"{park['id']} parked the project")
+            return result("PARKED", "resume_or_switch", f"{park.id}에서 프로젝트를 보류했습니다.")
 
-    blocking = [item["id"] for item in questions if item["blocking"] and item["status"] == "open"]
-    if blocking:
-        return result("INTERVIEW", "interview", "Unanswered blocking questions: " + ", ".join(blocking))
+    if blocking := data.blocking():
+        return result("INTERVIEW", "interview", "답을 기다립니다: " + ", ".join(story.id for story in blocking))
 
     if not pending and not queued and (approval or not outline.exists()):
         if pr["state"] == "open" and not pr["draft"]:
@@ -125,10 +118,10 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
         if any(item["status"] == "confirmed" and "slice_plan" in item for item in pending):
             return result("OUTLINE_REVIEW", "outline_round", "A confirmed slice can start without an existing outline")
         legacy = [name for name in ("levels", "steering") if (project_dir / name).exists()]
-        reasons = ["No spec/Outline.md outline yet"]
+        reasons = ["No spec/개요.md outline yet"]
         if legacy:
             reasons.append(f"Legacy revision 1 layout ({', '.join(name + '/' for name in legacy)}) "
-                           "without spec/Outline.md")
+                           "without spec/개요.md")
         return result("INTAKE", "intake_or_outline", *reasons)
 
     outline_stop = (under is not None and under["decision"] == "stop" and under["stop_reason"] == "outline")
@@ -136,7 +129,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if outline_stop and not under["detail"]["outline_proposals"]:
         # The owner answered without a page revision, so the approved page stays and the Cycle can go on.
         asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
-        page_kept = bool(asked) and asked <= {item["id"] for item in questions if item["status"] == "answered"}
+        page_kept = bool(asked) and all((story := data.stories.get(data.resolve(ident))) and story.status != "답-기다림"
+                                        for ident in asked)
     if approval is None or (outline_stop and not page_kept) or pending:
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"
@@ -163,9 +157,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
         return result("CYCLE", "cycle", f"No cycle has run under {approval['id']}")
     label = f"C-{under['cycle']}"
     if under["decision"] == "converged":
-        brief = project_dir / "brief.md"
-        brief_blob = git_blob_id(_ordinary_text(brief).encode()) if brief.exists() or brief.is_symlink() else ""
-        if gap := final_review_gap(under, spec_digest(project_dir), spec_graph_inputs.decisions(project_dir), brief=brief_blob):
+        if gap := final_review_gap(under, spec_digest(project_dir), data.review_stories()):
             return result("CYCLE", "cycle", gap)
         return result("READY", "mark_ready", f"{label} converged at the current spec/ digest")
     if under["decision"] == "continue":
@@ -192,9 +184,9 @@ def main(argv: list[str] | None = None) -> int:
         pr = json.loads(args.pr_json.read_text(encoding="utf-8")) if args.pr_json else None
         result = derive_mode(args.specs_root, args.project, spec_pr=pr)
         # The Director runs this before acting, so live decisions return after a compaction or restart.
-        result["decisions"] = [{"id": item["id"], "source_question": item["source_question"], "decision": item["text"]}
-                               for item in parse_decisions(args.specs_root / args.project)
-                               if item["status"] == "accepted"]
+        data = records.Records.from_dir(args.specs_root / args.project)
+        result["stories"] = [{"id": story.id, "title": story.title, "path": story.path}
+                             for story in data.waiting()]
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (OSError, ValueError) as error:

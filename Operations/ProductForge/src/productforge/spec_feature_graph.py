@@ -42,7 +42,6 @@ class OutlineActivityInput:
     round: int = 1
     attempt: int = 1
     directions: list[str] = field(default_factory=list)
-    brief: str = ""
     prior_failures: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
@@ -121,7 +120,7 @@ class MarkDirectionsInput:
 
 @dataclass
 class RenderStatusInput:
-    """Activity input for regenerating `<project>/STATUS.md` via `status.render`."""
+    """Activity input for regenerating `<project>/현재-상태.md` via `status.render`."""
 
     worktree: str
     project: str
@@ -133,7 +132,7 @@ class RenderStatusInput:
 
 @dataclass
 class CommitV2RecordsInput:
-    """Activity input for committing non-`spec/` records (`cycles/`, `directions/`, `questions/`, `STATUS.md`)."""
+    """Activity input for committing non-`spec/` records (`cycles/`, `결정/`, `현재-상태.md`)."""
 
     worktree: str
     project: str
@@ -254,7 +253,7 @@ class MergePassedFeaturesInput:
 
 @dataclass
 class WriteQuestionsInput:
-    """Activity input for serializing returned questions into `questions/Q-<n>.md`."""
+    """Activity input for serializing returned questions into `결정/결정-<nnn>-<제목>.md`."""
 
     worktree: str
     project: str

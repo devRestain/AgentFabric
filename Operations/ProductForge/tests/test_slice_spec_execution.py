@@ -85,7 +85,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
                                   slice_plan=plan, source=source, executor_ref="pinned", admitted_commit=base)
     written = await activities.run_outline(params, root=tmp_path)
-    assert (wt / "demo/spec/Outline.md").is_file() and bool(written["investigations"]) == investigate
+    assert (wt / "demo/spec/개요.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
                      else ["slice_outline-1"])
     assert _git(wt, "rev-parse", "HEAD") == base
@@ -120,9 +120,9 @@ async def test_slice_skeletons_use_plan_authority_and_preservation(tmp_path, sou
     pin = _commit(wt, "demo")
     draft = wt / "demo/spec"
     draft.mkdir()
-    (draft / "Outline.md").write_text(owner_page({"search": "search", "preserve": "preserve"}))
+    (draft / "개요.md").write_text(owner_page({"search": "search", "preserve": "preserve"}))
     (draft / "용어.md").write_text(TERMS)
-    adds = ["spec/Outline.md", "spec/용어.md", "spec/features/1-search/1-search.md", "spec/features/2-preserve/2-preserve.md"]
+    adds = ["spec/개요.md", "spec/용어.md", "spec/기능/1-search/1-search.md", "spec/기능/2-preserve/2-preserve.md"]
     plan = _plan(source, spec_adds=adds, verify_only_features=["preserve"], transfers={"search": "specs"})
     result = await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
         scope={**plan["spec_scope"], "base_commit": pin}, spec_adds=adds, slice_plan=plan)
@@ -182,7 +182,7 @@ async def test_slice_review_requires_reconfirmation_for_neighbor_writes_or_missi
     writable = {"search", "promoted"}
     def direction(fid):
         return {"id": f"I-2-{fid}", "needs_owner": False, "changes": [
-            {"path": f"spec/features/1-{fid}/기준/기준-1-01-rules.md", "feature": fid}]}
+            {"path": f"spec/기능/1-{fid}/기준/기준-1-01-rules.md", "feature": fid}]}
 
     preservation = {"preservation": [{"obligation": 1, "status": "supported"}]}
     assert _slice_review_gaps(writable, preservation, [direction("search"), direction("promoted")]) == []

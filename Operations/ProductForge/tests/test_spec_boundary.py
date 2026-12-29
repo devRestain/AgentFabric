@@ -10,11 +10,11 @@ from productforge.spec_boundary import _parse_spec_path, check_text_scope, valid
 from spec_tree import spec_tree
 
 BASE = "a1b2c3d4e5f6" * 3 + "1234"
-AUTH_DOC = "spec/features/1-인증/1-인증.md"
-AUTH_REQ = "spec/features/1-인증/REQ-1-로그인.md"
-AUTH_RULE = "spec/features/1-인증/기준/기준-1-01-한도.md"
-EXPORT_REQ = "spec/features/2-내보내기/REQ-21-저장.md"
-DIRS = {"auth": "features/1-인증", "export": "features/2-내보내기"}
+AUTH_DOC = "spec/기능/1-인증/1-인증.md"
+AUTH_REQ = "spec/기능/1-인증/REQ-1-로그인.md"
+AUTH_RULE = "spec/기능/1-인증/기준/기준-1-01-한도.md"
+EXPORT_REQ = "spec/기능/2-내보내기/REQ-21-저장.md"
+DIRS = {"auth": "기능/1-인증", "export": "기능/2-내보내기"}
 
 
 def _edit(path: str = AUTH_REQ, start: int = 2, end: int = 4, issue: str = "fix ac") -> dict:
@@ -71,7 +71,7 @@ def test_validate_scope_focused_allows_verify_only_and_shared_only() -> None:
     assert verify_only["edits"] == []
     assert verify_only["verify"] == {"auth": "reverify"}
 
-    for shared in ("spec/Outline.md", "spec/용어.md", "spec/외부-규칙.md"):
+    for shared in ("spec/개요.md", "spec/용어.md", "spec/외부-규칙.md"):
         shared_only = validate_scope(
             _scope(mode="focused", edits=[_edit(path=shared, start=1, end=3)], verify={})
         )
@@ -147,23 +147,23 @@ def test_validate_scope_rejects_bad_commit(bad_commit) -> None:
     [
         "",
         " ",
-        "Outline.md",
+        "개요.md",
         "용어.md",
-        "./spec/Outline.md",
-        "spec/../spec/Outline.md",
-        "/spec/Outline.md",
-        "spec/Outline.md/",
-        "spec\\Outline.md",
-        "spec/Outline.md\x00",
-        "spec/Outline.md\n",
+        "./spec/개요.md",
+        "spec/../spec/개요.md",
+        "/spec/개요.md",
+        "spec/개요.md/",
+        "spec\\개요.md",
+        "spec/개요.md\x00",
+        "spec/개요.md\n",
         "spec/other.md",
         "spec/README.md",
         "brief.md",
         "STATUS.md",
-        "spec/features/auth/other.md",
-        "spec/features/1-인증/other.md",
-        "spec/features/1-인증/기준/기준-2-01-불일치.md",
-        "spec/features/1-인증/REQ-1-로그인.txt",
+        "spec/기능/auth/other.md",
+        "spec/기능/1-인증/other.md",
+        "spec/기능/1-인증/기준/기준-2-01-불일치.md",
+        "spec/기능/1-인증/REQ-1-로그인.txt",
         None,
         42,
     ],
@@ -202,8 +202,8 @@ def test_validate_scope_rejects_invalid_verify_feature_ids(bad_fid) -> None:
         "not-a-list",
         ({},),
         ["not-a-dict"],
-        [{"path": "spec/Outline.md", "start": 1, "end": 2}],
-        [{"path": "spec/Outline.md", "start": 1, "end": 2, "issue": "x", "extra": 1}],
+        [{"path": "spec/개요.md", "start": 1, "end": 2}],
+        [{"path": "spec/개요.md", "start": 1, "end": 2, "issue": "x", "extra": 1}],
         [_edit(start=2, end=4, issue="a"), _edit(start=2, end=4, issue="b")],
         [_edit(start=2, end=5, issue="a"), _edit(start=4, end=7, issue="b")],
         [_edit(start=2, end=5, issue="a"), _edit(start=5, end=7, issue="b")],
@@ -233,7 +233,7 @@ def test_validate_scope_rejects_empty_plan_and_unverified_feature_edit() -> None
     [
         ([], {"auth": "recheck"}),
         ([_edit(path="spec/용어.md")], {"auth": "recheck"}),
-        ([_edit(path="spec/Outline.md")], {}),
+        ([_edit(path="spec/개요.md")], {}),
         ([_edit(path=AUTH_REQ), _edit(path=EXPORT_REQ)], {"auth": "a", "export": "b"}),
         ([_edit(path=AUTH_REQ)], {}),
         ([_edit(path=AUTH_REQ)], {"export": "wrong"}),
@@ -262,13 +262,13 @@ def test_check_text_scope_allows_ordinary_inline_edits_and_noop() -> None:
 def test_check_text_scope_allows_multiple_disjoint_and_adjacent_spans() -> None:
     before = "L1\nL2\nL3\nL4\nL5\nL6\n"
     disjoint = [
-        _edit(path="spec/Outline.md", start=5, end=5, issue="second"),
-        _edit(path="spec/Outline.md", start=2, end=2, issue="first"),
+        _edit(path="spec/개요.md", start=5, end=5, issue="second"),
+        _edit(path="spec/개요.md", start=2, end=2, issue="first"),
     ]
     check_text_scope(before, "L1\nL2-a\nL2-b\nL3\nL4\nL5-new\nL6\n", disjoint)
     adjacent = [
-        _edit(path="spec/Outline.md", start=2, end=3, issue="a"),
-        _edit(path="spec/Outline.md", start=4, end=4, issue="b"),
+        _edit(path="spec/개요.md", start=2, end=3, issue="a"),
+        _edit(path="spec/개요.md", start=4, end=4, issue="b"),
     ]
     check_text_scope(before, "L1\nMERGED\nL5\nL6\n", adjacent)
 
@@ -311,11 +311,11 @@ def test_check_text_scope_rejects_mixed_path_edits() -> None:
         check_text_scope(
             "a\nb\n",
             "a\nb\n",
-            [_edit(path="spec/Outline.md", start=1, end=1), _edit(path="spec/용어.md", start=2, end=2)],
+            [_edit(path="spec/개요.md", start=1, end=1), _edit(path="spec/용어.md", start=2, end=2)],
         )
 
 
-@pytest.mark.parametrize("shared_path", ["spec/Outline.md", "spec/용어.md", "spec/외부-규칙.md"])
+@pytest.mark.parametrize("shared_path", ["spec/개요.md", "spec/용어.md", "spec/외부-규칙.md"])
 def test_validate_scope_accepts_shared_paths_in_focused_and_rejects_in_micro(shared_path: str) -> None:
     assert _parse_spec_path(shared_path) == (shared_path, None)
     focused = validate_scope(_scope(mode="focused", edits=[_edit(path=shared_path)], verify={}))

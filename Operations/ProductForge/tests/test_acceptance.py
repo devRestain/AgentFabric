@@ -26,11 +26,11 @@ tags: [층/요구사항]
 
 
 def parse(text=SPEC):
-    return parse_acceptance([("features/1-behavior/REQ-3-Save-work.md", text.encode())])
+    return parse_acceptance([("기능/1-behavior/REQ-3-Save-work.md", text.encode())])
 
 
-def requirement_sections(files, req_ids, *, adrs=None, contracts=None):
-    material = requirement_material(files, req_ids, adrs=adrs or {}, contracts=contracts or {})
+def requirement_sections(files, req_ids, *, story_files=None, contracts=None):
+    material = requirement_material(files, req_ids, story_files=story_files or {}, contracts=contracts or {})
     return select_requirements(material, req_ids)[0]
 
 
@@ -44,20 +44,20 @@ def mapped(
 ) -> list[tuple[str, bytes]]:
     """Build a minimal four-level spec snapshot for acceptance packet tests."""
     save_reqs = save_reqs if save_reqs is not None else {
-        "REQ-200-Save.md": req_doc("REQ-200", "Save", "Body\n", ground="Outline 1장")
+        "REQ-200-Save.md": req_doc("REQ-200", "Save", "Body\n", ground="개요 1장")
     }
     search_rules = search_rules or {}
     save_rules = save_rules or {}
     extra_links = "- [외부 규칙](외부-규칙.md): 외부 규칙.\n" if external is not None else ""
     files: dict[str, str | bytes] = {
-        "Outline.md": owner_page({"search": "search", "save": "save"}, extra_links=extra_links),
+        "개요.md": owner_page({"search": "search", "save": "save"}, extra_links=extra_links),
         "용어.md": TERMS,
-        "features/1-search/1-search.md": feature_doc(
+        "기능/1-search/1-search.md": feature_doc(
             1, "search", fid="search", band=(100, 199), summary="Search.",
             req_links=[(name[:-3], name) for name in sorted(search_reqs)],
             rule_links=[(name[:-3], f"기준/{name}") for name in sorted(search_rules)],
         ),
-        "features/2-save/2-save.md": feature_doc(
+        "기능/2-save/2-save.md": feature_doc(
             2, "save", fid="save", band=(200, 299), summary="Save.",
             req_links=[(name[:-3], name) for name in sorted(save_reqs)],
             rule_links=[(name[:-3], f"기준/{name}") for name in sorted(save_rules)],
@@ -66,18 +66,18 @@ def mapped(
     if external is not None:
         files["외부-규칙.md"] = external
     for name, text in search_reqs.items():
-        files[f"features/1-search/{name}"] = text
+        files[f"기능/1-search/{name}"] = text
     for name, text in save_reqs.items():
-        files[f"features/2-save/{name}"] = text
+        files[f"기능/2-save/{name}"] = text
     for name, text in search_rules.items():
-        files[f"features/1-search/기준/{name}"] = text
+        files[f"기능/1-search/기준/{name}"] = text
     for name, text in save_rules.items():
-        files[f"features/2-save/기준/{name}"] = text
+        files[f"기능/2-save/기준/{name}"] = text
     return [(name, text.encode("utf-8") if isinstance(text, str) else text) for name, text in sorted(files.items())]
 
 
 def packet(files, *ids):
-    return select_requirements(requirement_material(files, list(ids), adrs={}, contracts={}), list(ids))
+    return select_requirements(requirement_material(files, list(ids), story_files={}, contracts={}), list(ids))
 
 
 def test_command_split_and_observable_criterion():
@@ -109,8 +109,8 @@ def test_verify_forms(verify, command, expected):
 
 
 def test_multiple_files_crlf_and_non_markdown_ignored():
-    files = [("features/1-a/REQ-3-Save.md", SPEC.replace("\n", "\r\n").encode()),
-             ("features/1-a/REQ-4-Other.md", SPEC.replace("REQ-3", "REQ-4").replace("AC-3-", "AC-4-").encode()),
+    files = [("기능/1-a/REQ-3-Save.md", SPEC.replace("\n", "\r\n").encode()),
+             ("기능/1-a/REQ-4-Other.md", SPEC.replace("REQ-3", "REQ-4").replace("AC-3-", "AC-4-").encode()),
              ("image.bin", b"\xff")]
     result = parse_acceptance(files)
     assert list(result) == ["AC-3-1", "AC-3-2", "AC-4-1", "AC-4-2"]
@@ -158,8 +158,8 @@ def test_utf8_and_multiple_parse_problems():
         parse_acceptance([("bad.md", b"\xff")])
     with pytest.raises(ValueError) as error:
         parse_acceptance([
-            ("features/1-a/REQ-1-Save.md", b"# REQ-1: Save\n- AC-1-1: Saved.\n"),
-            ("features/1-a/REQ-2-List.md", b"# REQ-2: List\n"),
+            ("기능/1-a/REQ-1-Save.md", b"# REQ-1: Save\n- AC-1-1: Saved.\n"),
+            ("기능/1-a/REQ-2-List.md", b"# REQ-2: List\n"),
         ])
     assert "REQ-2: no acceptance criteria" in str(error.value)
     assert "AC-1-1: missing non-empty Verify" in str(error.value)
@@ -327,7 +327,7 @@ def test_linked_req_contributes_criteria_and_rule_but_does_not_expand_links():
         "기준-1-01-Rule.md": rule_doc("기준-1-01", "Rule", "Needed rule. [other](기준-1-02-Other.md)\n"),
         "기준-1-02-Other.md": rule_doc("기준-1-02", "Other", "Later rule.\n"),
     })
-    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={})
+    material = requirement_material(files, ["REQ-100", "REQ-101"], story_files={}, contracts={})
     sections, refs = select_requirements(material, ["REQ-100"])
     text = sections["REQ-100"] + "\n".join(refs.values())
     for kept in ("Needed here.", "# REQ-101: Second", "- AC-101-1:", "- Verify: Check.", "Needed rule."):
@@ -354,7 +354,7 @@ def test_sections_carry_only_reachable_rules_once_per_prompt():
             "기준-2-03-Unrelated.md": rule_doc("기준-2-03", "Unrelated", "Nothing.\n"),
         },
     )
-    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs={}, contracts={})
+    material = requirement_material(files, ["REQ-100", "REQ-101"], story_files={}, contracts={})
     for reqs in (["REQ-100"], ["REQ-101"], ["REQ-100", "REQ-101"]):
         sections, refs = select_requirements(material, reqs)
         full = "\n".join(sections.values()) + "\n".join(refs.values())
@@ -367,8 +367,8 @@ def test_shared_rules_external_rows_delegation_and_adrs():
     ext = (
         "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n"
         "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
-        "| X-1 | guide/a | Norm A | [user](features/1-search/REQ-100-Search.md) |\n"
-        "| X-2 | guide/b | Norm B | [user](features/1-search/REQ-100-Search.md) |\n\n"
+        "| X-1 | guide/a | Norm A | [user](기능/1-search/REQ-100-Search.md) |\n"
+        "| X-2 | guide/b | Norm B | [user](기능/1-search/REQ-100-Search.md) |\n\n"
         "위임: guide — 나머지는 계약을 따른다.\n"
         "위임: guide-two — 다른 계약이다.\n"
     )
@@ -384,14 +384,14 @@ def test_shared_rules_external_rows_delegation_and_adrs():
         },
         external=ext,
     )
-    adrs = {
+    story_files = {
         "ADR-1.md": (
             b"---\nstatus: accepted\ndecision: |\n  A decision.\n  More text.\n"
             b"consequences: Longer wait.\n---\nOwner record.\n"
         )
     }
     contracts = {"guide/a": b"Pinned A.", "guide/b": b"Pinned B."}
-    material = requirement_material(files, ["REQ-100", "REQ-101"], adrs=adrs, contracts=contracts)
+    material = requirement_material(files, ["REQ-100", "REQ-101"], story_files=story_files, contracts=contracts)
 
     sections, refs = select_requirements(material, ["REQ-100"])
     prompt, disk = sections["REQ-100"], "\n".join(refs.values())
@@ -412,7 +412,7 @@ def test_unresolved_rule_is_refused(citation):
     ext = (
         "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n"
         "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
-        "| X-1 | guide/a | Norm A | [user](features/1-search/REQ-100-Search.md) |\n"
+        "| X-1 | guide/a | Norm A | [user](기능/1-search/REQ-100-Search.md) |\n"
     )
     files = mapped({"REQ-100-Search.md": req_doc("REQ-100", "Search", f"{citation}\n")}, external=ext)
     with pytest.raises(ValueError, match="broken link|Unknown ADR"):
@@ -421,8 +421,8 @@ def test_unresolved_rule_is_refused(citation):
 
 def test_requirement_sections_need_valid_outline_layout():
     files = [item for item in mapped({"REQ-100-Search.md": req_doc("REQ-100", "Search", "Body.\n")})
-             if item[0] != "Outline.md"]
-    with pytest.raises(ValueError, match="spec/Outline.md: missing"):
+             if item[0] != "개요.md"]
+    with pytest.raises(ValueError, match="spec/개요.md: missing"):
         requirement_sections(files, ["REQ-100"])
 
 

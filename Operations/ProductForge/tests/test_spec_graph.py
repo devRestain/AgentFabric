@@ -25,11 +25,11 @@ def md(text: str) -> bytes:
     return dedent(text).lstrip("\n").encode("utf-8")
 
 
-LOAN_DOC = "features/1-대여/1-대여.md"
-LOAN_REQ = "features/1-대여/REQ-1-대여-접수.md"
-LOAN_RULE = "features/1-대여/기준/기준-1-01-반납-예정일.md"
-NOTICE_DOC = "features/2-알림/2-알림.md"
-NOTICE_REQ = "features/2-알림/REQ-11-반납-알림.md"
+LOAN_DOC = "기능/1-대여/1-대여.md"
+LOAN_REQ = "기능/1-대여/REQ-1-대여-접수.md"
+LOAN_RULE = "기능/1-대여/기준/기준-1-01-반납-예정일.md"
+NOTICE_DOC = "기능/2-알림/2-알림.md"
+NOTICE_REQ = "기능/2-알림/REQ-11-반납-알림.md"
 PIN = "gateway/retry"
 ADR = {
     "decisions/ADR-2.md": md("""
@@ -45,9 +45,9 @@ ADR = {
 @pytest.fixture
 def spec() -> dict[str, bytes]:
     docs = {
-        "Outline.md": dedent("""
+        "개요.md": dedent("""
             ---
-            tags: [층/outline]
+            tags: [층/개요]
             ---
             # 도서 대여 알림
 
@@ -66,8 +66,8 @@ def spec() -> dict[str, bytes]:
 
             | 기능 | 하는 일 | 위치 |
             | --- | --- | --- |
-            | [1. 대여](features/1-대여/1-대여.md) | 책을 빌리고 예정일을 남깁니다. | 1장 |
-            | [2. 알림](features/2-알림/2-알림.md) | 돌아올 날을 알려 줍니다. | 2장 |
+            | [1. 대여](기능/1-대여/1-대여.md) | 책을 빌리고 예정일을 남깁니다. | 1장 |
+            | [2. 알림](기능/2-알림/2-알림.md) | 돌아올 날을 알려 줍니다. | 2장 |
 
             ## 1. 책을 빌려줍니다
 
@@ -128,7 +128,7 @@ def spec() -> dict[str, bytes]:
             # REQ-1: 대여 접수
 
             책을 빌리면 반납 예정일을 정한다.
-            근거: Outline 1장
+            근거: 개요 1장
 
             - AC-1-1: [반납 예정일](기준/기준-1-01-반납-예정일.md)에 따라 `due_at`을 정한다.
               - Verify: 대여 한 건을 접수해 달력을 확인한다.
@@ -140,7 +140,7 @@ def spec() -> dict[str, bytes]:
             # REQ-11: 반납 알림
 
             반납하기 전에 연락한다.
-            근거: Outline 2장
+            근거: 개요 2장
 
             - AC-11-1: [반납 예정일](../1-대여/기준/기준-1-01-반납-예정일.md)을 기준으로 연락한다.
               - Verify: 첫 발송 날짜를 확인한다.
@@ -186,7 +186,7 @@ def test_four_level_nodes_outline_and_page_items(spec):
     (lambda s: append(s, LOAN_REQ, "\n[잘못된 파일](nowhere.md)"), "existing file or heading"),
     (lambda s: {**s, LOAN_REQ: s[LOAN_REQ].replace("기준-1-01-반납-예정일.md".encode(), "기준-1-01-반납-예정일.md#missing".encode())}, "existing file or heading"),
     (lambda s: {**s, LOAN_REQ: s[LOAN_REQ].replace(b"# REQ-1:", b"# REQ-2:")}, "does not match"),
-    (lambda s: {**s, "features/1-대여/REQ-30-다른-요구.md": s[LOAN_REQ].replace(b"# REQ-1:", b"# REQ-30:")}, "outside the band"),
+    (lambda s: {**s, "기능/1-대여/REQ-30-다른-요구.md": s[LOAN_REQ].replace(b"# REQ-1:", b"# REQ-30:")}, "outside the band"),
     (lambda s: append(s, LOAN_REQ, "\n[범위 밖](../../../outside.md)"), "existing file or heading"),
     (lambda s: append(s, LOAN_REQ, "\nADR-9에 따릅니다."), "Unknown ADR: ADR-9"),
 ])
@@ -196,18 +196,18 @@ def test_rule_a_links_bands_and_adrs(spec, mutation, expected):
 
 
 def test_rule_b_req_grounding_and_uncited_chapter(spec):
-    # Missing 근거: line on REQ-1 and uncited Outline 1장.
-    missing = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: Outline 1장\n".encode(), b"")}
+    # Missing 근거: line on REQ-1 and uncited 개요 1장.
+    missing = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장\n".encode(), b"")}
     b_probs = [p for p in check(missing)[0] if p.rule == "b"]
     assert any(p.node == "REQ-1" for p in b_probs)
     assert any(p.rule == "chapter-coverage" and "1장" in p.message for p in check(missing)[0])
 
-    # 근거: accepts Outline <n>장 and accepted ADR-<n>.
-    with_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: Outline 1장".encode(), "근거: Outline 1장, ADR-2".encode())}
-    assert check(with_adr, adrs=ADR)[0] == []
+    # 근거: accepts 개요 <n>장 and accepted ADR-<n>.
+    with_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, ADR-2".encode())}
+    assert check(with_adr, story_files=ADR)[0] == []
     # Unknown ADR on 근거: is refused.
-    bad_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: Outline 1장".encode(), "근거: Outline 1장, ADR-99".encode())}
-    assert any(p.rule in ("a", "b") and "ADR-99" in p.message for p in check(bad_adr, adrs=ADR)[0])
+    bad_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, ADR-99".encode())}
+    assert any(p.rule in ("a", "b") and "ADR-99" in p.message for p in check(bad_adr, story_files=ADR)[0])
 
 
 def test_rule_c_duplicate_code_names_and_single_user_rule_note(spec):
@@ -264,11 +264,11 @@ def with_external(spec: dict[str, bytes]) -> dict[str, bytes]:
 
         | ID | 계약 위치 | 규칙 | 처리 |
         | --- | --- | --- | --- |
-        | X-1 | `gateway/retry` | 다시 보낸다. | [발송](features/2-알림/REQ-11-반납-알림.md) |
+        | X-1 | `gateway/retry` | 다시 보낸다. | [발송](기능/2-알림/REQ-11-반납-알림.md) |
     """)
     return {
         **spec,
-        "Outline.md": spec["Outline.md"] + "\n- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n".encode(),
+        "개요.md": spec["개요.md"] + "\n- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n".encode(),
         "외부-규칙.md": ext,
     }
 
@@ -284,38 +284,38 @@ def test_rule_f_external_pointer_and_target(spec):
 
 def test_feature_basis_tracks_cited_chapter_own_row_rules_terms_decisions_not_other_chapters(spec):
     base_spec = append(spec, NOTICE_REQ, "\nADR-2에 따라 발송한다.\n")
-    base = build(base_spec, adrs=ADR)
+    base = build(base_spec, story_files=ADR)
     b_loan = feature_basis(base, "loan")
     b_notice = feature_basis(base, "notice")
 
-    # Editing Outline chapter 1 changes ONLY loan's basis (REQ-1 cites Outline 1장), NOT notice's basis!
-    ch1_edit = {**base_spec, "Outline.md": base_spec["Outline.md"].replace("대여를 접수합니다.".encode(), "대여를 바로 접수합니다.".encode())}
-    g_ch1 = build(ch1_edit, adrs=ADR)
+    # Editing Outline chapter 1 changes ONLY loan's basis (REQ-1 cites 개요 1장), NOT notice's basis!
+    ch1_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("대여를 접수합니다.".encode(), "대여를 바로 접수합니다.".encode())}
+    g_ch1 = build(ch1_edit, story_files=ADR)
     assert feature_basis(g_ch1, "loan") != b_loan
     assert feature_basis(g_ch1, "notice") == b_notice
 
     # Editing Outline chapter 2 changes ONLY notice's basis, NOT loan's!
-    ch2_edit = {**base_spec, "Outline.md": base_spec["Outline.md"].replace("반납 전날 알립니다.".encode(), "반납 이틀 전 알립니다.".encode())}
-    g_ch2 = build(ch2_edit, adrs=ADR)
+    ch2_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("반납 전날 알립니다.".encode(), "반납 이틀 전 알립니다.".encode())}
+    g_ch2 = build(ch2_edit, story_files=ADR)
     assert feature_basis(g_ch2, "loan") == b_loan
     assert feature_basis(g_ch2, "notice") != b_notice
 
     # Editing loan's own row in ## 기능 changes ONLY loan's basis!
-    row_edit = {**base_spec, "Outline.md": base_spec["Outline.md"].replace("예정일을 남깁니다.".encode(), "기한을 남깁니다.".encode())}
-    g_row = build(row_edit, adrs=ADR)
+    row_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("예정일을 남깁니다.".encode(), "기한을 남깁니다.".encode())}
+    g_row = build(row_edit, story_files=ADR)
     assert feature_basis(g_row, "loan") != b_loan
     assert feature_basis(g_row, "notice") == b_notice
 
     # Editing linked 기준-1-01 changes both loan (owner) and notice (linker).
     rule_edit = {**base_spec, LOAN_RULE: base_spec[LOAN_RULE].replace(b"14", b"21")}
-    g_rule = build(rule_edit, adrs=ADR)
+    g_rule = build(rule_edit, story_files=ADR)
     assert feature_basis(g_rule, "loan") != b_loan
     assert feature_basis(g_rule, "notice") != b_notice
 
     # Editing external contract excerpt pinned by X-1 changes notice (user), NOT loan!
     ext_spec = with_external(base_spec)
-    ext_a = build(ext_spec, adrs=ADR, contracts={PIN: b"three"})
-    ext_b = build(ext_spec, adrs=ADR, contracts={PIN: b"four"})
+    ext_a = build(ext_spec, story_files=ADR, contracts={PIN: b"three"})
+    ext_b = build(ext_spec, story_files=ADR, contracts={PIN: b"four"})
     assert feature_basis(ext_a, "notice") != feature_basis(ext_b, "notice")
     assert feature_basis(ext_a, "loan") == feature_basis(ext_b, "loan")
 
@@ -371,7 +371,7 @@ def test_bundle_and_stage_feature_dependency_compact_foreign_req(spec):
 
 
 def test_staged_node_names_fit_the_file_system():
-    long = Node("very-long-" + "이름-" * 30, "req", "loan", "Outline.md", 9, "제목", "본문", frozenset())
+    long = Node("very-long-" + "이름-" * 30, "req", "loan", "개요.md", 9, "제목", "본문", frozenset())
     names = [node_document(node)[0] for node in (long, replace(long, id="REQ-1", kind="req"), replace(long, id="기준-1-01", kind="rule"))]
     assert len(names[0].encode()) < 40 and names[1:] == ["REQ-1.md", "기준-1-01.md"]
-    assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/Outline.md:9 -->")
+    assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/개요.md:9 -->")

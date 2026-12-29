@@ -454,9 +454,9 @@ def test_managed_review_closes_deferred_resolved_directions_and_keeps_invalid_re
 
 def managed_direction(*, question=""):
     return {"resolves": [1], "rule": "빈 값은 빈 목록이다.",
-            "authority": {"kind": "feature", "path": "spec/features/2-auth/REQ-200-기본-요구.md", "heading": "REQ-200: 기본 요구"},
+            "authority": {"kind": "feature", "path": "spec/기능/2-auth/REQ-200-기본-요구.md", "heading": "REQ-200: 기본 요구"},
             "references": [], "check": "두 기능이 같은 값을 명시한다.",
-            "changes": [{"feature": fid, "requirement": req, "path": f"spec/features/{idx}-{fid}/REQ-{req.removeprefix('REQ-')}-기본-요구.md",
+            "changes": [{"feature": fid, "requirement": req, "path": f"spec/기능/{idx}-{fid}/REQ-{req.removeprefix('REQ-')}-기본-요구.md",
                          "action": "규칙과 일치시킨다."} for idx, fid, req in [(2, "auth", "REQ-200"), (1, "search", "REQ-100")]],
             "needs_owner": bool(question), "question": question}
 
@@ -468,7 +468,7 @@ async def test_a_shared_adjust_runs_in_parallel_and_the_named_definer_goes_first
     finding = {"severity": "medium", "level": "detail", "feature": "audit", "requirement": "REQ-300", "text": "값이 다릅니다."}
     harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
     alone = managed_direction()
-    alone["authority"]["path"] = "spec/features/3-audit/REQ-300-기본-요구.md"
+    alone["authority"]["path"] = "spec/기능/3-audit/REQ-300-기본-요구.md"
     alone["changes"] = [{**alone["changes"][0], "feature": "audit", "requirement": "REQ-300", "path": alone["authority"]["path"]}]
     harness.review_extensions = {2: {"directions": [alone]}, 3: {"directions": [], "previous": [
         {"id": "I-2-1", "status": "resolved", "note": "재검토"}]}}
@@ -548,7 +548,7 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
     assert final["inputs"]["adjustments"] == ["D-3"]
     if producer_passes:
         sha = final["features"]["auth"]["verified_commit"]
-        path = "spec/features/2-auth/REQ-200-기본-요구.md"
+        path = "spec/기능/2-auth/REQ-200-기본-요구.md"
         assert {"commit": sha, "path": path, "blob": git(repo, "rev-parse", f"{sha}:demo/{path}")} in consumer.references
         assert final["features"]["search"]["references"] == consumer.references and not consumer.blocked_by
         assert final["merged"] == ["auth", "search"] and final["decision"] == "converged"
@@ -596,7 +596,7 @@ async def test_later_empty_detail_still_verifies_changed_and_unpassed_and_reject
         old = specs.parse_cycles(repo / "demo")[-1]
         old["features"]["billing"]["findings"] = []
         put(repo, "demo/cycles/C-1.md", specs.render_cycle_record(old, date=old["date"]))
-        search = "demo/spec/features/2-search/REQ-200-기본-요구.md"
+        search = "demo/spec/기능/2-search/REQ-200-기본-요구.md"
         put(repo, search, (repo / search).read_text() + "\n개요를 수정했습니다.\n")
         commit(repo, search, "demo/cycles/C-1.md")
         harness.child.inputs.clear()
@@ -651,7 +651,7 @@ async def test_unlinked_shared_edit_reuses_passes_and_applies_complete_adjust(te
         first = await harness.cycle(1)
         assert first["merged"] == ["auth", "search"]
         # Edit an Outline opening sentence outside cited chapters and re-approve: basis stays unchanged, passes reuse.
-        outline = "demo/spec/Outline.md"
+        outline = "demo/spec/개요.md"
         put(repo, outline, (repo / outline).read_text().replace("사용자가 기능을 씁니다.", "사용자가 매일 기능을 씁니다."))
         commit(repo, outline)
         direction(repo, "D-3", "outline_approve", "confirmed")
@@ -955,18 +955,18 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     for idx, (fid, req) in enumerate((("auth", 100), ("billing", 200), ("search", 300)), 1):
         task = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(str(repo), "demo", fid, 1, base))
         worktree = Path(task["worktree"])
-        rel = f"demo/spec/features/{idx}-{fid}/REQ-{req}-기본-요구.md"
-        put(worktree, rel, f"---\ntags: [층/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: Outline 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
+        rel = f"demo/spec/기능/{idx}-{fid}/REQ-{req}-기본-요구.md"
+        put(worktree, rel, f"---\ntags: [층/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: 개요 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
         # Force a collision between candidates at the Git merge boundary, not by moving the parent.
         paths = [rel]
         if fid == "auth":
-            collision = "demo/spec/features/3-search/REQ-300-기본-요구.md"
-            put(worktree, collision, "---\ntags: [층/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: Outline 1장\n")
+            collision = "demo/spec/기능/3-search/REQ-300-기본-요구.md"
+            put(worktree, collision, "---\ntags: [층/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: 개요 1장\n")
             paths.append(collision)
         verified = commit(worktree, *paths)
         candidates.append({"feature": fid, "branch": task["branch"], "verified_commit": verified})
         if fid == "billing":
-            put(worktree, rel, "---\ntags: [층/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: Outline 1장\n")
+            put(worktree, rel, "---\ntags: [층/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: 개요 1장\n")
             commit(worktree, rel)
     params = MergePassedFeaturesInput(str(repo), "demo", 1, candidates, base_commit=base)
     first = await merge_passed_features_activity(params)
@@ -974,7 +974,7 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     assert first == second and first["merged"] == ["auth"]
     assert first["bases"]["auth"].startswith("sha256:")
     assert "tip moved after verification" in first["conflicts"]["billing"][0].lower()
-    assert first["conflicts"]["search"] == ["demo/spec/features/3-search/REQ-300-기본-요구.md"]
+    assert first["conflicts"]["search"] == ["demo/spec/기능/3-search/REQ-300-기본-요구.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-parse", "HEAD^2") == candidates[0]["verified_commit"]
 
@@ -983,10 +983,10 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
 async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
-    requirements = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
-    token = "demo/spec/features/1-auth/기준/기준-1-01-토큰.md"
-    search_req = "demo/spec/features/2-search/REQ-200-기본-요구.md"
-    search_rule = "demo/spec/features/2-search/기준/기준-2-01-오류.md"
+    requirements = "demo/spec/기능/1-auth/REQ-100-기본-요구.md"
+    token = "demo/spec/기능/1-auth/기준/기준-1-01-토큰.md"
+    search_req = "demo/spec/기능/2-search/REQ-200-기본-요구.md"
+    search_rule = "demo/spec/기능/2-search/기준/기준-2-01-오류.md"
     put(repo, token, "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 한 시간입니다.\n")
     put(repo, requirements, (repo / requirements).read_text() + "\n[토큰](기준/기준-1-01-토큰.md)\n")
     put(repo, search_rule, "---\ntags: [층/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유를 담습니다.\n")
@@ -1025,8 +1025,8 @@ def test_scope_edits_reach_the_feature_that_owns_the_path():
     def edit(path: str) -> dict:
         return {"path": path, "start": 1, "end": 1, "issue": "수정"}
 
-    paths = ["spec/features/1-auth/1-auth.md", "spec/features/2-search/REQ-200-기본-요구.md",
-             "spec/features/2-search/기준/기준-2-01-rank.md", "spec/features/3-search-more/3-search-more.md", "spec/Outline.md"]
+    paths = ["spec/기능/1-auth/1-auth.md", "spec/기능/2-search/REQ-200-기본-요구.md",
+             "spec/기능/2-search/기준/기준-2-01-rank.md", "spec/기능/3-search-more/3-search-more.md", "spec/개요.md"]
     scope = {"mode": "focused", "base_commit": "0" * 40, "edits": [edit(path) for path in paths],
              "verify": {"auth": "확인", "billing": "확인"}}
     assert [e["path"] for e in _project_child_scope(scope, "auth")["edits"]] == paths[:1]

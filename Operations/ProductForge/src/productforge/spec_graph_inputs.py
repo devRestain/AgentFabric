@@ -1,51 +1,45 @@
 """Gather pinned inputs for the otherwise repository-independent specification graph."""
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Iterable
 
-from productforge import config, spec_graph, spec_layout, spec_references, specs
+from productforge import config, records, spec_graph, spec_layout, spec_references
 from productforge.spec_admission import _ProjectTree, project_spec_files
 
 
 @dataclass
 class GraphInputs:
     files: dict[str, bytes]
-    adrs: dict[str, bytes]
+    story_files: dict[str, bytes]
     contracts: dict[str, bytes]
     contract_names: set[str]
 
     def build(self) -> spec_graph.Graph:
-        return spec_graph.build(self.files, adrs=self.adrs, contracts=self.contracts)
+        return spec_graph.build(self.files, story_files=self.story_files, contracts=self.contracts)
 
     def check(self) -> tuple[list[spec_graph.Problem], list[spec_graph.Note]]:
-        return spec_graph.check(self.files, adrs=self.adrs, contracts=self.contracts,
+        return spec_graph.check(self.files, story_files=self.story_files, contracts=self.contracts,
                                 sliced=spec_layout.is_sliced(self.files), contract_names=self.contract_names)
 
 
 def committed(worktree: Path, project: str, commit: str) -> tuple[dict[str, bytes], dict[str, bytes]]:
     tree = _ProjectTree(worktree, project, commit)
-    return dict(project_spec_files(tree)), _decision_documents(tree.records("decisions", "ADR"))
+    return dict(project_spec_files(tree)), records.tree_files(tree)
 
 
-def committed_adrs(worktree: Path, project: str, commit: str) -> dict[str, bytes]:
-    return _decision_documents(_ProjectTree(worktree, project, commit).records("decisions", "ADR"))
+def committed_stories(worktree: Path, project: str, commit: str) -> dict[str, bytes]:
+    return records.tree_files(_ProjectTree(worktree, project, commit))
 
 
-def decisions(project_dir: Path) -> dict[str, bytes]:
-    return _decision_documents(specs._record_files(project_dir, "decisions", "ADR"))
+def stories(project_dir: Path) -> dict[str, bytes]:
+    return records.directory_files(project_dir)
 
 
-def _decision_documents(records: Iterable[tuple[int, str, bytes]]) -> dict[str, bytes]:
-    # A bare Markdown file is not an ADR. The record parser owns the fields.
-    return {name: raw for _, name, raw in records if raw.splitlines()[:1] == [b"---"]}
-
-
-def inputs(files: dict[str, bytes], adrs: dict[str, bytes], project: str,
+def inputs(files: dict[str, bytes], story_files: dict[str, bytes], project: str,
            pin: spec_references.ContractReferences | None = None, *, root: Path | None = None) -> GraphInputs:
     contracts, names = spec_references.graph_contracts(
         root or config.repo_root(), project, pin, spec_graph.external_pointers(files),
     )
-    return GraphInputs(files, adrs, contracts, names)
+    return GraphInputs(files, story_files, contracts, names)
 
 
 def feature_view(files: dict[str, bytes], worktree: Path, project: str, base: str, feature: str,
@@ -82,5 +76,5 @@ def feature_owner(graph: spec_graph.Graph, finding: spec_graph.Problem | spec_gr
 
 
 def location(finding: spec_graph.Problem | spec_graph.Note) -> str:
-    path = finding.path if finding.path.startswith("decisions/") else f"spec/{finding.path}"
+    path = finding.path if finding.path.startswith(f"{records.DIRECTORY}/") else f"spec/{finding.path}"
     return f"{path}:{finding.line}: {finding.message}"

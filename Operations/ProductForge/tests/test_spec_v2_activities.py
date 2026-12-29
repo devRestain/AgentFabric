@@ -112,7 +112,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             json.dumps(
                 {
                     "summary": "개요와 기능 지도를 작성했습니다.",
-                    "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/2-search/REQ-200-search-기본-동작.md"],
+                    "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/2-search/REQ-200-search-기본-동작.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영 완료"}],
@@ -138,7 +138,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
         root=root,
     )
     assert hc_outline.launched[0][2] == list(executors.resolve("spec_draft_full", terms=terms.read(wt, "demo", base)).argv)
-    assert out["files"] == ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/2-search/REQ-200-search-기본-동작.md"]
+    assert out["files"] == ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/2-search/REQ-200-search-기본-동작.md"]
     outline_prompt = (
         root / "States" / "Operations" / "productforge" / "runs" / "wf-outline-1" / "prompts" / "outline_r1.md"
     ).read_text(encoding="utf-8")
@@ -256,7 +256,7 @@ async def test_git_scope_enforcement_and_idempotent_retries(
 @pytest.mark.asyncio
 async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: Path) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
-    # Reopen Outline (D-4) and add a 3rd feature to Outline.md without creating its file.
+    # Reopen Outline (D-4) and add a 3rd feature to 개요.md without creating its file.
     (repo / "demo/directions/D-4.md").write_text(
         "---\nkind: outline_revise\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:05:00Z\n---\n"
         "## User words\n알림 기능 추가.\n\n## Directives\n- D1: 알림 기능을 추가한다.\n",
@@ -264,16 +264,16 @@ async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: P
     )
     _git(repo, "add", "--", "demo/directions/D-4.md")
     _git(repo, "commit", "-m", "reopen outline")
-    outline_path = repo / "demo/spec/Outline.md"
+    outline_path = repo / "demo/spec/개요.md"
     outline_text = outline_path.read_text(encoding="utf-8").replace(
-        "| [2. search](features/2-search/2-search.md) | search 일을 맡습니다. | 1장 |",
-        "| [2. search](features/2-search/2-search.md) | search 일을 맡습니다. | 1장 |\n"
-        "| [3. 알림](features/3-알림/3-알림.md) | 알림을 보냅니다. | 1장 |",
+        "| [2. search](기능/2-search/2-search.md) | search 일을 맡습니다. | 1장 |",
+        "| [2. search](기능/2-search/2-search.md) | search 일을 맡습니다. | 1장 |\n"
+        "| [3. 알림](기능/3-알림/3-알림.md) | 알림을 보냅니다. | 1장 |",
     )
     outline_path.write_text(outline_text, encoding="utf-8")
     committed = await commit_v2_spec_changes(repo, "demo", node="outline", round_num=1)
     assert committed["committed"] is True
-    skeleton = repo / "demo/spec/features/3-알림/3-알림.md"
+    skeleton = repo / "demo/spec/기능/3-알림/3-알림.md"
     assert skeleton.is_file()
     assert "요구사항: 아직 없음" in skeleton.read_text(encoding="utf-8")
-    assert "demo/spec/features/3-알림/3-알림.md" in committed["files"]
+    assert "demo/spec/기능/3-알림/3-알림.md" in committed["files"]

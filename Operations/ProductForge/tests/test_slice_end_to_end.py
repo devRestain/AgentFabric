@@ -62,7 +62,7 @@ def record_merge(repo, base, head, label):
 def files_for_outline(intent, round_num, previous=None):
     # Only the touched feature is mapped; Save is a read-only target invariant.
     files = {
-        "Outline.md": owner_page({"search": "검색"}, title="이어 쓰기"),
+        "개요.md": owner_page({"search": "검색"}, title="이어 쓰기"),
         "용어.md": DOCUMENTS["용어.md"],
         SEARCH_DOC_PATH: feature_doc(
             1, "검색", fid="search", band=(100, 199), summary="문서를 찾습니다.",
@@ -71,13 +71,13 @@ def files_for_outline(intent, round_num, previous=None):
             extra_body=_json_section("Target locator", LOCATOR),
         ),
     }
-    req = "# REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: Outline 1장\n"
+    req = "# REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: 개요 1장\n"
     prefix = "## Change contract\n\n이번 변경만 검토합니다.\n\n" if intent == "target" else ""
     if previous:
         prefix += f"[이전 요구사항](https://github.com/devRestain/SpecHub/blob/{previous}/{PROJECT}/{SEARCH_DOC})\n\n"
     files[SEARCH_REQ_100_PATH] = req_doc(
         "REQ-100", "검색",
-        f"{prefix}- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: Outline 1장\n\n검토 범위 {round_num}.\n",
+        f"{prefix}- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: 개요 1장\n\n검토 범위 {round_num}.\n",
     )
     return files, req
 
@@ -245,7 +245,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         _commit(checkout)
         await outline(plan, number, files, investigate=investigate)
         outline_head = git(checkout, "rev-parse", "HEAD")
-        changed = not history or "spec/Outline.md" in {row["path"] for row in plan["spec_scope"]["edits"]}
+        changed = not history or "spec/개요.md" in {row["path"] for row in plan["spec_scope"]["edits"]}
         assert specs.main(["outline-unchanged", outline_head, "--project-dir", str(checkout / PROJECT)]) == int(changed)
         _direction(checkout, number + 2, "outline_approve", "confirmed")
         admission_pin = _commit(checkout)
@@ -484,7 +484,7 @@ async def test_slice_build_workflow_aggregate_gate(example, temporal_env, monkey
 async def test_legacy_full_and_inline_work_inputs_unchanged(spec_project):
     e = spec_project
     for draft in (_draft(e), _draft(e, mode="scoped", scope={"mode": "focused", "base_commit": e.head,
-                  "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
+                  "edits": [{"path": "spec/개요.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
         row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
         shown = admission.show(row["work_id"], root=e.root)
         assert not shown["verification_errors"]
@@ -500,7 +500,7 @@ async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_p
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/Outline.md"]
+    plan["spec_adds"] = ["spec/개요.md"]
     plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
