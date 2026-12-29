@@ -1,4 +1,9 @@
-"""The specification graph and its deterministic review inputs (no repository access)."""
+"""The four-level specification graph and its deterministic review inputs (no repository access).
+
+One file is one node (`Outline.md`, `용어.md`, feature docs, `REQ-*.md`, `기준-*.md`,
+accepted `ADR-*.md`), except `외부-규칙.md` where each `X-<n>` table row is its own node.
+"""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -9,6 +14,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from productforge import spec_layout
 from productforge.specs import decision_status
 
 Files = Mapping[str, bytes]
@@ -17,7 +23,7 @@ Files = Mapping[str, bytes]
 @dataclass(frozen=True)
 class Node:
     id: str
-    kind: str
+    kind: str  # "outline" | "terms" | "external_doc" | "external" | "feature" | "req" | "rule" | "adr"
     feature: str
     path: str
     line: int
@@ -33,7 +39,7 @@ class Problem:
     path: str
     line: int
     message: str
-    name: str = ""  # the shared identifier that no fact defines yet
+    name: str = ""  # the shared identifier that no 기준 defines yet
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,7 @@ class PageItem:
     feature: str
     path: str
     line: int
+    chapter: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,9 +89,8 @@ class _Content:
     refs: list[_Ref] = field(default_factory=list)
     excerpts: list[tuple[frozenset[str], str]] = field(default_factory=list)
     pinned: bytes | None = None
-    name_cell: tuple[int, int] | None = None
-    table: str = ""
-    chapter: str = ""
+    delegation: bytes = b""
+    chapters: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,38 +100,35 @@ class Graph:
     _content: Mapping[str, _Content]
     _page: tuple[PageItem, ...]
     _incoming: Mapping[str, tuple[str, ...]]
-    defined_names: frozenset[str] = frozenset()  # titles and aliases claimed by facts
+    defined_names: frozenset[str] = frozenset()  # code names claimed by 기준 or 용어.md
     anchors: Mapping[tuple[str, str], str | None] = field(default_factory=dict)
     pointers: Mapping[str, str] = field(default_factory=dict)
+    layout: spec_layout.SpecLayout | None = None
+    req_chapters: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    chapters: Mapping[int, spec_layout.OutlineChapter] = field(default_factory=dict)
 
     def users(self, id: str) -> list[str]:
         return list(self._incoming.get(id, ()))
 
 
-_FEATURE_PATH = re.compile(r"features/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)/")
 _NUMBER = r"[1-9][0-9]*"
-_REQ = re.compile(rf"(REQ-({_NUMBER})): (\S.*)")
-_FACT = re.compile(rf"F-{_NUMBER}")
-_FACT_NAME = re.compile(r"\*\*(\S.*?)\.\*\*\s+(\S.*)")
+_REQ_H1 = re.compile(rf"(REQ-({_NUMBER})):\s+(\S.*)")
+_RULE_H1 = re.compile(rf"(기준-({_NUMBER})-(0[1-9]|[1-9][0-9]+)):\s+(\S.*)")
 _X = re.compile(rf"X-{_NUMBER}")
 _ADR = re.compile(rf"(?<![A-Za-z0-9_-])ADR-{_NUMBER}(?![A-Za-z0-9_-])")
+_GROUND_CHAPTER = re.compile(rf"\AOutline\s+({_NUMBER})장\Z")
 _HEADING = re.compile(r" {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 _FENCE = re.compile(r"(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)")
 _LABEL = re.compile(r"!?\[((?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(")
 _LIST = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)])[ \t]+")
 _IDENTIFIER = re.compile(r"[^\W\d][\w./:-]*\Z")
-_ORDINAL = re.compile(r"\d{1,3}[.)](?:[ \t]+|$)")
 FEATURE, DECISION, SITUATION = "기능", "소유자가 정하는 것", "문제가 생기면"
-OVERVIEW, SCOPE, NAMES, READING = "한눈에 보기", "이번 버전의 범위", "다른 곳에서 만나는 이름", "더 읽을거리"
+OVERVIEW, SCOPE, READING = "한눈에 보기", "이번 버전의 범위", "더 읽을거리"
 SCOPE_COLUMNS = ("이번에 만듭니다", "소유자가 승인하면 켭니다", "다음에 합니다", "하지 않습니다")
-_DETAILS = re.compile(r" {0,3}자세한 내용:[ \t]*")
 _DECISION_HEADING = re.compile(rf"{DECISION}(?:[ \t]*:[ \t]*|$)")
 _SITUATION = re.compile(r"( {0,3})(?:[-+*]|\d{1,3}[.)])[ \t]+(?:\*\*(.+?)\*\*)?")
-
-
-def _feature(path: str) -> str:
-    match = _FEATURE_PATH.match(path)
-    return match[1] if match else ""
+_CHAPTER_H2 = re.compile(rf"\A({_NUMBER})\.\s+\S.*")
+_DETAIL_H2 = re.compile(r"\A## 세부\s*\Z")
 
 
 def _mask(line: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -200,7 +203,7 @@ def _slug(title: str) -> str:
 
 
 def _cells(line: str) -> list[tuple[int, int]]:
-    """Cell spans, keeping escapes and original offsets for links and renames."""
+    """Cell spans, keeping escapes and original offsets for links."""
     pipes = [i for i, char in enumerate(line) if char == "|" and not _escaped(line, i)]
     if not pipes:
         return []
@@ -233,19 +236,57 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
 
 @dataclass(frozen=True)
 class _Found:
-    """An owner item, its own text on the first line, and the name's span in that text."""
+    """An owner item on Outline.md, its display text, and its name span."""
     item: PageItem
     text: str
     span: tuple[int, int]
     valid: bool = True
-    offset: int = 0  # where text starts on the Outline line
-    chapter: int = 0  # heading line of the chapter that explains a feature
+    offset: int = 0
 
 
-def _find_items(visible: _Lines, tables: _Tables | None = None) -> Iterator[_Found]:
-    """Owner items in page order; pf-spec-author defines the four forms."""
-    found = [*_chapter_items(visible), *_scope_items(visible, tables)]
+def _find_items(
+    visible: _Lines,
+    tables: _Tables | None = None,
+    *,
+    feature_ids: Mapping[int, str] | None = None,
+) -> Iterator[_Found]:
+    """Owner items in Outline order: feature rows, decisions, situations and scope cells."""
+    all_tables = list(_read_rows(visible)) if tables is None else tables
+    found = [
+        *_feature_table_items(visible, all_tables, feature_ids=feature_ids or {}),
+        *_chapter_items(visible),
+        *_scope_items(visible, all_tables),
+    ]
     yield from sorted(found, key=lambda f: (f.item.line, f.offset))
+
+
+def _feature_table_items(
+    visible: _Lines,
+    tables: _Tables,
+    *,
+    feature_ids: Mapping[int, str],
+) -> Iterator[_Found]:
+    headings = [(n, m[2] if m[1] == "##" else "") for n, line in visible
+                if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
+    for number, header, rows in tables:
+        if next((title for n, title in reversed(headings) if n < number), "") != FEATURE:
+            continue
+        if tuple(header) != spec_layout.OUTLINE_FEATURE_HEADER:
+            continue
+        for n, row in rows:
+            cells = _cells(row)
+            if not cells:
+                continue
+            cell = row[slice(*cells[0])].strip()
+            name = _plain(cell)
+            num_match = re.match(rf"({_NUMBER})\.\s+", name)
+            fnum = int(num_match[1]) if num_match else 0
+            fid = feature_ids.get(fnum, "")
+            key = fid or (f"feature-{fnum}" if fnum else name)
+            yield _Found(
+                PageItem(key, FEATURE, name, fid, spec_layout.OUTLINE_PATH, n, 0),
+                row, cells[0], bool(name), cells[0][0],
+            )
 
 
 def _chapter_items(visible: _Lines) -> Iterator[_Found]:
@@ -254,44 +295,30 @@ def _chapter_items(visible: _Lines) -> Iterator[_Found]:
         if heading := _HEADING.fullmatch(line):
             level, title = len(heading[1]), heading[2]
             if level <= 2:
-                chapter, block = n if level == 2 and title not in (OVERVIEW, SCOPE, NAMES, READING) else 0, ""
+                m = _CHAPTER_H2.fullmatch(title) if level == 2 else None
+                chapter, block = (int(m[1]) if m else 0), ""
             elif level == 3 and chapter:
                 block, indent = title, None
                 if match := _DECISION_HEADING.match(title):
                     span = (heading.start(2) + match.end(), heading.end(2))
                     name = _plain(line[slice(*span)])
-                    yield _Found(PageItem(name, DECISION, name, "", "Outline.md", n), line, span)
+                    yield _Found(PageItem(name, DECISION, name, "", spec_layout.OUTLINE_PATH, n, chapter), line, span)
         elif not chapter:
             continue
-        elif not block and (details := _DETAILS.match(line)):
-            yield from _feature_items(n, line, details.end(), chapter)
         elif block == SITUATION and (match := _SITUATION.match(line)):
             indent = len(match[1]) if indent is None else indent
             if len(match[1]) <= indent:  # A deeper list belongs to its situation.
                 name = _plain(match[2] or "").rstrip(" ,.:")
-                yield _Found(PageItem(name, SITUATION, name, "", "Outline.md", n), line, match.span(2) if match[2] else (0, 0))
+                yield _Found(
+                    PageItem(name, SITUATION, name, "", spec_layout.OUTLINE_PATH, n, chapter),
+                    line, match.span(2) if match[2] else (0, 0),
+                )
 
 
-def _feature_items(n: int, line: str, start: int, chapter: int) -> Iterator[_Found]:
-    """Comma-separated readable names; each is one overview link or, for existing behavior, plain text."""
-    commas = [i for i, char in enumerate(_mask(line, ((a, b) for a, b, _, _ in _links(line)))) if char == "," and i >= start and not _escaped(line, i)]
-    for left, right in zip([start, *(i + 1 for i in commas)], [*commas, len(line)]):
-        text = line[left:right]
-        left += len(text) - len(text.lstrip())
-        text = text.strip()
-        links = list(_links(text))
-        paths = [posixpath.normpath(unquote(dest.partition("#")[0])) for _, _, dest, _ in links]
-        feature = _feature(paths[0]) if paths else ""
-        whole = not links or (len(links) == 1 and links[0][:2] == (0, len(text)) and feature != "")
-        name = _plain(text)
-        yield _Found(PageItem(feature or name, FEATURE, name, feature, "Outline.md", n), text, (0, len(text)),
-                     bool(name) and whole, left, chapter)
-
-
-def _scope_items(visible: _Lines, tables: _Tables | None) -> Iterator[_Found]:
+def _scope_items(visible: _Lines, tables: _Tables) -> Iterator[_Found]:
     headings = [(n, m[2] if m[1] == "##" else "") for n, line in visible
                 if (m := _HEADING.fullmatch(line)) and len(m[1]) <= 2]
-    for number, header, rows in _read_rows(visible) if tables is None else tables:
+    for number, header, rows in tables:
         if next((title for n, title in reversed(headings) if n < number), "") != SCOPE:
             continue
         for n, row in rows:
@@ -300,15 +327,15 @@ def _scope_items(visible: _Lines, tables: _Tables | None) -> Iterator[_Found]:
                 if column in SCOPE_COLUMNS and (cell := row[start:end].strip()):
                     name = _plain(cell)
                     text = f"{column}: {cell}"
-                    yield _Found(PageItem(name, column, name, "", "Outline.md", n), text,
-                                 (len(text) - len(cell), len(text)), len(cells) <= len(header), start)
+                    yield _Found(
+                        PageItem(name, column, name, "", spec_layout.OUTLINE_PATH, n, 0),
+                        text, (len(text) - len(cell), len(text)), len(cells) <= len(header), start,
+                    )
 
 
 def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = None) -> tuple[_Lines, bool]:
     from productforge.specs import _markdown
 
-    # Keep locations and delegate matching fence lengths and closers to specs.
-    # Indented examples and quoted fences also hide their contents from the graph.
     markers = []
     for line in lines:
         fence = _FENCE.fullmatch(line)
@@ -317,17 +344,42 @@ def _visible(lines: list[str], *, fences: list[tuple[int, int, str]] | None = No
     return [(n, lines[n - 1]) for n, _ in visible], unclosed
 
 
-def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
-    """List the judged owner items in page order, reusing Markdown tables if supplied."""
-    if markdown is None:
+def _body_visible(path: str, text: str) -> tuple[list[str], _Lines, bool, int]:
+    """Return (all_file_lines, visible body (1-based file line, text), unclosed, body_start_line)."""
+    raw = text.replace("\r\n", "\n")
+    all_lines = raw.split("\n")
+    body = raw
+    offset = 0
+    if raw.startswith("---\n"):
         try:
-            visible, _ = _visible(_decode(files.get("Outline.md", b"")).split("\n"))
+            _, body, start = spec_layout.split_front_matter(f"spec/{path}", raw)
+            offset = start - 1
+        except ValueError:
+            pass
+    vis_body, unclosed = _visible(body.split("\n"))
+    return all_lines, [(n + offset, line) for n, line in vis_body], unclosed, offset + 1
+
+
+def page_items(files: Files, *, markdown: tuple[_Lines, _Tables] | None = None) -> list[PageItem]:
+    """List the judged Outline items in page order."""
+    feature_ids: dict[int, str] = {}
+    try:
+        layout = spec_layout.parse(files)
+        feature_ids = {f.number: f.id for f in layout.features}
+    except ValueError:
+        pass
+    if markdown is None:
+        raw = files.get(spec_layout.OUTLINE_PATH, b"")
+        if not raw:
+            return []
+        try:
+            _, visible, _, _ = _body_visible(spec_layout.OUTLINE_PATH, raw.decode("utf-8"))
         except UnicodeDecodeError:
             return []
         tables = None
     else:
         visible, tables = markdown
-    return [found.item for found in _find_items(visible, tables)]
+    return [found.item for found in _find_items(visible, tables, feature_ids=feature_ids)]
 
 
 def _blocks(visible: _Lines, table_rows: set[int]) -> Iterator[_Lines]:
@@ -375,12 +427,23 @@ def _decode(data: bytes) -> str:
 
 
 def markdown_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
-    """Resolve each heading anchor to its half-open line range, including subheadings."""
-    visible, _ = _visible([line.rstrip("\r\n") for line in lines])
+    """Resolve each heading anchor to its half-open 0-based line range, including subheadings."""
+    raw_lines = [line.rstrip("\r\n") for line in lines]
+    offset = 0
+    body_lines = raw_lines
+    if raw_lines and raw_lines[0] == "---" and "---" in raw_lines[1:]:
+        end_fm = raw_lines.index("---", 1)
+        offset = end_fm + 1
+        body_lines = raw_lines[offset:]
+    visible, _ = _visible(body_lines)
     sections: dict[str, tuple[int, int]] = {}
-    headings = [(n, len(m[1]), _slug(m[2])) for n, line in visible if (m := _HEADING.fullmatch(line))]
+    headings = [
+        (n + offset, len(m[1]), _slug(m[2]))
+        for n, line in visible
+        if (m := _HEADING.fullmatch(line))
+    ]
     for idx, (start, level, slug) in enumerate(headings):
-        end = next((n for n, other, _ in headings[idx + 1:] if other <= level), len(lines) + 1)
+        end = next((n for n, other, _ in headings[idx + 1:] if other <= level), len(raw_lines) + 1)
         anchor = slug
         suffix = 0
         while anchor in sections:
@@ -395,10 +458,30 @@ def markdown_sections(text: str) -> dict[str, bytes]:
     return {anchor: "".join(lines[start:end]).encode() for anchor, (start, end) in markdown_spans(lines).items()}
 
 
+def req_core_text(text: str) -> str:
+    """Return the requirement text above `## 세부` (without YAML front matter)."""
+    raw = text.replace("\r\n", "\n")
+    body = raw
+    if raw.startswith("---\n"):
+        try:
+            _, body, _ = spec_layout.split_front_matter("req", raw)
+        except ValueError:
+            pass
+    lines = body.split("\n")
+    visible, _ = _visible(lines)
+    for n, line in visible:
+        if _DETAIL_H2.fullmatch(line.rstrip()):
+            return "\n".join(lines[:n - 1]).strip() + "\n"
+    return body.strip() + "\n"
+
+
 def external_pointers(files: Files) -> set[str]:
-    """Second-cell pointers in X rows, using the same Markdown grammar as check."""
+    """Second-cell pointers in X rows of 외부-규칙.md, using the same Markdown grammar as check."""
+    raw = files.get(spec_layout.EXTERNAL_PATH, b"")
+    if not raw:
+        return set()
     try:
-        visible, _ = _visible(_decode(files.get("external.md", b"")).split("\n"))
+        _, visible, _, _ = _body_visible(spec_layout.EXTERNAL_PATH, raw.decode("utf-8"))
     except UnicodeDecodeError:
         return set()
     return {pointer for _, _, pointer in _external_rows(visible) if pointer}
@@ -412,11 +495,31 @@ def _external_rows(visible: _Lines) -> Iterator[tuple[int, str, str]]:
                 yield n, cells[0], cells[1] if len(cells) > 1 else ""
 
 
-def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = False,
-             contract_names: Iterable[str] = (), detail_headings: bool = False) -> tuple[Graph, list[Problem], list[Note]]:
-    # Lazy import: specs uses gate's record helpers; gate also consumes this graph.
-    from productforge.specs import (_DEFINITION, _MALFORMED_REQ, _REQ as strict_req, _title, feature_of_spec_path,
-                                   parse_feature_map_text, pointer_only_requirements)
+def _external_delegations(files: Files) -> dict[str, list[str]]:
+    raw = files.get(spec_layout.EXTERNAL_PATH, b"")
+    if not raw:
+        return {}
+    try:
+        _, visible, _, _ = _body_visible(spec_layout.EXTERNAL_PATH, raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return {}
+    delegations: dict[str, list[str]] = {}
+    for _, line in visible:
+        if match := re.match(r"\s*위임:\s*([a-z][a-z0-9-]*)", line):
+            delegations.setdefault(match[1], []).append(line)
+    return delegations
+
+
+def _analyse(
+    files: Files,
+    adrs: Files,
+    contracts: Files,
+    *,
+    sliced: bool = False,
+    contract_names: Iterable[str] = (),
+) -> tuple[Graph, list[Problem], list[Note]]:
+    from productforge import terms as project_terms
+    from productforge.specs import _DEFINITION, _MALFORMED_REQ, _REQ as strict_req
 
     problems: list[Problem] = []
     notes: list[Note] = []
@@ -425,161 +528,141 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     documents: dict[str, _Lines] = {}
     landings: dict[str, str | None] = {}
     anchors: dict[tuple[str, str], str | None] = {}
-    page: list[PageItem] = []
     pointers: dict[str, str] = {}
     reqs: dict[str, int] = {}
-    bands: dict[str, list[int]] = {}
     known = set(contract_names)
+
+    layout: spec_layout.SpecLayout | None = None
+    try:
+        layout = spec_layout.parse(files)
+        known.update(layout.by_id)
+    except ValueError:
+        layout = None
+
+    chapters: dict[int, spec_layout.OutlineChapter] = {}
+    if spec_layout.OUTLINE_PATH in files:
+        try:
+            chapters = spec_layout.parse_outline_chapters(files[spec_layout.OUTLINE_PATH].decode("utf-8"))
+        except UnicodeDecodeError:
+            chapters = {}
+
+    delegations = _external_delegations(files)
 
     def add(id: str, kind: str, path: str, line: int, title: str, *, feature: str = "") -> str:
         if id in nodes:
             problems.append(Problem("a", id, path, line, f"duplicate {id}. Give this node a unique ID."))
             return ""
-        nodes[id] = Node(id, kind, feature or _feature(path), path, line, title, "", frozenset())
+        nodes[id] = Node(id, kind, feature, path, line, title, "", frozenset())
         content[id] = _Content()
         return id
 
-    def read(path: str, data: bytes) -> list[str]:
-        try:
-            return _decode(data).split("\n")
-        except UnicodeDecodeError as error:
-            line = data.count(b"\n", 0, error.start) + 1
-            problems.append(Problem("a", "", path, line, "Save this document as UTF-8."))
-            return []
+    def fid_for(path: str, parsed: spec_layout.ParsedPath | None) -> str:
+        if layout is not None:
+            if fid := layout.feature_of_path(path):
+                return fid
+            if parsed and parsed.feature_number is not None and parsed.feature_number in layout.by_number:
+                return layout.by_number[parsed.feature_number].id
+        return ""
 
-    def assign(lines: list[str], owners: dict[int, str], hidden: set[int]) -> None:
-        owner = ""
-        for n, line in enumerate(lines, 1):
-            owner = owners.get(n, owner)
-            if owner and n not in hidden:
-                content[owner].lines.append((n, line))
-
-    # Register every node and anchor before resolving links between documents.
+    # Register one node per file (and one node per X-<n> row in 외부-규칙.md).
     for path, data in sorted(files.items()):
         if not path.endswith(".md"):
             continue
-        lines = read(path, data)
-        visible, unclosed = _visible(lines)
+        try:
+            text = _decode(data)
+        except UnicodeDecodeError as error:
+            line = data.count(b"\n", 0, error.start) + 1
+            problems.append(Problem("a", "", path, line, "Save this document as UTF-8."))
+            continue
+        all_lines, visible, unclosed, body_start = _body_visible(path, text)
         documents[path] = visible
         if unclosed:
-            problems.append(Problem("a", "", path, len(lines), "unclosed code fence; close it before the end of the file."))
-        if path == "map.md" and lines:
-            try:
-                parsed = parse_feature_map_text("\n".join(lines))
-                bands = {item["id"]: item["band"] for item in parsed["features"]}
-                known.update(bands)
-            except ValueError:
-                problems.append(Problem("a", "", path, 1, "Give each mapped feature a valid, disjoint REQ band in the feature map."))
-        known.add(_feature(path))
-        headings = {n: m for n, line in visible if (m := _HEADING.fullmatch(line))}
-        owners: dict[int, str] = {}
+            problems.append(Problem("a", "", path, len(all_lines), "unclosed code fence; close it before the end of the file."))
+
+        parsed = spec_layout.classify(path)
+        fid = fid_for(path, parsed)
+        if fid:
+            known.add(fid)
+        h1_tuple = spec_layout.body_h1("\n".join(all_lines[body_start - 1:]), body_start)
+        h1_line, h1_text = h1_tuple if h1_tuple else (body_start, path)
+
+        if path == spec_layout.OUTLINE_PATH:
+            nid = add(spec_layout.OUTLINE_PATH, "outline", path, h1_line, h1_text)
+        elif path == spec_layout.TERMS_PATH:
+            nid = add(spec_layout.TERMS_PATH, "terms", path, h1_line, h1_text)
+        elif path == spec_layout.EXTERNAL_PATH:
+            nid = add(spec_layout.EXTERNAL_PATH, "external_doc", path, h1_line, h1_text)
+        elif parsed is not None and parsed.kind == "feature":
+            nid = add(f"feature:{fid}" if fid else path, "feature", path, h1_line, h1_text, feature=fid)
+        elif parsed is not None and parsed.kind == "req":
+            req_m = _REQ_H1.fullmatch(h1_text)
+            rid = req_m[1] if req_m else (parsed.req_id or path)
+            title = req_m[3] if req_m else h1_text
+            if not req_m or not strict_req.fullmatch(all_lines[h1_line - 1]):
+                problems.append(Problem("a", "", path, h1_line, "malformed REQ heading; use '# REQ-<n>: <title>'"))
+            elif parsed.req_id and req_m[1] != parsed.req_id:
+                problems.append(Problem("a", "", path, h1_line, f"{req_m[1]} does not match filename {parsed.req_id}"))
+            nid = add(rid, "req", path, h1_line, title, feature=fid)
+            if nid:
+                reqs[nid] = int(req_m[2]) if req_m else (parsed.req_number or 0)
+                anchors[path, rid.lower()] = nid
+                if len(data) > spec_layout.SOFT_REQ_LIMIT_BYTES:
+                    kb = len(data) / 1024
+                    notes.append(Note(
+                        "size", nid, path, 1,
+                        f"{nid} is {kb:.1f} KB (over 30 KB); consider splitting at the next Outline adjustment.",
+                    ))
+        elif parsed is not None and parsed.kind == "rule":
+            rule_m = _RULE_H1.fullmatch(h1_text)
+            gid = rule_m[1] if rule_m else (parsed.rule_id or path)
+            title = rule_m[4] if rule_m else h1_text
+            if not rule_m:
+                problems.append(Problem("a", "", path, h1_line, "malformed 기준 heading; use '# 기준-<n>-<nn>: <title>'"))
+            elif parsed.rule_id and rule_m[1] != parsed.rule_id:
+                problems.append(Problem("a", "", path, h1_line, f"{rule_m[1]} does not match filename {parsed.rule_id}"))
+            nid = add(gid, "rule", path, h1_line, title, feature=fid)
+            if nid:
+                anchors[path, gid.lower()] = nid
+        else:
+            # Unclassified paths are already rejected by layout_failures; register a fallback node so link checks finish.
+            nid = add(path, "section", path, h1_line, h1_text, feature=fid)
+
+        landings[path] = nid or None
         hidden: set[int] = set()
-        split_detail = detail_headings and "/details/" in path
-        if lines and (1 not in headings or (not split_detail and len(headings[1][1]) != 2)):
-            owners[1] = add(f"{path}#", "section", path, 1, _title(lines) or path)
-        current = owners.get(1, "")
-        enclosing = current
-        slugs: set[str] = set()
-        slug_at: dict[int, str] = {}
-        section_at: dict[int, str] = {}
-        fact_file = path == "contracts/index.md" or path == f"features/{_feature(path)}/facts.md"
-        for n, heading in headings.items():
-            level, title = len(heading[1]), heading[2]
-            slug = _slug(title)
-            physical = slug
-            suffix = 0
-            while physical in slugs:
-                suffix += 1
-                physical = f"{slug}-{suffix}"
-            slugs.add(physical)
-            slug_at[n] = physical
-            req = _REQ.fullmatch(title)
-            if title.startswith("REQ-"):
-                if not req or level != 2 or not strict_req.fullmatch(lines[n - 1]):
-                    problems.append(Problem("a", "", path, n, "malformed REQ heading; use '## REQ-<n>: <title>'"))
-                elif path != f"features/{_feature(path)}/requirements.md":
-                    problems.append(Problem("a", "", path, n, f"{req[1]} must live in a feature's requirements.md"))
-            if split_detail:
-                # BUILD can cite any depth; keep each heading's own body disjoint.
-                current = add(f"{path}#{physical}", "section", path, n, title)
-                owners[n] = enclosing = current
-            elif level == 2:
-                if req:
-                    current = add(req[1], "req", path, n, req[3])
-                    if current:
-                        try:
-                            reqs[current] = int(req[2])
-                        except ValueError:
-                            reqs[current] = 0  # cannot be in any parsed band
-                        anchors[path, req[1].lower()] = current
-                else:
-                    # Chapter numbers show the order; renumbering keeps the node.
-                    ordinal = _ORDINAL.match(title) if path == "Outline.md" else None
-                    current = add(f"{path}#{_slug(title[ordinal.end():]) if ordinal else slug}", "section", path, n, title)
-                owners[n] = enclosing = current
-            elif fact_file and level <= 3 and current != enclosing:
-                owners[n] = current = enclosing
-            if fact_file and title.startswith("F-"):
-                if level != 3 or not _FACT.fullmatch(title):
-                    problems.append(Problem("a", "", path, n, "Use only the fact ID in a fact heading, such as '### F-1'."))
-                    continue
-                first = next((lines[i] for i in range(n, len(lines)) if lines[i].strip()), "")
-                name = _FACT_NAME.fullmatch(first.strip())
-                current = add(f"{_feature(path) or 'shared'}/{title}", "fact", path, n,
-                              name[1] if name else title)
-                owners[n] = current
-                if current and not name:
-                    problems.append(Problem("a", current, path, n, "Start this fact with a bold name ending in a period and its first sentence."))
-            anchors[path, physical] = current or None
-            section_at[n] = enclosing
-        landings[path] = owners.get(1) or None
-        extras: list[tuple[str, int, str]] = []
-        if path == "Outline.md":
-            starts: dict[int, str] = {}
-            for found in _find_items(visible):
-                item = found.item
-                page.append(item)
-                if not item.name or not found.valid:
-                    problems.append(Problem("a", f"page:{item.key}", path, item.line,
-                                            "Name this owner item in one of the forms in pf-spec-author."))
-                id = add(f"page:{item.key}", "page", path, item.line, item.name, feature=item.feature)
-                if id:
-                    content[id].name_cell, content[id].table = found.span, item.table
-                    content[id].chapter = section_at.get(found.chapter, "")
-                if item.table in (DECISION, SITUATION):  # The item runs to the next item or heading of its level.
-                    starts[item.line] = id
-                    continue
-                if id:
-                    extras.append((id, item.line, found.text))
-                hidden.add(item.line)
-            owner = owners.get(1, "")
-            for n in sorted(headings.keys() | starts.keys()):
-                if n in starts:
-                    owner = starts[n] or section_at.get(n, owner)
-                elif len(headings[n][1]) <= 3:
-                    owner = section_at[n]
-                owners[n] = owner
-                if n in headings:
-                    anchors[path, slug_at[n]] = owner or None
-        elif path == "external.md":
+        if path == spec_layout.EXTERNAL_PATH:
             for n, xid, pointer in _external_rows(visible):
-                row = lines[n - 1]
+                row = all_lines[n - 1]
                 cells = _cells(row)
                 start, end = cells[2] if len(cells) > 2 else (0, 0)
-                name = _plain(row[start:end])
-                id = add(xid, "external", path, n, name or xid)
-                if id:
-                    pointers[id] = pointer
-                    extras.append((id, n, row))
-                    anchors[path, xid.lower()] = id
+                xtitle = _plain(row[start:end])
+                xnode = add(xid, "external", path, n, xtitle or xid)
+                if xnode:
+                    pointers[xnode] = pointer
+                    content[xnode].lines.append((n, row))
+                    anchors[path, xid.lower()] = xnode
                 hidden.add(n)
-        for n, line in visible:
-            if _MALFORMED_REQ.match(line) and not (n in headings and headings[n][2].startswith("REQ-")):
-                problems.append(Problem("a", "", path, n, "malformed REQ heading; use '## REQ-<n>: <title>'"))
-        assign(lines, owners, hidden)
-        for id, n, row in extras:
-            content[id].lines.append((n, row))
 
+        if nid:
+            for n, line in enumerate(all_lines[body_start - 1:], body_start):
+                if n not in hidden:
+                    content[nid].lines.append((n, line))
+
+        # Index every heading anchor in the file for strict #anchor validation.
+        slugs: set[str] = set()
+        for n, line in visible:
+            if m := _HEADING.fullmatch(line):
+                slug = _slug(m[2])
+                physical = slug
+                suffix = 0
+                while physical in slugs:
+                    suffix += 1
+                    physical = f"{slug}-{suffix}"
+                slugs.add(physical)
+                anchors[path, physical] = nid or None
+            if _MALFORMED_REQ.match(line) and not (parsed and parsed.kind == "req" and n == h1_line and strict_req.fullmatch(line)):
+                problems.append(Problem("a", "", path, n, "malformed REQ heading; use '# REQ-<n>: <title>'"))
+
+    # Accepted ADRs
     known_adrs: set[str] = set()
     for key, data in sorted(adrs.items()):
         id = posixpath.basename(key).removesuffix(".md")
@@ -590,13 +673,14 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         if decision_status(f"{id}.md", data) != "accepted":
             continue
         lines = _decode(data).splitlines()
-        body = lines.index("---", 1) + 1
-        title = next((line for line in lines[body:] if line.strip()), "")
-        if add(id, "adr", path, 1, _title([title]) or id):
-            assign(lines, {1: id}, set())
+        body_idx = lines.index("---", 1) + 1
+        title_line = next((line for line in lines[body_idx:] if line.strip()), "")
+        title = spec_layout.h1_title(title_line) or id
+        if add(id, "adr", path, 1, title):
+            content[id].lines = list(enumerate(lines, 1))
             landings[path] = id
-            visible, _ = _visible(lines)  # Only index headings that spec links can target.
-            for _, line in visible:
+            vis_adr, _ = _visible(lines)
+            for _, line in vis_adr:
                 if m := _HEADING.fullmatch(line):
                     anchors[path, _slug(m[2])] = id
 
@@ -604,13 +688,10 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     table_rows = {path: {n for start, _, rows in _read_rows(lines)
                          for n in (start, start + 1, *(n for n, _ in rows))}
                   for path, lines in documents.items()}
-    owners_by_name: dict[str, list[PageItem]] = defaultdict(list)
-    for item in page:
-        owners_by_name[item.name].append(item)
-    aliases: dict[str, set[str]] = defaultdict(set)
-    names: dict[str, str] = {}
-    uncovered = {item.key: item for item in page}
-    code_by_name: dict[str, dict[str, Node]] = defaultdict(dict)
+
+    # Code-name namespace: 용어.md `코드` column + 기준 `코드 이름:` lines.
+    code_owners: dict[str, str] = {}
+    rule_code_owners: dict[str, set[str]] = defaultdict(set)
 
     def problem(rule: str, node: Node, message: str, line: int | None = None) -> None:
         problems.append(Problem(rule, node.id, node.path, line or node.line, message))
@@ -618,28 +699,29 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     def visible_lines(node: Node) -> _Lines:
         return [(n, line) for n, line in content[node.id].lines if n in visible_numbers[node.path]]
 
-    # Collect the single-definition namespace before looking at uses.
+    if spec_layout.TERMS_PATH in files:
+        try:
+            terms_text = files[spec_layout.TERMS_PATH].decode("utf-8")
+            for name, line_no in project_terms.code_names(terms_text).items():
+                code_owners[name] = spec_layout.TERMS_PATH
+        except UnicodeDecodeError:
+            pass
+
     for node in nodes.values():
-        if node.kind != "fact":
+        if node.kind != "rule":
             continue
-        claims = {node.title: (node.line, False)}
+        claims: dict[str, int] = {}
         for n, line in visible_lines(node):
-            if line.lstrip().startswith("별명:"):
+            if line.lstrip().startswith("코드 이름:"):
                 value = line.split(":", 1)[1]
-                codes = list(_code(value))
-                for alias, _ in codes:
+                for alias, _ in _code(value):
                     if alias:
-                        claims[alias] = (n, True)
-                rest = _mask(value, (span for _, span in codes))
-                for part in rest.split(","):
-                    if alias := _plain(part):
-                        claims[alias] = (n, True)
-        for name, (n, alias) in sorted(claims.items()):
-            first = names.setdefault(name, node.id)
+                        claims.setdefault(alias, n)
+        for name, n in sorted(claims.items()):
+            first = code_owners.setdefault(name, node.id)
             if first != node.id:
-                problem("c", node, f"Give {name!r} one definition by removing the duplicate claim from {node.id} or {first}.", n)
-            if alias:
-                aliases[name].add(node.id)
+                problem("c", node, f"Give code name {name!r} one definition by removing the duplicate claim from {node.id} or {first}.", n)
+            rule_code_owners[name].add(node.id)
 
     def destination(source: Node, target: str, line: int) -> tuple[str, ...] | None:
         if re.match(r"(?i)(https?|mailto):|//", target):
@@ -649,7 +731,6 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             problem("a", source, f"link must be relative and stay inside spec/: {target}", line)
             return None
         if raw:
-            # ADRs are project records, not children of spec/.
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(f"spec/{source.path}"), unquote(raw)))
             if resolved.startswith("spec/"):
                 resolved = resolved.removeprefix("spec/")
@@ -664,10 +745,19 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
         if not exists or (mark and (resolved, unquote(fragment)) not in anchors):
             problem("a", source, f"broken link: {target}. Point it to an existing file or heading.", line)
             return None
-        id = anchors[resolved, unquote(fragment)] if mark else landings.get(resolved)
-        return (id,) if id else ()
+        if source.kind == "outline":
+            parsed_dest = spec_layout.classify(resolved)
+            if parsed_dest is not None and parsed_dest.kind in ("req", "rule"):
+                problem("a", source, f"Outline.md must not link to a requirement or 기준: {target}", line)
+                return None
+        target_id = anchors[resolved, unquote(fragment)] if mark else landings.get(resolved)
+        return (target_id,) if target_id else ()
 
-    # Resolve each block once for structural checks and neighbour excerpts.
+    req_chapters: dict[str, tuple[int, ...]] = {}
+    chapter_users: dict[int, set[str]] = defaultdict(set)
+    code_by_name: dict[str, dict[str, Node]] = defaultdict(dict)
+
+    # Resolve every block for structural checks and neighbour excerpts.
     for id, node in nodes.items():
         record = content[id]
         if node.kind == "adr":
@@ -675,23 +765,30 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
             continue
         links: set[str] = set()
         has_ground = False
+        cited_chapters: list[int] = []
         external_target = False
-        if id in reqs:
-            band = bands.get(node.feature)
-            if not band or not band[0] <= reqs[id] <= band[1]:
-                message = (f"{id} is outside the band REQ-{band[0]}..REQ-{band[1]}" if band
-                           else f"{id} is outside the listed feature files")
-                problem("a", node, f"{message}. Place it inside the REQ band for its feature in map.md.")
+
+        if id in reqs and layout is not None:
+            feat = layout.by_id.get(node.feature)
+            if not feat or not feat.band[0] <= reqs[id] <= feat.band[1]:
+                message = (f"{id} is outside the band REQ-{feat.band[0]}..REQ-{feat.band[1]}" if feat
+                           else f"{id} is outside the listed features")
+                problem("a", node, f"{message}. Place it inside its feature's reqs band.")
+
         if node.kind == "external":
             pointer = pointers[id]
             if not re.fullmatch(r"[a-z][a-z0-9-]*/.*", pointer) or pointer not in contracts:
                 problem("f", node, f"Give {id} a resolvable pinned contract-id/pointer in the second cell.")
             else:
                 record.pinned = contracts[pointer]
+                contract_id = pointer.partition("/")[0]
+                if contract_id in delegations:
+                    record.delegation = ("\n".join(delegations[contract_id]) + "\n").encode("utf-8")
                 try:
                     _decode(record.pinned)
                 except UnicodeDecodeError:
                     problem("a", node, f"Supply the resolved contract text for {id} as UTF-8.")
+
         for block in _blocks(visible_lines(node), table_rows[node.path]):
             block_refs: list[_Ref] = []
             tokens: list[tuple[int, str]] = []
@@ -700,73 +797,98 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
                     destination(node, definition[1].strip("<>"), n)
                 inline = list(_links(line))
                 for start, end, target, label in inline:
-                    if (targets := destination(node, target, n)):
-                        # The page's visible captions can be owner-selected values.
-                        block_refs.append(_Ref(n, start, end, targets, label if node.path == "Outline.md" else ""))
-                        if node.kind == "external" and any(nodes[t].path in files and nodes[t].path != "external.md"
-                                                           for t in targets):
+                    if targets := destination(node, target, n):
+                        block_refs.append(_Ref(n, start, end, targets, label if node.kind == "outline" else ""))
+                        if node.kind == "external" and any(
+                            nodes[t].path in files and nodes[t].path != spec_layout.EXTERNAL_PATH for t in targets
+                        ):
                             external_target = True
                 labels_only = _mask(line, ((start + len(label) + 2 + (line[start] == "!"), end)
                                            for start, end, _, label in inline))
                 codes = list(_code(labels_only))
                 masked = _mask(line, [*(span for _, span in codes),
                                       *((start, end) for start, end, _, _ in inline)])
+
+                if node.kind == "req" and (ground := re.fullmatch(r"\s*근거:\s*(.*?)\s*", line)):
+                    has_ground = True
+                    raw_tokens = [tok.strip() for tok in ground[1].split(",") if tok.strip()]
+                    if not raw_tokens:
+                        problem("b", node, "List at least one 'Outline <n>장' or decision number on this 근거: line.", n)
+                    for tok in raw_tokens:
+                        if ch_m := _GROUND_CHAPTER.fullmatch(tok):
+                            cnum = int(ch_m[1])
+                            if cnum not in chapters:
+                                problem("b", node, f"Unknown chapter {tok!r} on 근거: line.", n)
+                            else:
+                                if cnum not in cited_chapters:
+                                    cited_chapters.append(cnum)
+                                chapter_users[cnum].add(id)
+                        elif _ADR.fullmatch(tok):
+                            if tok not in known_adrs:
+                                problem("a", node, f"Unknown ADR: {tok}. Cite an existing decision record.", n)
+                            elif tok in nodes:
+                                links.add(tok)
+                        else:
+                            problem("b", node, f"Invalid 근거: reference {tok!r}; use 'Outline <n>장' or an existing decision number.", n)
+                    continue
+
                 for match in _ADR.finditer(masked):
                     target = match[0]
                     if target not in known_adrs:
                         problem("a", node, f"Unknown ADR: {target}. Cite an existing decision record.", n)
                     elif target in nodes:
                         block_refs.append(_Ref(n, match.start(), match.end(), (target,)))
-                if node.kind == "req" and (ground := re.fullmatch(r"\s*근거:\s*(.*?)\s*", line)):
-                    has_ground = True
-                    items = owners_by_name[ground[1]]
-                    if len(items) == 1 and ground[1]:
-                        item = items[0]
-                        if not item.feature or item.feature == node.feature:
-                            uncovered.pop(item.key, None)
-                        block_refs.append(_Ref(n, *ground.span(1), (f"page:{item.key}",)))
-                    else:
-                        problem("b", node, "Put one exact, unambiguous owner item name on this 근거 line.", n)
-                if not (node.kind == "fact" and line.lstrip().startswith("별명:")):
+
+                if not (node.kind == "rule" and line.lstrip().startswith("코드 이름:")):
                     tokens.extend((n, token) for token, _ in codes)
+
             block_links = frozenset(t for ref in block_refs for t in ref.targets)
             links.update(block_links)
             record.refs.extend(block_refs)
             if block_links:
                 record.excerpts.append((block_links, _text(block)))
             for n, token in sorted(set(tokens)):
-                if token in aliases:
-                    owners = aliases[token]
+                if token in rule_code_owners:
+                    owners = rule_code_owners[token]
                     if len(owners) == 1 and id not in owners and not owners & block_links:
                         owner, = owners
                         problem("d", node, f"Link to {owner} beside the use of {token!r} in this item, row or paragraph.", n)
-                elif (node.feature and (node.kind == "req" or "/details/" in node.path)
-                      and token not in known and token not in {"true", "false", "null"}
+                elif (node.feature and node.kind == "req"
+                      and token not in code_owners and token not in known
+                      and token not in {"true", "false", "null"}
                       and _IDENTIFIER.fullmatch(token)):
                     code_by_name[token].setdefault(node.feature, replace(node, line=n))
-        if node.kind == "req" and not has_ground:
-            problem("b", node, "Write `근거: <이름>` on its own plain line.")
+
+        if node.kind == "req":
+            req_chapters[id] = tuple(cited_chapters)
+            record.chapters = tuple(cited_chapters)
+            if not has_ground:
+                problem("b", node, "Write `근거: Outline <n>장` (and any decision numbers) on its own plain line.")
         if node.kind == "external" and not external_target:
             problem("f", node, f"Link {id} to the specification node that acts on the external rule.")
-        if record.chapter:  # A change to the chapter reopens the features it explains.
-            links.add(record.chapter)
-        text = _text(record.lines)
-        if record.pinned is not None:
-            text += "\n" + record.pinned.decode("utf-8", errors="replace")
-        nodes[id] = replace(node, text=text, links=frozenset(links))
 
-    stubs = set()
-    if sliced and bands and any(item.feature for item in uncovered.values()):
-        try:
-            stubs = {feature_of_spec_path(path) for path in pointer_only_requirements(list(files.items()))}
-        except ValueError:
-            pass  # The layout check reports malformed authority or locators.
-    for key, item in uncovered.items():
-        node = nodes[f"page:{key}"]
-        if (item.feature and item.feature not in stubs) or (not sliced and item.table in (DECISION, SITUATION)):
-            problem("b", node, "Name this owner item in a requirement's 근거 line.")
-        else:
-            notes.append(Note("b", node.id, node.path, node.line, "Review this owner item without requirement coverage."))
+        text_out = _text(record.lines)
+        if record.pinned is not None:
+            text_out += "\n" + record.pinned.decode("utf-8", errors="replace")
+        nodes[id] = replace(node, text=text_out, links=frozenset(links))
+
+    # Outline chapter coverage: every chapter must be cited by at least one requirement (when requirements exist).
+    has_reqs = any(node.kind == "req" for node in nodes.values())
+    untouched_nums = (
+        {feat.number for feat in layout.features if feat.authority == "target" and not feat.req_files}
+        if layout is not None and sliced else set()
+    )
+    if has_reqs and chapters:
+        for cnum, chapter in sorted(chapters.items()):
+            if chapter_users.get(cnum):
+                continue
+            if sliced and chapter.features_mentioned and chapter.features_mentioned <= untouched_nums:
+                notes.append(Note("b", spec_layout.OUTLINE_PATH, spec_layout.OUTLINE_PATH, chapter.line,
+                                  f"Outline {cnum}장 has no citing requirement (untouched target features only)."))
+            else:
+                problems.append(Problem("b", spec_layout.OUTLINE_PATH, spec_layout.OUTLINE_PATH, chapter.line,
+                                        f"Outline {cnum}장 is not cited by any requirement's 근거: line."))
+
     for token, uses in sorted(code_by_name.items()):
         if len(uses) > 1:
             for node in uses.values():
@@ -776,20 +898,34 @@ def _analyse(files: Files, adrs: Files, contracts: Files, *, sliced: bool = Fals
     for id, node in sorted(nodes.items()):
         for target in node.links:
             incoming[target].append(id)
+
     for id, node in nodes.items():
-        if node.kind == "fact":
+        if node.kind == "rule":
             users = [nodes[user] for user in incoming[id] if nodes[user].kind == "req"]
-            if len(users) < 2 and not any(node.feature and user.feature != node.feature for user in users):
+            if len(users) < 2:
                 notes.append(Note("c", id, node.path, node.line,
-                                  "Keep this fact in its requirement unless it has two users or a cross-feature hand-off."))
-    graph = Graph(dict(sorted(nodes.items())), dict(sorted(files.items())), content, tuple(page),
-                  {id: tuple(users) for id, users in sorted(incoming.items())}, frozenset(names), anchors, pointers)
+                                  "Keep this 기준 in its requirement unless at least two requirements use it."))
+
+    items = tuple(page_items(files))
+    graph = Graph(
+        dict(sorted(nodes.items())),
+        dict(sorted(files.items())),
+        content,
+        items,
+        {id: tuple(users) for id, users in sorted(incoming.items())},
+        frozenset(code_owners),
+        anchors,
+        pointers,
+        layout,
+        req_chapters,
+        chapters,
+    )
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)
 
 
 def undefined_name(name: str) -> str:
-    return (f"Define {name!r} once as a fact alias and link its uses in each feature, "
+    return (f"Define {name!r} once as a 기준 `코드 이름:` and link its uses in each feature, "
             "or drop the backticks if it is an ordinary word or tool name.")
 
 
@@ -797,9 +933,11 @@ def feature_links(graph: Graph) -> dict[str, list[str]]:
     """Map each feature to the other features whose nodes it links."""
     links: dict[str, set[str]] = defaultdict(set)
     for node in graph.nodes.values():
-        if node.feature and node.kind != "page":
-            links[node.feature].update(other.feature for id in node.links if (other := graph.nodes.get(id))
-                                       and other.kind != "page" and other.feature not in ("", node.feature))
+        if node.feature:
+            links[node.feature].update(
+                other.feature for id in node.links
+                if (other := graph.nodes.get(id)) and other.feature not in ("", node.feature)
+            )
     return {fid: sorted(users) for fid, users in sorted(links.items()) if users}
 
 
@@ -812,7 +950,7 @@ def check(files: Files, *, sliced: bool = False, contract_names: Iterable[str] =
     return _analyse(files, adrs, contracts, sliced=sliced, contract_names=contract_names)[1:]
 
 
-def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bool = False) -> tuple:
+def _comparison(graph: Graph, id: str, targets: Mapping[str, str]) -> tuple:
     record = graph._content[id]
     refs: dict[int, list[_Ref]] = defaultdict(list)
     for ref in record.refs:
@@ -821,16 +959,7 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
     node = graph.nodes[id]
     for n, line in record.lines:
         edits = refs[n]
-        named = record.name_cell if n == node.line else None
-        if rename and named:
-            start, end = named
-            contained = [ref for ref in edits if start <= ref.start and ref.end <= end]
-            edits = [ref for ref in edits if ref not in contained]
-            edits.append(_Ref(n, start, end, tuple(t for ref in contained for t in ref.targets)))
-        # Keep prose and target IDs in separate fields, not ambiguous string markers.
-        heading = _HEADING.fullmatch(line) if node.path == "Outline.md" else None
-        ordinal = _ORDINAL.match(line, heading.start(2)) if heading else None
-        last = ordinal.end() if ordinal else 0  # Renumbering is not a change.
+        last = 0
         parts = []
         for ref in sorted(edits, key=lambda r: (r.start, -r.end)):
             if ref.start >= last:
@@ -839,54 +968,24 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str], *, rename: bo
         result.append((*parts, line[last:]))
     while result and result[-1] == ("",):
         result.pop()
-    return node.kind, node.feature, record.table, record.chapter, result, record.pinned
+    return node.kind, node.feature, record.chapters, result, record.pinned, record.delegation
 
 
-def changed(base: Graph, head: Graph, *, renamed: Mapping[str, str] = {}) -> dict[str, str]:
-    def page_id(graph: Graph, name: str) -> str:
-        if name.startswith("page:") and name in graph.nodes:
-            return name
-        items = [item for item in graph._page if name in {item.name, item.key}]
-        return f"page:{items[0].key}" if len(items) == 1 else ""
-
-    row_moves = {}
-    for old, new in sorted(renamed.items()):
-        old_id, new_id = page_id(base, old), page_id(head, new)
-        if old_id and new_id and new_id not in row_moves.values() and (old_id == new_id or (
-                old_id not in head.nodes and new_id not in base.nodes)):
-            row_moves[old_id] = new_id
-    def absent_facts(graph: Graph, other: Graph) -> dict[str, list[str]]:
-        absent = defaultdict(list)
-        for id in graph.nodes.keys() - other.nodes.keys():
-            node = graph.nodes[id]
-            if node.kind == "fact":
-                absent[node.title].append(id)
-        return absent
-
-    removed, added = absent_facts(base, head), absent_facts(head, base)
-    # Moving a uniquely named fact changes its qualified ID, not the prose of its users.
-    fact_moves = {removed[name][0]: ids[0] for name, ids in added.items()
-                  if len(ids) == 1 and len(removed.get(name, [])) == 1}
-    replacements = {**row_moves, **fact_moves}
-    old_rows = {new: old for old, new in row_moves.items()}
-    changes = {}
+def changed(base: Graph, head: Graph) -> dict[str, str]:
+    changes: dict[str, str] = {}
     for id in sorted(base.nodes.keys() | head.nodes.keys()):
         if id not in head.nodes:
-            if id not in row_moves:
-                changes[id] = "deleted"
-            continue
-        old = old_rows.get(id, id)
-        if old not in base.nodes:
+            changes[id] = "deleted"
+        elif id not in base.nodes:
             changes[id] = "added"
-        elif (_comparison(base, old, replacements, rename=id in old_rows)
-              != _comparison(head, id, {}, rename=id in old_rows)):
+        elif _comparison(base, id, {}) != _comparison(head, id, {}):
             changes[id] = "changed"
     return changes
 
 
 def neighbours(base: Graph, head: Graph, ids: Iterable[str]) -> list[str]:
     selected = set(ids)
-    adjacent = set()
+    adjacent: set[str] = set()
     for graph in (base, head):
         for id in selected:
             if id in graph.nodes:
@@ -900,23 +999,26 @@ def _first_line(record: _Content) -> str:
 
 
 def outline(graph: Graph) -> str:
-    lines = [graph._files.get("Outline.md", b"").decode("utf-8", errors="replace").replace("\r\n", "\n").rstrip(),
-             "", "## 요구사항"]
+    outline_raw = graph._files.get(spec_layout.OUTLINE_PATH, b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
+    if outline_raw.startswith("---\n"):
+        try:
+            _, outline_raw, _ = spec_layout.split_front_matter(spec_layout.OUTLINE_PATH, outline_raw)
+        except ValueError:
+            pass
+    lines = [outline_raw.strip(), "", "## 요구사항"]
     for id, node in sorted(graph.nodes.items(), key=lambda item: (item[1].path, item[1].line)):
         if node.kind == "req":
             intent = _first_line(graph._content[id])
-            if intent.startswith(("근거:", "- AC-", "```", "~~~")):
+            if intent.startswith(("근거:", "- AC-", "```", "~~~", "##")):
                 intent = ""
             lines.append(f"- {id}: {node.title}" + (f" — {intent}" if intent else ""))
-    lines += ["", "## 사실"]
-    for id, node in graph.nodes.items():
-        if node.kind == "fact":
-            features = {graph.nodes[user].feature for user in graph.users(id)
-                        if graph.nodes[user].kind != "page"} - {""}
-            first = _FACT_NAME.fullmatch(_first_line(graph._content[id]))
-            sentence = re.split(r"(?<=[.!?])\s+", first[2], maxsplit=1)[0] if len(features) >= 2 and first else ""
+    lines += ["", "## 기준"]
+    for id, node in sorted(graph.nodes.items(), key=lambda item: item[0]):
+        if node.kind == "rule":
+            first = _first_line(graph._content[id])
+            sentence = re.split(r"(?<=[.!?])\s+", first, maxsplit=1)[0] if first else ""
             lines.append(f"- {id}: {node.title}" + (f" — {sentence}" if sentence else ""))
-    external = [f"- {id}: {node.title}" for id, node in graph.nodes.items() if node.kind == "external"]
+    external = [f"- {id}: {node.title}" for id, node in sorted(graph.nodes.items()) if node.kind == "external"]
     if external:
         lines += ["", "## 외부 규칙", *external]
     return "\n".join(lines).strip() + "\n"
@@ -924,8 +1026,8 @@ def outline(graph: Graph) -> str:
 
 def node_document(node: Node) -> tuple[str, str]:
     """A short file name and the text of a staged node; the first line identifies it."""
-    name = node.id.replace("/", "-")
-    if not re.fullmatch(r"[A-Za-z0-9.-]{1,80}", name):  # page rows and headings can exceed the file name limit
+    name = node.id.replace("/", "-").replace(":", "-")
+    if not re.fullmatch(r"[A-Za-z0-9가-힣._-]{1,80}", name):
         name = f"{node.kind}-{hashlib.sha256(node.id.encode()).hexdigest()[:12]}"
     path = node.path if node.kind == "adr" else f"spec/{node.path}"
     return f"{name}.md", f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
@@ -936,10 +1038,9 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
     selected = set(ids) & (old.nodes.keys() | head.nodes.keys())
     summary = outline(head)
 
-    def stage(ids: set[str]) -> Bundle:
-        features = tuple(sorted({(head.nodes.get(id) or old.nodes[id]).feature for id in ids} - {""}))
+    def stage(group_ids: set[str]) -> Bundle:
+        features = tuple(sorted({(head.nodes.get(id) or old.nodes[id]).feature for id in group_ids} - {""}))
         files = {"outline.md": summary}
-
         index: dict[str, list[str]] = defaultdict(list)
 
         def add_file(folder: str, node: Node) -> None:
@@ -948,34 +1049,37 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
             files[path] = text
             index[node.id].append(path)
 
+        nbrs = neighbours(old, head, group_ids)
         context = []
-        for id in neighbours(old, head, ids):
+        for id in nbrs:
             node = head.nodes.get(id) or old.nodes[id]
             context.append(f"## {id}: {node.title} ({node.path}:{node.line})\n")
             excerpts = set()
             for graph, side in ((head, "Current"), (old, "Before")):
                 if id in graph.nodes:
                     for targets, text in graph._content[id].excerpts:
-                        if targets & ids and text not in excerpts:
+                        if targets & group_ids and text not in excerpts:
                             excerpts.add(text)
                             context.append(f"{side}:\n\n{text}")
         if context:
             files["neighbours.md"] = "\n".join(context)
-        for id in sorted(ids):
+        for id in sorted(group_ids):
             if id in old.nodes:
                 add_file("before", old.nodes[id])
             if id in head.nodes:
                 add_file("changed", head.nodes[id])
-        for id in sorted((head.nodes.keys() | old.nodes.keys()) - ids):
+        # Stage only linked neighbours and on-demand index; full node copies stay under nodes/.
+        for id in sorted((head.nodes.keys() | old.nodes.keys()) - group_ids):
             add_file("nodes" if id in head.nodes else "before", head.nodes.get(id) or old.nodes[id])
-        def rows(ids: Iterable[str]) -> str:
-            return "".join("\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
-                           for id in sorted(ids))
 
-        files["nodes.tsv"] = rows(ids | set(neighbours(old, head, ids)))
+        def rows(target_ids: Iterable[str]) -> str:
+            return "".join("\t".join((id, *sorted(index[id]), ", ".join(neighbours(old, head, (id,))))) + "\n"
+                           for id in sorted(target_ids))
+
+        files["nodes.tsv"] = rows(group_ids | set(nbrs))
         chars = sum(len(text) for path, text in files.items() if not path.startswith("nodes/"))
-        files["all-nodes.tsv"] = rows(index)  # Searched for one node, not read, so it does not count.
-        return Bundle(features, files, chars, tuple(sorted(ids)))
+        files["all-nodes.tsv"] = rows(index)
+        return Bundle(features, files, chars, tuple(sorted(group_ids)))
 
     whole = stage(selected)
     if whole.chars <= max_chars:
@@ -983,31 +1087,145 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
     groups: dict[str, set[str]] = defaultdict(set)
     for id in selected:
         groups[(head.nodes.get(id) or old.nodes[id]).feature].add(id)
-    return [stage(group) for _, group in sorted(groups.items())] if len(groups) > 1 else [whole]
+    if len(groups) > 1:
+        return [stage(group) for _, group in sorted(groups.items())]
+    return [whole]
 
 
-def feature_dependencies(graph: Graph, feature: str, *, for_basis: bool = True) -> list[Node]:
-    """Direct dependencies outside the feature; staging also includes non-basis links."""
-    prefix = f"features/{feature}/"
-    own = [node for node in graph.nodes.values() if node.path.startswith(prefix)]
+def feature_dependencies(
+    graph: Graph,
+    feature: str,
+    *,
+    for_basis: bool = True,
+    req_ids: Iterable[str] | None = None,
+) -> list[Node]:
+    """Direct dependencies outside the feature; optionally restricted to specific REQs."""
+    req_set = set(req_ids) if req_ids is not None else None
+    own = [
+        node for node in graph.nodes.values()
+        if node.feature == feature and (
+            req_set is None or node.id in req_set
+        )
+    ]
+    if req_set is not None:
+        # Include feature's own 기준 linked by the targeted REQs so their external links are seen too.
+        own_rule_ids = {t for node in own for t in node.links if t in graph.nodes and graph.nodes[t].feature == feature and graph.nodes[t].kind == "rule"}
+        own.extend(graph.nodes[rid] for rid in sorted(own_rule_ids))
     targets = {target for node in own for target in node.links}
     targets.update(user for node in own for user in graph.users(node.id) if graph.nodes[user].kind == "external")
-    return [node for node in (graph.nodes[id] for id in sorted(targets))
-            if not node.path.startswith(prefix)
-            and (not for_basis or node.kind in {"fact", "external", "adr"} or node.path == "용어.md"
-                 or node.path.startswith("contracts/"))]
+    # Include transitive external 기준 dependencies for staged context.
+    if not for_basis:
+        pending = [t for t in targets if t in graph.nodes and graph.nodes[t].kind == "rule" and graph.nodes[t].feature != feature]
+        while pending:
+            cur = pending.pop()
+            for dep in graph.nodes[cur].links:
+                if dep not in targets and dep in graph.nodes and graph.nodes[dep].kind == "rule" and graph.nodes[dep].feature != feature:
+                    targets.add(dep)
+                    pending.append(dep)
+    return [
+        node for node in (graph.nodes[id] for id in sorted(targets))
+        if node.feature != feature and (
+            node.kind in {"rule", "external", "adr"}
+            if for_basis
+            else node.kind in {"rule", "external", "adr", "req"}
+        )
+    ]
+
+
+def stage_feature_dependency(graph: Graph, feature: str, node: Node, *, source_paths: Iterable[str] | None = None) -> tuple[str, str]:
+    """Render one external dependency for a feature's ctx/nodes/, keeping foreign REQs compact."""
+    name, full_doc = node_document(node)
+    if node.kind != "req":
+        return name, full_doc
+    # For a foreign REQ, stage only the linked #anchor section(s) (merged without duplication)
+    # or its core above `## 세부`.
+    raw_target = graph._files.get(node.path, b"").decode("utf-8", errors="replace")
+    spans = markdown_spans(raw_target.splitlines(keepends=True))
+    selected_spans: list[tuple[int, int]] = []
+    whole_link = False
+    scan_paths = list(source_paths) if source_paths is not None else [
+        n.path for n in graph.nodes.values() if n.feature == feature and n.path in graph._files
+    ]
+    for spath in scan_paths:
+        raw_src = graph._files.get(spath, b"").decode("utf-8", errors="replace")
+        for _, line in _body_visible(spath, raw_src)[1]:
+            for _, _, target, _ in _links(line):
+                raw_dest, mark, frag = target.partition("#")
+                if not raw_dest:
+                    continue
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(spath), unquote(raw_dest)))
+                if resolved == node.path:
+                    if mark:
+                        anc = unquote(frag)
+                        if anc in spans:
+                            selected_spans.append(spans[anc])
+                    else:
+                        whole_link = True
+    header = f"<!-- {node.id} — spec/{node.path}:{node.line} -->\n\n"
+    if selected_spans:
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(selected_spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        lines = raw_target.splitlines(keepends=True)
+        chunks: list[str] = []
+        if whole_link:
+            core = req_core_text(raw_target).strip()
+            if core:
+                chunks.append(core)
+        for start, end in merged:
+            chunks.append("".join(lines[start:end]).strip())
+        staged = header + "\n\n".join(chunks) + "\n"
+        return (name, full_doc) if len(staged) >= len(full_doc) else (name, staged)
+    return name, header + req_core_text(raw_target)
 
 
 def feature_basis(graph: Graph, feature: str) -> bytes:
-    """Exact feature files and direct fact, X, contract, terms and ADR dependencies."""
-    prefix = f"features/{feature}/"
-    own = [(path, data) for path, data in sorted(graph._files.items()) if path.startswith(prefix)]
-    linked = [(node.id, _text(graph._content[node.id].lines).encode(), graph._content[node.id].pinned or b"")
-              for node in feature_dependencies(graph, feature)]
-    parts = [b"spec-graph-feature-v1", b"directory", str(len(own)).encode()]
+    """Hash everything a feature's pass rests on:
+    1. Its own directory files (exact bytes)
+    2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and accepted ADRs
+    3. Project terms (용어.md, exact bytes when present)
+    4. Outline chapters cited by its requirements in `근거:`
+    5. Its own row of the Outline `## 기능` table
+    """
+    if graph.layout is not None and feature in graph.layout.by_id:
+        feat = graph.layout.by_id[feature]
+        prefix = feat.prefix
+        row_bytes = feat.outline_row.encode("utf-8")
+    else:
+        prefix = ""
+        row_bytes = b""
+    own = [(path, data) for path, data in sorted(graph._files.items())
+           if (prefix and path.startswith(prefix)) or (not prefix and path in {
+               n.path for n in graph.nodes.values() if n.feature == feature
+           })]
+    linked = [
+        (node.id, _text(graph._content[node.id].lines).encode("utf-8"),
+         graph._content[node.id].pinned or b"", graph._content[node.id].delegation)
+        for node in feature_dependencies(graph, feature, for_basis=True)
+    ]
+    terms_bytes = graph._files.get(spec_layout.TERMS_PATH, b"")
+    cited_chapters = sorted({
+        cnum
+        for node in graph.nodes.values()
+        if node.feature == feature and node.kind == "req"
+        for cnum in graph.req_chapters.get(node.id, ())
+    })
+    chapter_blobs = [
+        (cnum, graph.chapters[cnum].text.encode("utf-8"))
+        for cnum in cited_chapters if cnum in graph.chapters
+    ]
+    parts = [b"spec-graph-feature-v2", b"directory", str(len(own)).encode()]
     for path, data in own:
-        parts.extend((path.encode(), data))
+        parts.extend((path.encode("utf-8"), data))
     parts.extend((b"links", str(len(linked)).encode()))
-    for id, text, pinned in linked:
-        parts.extend((id.encode(), text, pinned))
+    for id, text, pinned, delegation in linked:
+        parts.extend((id.encode("utf-8"), text, pinned, delegation))
+    parts.extend((b"terms", terms_bytes))
+    parts.extend((b"chapters", str(len(chapter_blobs)).encode()))
+    for cnum, blob in chapter_blobs:
+        parts.extend((str(cnum).encode(), blob))
+    parts.extend((b"feature_row", row_bytes))
     return b"".join(len(part).to_bytes(8, "big") + part for part in parts)

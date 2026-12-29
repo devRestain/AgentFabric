@@ -1,88 +1,111 @@
-"""Revision 2 Specs document and record contract tests, with shared builders."""
+"""Four-level Specs document and record contract tests, with shared builders."""
 
 import copy
 
 import pytest
 
-from productforge import specs
+from productforge import spec_layout, specs
 from productforge.gate import spec_digest
-from spec_tree import TERMS, write_spec
+from spec_tree import TERMS, feature_doc, owner_page, req_doc, rule_doc, write_spec
 
 
 STAMP = "2026-12-04T01:02:03Z"
 BASE = "a" * 40
 
-INDEX = """# 검색 서비스
-
-저장한 글을 다시 찾는 서비스입니다.
-
-- [기능 지도](map.md)
-- [설계 선택](choices.md)
-- [공유 규칙](contracts/index.md)
-- [용어](용어.md)
-- [배경](background/sources.md)
-
-## 기능
-
-자세한 내용: [검색](features/search/index.md), [메모 저장](features/save-note/index.md)
-"""
-
-MAP = """# 기능 지도
-
-## 기능 지도
-
-| 기능 | 파일 | REQ 대역 | 설명 |
-|---|---|---|---|
-| `search` | [features/search/index.md](features/search/index.md) | REQ-100..REQ-199 | 문서를 찾습니다. |
-| `save-note` | [features/save-note/index.md](features/save-note/index.md) | REQ-200..REQ-299 | 메모를 저장합니다. |
-"""
-
-CHOICES = "# 설계 선택\n\n## 설계 선택\n\n없음\n"
-CONTRACT_SECTION = "## 공유 계약\n\n모든 기능은 같은 문서 식별자를 씁니다.\n"
-CONTRACTS = f"# 공유 계약\n\n{CONTRACT_SECTION}\n[식별자 형식](identifiers.md)\n"
+INDEX = (
+    "---\ntags: [층/outline]\n---\n"
+    "# 검색 서비스\n\n"
+    "저장한 글을 다시 찾는 서비스입니다.\n\n"
+    "예를 들어 사용자가 제목을 적으면 맞는 글을 찾아 줍니다.\n\n"
+    "## 한눈에 보기\n\n"
+    "```mermaid\nflowchart LR\n  A[저장] --> B[검색]\n```\n\n"
+    "## 기능\n\n"
+    "| 기능 | 하는 일 | 위치 |\n"
+    "| --- | --- | --- |\n"
+    "| [1. 검색](features/1-검색/1-검색.md) | 문서를 찾습니다. | 1장 |\n"
+    "| [2. 메모 저장](features/2-메모-저장/2-메모-저장.md) | 메모를 저장합니다. | 2장 |\n\n"
+    "## 1. 검색\n\n"
+    "기능 1이 저장된 글을 제목으로 찾습니다.\n\n"
+    "## 2. 메모 저장\n\n"
+    "기능 2가 새 메모를 보관합니다.\n\n"
+    "## 이번 버전의 범위\n\n"
+    "| 이번에 만듭니다 | 하지 않습니다 |\n"
+    "| --- | --- |\n"
+    "| 검색과 메모 저장 | 원격 동기화 |\n\n"
+    "## 더 읽을거리\n\n"
+    "- [용어](용어.md): 이 프로젝트에서 쓰는 말.\n"
+)
 
 ONTOLOGY = TERMS + "- 메모는 문서의 한 종류입니다. [개요](Outline.md)\n"
 
-SEARCH = """# 검색
+SEARCH_DIR = "features/1-검색"
+SAVE_DIR = "features/2-메모-저장"
+SEARCH_DOC_PATH = f"{SEARCH_DIR}/1-검색.md"
+SAVE_DOC_PATH = f"{SAVE_DIR}/2-메모-저장.md"
+SEARCH_REQ_100_PATH = f"{SEARCH_DIR}/REQ-100-제목으로-찾기.md"
+SEARCH_REQ_101_PATH = f"{SEARCH_DIR}/REQ-101-빈-결과.md"
+SEARCH_RULE_1_PATH = f"{SEARCH_DIR}/기준/기준-1-01-한도.md"
+SEARCH_RULE_2_PATH = f"{SEARCH_DIR}/기준/기준-1-02-순서.md"
+SAVE_REQ_200_PATH = f"{SAVE_DIR}/REQ-200-저장.md"
 
-[저장](../save-note/index.md)한 문서를 찾습니다.
+SEARCH_REQ_100 = req_doc(
+    "REQ-100",
+    "제목으로 찾기",
+    "[저장](../2-메모-저장/2-메모-저장.md)한 문서를 찾습니다.\n"
+    "- AC-100-1: 제목이 같은 문서가 나옵니다.\n"
+    "  - Verify: `search title` 결과에 문서가 있습니다.\n"
+    "근거: Outline 1장\n",
+)
 
-## REQ-100: 제목으로 찾기
-- AC-100-1: 제목이 같은 문서가 나옵니다.
-  - Verify: `search title` 결과에 문서가 있습니다.
-근거: 검색
+SEARCH_REQ_101 = req_doc(
+    "REQ-101",
+    "빈 결과",
+    "- AC-101-1: 없으면 빈 목록이 나옵니다.\n"
+    "  - Verify: 목록 길이가 0입니다.\n\n"
+    "[값](기준/기준-1-01-한도.md)\n"
+    "근거: Outline 1장\n",
+)
 
-## REQ-101: 빈 결과
-- AC-101-1: 없으면 빈 목록이 나옵니다.
-  - Verify: 목록 길이가 0입니다.
+SAVE_REQ_200 = req_doc(
+    "REQ-200",
+    "저장",
+    "- AC-200-1: 메모가 저장됩니다.\n"
+    "  - Verify: `save` 명령이 0으로 끝납니다.\n"
+    "근거: Outline 2장\n",
+)
 
-[값](details/limits.md)
-근거: 검색
-"""
+SEARCH_DOC = feature_doc(
+    1,
+    "검색",
+    fid="search",
+    band=(100, 199),
+    summary="글을 찾습니다.",
+    req_links=[
+        ("REQ-100: 제목으로 찾기", "REQ-100-제목으로-찾기.md"),
+        ("REQ-101: 빈 결과", "REQ-101-빈-결과.md"),
+    ],
+    rule_links=[("기준-1-01: 한도", "기준/기준-1-01-한도.md")],
+)
 
-SAVE = """# 메모 저장
-
-## REQ-200: 저장
-- AC-200-1: 메모가 저장됩니다.
-  - Verify: `save` 명령이 0으로 끝납니다.
-근거: 메모 저장
-"""
+SAVE_DOC = feature_doc(
+    2,
+    "메모 저장",
+    fid="save-note",
+    band=(200, 299),
+    summary="메모를 남깁니다.",
+    req_links=[("REQ-200: 저장", "REQ-200-저장.md")],
+)
 
 DOCUMENTS = {
     "Outline.md": INDEX,
-    "map.md": MAP,
-    "choices.md": CHOICES,
     "용어.md": ONTOLOGY,
-    "contracts/index.md": CONTRACTS,
-    "contracts/identifiers.md": "# 식별자 형식\n\n소문자만 씁니다.\n",
-    "background/sources.md": "# 출처\n\n[흐름](flow.md)\n",
-    "background/flow.md": "# 흐름\n\n저장한 뒤 찾습니다.\n",
-    "features/search/index.md": "# 검색\n\n글을 찾습니다. [요구사항](requirements.md)\n",
-    "features/search/requirements.md": SEARCH,
-    "features/search/details/limits.md": "# 한도\n\n[순서](order.md)\n",
-    "features/search/details/order.md": "# 순서\n\n최신 글이 먼저입니다.\n",
-    "features/save-note/index.md": "# 메모 저장\n\n메모를 남깁니다. [요구사항](requirements.md)\n",
-    "features/save-note/requirements.md": SAVE,
+    SEARCH_DOC_PATH: SEARCH_DOC,
+    SEARCH_REQ_100_PATH: SEARCH_REQ_100,
+    SEARCH_REQ_101_PATH: SEARCH_REQ_101,
+    SEARCH_RULE_1_PATH: rule_doc("기준-1-01", "한도", "[순서](기준-1-02-순서.md)\n"),
+    SEARCH_RULE_2_PATH: rule_doc("기준-1-02", "순서", "최신 글이 먼저입니다.\n"),
+    SAVE_DOC_PATH: SAVE_DOC,
+    SAVE_REQ_200_PATH: SAVE_REQ_200,
 }
 
 
@@ -177,125 +200,84 @@ def assert_outline_failure(project, fragment):
     assert any(fragment in failure for failure in failures), failures
 
 
-# --- index and features ---------------------------------------------------------
+# --- layout and features --------------------------------------------------------
 
 
-def test_valid_outline_passes_and_index_is_typed(project):
+def test_valid_outline_passes_and_layout_is_typed(project):
     assert specs.outline_check(project) == []
     assert specs.check_project(project) == []
-    assert specs.parse_index(project) == specs.parse_feature_map_text(MAP)
-    assert specs.parse_index(project) == {
-        "title": "기능 지도",
-        "features": [
-            {"id": "search", "file": "features/search/index.md", "band": [100, 199], "summary": "문서를 찾습니다."},
-            {"id": "save-note", "file": "features/save-note/index.md", "band": [200, 299],
-             "summary": "메모를 저장합니다."},
-        ],
-    }
+    layout = specs.parse_index(project)
+    assert isinstance(layout, spec_layout.SpecLayout)
+    assert layout.title == "검색 서비스"
+    assert [(f.number, f.id, f.document, f.band, f.summary) for f in layout.features] == [
+        (1, "search", SEARCH_DOC_PATH, (100, 199), "문서를 찾습니다."),
+        (2, "save-note", SAVE_DOC_PATH, (200, 299), "메모를 저장합니다."),
+    ]
     assert specs.feature_requirements(project, "search") == ["REQ-100", "REQ-101"]
-
-
-
-@pytest.mark.parametrize(("index", "contracts", "fragment"), [
-    (INDEX, "", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    (INDEX, "# 공유 계약\n\n## 공유 계약\n", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    (INDEX + "\n" + CONTRACT_SECTION, CONTRACTS, "spec/Outline.md: '## 공유 계약' belongs in"),
-])
-def test_outline_refuses_invalid_shared_contract_texts(project, index, contracts, fragment):
-    write(project, "spec/Outline.md", index)
-    write(project, "spec/contracts/index.md", contracts)
-    assert_outline_failure(project, fragment)
-
-
-@pytest.mark.parametrize("name", ["map.md", "contracts/index.md"])
-def test_missing_map_or_contracts_is_reported(project, name):
-    (project / "spec" / name).unlink()
-    assert_outline_failure(project, f"spec/{name}: missing")
-    if name == "map.md":
-        with pytest.raises(ValueError, match="spec/map.md"):
-            specs.parse_index(project)
+    assert specs.feature_requirements(project, "save-note") == ["REQ-200"]
 
 
 @pytest.mark.parametrize("band", ["REQ-100..REQ-199", "REQ-100–REQ-199", "REQ-100 — REQ-199",
                                   "REQ-100-REQ-199", "REQ-100 ~ REQ-199"])
 def test_band_separators(project, band):
-    replace(project, "spec/map.md", "REQ-100..REQ-199", band)
-    assert specs.parse_index(project)["features"][0]["band"] == [100, 199]
+    replace(project, f"spec/{SEARCH_DOC_PATH}", "REQ-100..REQ-199", band)
+    assert specs.parse_index(project).by_id["search"].band == (100, 199)
 
 
-@pytest.mark.parametrize(("old", "new", "fragment"), [
-    ("# 기능 지도\n", "기능 지도\n", "first line"),
-    ("\n## 기능 지도", "\n## 기능", "exactly one '## 기능 지도'"),
-    ("| 기능 | 파일 | REQ 대역 | 설명 |", "| 파일 | 기능 | REQ 대역 | 설명 |", "table header"),
-    ("|---|---|---|---|", "| x | y | z | w |", "separator"),
-    ("`search` |", "search |", "backticks"),
-    ("`search` |", "`Search` |", "backticks"),
-    ("`save-note` |", "`search` |", "duplicate feature id"),
-    ("](features/search/index.md) |", "](./features/search/index.md) |", "file cell"),
-    ("](features/search/index.md) |", "](features/search.md) |",
-     "spec/map.md: file cell of search must link to features/search/index.md"),
-    ("REQ-100..REQ-199", "REQ-199..REQ-100", "REQ band"),
-    ("REQ-100..REQ-199", "REQ-0..REQ-199", "REQ band"),
-    ("REQ-100..REQ-199", "100..199", "REQ band"),
-    ("REQ-200..REQ-299", "REQ-199..REQ-299", "overlap"),
-    ("| 문서를 찾습니다. |", "| |", "description"),
-    ("| 문서를 찾습니다. |", "| 문서를 찾습니다. | 추가 |", "four cells"),
-    ("| 메모를 저장합니다. |", "| 메모를 저장합니다. |\n\n| 다른 | 표 |", "exactly one table"),
+@pytest.mark.parametrize(("target", "old", "new", "fragment"), [
+    ("Outline.md", "# 검색 서비스\n", "검색 서비스\n", "missing '# <title>'"),
+    ("Outline.md", "\n## 기능\n", "\n## 기능 목록\n", "exactly one '## 기능'"),
+    ("Outline.md", "| 기능 | 하는 일 | 위치 |", "| 위치 | 기능 | 하는 일 |", "'## 기능' header"),
+    ("Outline.md", "| --- | --- | --- |", "| x | y | z |", "separator"),
+    ("Outline.md", "[1. 검색](features/1-검색/1-검색.md)", "1. 검색", "feature cell"),
+    ("Outline.md", "[2. 메모 저장](features/2-메모-저장/2-메모-저장.md)",
+     "[1. 메모 저장](features/1-검색/1-검색.md)", "duplicate feature number"),
+    ("Outline.md", "| 문서를 찾습니다. |", "| |", "하는 일"),
+    ("Outline.md", "| 1장 |", "| |", "위치"),
+    ("Outline.md", "| 1장 |", "| 1장 | 추가 |", "3 cells"),
+    ("Outline.md", "| 2장 |", "| 2장 |\n\n| 다른 | 표 | 위치 |\n| --- | --- | --- |\n| x | y | z |", "exactly one table"),
+    (SAVE_DOC_PATH, "id: save-note", "id: search", "duplicate feature id"),
+    (SEARCH_DOC_PATH, "id: search", "id: Search", "lowercase"),
+    (SEARCH_DOC_PATH, "REQ-100..REQ-199", "REQ-199..REQ-100", "reqs must be"),
+    (SEARCH_DOC_PATH, "REQ-100..REQ-199", "REQ-0..REQ-199", "reqs must be"),
+    (SEARCH_DOC_PATH, "REQ-100..REQ-199", "100..199", "reqs must be"),
+    (SAVE_DOC_PATH, "REQ-200..REQ-299", "REQ-199..REQ-299", "overlaps"),
 ])
-def test_malformed_feature_map(project, old, new, fragment):
-    replace(project, "spec/map.md", old, new)
+def test_malformed_outline_or_feature_front_matter(project, target, old, new, fragment):
+    replace(project, f"spec/{target}", old, new)
     with pytest.raises(ValueError, match=fragment):
         specs.parse_index(project)
     assert_outline_failure(project, fragment)
 
 
-def test_empty_table_and_fenced_table(project):
-    text = (project / "spec/map.md").read_text()
-    rows = [line for line in text.splitlines() if line.startswith("| `")]
-    write(project, "spec/map.md", "\n".join(line for line in text.splitlines() if line not in rows))
-    with pytest.raises(ValueError, match="no feature"):
+def test_empty_feature_table_and_fenced_table(project):
+    text = (project / "spec/Outline.md").read_text(encoding="utf-8")
+    rows = [line for line in text.splitlines() if line.startswith("| [")]
+    write(project, "spec/Outline.md", "\n".join(line for line in text.splitlines() if line not in rows))
+    with pytest.raises(ValueError, match="at least one feature"):
         specs.parse_index(project)
-    write(project, "spec/map.md", text + "\n```\n| 예시 |\n```\n")
-    assert len(specs.parse_index(project)["features"]) == 2
+    write(project, "spec/Outline.md", text + "\n```\n| 예시 | 설명 | 위치 |\n```\n")
+    assert len(specs.parse_index(project).features) == 2
 
 
 @pytest.mark.parametrize(("name", "old", "new", "fragment"), [
-    ("contracts/index.md", "모든 기능은 같은 문서 식별자를 씁니다.\n\n[식별자 형식](identifiers.md)", "",
-     "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
-    ("contracts/index.md", "# 공유 계약", "공유 계약", "spec/contracts/index.md: first line must be '# <title>'"),
     ("용어.md", "| 기능 | 한 가지 일 |", "| 기능 | |", "비울 수 없습니다"),
-    ("features/search/requirements.md", "# 검색", "검색", "first line"),
-    ("features/search/requirements.md", "## REQ-101:", "## REQ-100:", "duplicate REQ-100"),
-    ("용어.md", "## 헷갈", "## REQ-150: 여기\n\n## 헷갈", "must live in a feature's requirements.md"),
-    ("features/search/requirements.md", "# 검색", "# 검색\n```", "unclosed code fence"),
-    ("features/search/requirements.md", "../save-note/index.md", "../save-note/missing.md", "broken link"),
-    ("features/search/requirements.md", "../save-note/index.md", "../../../brief.md", "leaves spec/"),
-    ("features/search/requirements.md", "../save-note/index.md", "/etc/hosts", "stay inside spec/"),
-    ("features/search/requirements.md", "../save-note/index.md", "file:///etc/hosts", "stay inside spec/"),
-    ("features/search/requirements.md", "../save-note/index.md", "../../features", "broken link"),
-    ("features/search/requirements.md", "# 검색", "# 검색\n[ref]: nowhere.md", "broken link"),
-    ("features/search/requirements.md", "# 검색", "# 검색\n![그림](<없는 그림.png> \"제목\")", "broken link"),
-    ("features/search/index.md", "# 검색", "# 검색\n## REQ-150: x", "REQ-150 must live in a feature's requirements.md"),
-    ("features/search/details/order.md", "# 순서", "# 순서\n## REQ-150: x", "must live in a feature's requirements.md"),
-    ("Outline.md", "# 검색 서비스", "# 검색 서비스\n## REQ-150: x", "must live in a feature's requirements.md"),
-    ("map.md", "## 기능 지도", "## REQ-150: x\n## 기능 지도", "must live in a feature's requirements.md"),
-    ("contracts/index.md", "# 공유 계약", "# 공유 계약\n## REQ-150: x", "must live in a feature's requirements.md"),
-    ("features/search/requirements.md", "## REQ-100:", "## REQ-300:", "outside the band REQ-100..REQ-199"),
-    ("features/save-note/requirements.md", "## REQ-200:", "## REQ-100:", "duplicate REQ-100"),
-    ("features/search/requirements.md", "## REQ-100:", "### REQ-100:", "malformed REQ heading"),
-    ("features/save-note/requirements.md", "## REQ-200:", "## 저장", "needs at least one"),
-    ("choices.md", "## 설계 선택\n\n없음", "없음", "spec/choices.md: missing non-empty '## 설계 선택'"),
-    ("choices.md", "없음\n", "", "spec/choices.md: missing non-empty '## 설계 선택'"),
-    ("contracts/index.md", "## 공유 계약", "## 계약", "spec/contracts/index.md: missing non-empty '## 공유 계약'"),
     ("용어.md", "## 헷갈리기", "## 자주 헷갈리기", "'## 헷갈리기 쉬운 말'"),
-    ("map.md", "## 기능 지도", "## 지도", "spec/map.md: expected exactly one '## 기능 지도'"),
-    ("map.md", "# 기능 지도\n", "기능 지도\n", "spec/map.md: first line"),
-    ("features/search/details/order.md", "# 순서", "순서", "details/order.md: first line"),
-    ("background/flow.md", "# 흐름", "흐름", "spec/background/flow.md: first line"),
-    ("features/search/details/limits.md", "(order.md)", "(gone.md)", "broken link"),
-    ("features/search/details/limits.md", "(order.md)", "(../../../../brief.md)", "leaves spec/"),
-    ("features/search/details/limits.md", "[순서](order.md)", "", "details/order.md: not reachable"),
-    ("background/sources.md", "[흐름](flow.md)", "```", "unclosed code fence"),
+    (SEARCH_REQ_100_PATH, "# REQ-100: 제목으로 찾기", "제목으로 찾기", "first heading after front matter"),
+    (SEARCH_REQ_100_PATH, "# REQ-100: 제목으로 찾기", "# REQ-101: 제목으로 찾기", "H1 must be '# REQ-100"),
+    (SEARCH_REQ_100_PATH, "# REQ-100: 제목으로 찾기", "# REQ-100: 제목으로 찾기\n```", "unclosed code fence"),
+    (SEARCH_REQ_100_PATH, "../2-메모-저장/2-메모-저장.md", "../2-메모-저장/missing.md", "broken link"),
+    (SEARCH_REQ_100_PATH, "../2-메모-저장/2-메모-저장.md", "../../../brief.md", "existing file or heading"),
+    (SEARCH_REQ_100_PATH, "../2-메모-저장/2-메모-저장.md", "/etc/hosts", "stay inside spec/"),
+    (SEARCH_REQ_100_PATH, "../2-메모-저장/2-메모-저장.md", "file:///etc/hosts", "stay inside spec/"),
+    (SEARCH_REQ_100_PATH, "# REQ-100: 제목으로 찾기", "# REQ-100: 제목으로 찾기\n[ref]: nowhere.md", "broken link"),
+    (SEARCH_REQ_100_PATH, "# REQ-100: 제목으로 찾기", "# REQ-100: 제목으로 찾기\n## REQ-100: 중복", "malformed REQ heading"),
+    (SEARCH_RULE_1_PATH, "# 기준-1-01: 한도", "한도", "first heading after front matter"),
+    (SEARCH_RULE_1_PATH, "(기준-1-02-순서.md)", "(gone.md)", "broken link"),
+    (SEARCH_RULE_1_PATH, "[순서](기준-1-02-순서.md)", "", "기준-1-02-순서.md: not reachable"),
+    (SEARCH_DOC_PATH, "tags: [층/기능]", "tags: [층/요구사항]", "tags must be"),
+    (SEARCH_DOC_PATH, "# 1. 검색", "# 1. 다른 이름", "H1 must be '# 1. 검색'"),
+    (SAVE_DOC_PATH, "- [REQ-200: 저장](REQ-200-저장.md)", "", "must link to REQ-200-저장.md"),
 ])
 def test_outline_failures(project, name, old, new, fragment):
     write(project, "brief.md", "https://example.invalid/issue/1\n")
@@ -304,74 +286,71 @@ def test_outline_failures(project, name, old, new, fragment):
 
 
 def test_ignored_links_and_resolvable_forms(project):
-    write(project, "spec/features/search/requirements.md", SEARCH + """
-[외부](https://example.invalid/a) [메일](mailto:a@example.invalid) [절](#req-100)
-`[예시](missing.md)` 그리고 [`save-note`](./../save-note/requirements.md#req-200 "저장")
-[상위](../../Outline.md) [인코딩](../save%2Dnote/index.md)
+    write(project, f"spec/{SEARCH_REQ_100_PATH}", SEARCH_REQ_100 + """
+[외부](https://example.invalid/a) [메일](mailto:a@example.invalid) [절](#req-100-제목으로-찾기)
+`[예시](missing.md)` 그리고 [`save-note`](../2-메모-저장/REQ-200-저장.md "저장")
+[상위](../../Outline.md)
 ```
 [코드](missing.md)
-## REQ-100: 코드 안의 예시
+# REQ-100: 코드 안의 예시
 ```
 """)
     assert specs.outline_check(project) == []
 
 
 def test_listing_reachability_and_extra_files(project):
-    write(project, "spec/features/extra/details/a.md", "# 남는 글\n")
-    assert_outline_failure(project, "spec/features/extra/: not listed in the feature map")
-    assert_outline_failure(project, "spec/features/extra/details/a.md: not reachable")
-    (project / "spec/features/extra/details/a.md").unlink()
-    write(project, "spec/background/notes.md", "# 참고\n\n## REQ-150: 숨은 요구\n")
-    assert_outline_failure(project, "spec/background/notes.md: not reachable")
-    assert_outline_failure(project, "REQ-150 must live in a feature's requirements.md")
-    write(project, "spec/background/notes.md", "# 참고\n")
-    replace(project, "spec/features/search/requirements.md", "# 검색", "# 검색\n[참고](../../background/notes.md)")
-    assert specs.outline_check(project) == []
-    (project / "spec/features/save-note/requirements.md").unlink()
-    assert_outline_failure(project, "spec/features/save-note/requirements.md: ")
-    (project / "spec/features/save-note/index.md").unlink()
-    assert_outline_failure(project, "spec/features/save-note/index.md: ")
+    write(project, "spec/features/3-기타/3-기타.md",
+          feature_doc(3, "기타", fid="extra", band=(300, 399), summary="기타."))
+    assert_outline_failure(project, "spec/features/3-기타/: not listed in Outline.md")
+    assert_outline_failure(project, "spec/features/3-기타/3-기타.md: not reachable")
+    (project / "spec/features/3-기타/3-기타.md").unlink()
+    (project / "spec/features/3-기타").rmdir()
+
+    # REQ outside its feature's band fails outline_check.
+    write(project, f"spec/{SEARCH_DIR}/REQ-300-범위-밖.md",
+          req_doc("REQ-300", "범위 밖", "근거: Outline 1장\n"))
+    replace(project, f"spec/{SEARCH_DOC_PATH}", "REQ-101-빈-결과.md)", "REQ-101-빈-결과.md)\n- [REQ-300](REQ-300-범위-밖.md)")
+    assert_outline_failure(project, "outside search's band REQ-100..REQ-199")
+    (project / f"spec/{SEARCH_DIR}/REQ-300-범위-밖.md").unlink()
+    replace(project, f"spec/{SEARCH_DOC_PATH}", "\n- [REQ-300](REQ-300-범위-밖.md)", "")
+
+    # Missing feature document listed in Outline fails.
+    (project / f"spec/{SAVE_DOC_PATH}").unlink()
+    assert_outline_failure(project, f"spec/{SAVE_DOC_PATH}: ")
 
 
 @pytest.mark.parametrize("path", [
-    "notes.md", "contracts.md", "features/search.md", "contracts/Bad.md",
-    "contracts/deep/a.md", "background/deep/a.md", "background/a.png",
-    "features/search/notes.md", "features/search/details/deep/a.md", "features/search/details/a.txt",
-    "features/Search/index.md",
+    "notes.md",
+    "features/1-검색.md",
+    "features/1-검색/other.md",
+    "features/1-검색/REQ-0-영번.md",
+    "features/1-검색/기준/other.md",
+    "features/1-검색/기준/기준-2-01-다른-기능.md",
+    "features/1-검색/deep/a.md",
+    "features/0-영/0-영.md",
+    "features/1-검색/a.txt",
 ])
-def test_only_listed_paths_are_allowed(project, path):
+def test_only_four_level_paths_are_allowed(project, path):
     write(project, f"spec/{path}", "# 참고\n")
     assert_outline_failure(project, f"spec/{path}: not an allowed path")
 
 
-@pytest.mark.parametrize("heading", ["## 공유 계약\n\n규칙", "## 기능 지도"])
-def test_index_holds_no_map_or_contracts(project, heading):
-    write(project, "spec/Outline.md", INDEX + f"\n{heading}\n")
-    assert_outline_failure(project, f"spec/Outline.md: '{heading.splitlines()[0]}' belongs in spec/")
+def test_disallowed_characters_in_path_are_rejected(project):
+    write(project, "spec/features/1-검색_밑줄/1-검색_밑줄.md", "# 참고\n")
+    assert_outline_failure(project, "may only use Hangul, ASCII letters, digits and hyphens")
 
 
-@pytest.mark.parametrize("path", [
-    "Outline.md", "map.md", "choices.md", "용어.md", "contracts/index.md",
-    "features/search/index.md", "features/search/requirements.md",
-])
+@pytest.mark.parametrize("path", ["Outline.md", "용어.md", SEARCH_DOC_PATH])
 def test_required_documents(project, path):
     (project / "spec" / path).unlink()
     assert_outline_failure(project, f"spec/{path}: ")
     assert any("missing" in failure for failure in specs.outline_check(project))
 
 
-@pytest.mark.parametrize("target", ["map.md", "choices.md", "용어.md", "contracts/index.md"])
-def test_index_must_link_even_when_reachable(project, target):
-    replace(project, "spec/Outline.md", f"({target})", "(background/flow.md)")
-    write(project, "spec/background/flow.md", "# 흐름\n\n" + "".join(
-        f"[x](../{name})\n" for name in ("map.md", "choices.md", "용어.md", "contracts/index.md")))
-    assert specs.outline_check(project) == [f"spec/Outline.md: must link to {target}"]
-
-
-def test_overview_must_link_requirements(project):
-    replace(project, "spec/features/save-note/index.md", "[요구사항](requirements.md)", "")
-    replace(project, "spec/features/search/requirements.md", "# 검색", "# 검색\n[저장](../save-note/requirements.md)")
-    assert specs.outline_check(project) == ["spec/features/save-note/index.md: must link to requirements.md"]
+def test_outline_must_link_terms_even_when_reachable(project):
+    replace(project, "spec/Outline.md", "- [용어](용어.md): 이 프로젝트에서 쓰는 말.\n", "")
+    replace(project, f"spec/{SEARCH_REQ_100_PATH}", "근거: Outline 1장", "[용어](../../용어.md)\n근거: Outline 1장")
+    assert specs.outline_check(project) == ["spec/Outline.md: must link to 용어.md"]
 
 
 def test_missing_documents_and_links_out_of_spec(project, tmp_path):
@@ -387,57 +366,46 @@ def test_missing_documents_and_links_out_of_spec(project, tmp_path):
     assert_outline_failure(tmp_path / "linked", "symbolic link")
 
 
-@pytest.mark.parametrize("body", [
-    "# 메모 저장\n", "# 메모 저장\n\n## 목적\n저장합니다.\n", "# 메모 저장\n\n```\n## REQ-200: 예시\n```\n",
-])
-@pytest.mark.parametrize("listed", [True, False])
-def test_every_feature_file_needs_a_requirement(project, body, listed):
-    if not listed:
-        # The rule holds even when the feature map itself cannot be read.
-        replace(project, "spec/map.md", "\n## 기능 지도", "\n## 지도")
-    write(project, "spec/features/save-note/requirements.md", body)
-    assert_outline_failure(project, "spec/features/save-note/requirements.md: needs at least one '## REQ-<n>: <title>'")
-    assert not any("search/requirements.md: needs at least one" in failure for failure in specs.outline_check(project))
-
-
-def test_outline_skeleton_requirement_is_enough(project):
-    write(project, "spec/features/save-note/requirements.md", "# 메모 저장\n\n## REQ-200: 저장\n한 줄 의도입니다.\n")
+def test_day1_skeleton_feature_without_reqs_passes_outline_check(project):
+    (project / f"spec/{SAVE_REQ_200_PATH}").unlink()
+    write(project, f"spec/{SAVE_DOC_PATH}",
+          feature_doc(2, "메모 저장", fid="save-note", band=(200, 299), summary="메모를 남깁니다."))
     assert specs.outline_check(project) == []
 
 
-@pytest.mark.parametrize("damage", ["## REQ-100 제목", "## REQ-101: 중복", "```"])
+@pytest.mark.parametrize("damage", ["## REQ-100 제목", "# REQ-101: 중복", "```"])
 def test_feature_requirements_fail_closed(project, damage):
-    write(project, "spec/features/search/requirements.md", SEARCH + damage + "\n")
+    write(project, f"spec/{SEARCH_REQ_100_PATH}", SEARCH_REQ_100 + damage + "\n")
     with pytest.raises(ValueError):
         specs.feature_requirements(project, "search")
 
 
 @pytest.mark.parametrize(("text", "gap"), [
-    (SEARCH, False),
-    (SEARCH.replace("- AC-101-1: 없으면 빈 목록이 나옵니다.\n  - Verify: 목록 길이가 0입니다.\n", ""), True),
-    (SEARCH.replace("Verify: 목록 길이가 0입니다.", "Verify: ` `"), True),
-    (SEARCH.replace("  - Verify: 목록 길이가 0입니다.", "```\n  - Verify: 예시\n```"), True),
-    (SEARCH.replace("AC-101-1", "AC-100-2"), True),
-    (SEARCH + "\n```\n## REQ-900: 예시\n```\n", False),
+    (SEARCH_REQ_101, False),
+    (SEARCH_REQ_101.replace("- AC-101-1: 없으면 빈 목록이 나옵니다.\n  - Verify: 목록 길이가 0입니다.\n", ""), True),
+    (SEARCH_REQ_101.replace("Verify: 목록 길이가 0입니다.", "Verify: ` `"), True),
+    (SEARCH_REQ_101.replace("  - Verify: 목록 길이가 0입니다.", "```\n  - Verify: 예시\n```"), True),
+    (SEARCH_REQ_101.replace("AC-101-1", "AC-100-2"), True),
+    (SEARCH_REQ_101 + "\n```\n# REQ-900: 예시\n```\n", False),
 ])
 def test_feature_text_has_ac_gap(text, gap):
     assert specs.feature_text_has_ac_gap(text) is gap
 
 
-def test_feature_ac_gaps_in_index_order(project):
+def test_feature_ac_gaps_in_outline_order(project):
     assert specs.feature_ac_gaps(project) == []
-    write(project, "spec/features/save-note/requirements.md", SAVE.split("- AC-")[0])
+    write(project, f"spec/{SAVE_REQ_200_PATH}", SAVE_REQ_200.split("- AC-")[0])
     assert specs.feature_ac_gaps(project) == ["save-note"]
-    write(project, "spec/features/search/requirements.md", SEARCH.replace("Verify: 목록 길이가 0입니다.", "Verify: "))
+    write(project, f"spec/{SEARCH_REQ_101_PATH}", SEARCH_REQ_101.replace("Verify: 목록 길이가 0입니다.", "Verify: "))
     assert specs.feature_ac_gaps(project) == ["search", "save-note"]
 
 
 def test_feature_files(project):
     files = specs.feature_files(project, "search")
-    assert [name for name, _ in files] == [
-        "features/search/details/limits.md", "features/search/details/order.md",
-        "features/search/index.md", "features/search/requirements.md"]
-    assert files[-1][1] == SEARCH.encode()
+    assert [name for name, _ in files] == sorted([
+        SEARCH_DOC_PATH, SEARCH_REQ_100_PATH, SEARCH_REQ_101_PATH, SEARCH_RULE_1_PATH, SEARCH_RULE_2_PATH,
+    ])
+    assert dict(files)[SEARCH_REQ_100_PATH] == SEARCH_REQ_100.encode("utf-8")
     for fid in ("missing", "../search", "Search"):
         with pytest.raises(ValueError):
             specs.feature_files(project, fid)
@@ -445,26 +413,17 @@ def test_feature_files(project):
 
 def test_reads_reject_symlinked_directories(project, tmp_path):
     outside = tmp_path / "outside"
-    (project / "spec/features/search").rename(outside)
-    (project / "spec/features/search").symlink_to(outside)
-    with pytest.raises(ValueError, match="symbolic link"):
+    (project / f"spec/{SEARCH_DIR}").rename(outside)
+    (project / f"spec/{SEARCH_DIR}").symlink_to(outside)
+    with pytest.raises(ValueError, match="link or special file"):
         specs.feature_requirements(project, "search")
     with pytest.raises(ValueError):
         specs.feature_files(project, "search")
     assert_outline_failure(project, "found link or special file")
 
 
-@pytest.mark.parametrize(("name", "fid"), [
-    ("features/x.md", None), ("features/x/index.md", "x"), ("features/save-note/index.md", "save-note"), ("features/x/details/a.md", "x"),
-    ("features/x/", None), ("features/X.md", None), ("features/x.txt", None), ("contracts/index.md", None),
-    ("index.md", None), ("spec/features/x.md", None),
-])
-def test_feature_of_spec_path(name, fid):
-    assert specs.feature_of_spec_path(name) == fid
-
-
 def test_feature_requirements_rejects_unknown_ids(project):
-    for fid in ("../index", "missing", "Search"):
+    for fid in ("../Outline", "missing", "Search"):
         with pytest.raises(ValueError):
             specs.feature_requirements(project, fid)
 
@@ -561,7 +520,7 @@ def test_write_question_round_trip_and_retry(project):
         specs.write_question(project, {**item, "text": "다른 질문"}, 4)
 
 
-@pytest.mark.parametrize("raised_by", ["role: with colon", "true", '"quoted"', "line break"])
+@pytest.mark.parametrize("raised_by", ["role: with colon", "true", '"quoted"', "line\u2028break"])
 def test_write_question_quotes_awkward_scalars(project, raised_by):
     specs.write_question(project, {"requirement": "REQ-1", "text": "질문", "blocking": False,
                                    "raised_by": raised_by}, 1)
@@ -617,7 +576,7 @@ def test_cycle_record_round_trip(changes, with_final_commit):
         record["final_commit"] = "e" * 40
     record["integrated"]["findings"] = [
         {"level": "outline", "feature": "search", "requirement": "REQ-100", "severity": "high",
-         "text": "```\n## 기록\n```json\n줄 바꿈 | 표"}]
+         "text": "```\n## 기록\n```json\n줄\u2028바꿈 | 표"}]
     record["summary"] = "## 기록\n```json\n{}\n```"
     original = copy.deepcopy(record)
     text = specs.render_cycle_record(record, date=STAMP)
@@ -638,7 +597,7 @@ def test_cycle_round_trips_inbox_and_combines_final_without_changing_integrated(
     record["integrated"].update(verdict="pass", findings=[{**detail, "severity": "low", "text": "나중에 확인합니다."}])
     record["inbox"] = [{"id": "C2-inbox-1", "feature": "save-note", "kind": "question", "text": "값을 어디에 쓰나요?"}]
     record["inbox_rulings"] = [{"id": "C2-inbox-1", "direction": "", "reason": "기존 규칙을 링크합니다."}]
-    path = "spec/features/search/requirements.md"
+    path = f"spec/{SEARCH_REQ_100_PATH}"
     record["final"] = {"base_commit": "", "changed_nodes": ["REQ-100"], "verdict": "fail", "digest": digest,
         "summary": "검색 기준이 부족합니다.",
         "items": [{"id": "page:search", "status": "partial", "evidence": ["REQ-100"], "note": "기준이 빠졌습니다."}],
@@ -815,7 +774,7 @@ def test_cli_check_lists_every_error(project, capsys):
     decision(project, 1, "../questions/Q-9.md")
     write(project, "cycles/C-1.md", "broken")
     write(project, "brief.md", "## 사용자 원문\n말\n")
-    replace(project, "spec/features/search/requirements.md", "../save-note/index.md", "../save-note/gone.md")
+    replace(project, f"spec/{SEARCH_REQ_100_PATH}", "../2-메모-저장/2-메모-저장.md", "../2-메모-저장/gone.md")
     assert specs.main(["check", str(project)]) == 1
     errors = capsys.readouterr().err
     for fragment in ("D-1.md", "D-2.md", "Q-1.md", "ADR-1.md", "C-1.md", "brief.md", "gone.md"):
@@ -845,7 +804,7 @@ def test_cli_digest_requires_spec_directory(tmp_path, capsys):
 
 
 def test_cli_digest_rejects_symlink(project, capsys):
-    (project / "spec" / "copy.md").symlink_to("index.md")
+    (project / "spec" / "copy.md").symlink_to("Outline.md")
     assert specs.main(["digest", str(project)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""

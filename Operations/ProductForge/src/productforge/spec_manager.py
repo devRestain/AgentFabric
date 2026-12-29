@@ -42,7 +42,7 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "Assign every open item that can be done now, and an all-feature directive to every feature. Unrelated features run in "
         "parallel, so a large round alone is not a reason to defer. Defer only with a cause: `dependency` (needs a result this "
         "round cannot give), `owner_decision` or `limit` (a limit stated in the input).\n"
-        "`shared_names` are identifiers used by several features that no fact defines yet. For each one that needs a definition, "
+        "`shared_names` are identifiers used by several features that no 기준 defines yet. For each one that needs a definition, "
         "list it in `defines` of the one feature whose behaviour would have to change if its meaning changed, even one that is "
         "not listed as a user, and assign that feature in this round. An owner directive about who defines names comes first. Skip ordinary words and tool names.\n"
         "Give each feature one short outcome and keep the cited definition owner. "

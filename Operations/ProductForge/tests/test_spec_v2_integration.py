@@ -20,7 +20,7 @@ from temporalio.worker import Replayer, Worker
 import productforge.config as pf_config
 from productforge import admission, gate, modes, source_pin, spec_graph, spec_scope, specs, work_activities
 from productforge import integrated_review, mermaid, spec_v2_activities as activities
-from spec_tree import TERMS, owner_page
+from spec_tree import TERMS, feature_doc, owner_page, req_doc
 from productforge.hc_client import run_interactive_node
 from productforge.models import NotifyInput, WorkRunInput
 from productforge.notice_templates import is_muted, load_templates, render, template_keys
@@ -88,7 +88,7 @@ class FakeProviders:
                     if full_review:
                         result["directions"] = [{
                             "resolves": [1], "rule": "개요 승인에서 세션 규칙을 확정합니다.",
-                            "authority": {"kind": "shared", "path": "spec/contracts/index.md", "heading": "공유 계약"},
+                            "authority": {"kind": "shared", "path": "spec/용어.md", "heading": "용어"},
                             "references": [], "changes": [{"feature": "", "requirement": "none",
                                                            "path": "spec/Outline.md", "action": "세션 규칙을 명시합니다."}],
                             "check": "승인한 세션 규칙과 일치합니다.", "needs_owner": True,
@@ -103,16 +103,15 @@ class FakeProviders:
     def outline(self, cwd: Path, node: str, prompt: str, turn: int) -> dict:
         prefix = "demo/spec/"
         spec = cwd / prefix
-        if not (spec / "map.md").is_file():
+        if not (spec / "Outline.md").is_file():
             put(spec, "Outline.md", owner_page({"auth": "인증"}))
-            put(spec, "map.md", "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
-                "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n")
-            put(spec, "choices.md", "# 설계 선택\n\n## 설계 선택\n없음\n")
+            put(spec, "features/1-인증/1-인증.md", feature_doc(
+                1, "인증", fid="auth", band=(100, 199), summary="로그인을 맡습니다.",
+                req_links=[("REQ-100: 인증", "REQ-100-인증.md")],
+            ))
+            put(spec, "features/1-인증/REQ-100-인증.md", req_doc("REQ-100", "인증", "사용자가 로그인합니다.\n", ground="Outline 1장"))
+        if not (spec / "용어.md").is_file() and (not self.omit_contracts or node == "outline-fix"):
             put(spec, "용어.md", TERMS)
-            put(spec, "features/auth/index.md", "# 인증\n\n로그인을 맡습니다.\n\n[요구사항](requirements.md)\n")
-            put(spec, "features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n사용자가 로그인합니다.\n근거: 인증\n")
-        if not (spec / "contracts/index.md").is_file() and (not self.omit_contracts or node == "outline-fix"):
-            put(spec, "contracts/index.md", "# 공통 규칙\n\n## 공유 계약\n오류 형식을 통일합니다.\n")
         if self.outline_hook is not None:
             self.outline_hook(cwd, node, prompt)
         plan = re.search(r"^## Scoped Edit Plan[^\n]*\n```json\n(.*?)\n```", prompt, re.M | re.S)
@@ -270,15 +269,13 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
         anchor = "#용어" if node == "outline-fix" else "#없는-제목"
         page = cwd / "demo/spec/Outline.md"
         page_text = page.read_text()
-        if node == "outline" and "승인 시간" not in page_text:
-            page.write_text(page_text.replace("\n## 이번 버전의 범위", "\n### 소유자가 정하는 것: 승인 시간\n\n아침입니다.\n\n"
-                                              "### 문제가 생기면\n\n- **승인 지연,** 기다립니다.\n\n## 이번 버전의 범위")
-                            .replace("사용자가 기능을 씁니다.", "사용자가 기능을 씁니다. 😀"))
+        if node == "outline" and "😀" not in page_text:
+            page.write_text(page_text.replace("사용자가 기능을 씁니다.", "사용자가 기능을 씁니다. 😀"))
         elif node == "outline-fix":
             page.write_text(page_text.replace(" 😀", ""))
-        grounds = "근거: 승인 시간\n근거: 승인 지연\n" if node == "outline-fix" else ""
-        put(cwd, "demo/spec/features/auth/requirements.md", "# 인증\n\n## REQ-100: 인증\n"
-            f"[로그인](../../용어.md{anchor})\n근거: 인증\n{grounds}")
+        put(cwd, "demo/spec/features/1-인증/REQ-100-인증.md", req_doc(
+            "REQ-100", "인증", f"[로그인](../../용어.md{anchor})\n", ground="Outline 1장",
+        ))
     harness.providers.outline_hook = fix_graph
     direction(harness.repo, "D-1", "outline_revise", "confirmed")
     async with harness.worker():
@@ -310,20 +307,15 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     ]
     assert "ghost.md" in harness.providers.corrections[0]
     assert "Mechanical Outline Check Failures" in calls[1]["prompt"]
-    assert "spec/contracts/index.md: missing" in calls[1]["prompt"]
-    assert "spec/Outline.md:3: Write the meaning in words instead of emoji" in calls[1]["prompt"]
-    assert "spec/features/auth/requirements.md:4: broken link: ../../용어.md#없는-제목" in calls[1]["prompt"]
-    page_lines = (harness.project / "spec/Outline.md").read_text().splitlines()
-    for start in ("### 소유자가 정하는 것: 승인 시간", "- **승인 지연,**"):
-        line = next(n for n, text in enumerate(page_lines, 1) if text.startswith(start))
-        assert f"spec/Outline.md:{line}: Name this owner item" in calls[1]["prompt"]
+    assert "spec/용어.md" in calls[1]["prompt"]
+    assert "Write the meaning in words instead of emoji" in calls[1]["prompt"]
+    assert "spec/features/1-인증/REQ-100-인증.md:8: broken link: ../../용어.md#없는-제목" in calls[1]["prompt"]
     for call in calls:
         prompt = call["prompt"]
         for token in ("`pf-spec-author`", "`pf-spec-graph`",
-                      "기능 | 파일 | REQ 대역 | 설명", "[features/<fid>/index.md](features/<fid>/index.md)",
-                      "`external.md`", "features/<fid>/facts.md", "## 설계 선택", "## 공유 계약"):
+                      "기능 | 하는 일 | 위치", "외부-규칙.md",
+                      "features/<n>-<이름>/<n>-<이름>.md", "기준/기준-<n>-<nn>-<이름>.md", "`용어.md`"):
             assert token in prompt, token
-        assert "## 한눈에 보기" not in prompt  # page form is supplied by the role brief
     assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
     assert specs.parse_directions(harness.project)[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
@@ -351,11 +343,15 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
 
     def edit_title(cwd, node, _prompt):
         title = ("# 개요 " + " ".join(f"[누락]({name})" for name in missing)) if node == "outline" else "# 확인된 개요"
-        put(cwd, "demo/spec/Outline.md", title + "\n" + before.split("\n", 1)[1])
+        lines = before.splitlines()
+        h1_idx = next(i for i, line in enumerate(lines) if line.startswith("# "))
+        lines[h1_idx] = title
+        put(cwd, "demo/spec/Outline.md", "\n".join(lines) + "\n")
 
     harness.providers.outline_hook = edit_title
+    h1_line = next(i for i, line in enumerate(before.splitlines(), 1) if line.startswith("# "))
     scope = {"mode": "focused", "base_commit": head,
-             "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "제목 수정"}],
+             "edits": [{"path": "spec/Outline.md", "start": h1_line, "end": h1_line, "issue": "제목 수정"}],
              "verify": {"auth": "제목 검증"}}
     async with harness.worker():
         result = await harness.outline(scope=scope)
@@ -422,7 +418,7 @@ async def test_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_re
         "commit": "", "workflow_id": "pf-demo-c2-f-auth",
     }})
     direction(harness.repo, "D-3", "outline_revise", "confirmed")
-    feature = harness.project / "spec/features/auth/requirements.md"
+    feature = harness.project / "spec/features/1-auth/REQ-100-기본-요구.md"
     before = feature.read_bytes()
     async with harness.worker():
         assert (await harness.outline())["status"] == "outlined"
@@ -474,7 +470,7 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
     async with harness.worker():
         assert (await harness.outline())["status"] == "outlined"
         # The child stub exercises the parent, not the provider Feature graph. Supply AC now.
-        name = "demo/spec/features/auth/requirements.md"
+        name = "demo/spec/features/1-인증/REQ-100-인증.md"
         feature = harness.repo / name
         feature.write_text(feature.read_text() + "\n- AC-100-1: 성공합니다.\n  - Verify: 테스트\n")
         commit(harness.repo, name)

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from productforge import source_pin, spec_scope, specs
+from productforge import source_pin, spec_layout, spec_scope, specs
 from productforge.config import results_dir
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
@@ -30,7 +30,7 @@ from productforge.spec_v2_activities import (
     run_integrated_review,
     run_outline,
 )
-from spec_tree import ground_requirements
+from spec_tree import req_doc
 from test_spec_v2_activities import _init_v2_specs_repo
 
 
@@ -64,8 +64,9 @@ def _make_merged_feature_pass(
     base = _git(repo, "rev-parse", "HEAD")
     branch = f"wt/{project}/{fid}-pass"
     _git(repo, "checkout", "-b", branch, base)
-    rel = f"{project}/spec/{specs.feature_requirements_path(fid)}"
-    (repo / rel).write_text(ground_requirements(content, fid), encoding="utf-8")
+    layout = spec_layout.from_project_dir(repo / project)
+    rel = f"{project}/spec/{layout.by_id[fid].req_files[0]}"
+    (repo / rel).write_text(content, encoding="utf-8")
     _git(repo, "add", rel)
     _git(repo, "commit", "-m", message)
     verified_sha = _git(repo, "rev-parse", "HEAD")
@@ -141,16 +142,7 @@ def _compute_feature_basis(repo: Path, project: str, fid: str, *, source_commit:
     project_dir = repo / project
     files = dict(specs._snapshot(project_dir))
     if old_basis:
-        def packed(value):
-            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-        own = [[name, raw.decode()] for name, raw in sorted(files.items()) if name.startswith(f"features/{fid}/")]
-        shared = [[name, raw.decode()] for name, raw in sorted(files.items())
-                  if name.startswith("contracts/") and name != "contracts/index.md"]
-        contracts = files["contracts/index.md"].decode().partition("## 공유 계약")
-        old = ["evidence-set-v1", "layered-feature-v1\n" + packed(own),
-               "layered-contracts-v1\n" + packed([contracts[1] + contracts[2], shared]),
-               files["용어.md"].decode(), [], source_commit, sorted(set(evidence or []))]
-        return "sha256:" + sha256(packed(old).encode()).hexdigest()
+        return "sha256:" + sha256(f"evidence-set-v1:{fid}:{source_commit}".encode()).hexdigest()
     return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(spec_graph.build(files), fid),
                                    decisions={}, source_commit=source_commit, evidence=evidence or [])
 
@@ -172,7 +164,7 @@ async def test_scoped_outline_rejects_bad_base_ranges_and_symlinks_before_provid
                 {
                     "mode": "micro",
                     "base_commit": base_sha,
-                    "edits": [{"path": "spec/features/auth/requirements.md", "start": 1, "end": 2, "issue": "수정"}],
+                    "edits": [{"path": "spec/features/1-auth/REQ-100-auth-기본-동작.md", "start": 1, "end": 2, "issue": "수정"}],
                     "verify": {"auth": "확인"},
                 },
             ),
@@ -250,35 +242,35 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     base_sha = await head_commit(wt)
     root = tmp_path / "repo"
 
-    contract_lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
-    contract_line_idx = next(
-        idx for idx, line in enumerate(contract_lines, start=1) if "공통 오류 형식" in line
+    term_lines = (wt / "demo" / "spec" / "용어.md").read_text(encoding="utf-8").splitlines(keepends=True)
+    term_line_idx = next(
+        idx for idx, line in enumerate(term_lines, start=1) if "한 가지 일" in line
     )
     scope = {
         "mode": "focused",
         "base_commit": base_sha.upper(),
         "edits": [
             {
-                "path": "spec/contracts/index.md",
-                "start": contract_line_idx,
-                "end": contract_line_idx,
-                "issue": "공통 오류 코드 형식 명시",
+                "path": "spec/용어.md",
+                "start": term_line_idx,
+                "end": term_line_idx,
+                "issue": "기능 용어 설명 명확화",
             }
         ],
-        "verify": {"auth": "공통 오류 계약 변경 확인"},
+        "verify": {"auth": "공통 용어 변경 확인"},
     }
 
     outline_res_dir = results_dir("wf-scoped-outline", root=root)
 
     def on_outline_send(hc: Any, pane: str, text: str) -> None:
-        lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
-        lines[contract_line_idx - 1] = "공통 오류 코드(`ERR-*`) 형식을 따릅니다.\n"
-        (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
+        lines = (wt / "demo" / "spec" / "용어.md").read_text(encoding="utf-8").splitlines(keepends=True)
+        lines[term_line_idx - 1] = "| 기능 | 한 가지 독립적인 일 | 피처 | 여러 기능을 조합함 | `feature` |\n"
+        (wt / "demo" / "spec" / "용어.md").write_text("".join(lines), encoding="utf-8")
         (outline_res_dir / "outline_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "공통 오류 코드 형식을 계획 범위 내에만 반영했습니다.",
-                    "files": ["demo/spec/contracts/index.md"],
+                    "summary": "용어 설명을 계획 범위 내에만 반영했습니다.",
+                    "files": ["demo/spec/용어.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영"}],
@@ -312,14 +304,14 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
 
     # Attempt 2 (corrective retry) accepts own prior attempt commit ancestry!
     def on_fix_send(hc: Any, pane: str, text: str) -> None:
-        lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
-        lines[contract_line_idx - 1] = "공통 오류 코드(`ERR-4xx`/`ERR-5xx`) 형식을 따릅니다.\n"
-        (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
+        lines = (wt / "demo" / "spec" / "용어.md").read_text(encoding="utf-8").splitlines(keepends=True)
+        lines[term_line_idx - 1] = "| 기능 | 한 가지 명확한 일 | 피처 | 여러 기능을 조합함 | `feature` |\n"
+        (wt / "demo" / "spec" / "용어.md").write_text("".join(lines), encoding="utf-8")
         (outline_res_dir / "outline-fix_r1.json").write_text(
             json.dumps(
                 {
-                    "summary": "보완 오류 코드 형식을 범위 내에 반영했습니다.",
-                    "files": ["demo/spec/contracts/index.md"],
+                    "summary": "보완 용어 설명을 범위 내에 반영했습니다.",
+                    "files": ["demo/spec/용어.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "수정"}],
@@ -347,33 +339,33 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     assert c2["committed"] is True
 
     # Reject mode change on scoped file.
-    os.chmod(wt / "demo" / "spec" / "contracts" / "index.md", 0o755)
+    os.chmod(wt / "demo" / "spec" / "용어.md", 0o755)
     with pytest.raises(ValueError, match="mode"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    os.chmod(wt / "demo" / "spec" / "contracts" / "index.md", 0o644)
+    os.chmod(wt / "demo" / "spec" / "용어.md", 0o644)
 
     # Reject out-of-span edit on cumulative check against scope.base_commit.
-    lines = (wt / "demo" / "spec" / "contracts" / "index.md").read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = (wt / "demo" / "spec" / "용어.md").read_text(encoding="utf-8").splitlines(keepends=True)
     lines[0] = "# tampered title\n"
-    (wt / "demo" / "spec" / "contracts" / "index.md").write_text("".join(lines), encoding="utf-8")
+    (wt / "demo" / "spec" / "용어.md").write_text("".join(lines), encoding="utf-8")
     with pytest.raises(ValueError, match="before allowed span"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    _git(wt, "checkout", "--", "demo/spec/contracts/index.md")
+    _git(wt, "checkout", "--", "demo/spec/용어.md")
 
     # Reject symlink replacement on disk before commit.
     target_outside = tmp_path / "evil.md"
     target_outside.write_text("# evil\n", encoding="utf-8")
-    (wt / "demo" / "spec" / "contracts" / "index.md").unlink()
-    os.symlink(target_outside, wt / "demo" / "spec" / "contracts" / "index.md")
+    (wt / "demo" / "spec" / "용어.md").unlink()
+    os.symlink(target_outside, wt / "demo" / "spec" / "용어.md")
     with pytest.raises(ValueError, match="symlink"):
         await commit_v2_spec_changes(
             wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
         )
-    _git(wt, "checkout", "--", "demo/spec/contracts/index.md")
+    _git(wt, "checkout", "--", "demo/spec/용어.md")
 
     # Reject unexpected HEAD change during run_outline provider execution.
     move_res_dir = results_dir("wf-scoped-outline-move", root=root)
@@ -386,7 +378,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
             json.dumps(
                 {
                     "summary": "수정",
-                    "files": ["demo/spec/contracts/index.md"],
+                    "files": ["demo/spec/용어.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "ok"}],
@@ -432,19 +424,19 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     auth_v = _make_merged_feature_pass(
         repo,
         fid="auth",
-        content="# auth\n\n## REQ-100: auth 기본 동작\n- AC-100-1: 토큰 인증을 수행한다.\n  - Verify: `true`\n",
+        content=req_doc("REQ-100", "auth 기본 동작", "- AC-100-1: 토큰 인증을 수행한다.\n  - Verify: `true`\n"),
         message="pass auth c1",
     )
     search_v = _make_merged_feature_pass(
         repo,
         fid="search",
-        content="# search\n\n## REQ-200: search 기본 동작\n- AC-200-1: 검색 결과를 반환한다.\n  - Verify: `true`\n",
+        content=req_doc("REQ-200", "search 기본 동작", "- AC-200-1: 검색 결과를 반환한다.\n  - Verify: `true`\n"),
         message="pass search c1",
     )
     billing_v = _make_merged_feature_pass(
         repo,
         fid="billing",
-        content="# billing\n\n## REQ-300: billing 기본 동작\n- AC-300-1: 결제를 승인한다.\n  - Verify: `true`\n",
+        content=req_doc("REQ-300", "billing 기본 동작", "- AC-300-1: 결제를 승인한다.\n  - Verify: `true`\n"),
         message="pass billing c1",
     )
     c1_final = await head_commit(repo)
@@ -475,9 +467,9 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     )
 
     # Edit shared prose that none of the features links to and record a new approval.
-    contracts_path = repo / "demo" / "spec" / "contracts" / "index.md"
-    contracts_path.write_text(
-        contracts_path.read_text(encoding="utf-8") + "\n신규 공통 감사 로그를 남깁니다.\n",
+    terms_path = repo / "demo" / "spec" / "용어.md"
+    terms_path.write_text(
+        terms_path.read_text(encoding="utf-8") + "\n- 감사 로그: 별도 기록을 남깁니다.\n",
         encoding="utf-8",
     )
     (repo / "demo" / "directions" / "D-5.md").write_text(
@@ -485,25 +477,25 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
         "## User words\n새 개요 승인\n\n## Directives\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/contracts/index.md", "demo/directions/D-5.md")
+    _git(repo, "add", "demo/spec/용어.md", "demo/directions/D-5.md")
     _git(repo, "commit", "-m", "shared update and D-5 approval")
     pinned_base = await head_commit(repo)
 
-    # Scoped impact plan: edit auth line 4..5, verify auth + search (review-only); billing is out-of-scope unaffected!
+    # Scoped impact plan: edit auth line 8..9, verify auth + search (review-only); billing is out-of-scope unaffected!
     scope = {
         "mode": "focused",
         "base_commit": pinned_base.upper(),
         "edits": [
             {
-                "path": "spec/features/auth/requirements.md",
-                "start": 4,
-                "end": 5,
+                "path": "spec/features/1-auth/REQ-100-auth-기본-동작.md",
+                "start": 8,
+                "end": 9,
                 "issue": "공통 감사 로그 규격을 auth에 반영",
             }
         ],
         "verify": {
             "auth": "편집 대상",
-            "search": "공통 계약 변경에 따른 읽기 전용 영향 검증",
+            "search": "공통 용어 변경에 따른 읽기 전용 영향 검증",
         },
     }
     prep = await prepare_spec_cycle(
@@ -563,11 +555,10 @@ async def test_prepare_scoped_cycle_reuses_merged_pass_across_approvals_and_cont
     assert prep_adr["scope_gaps"]["unpassed_features"] == ["billing"]
     _git(repo, "reset", "--hard", pinned_base)
 
-    # Now change billing's REQ band in map.md -> billing can no longer be reused across approvals!
-    map_path = repo / "demo" / "spec" / "map.md"
-    map_text = map_path.read_text(encoding="utf-8").replace("REQ-300..REQ-399", "REQ-500..REQ-599")
-    map_path.write_text(map_text, encoding="utf-8")
-    _git(repo, "add", "demo/spec/map.md")
+    # Now change billing's REQ band in its feature doc -> billing can no longer be reused across approvals!
+    billing_doc = repo / "demo" / "spec" / "features" / "3-billing" / "3-billing.md"
+    billing_doc.write_text(billing_doc.read_text(encoding="utf-8").replace("REQ-300..REQ-399", "REQ-500..REQ-599"), encoding="utf-8")
+    _git(repo, "add", "demo/spec/features/3-billing/3-billing.md")
     _git(repo, "commit", "-m", "change billing REQ band")
     band_changed_base = await head_commit(repo)
     prep_band = await prepare_spec_cycle(
@@ -606,7 +597,7 @@ async def test_prepare_cycle_distinguishes_order_from_membership_and_preserves_i
     for fid, number in (("auth", 100), ("search", 200), ("billing", 300)):
         sha = _make_merged_feature_pass(
             repo, fid=fid, message=f"pass {fid}",
-            content=f"# {fid}\n\n## REQ-{number}: 상세 동작\n- AC-{number}-1: 확인한다.\n  - Verify: `true`\n",
+            content=req_doc(f"REQ-{number}", "상세 동작", f"- AC-{number}-1: 확인한다.\n  - Verify: `true`\n"),
         )
         features[fid] = {"result": "pass", "reviews": 1, "findings": [], "branch": f"wt/demo/{fid}-pass",
                          "commit": sha, "workflow_id": f"pf-demo-c1-f-{fid}", "verified_commit": sha,
@@ -655,15 +646,15 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
     search_v = _make_merged_feature_pass(
         repo,
         fid="search",
-        content="# search\n\n## REQ-200: search 기본 동작\n- AC-200-1: 검색 결과를 반환한다.\n  - Verify: `true`\n",
+        content=req_doc("REQ-200", "search 기본 동작", "- AC-200-1: 검색 결과를 반환한다.\n  - Verify: `true`\n"),
         message="pass search c1",
     )
     # Give billing an AC/Verify gap (REQ without AC) and an unscheduled carried finding.
-    (repo / "demo" / "spec" / "features" / "billing" / "requirements.md").write_text(
-        "# billing\n\n## REQ-300: billing 미완성\n근거: billing\n",
+    (repo / "demo" / "spec" / "features" / "3-billing" / "REQ-300-billing-기본-동작.md").write_text(
+        req_doc("REQ-300", "billing 미완성", "아직 기준 없음.\n"),
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/features/billing/requirements.md")
+    _git(repo, "add", "demo/spec/features/3-billing/REQ-300-billing-기본-동작.md")
     _git(repo, "commit", "-m", "billing ac gap")
     c1_final = await head_commit(repo)
     _write_cycle_record(
@@ -718,7 +709,7 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         )
 
     # 2. Scoped edit on shared file (spec/Outline.md) in cycle is rejected.
-    with pytest.raises(ValueError, match="spec/features/<fid>/"):
+    with pytest.raises(ValueError, match="spec/features/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2"),
@@ -741,9 +732,9 @@ async def test_prepare_scoped_rejects_unavailable_baseline_legacy_upgrade_and_su
         "base_commit": base_sha,
         "edits": [
             {
-                "path": "spec/features/search/requirements.md",
-                "start": 4,
-                "end": 5,
+                "path": "spec/features/2-search/REQ-200-search-기본-동작.md",
+                "start": 8,
+                "end": 9,
                 "issue": "계획된 검색 응답 형식 보완",
             }
         ],
@@ -775,12 +766,20 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
     base_sha = await head_commit(repo)
     root = tmp_path / "repo"
 
-    (repo / "demo" / "spec" / "features" / "auth" / "requirements.md").write_text(
-        "# auth\n\n## REQ-100: 토큰 발급\n- AC-100-1: 유효한 토큰을 발급한다.\n  - Verify: `true`\n\n"
-        "## REQ-101: 토큰 만료\n- AC-101-1: 1시간 후 만료된다.\n  - Verify: `true`\n",
+    auth_dir = repo / "demo" / "spec" / "features" / "1-auth"
+    (auth_dir / "REQ-100-auth-기본-동작.md").write_text(
+        req_doc("REQ-100", "토큰 발급", "- AC-100-1: 유효한 토큰을 발급한다.\n  - Verify: `true`\n"),
         encoding="utf-8",
     )
-    _git(repo, "add", "demo/spec/features/auth/requirements.md")
+    (auth_dir / "REQ-101-토큰-만료.md").write_text(
+        req_doc("REQ-101", "토큰 만료", "- AC-101-1: 1시간 후 만료된다.\n  - Verify: `true`\n"),
+        encoding="utf-8",
+    )
+    (auth_dir / "1-auth.md").write_text(
+        (auth_dir / "1-auth.md").read_text(encoding="utf-8") + "- [REQ-101: 토큰 만료](REQ-101-토큰-만료.md)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "demo/spec/features/1-auth")
     _git(repo, "commit", "-m", "update auth")
     review_sha = await head_commit(repo)
     expected_digest = spec_digest(repo / "demo")
@@ -806,8 +805,8 @@ async def test_scoped_integrated_review_narrows_prompt_and_retains_digest_checks
         "base_commit": base_sha,
         "edits": [
             {
-                "path": "spec/features/auth/requirements.md",
-                "start": 7,
+                "path": "spec/features/1-auth/REQ-101-토큰-만료.md",
+                "start": 8,
                 "end": 9,
                 "issue": "토큰 만료 시간을 1시간으로 명시",
             }
@@ -868,13 +867,23 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
 ) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
     root = tmp_path / "repo"
-    overview = repo / "demo" / "spec" / "features" / "auth" / "index.md"
+    # Add a second REQ to auth and search so an overview edit keeps both REQs in review.
+    for idx, (fid, num) in enumerate((("auth", 101), ("search", 201)), 1):
+        fdir = repo / "demo" / "spec" / "features" / f"{idx}-{fid}"
+        (fdir / f"REQ-{num}-둘째-요구.md").write_text(
+            req_doc(f"REQ-{num}", "둘째 요구", f"- AC-{num}-1: 정상입니다.\n  - Verify: `true`\n"),
+            encoding="utf-8",
+        )
+        doc = fdir / f"{idx}-{fid}.md"
+        doc.write_text(doc.read_text(encoding="utf-8") + f"- [REQ-{num}: 둘째 요구](REQ-{num}-둘째-요구.md)\n", encoding="utf-8")
+    _git(repo, "add", "demo/spec")
+    _git(repo, "commit", "-m", "add second reqs")
+    overview = repo / "demo" / "spec" / "features" / "1-auth" / "1-auth.md"
     base = await head_commit(repo)
     verified = {
         fid: _make_merged_feature_pass(
             repo, fid=fid, message=f"pass {fid}",
-            content=f"# {fid}\n\n## REQ-{number}: 첫 요구\n- AC-{number}-1: 정상입니다.\n  - Verify: `true`\n\n"
-                    f"## REQ-{number + 1}: 둘째 요구\n- AC-{number + 1}-1: 정상입니다.\n  - Verify: `true`\n",
+            content=req_doc(f"REQ-{number}", "첫 요구", f"- AC-{number}-1: 정상입니다.\n  - Verify: `true`\n"),
         )
         for fid, number in (("auth", 100), ("search", 200))
     }
@@ -884,9 +893,11 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
         merged=["auth", "search"],
     )
     pinned = await head_commit(repo)
+    overview_lines = overview.read_text(encoding="utf-8").splitlines(keepends=True)
+    summary_line = next(i for i, line in enumerate(overview_lines, 1) if "맡습니다." in line)
     scope = {
         "mode": "focused", "base_commit": pinned,
-        "edits": [{"path": "spec/features/auth/index.md", "start": 3, "end": 3, "issue": "개요를 쉽게"}],
+        "edits": [{"path": "spec/features/1-auth/1-auth.md", "start": summary_line, "end": summary_line, "issue": "개요를 쉽게"}],
         "verify": {"auth": "개요 수정 확인"},
     }
     prep = await prepare_spec_cycle(
@@ -898,7 +909,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
 
     # The commit check allows the planned span of the planned document only.
     lines = overview.read_text(encoding="utf-8").splitlines(keepends=True)
-    lines[2] = "로그인을 쉽게 설명합니다.\n"
+    lines[summary_line - 1] = "로그인을 쉽게 설명합니다.\n"
     overview.write_text("".join(lines), encoding="utf-8")
     done = await commit_v2_spec_changes(
         repo, "demo", mode="detail", node="detail", round_num=2, base_commit=pinned, scope=scope
@@ -934,7 +945,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     assert review_data(prompt)["scoped_target"]["selected_requirements"]["auth"]["selected_requirements"] == ["REQ-100", "REQ-101"]
 
     # Shared documents are still no cycle target.
-    with pytest.raises(ValueError, match="spec/features/<fid>/"):
+    with pytest.raises(ValueError, match="spec/features/"):
         await prepare_spec_cycle(
             _with_scope(
                 PrepareCycleInput(str(repo), "demo", 3, "D-2"),
@@ -964,7 +975,7 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
         _with_scope(
             OutlineActivityInput("wf-scoped-outline-paths", "demo", str(repo), round=1, attempt=1),
             {"mode": "focused", "base_commit": await head_commit(repo), "verify": {"auth": "확인"},
-             "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "제목 정리"}]},
+             "edits": [{"path": "spec/Outline.md", "start": 4, "end": 4, "issue": "제목 정리"}]},
         ),
         hc=fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_send),
         root=root,
@@ -973,23 +984,24 @@ async def test_scoped_outline_prompt_names_the_spec_paths(
         root / "States" / "Operations" / "productforge" / "runs" / "wf-scoped-outline-paths" / "prompts"
         / "outline_r1.md"
     ).read_text(encoding="utf-8")
-    for token in ("`map.md`", "`contracts/index.md`", "`external.md`", "`features/<fid>/requirements.md`",
-                  "`features/<fid>/facts.md`", "`pf-spec-author`", "`pf-spec-graph`", "Scoped Edit Plan"):
+    for token in ("`Outline.md`", "`용어.md`", "`외부-규칙.md`", "`features/<n>-<이름>/<n>-<이름>.md`",
+                  "`features/<n>-<이름>/REQ-<m>-<이름>.md`", "`features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md`",
+                  "`pf-spec-author`", "`pf-spec-graph`", "Scoped Edit Plan"):
         assert token in prompt, token
     assert "### A. Write for two readers" not in prompt
 
 
 @pytest.mark.asyncio
-async def test_a_pass_from_a_commit_without_a_feature_map_is_no_reusable_baseline(tmp_path: Path) -> None:
-    """History may hold commits from before map.md existed; they are read, never reused, never an error."""
+async def test_a_pass_from_a_commit_without_an_outline_is_no_reusable_baseline(tmp_path: Path) -> None:
+    """History may hold commits from before the four-level Outline existed; they are read, never reused, never an error."""
     repo = _init_v2_specs_repo(tmp_path / "specs", features=["auth", "search"])
     current = {path.relative_to(repo / "demo/spec"): path.read_bytes()
                for path in (repo / "demo/spec").rglob("*") if path.is_file()}
     _git(repo, "rm", "-rq", "demo/spec")
-    for name in ("index.md", "용어.md", "contracts.md", "features/auth.md", "features/search.md"):
+    for name in ("draft.md", "용어.md", "features/auth.md", "features/search.md"):
         path = repo / "demo/spec" / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# 옛 문서\n\n## 공유 계약\n\n옛 규칙\n", encoding="utf-8")
+        path.write_text("# 옛 문서\n\n옛 규칙\n", encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "old tree")
     old = await head_commit(repo)
@@ -1004,7 +1016,7 @@ async def test_a_pass_from_a_commit_without_a_feature_map_is_no_reusable_baselin
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-m", "map-based tree")
+    _git(repo, "commit", "-m", "four-level tree")
     base = await head_commit(repo)
 
     params = PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="D-2")

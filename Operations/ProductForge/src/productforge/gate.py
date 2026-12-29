@@ -16,7 +16,7 @@ import stat
 
 
 _ID = r"[1-9][0-9]*"
-_REQ = re.compile(rf"## (REQ-({_ID})): (\S.*)")
+_REQ = re.compile(rf"# (REQ-({_ID})): (\S.*)")
 _AC = re.compile(rf"- (AC-({_ID})-({_ID})): (\S.*)")
 _VERIFY = re.compile(r" {2,}- Verify: (.*)")
 _FIELDS = {"blocking", "requirement", "raised_by", "status", "answer"}
@@ -123,14 +123,14 @@ def _check_specs(files: list[tuple[str, bytes]], failures: list[str], *, allow_e
                 continue
             # Reject near-matches instead of silently skipping malformed records.
             if re.match(r"\s*#{1,6}\s*REQ-", line):
-                failures.append(f"{location}: malformed REQ heading; use '## REQ-<n>: <title>'")
+                failures.append(f"{location}: malformed REQ heading; use '# REQ-<n>: <title>'")
                 requirement = criterion = None
             elif re.match(r"\s*[-*+]\s*AC-", line):
                 failures.append(f"{location}: malformed AC; use '- AC-<n>-<m>: <criterion>'")
                 criterion = None
             elif re.match(r"\s*[-*+]\s*Verify\s*:", line):
                 failures.append(f"{location}: malformed Verify; indent '- Verify: <method>'")
-            elif re.match(r"#{1,2}\s", line):
+            elif re.match(r"#\s", line):
                 requirement = criterion = None
             elif line and not line[0].isspace():
                 criterion = None
@@ -220,11 +220,12 @@ def _check_question(name: str, content: bytes, failures: list[str], *, unrelated
 
 def unrelated_requirements(files: dict[str, bytes], reached: set[str]) -> set[str]:
     """Only a REQ defined by a mapped feature outside the slice can exclude a question."""
-    from productforge import specs
+    from productforge import spec_layout, specs
 
-    features = specs.parse_feature_map_text(files[specs.FEATURE_MAP_PATH].decode())["features"]
-    return {match[1] for row in features if row["id"] not in reached
-            for _, line in specs._markdown(files[specs.feature_requirements_path(row["id"])].decode().splitlines())[0]
+    layout = spec_layout.parse(files)
+    return {match[1] for feat in layout.features if feat.id not in reached
+            for rpath in feat.req_files
+            for _, line in specs._markdown(files[rpath].decode().splitlines())[0]
             if (match := _REQ.fullmatch(line))}
 
 
@@ -241,8 +242,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
     """
-    # specs builds on this module's grammar, so it is imported at call time.
-    from productforge import spec_graph_inputs, specs
+    from productforge import spec_graph_inputs, spec_layout, specs
 
     project_dir = Path(project_dir)
     questions_failures: list[str] = []
@@ -253,7 +253,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     structure_failures: list[str] = []
     digest = ""
     features: list[str] | None = None
-    stub_features: set[str] = set()
+    untouched_features: set[str] = set()
     unrelated: set[str] = set()
     if project_dir.is_symlink():
         message = f"{project_dir.name}: project directory must not be a symbolic link"
@@ -272,20 +272,21 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             structure_failures.extend(specs._outline_failures(files))
             try:
                 graph = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.decisions(project_dir) if adrs is None else adrs,
-                                                project_dir.name, contract_references)
+                                                 project_dir.name, contract_references)
                 problems, _ = graph.check()
-                if contract_references and not specs._sliced_map(graph.files) and "external.md" not in graph.files:
-                    structure_failures.append("spec/external.md: missing for the admitted external contracts")
+                if contract_references and not spec_layout.is_sliced(graph.files) and spec_layout.EXTERNAL_PATH not in graph.files:
+                    structure_failures.append(f"spec/{spec_layout.EXTERNAL_PATH}: missing for the admitted external contracts")
                 structure_failures.extend(map(spec_graph_inputs.location, problems))
             except (OSError, ValueError) as error:
                 structure_failures.append(str(error))
-            stubs = set()
             try:
                 contents = dict(files)
-                index = specs.parse_feature_map_text(contents[specs.FEATURE_MAP_PATH].decode("utf-8"))
-                features = [feature["id"] for feature in index["features"]]
-                stubs = specs.pointer_only_requirements(files)
-                stub_features = {fid for fid in features if specs.feature_requirements_path(fid) in stubs}
+                layout = spec_layout.parse(contents)
+                features = [feat.id for feat in layout.features]
+                untouched_features = layout.untouched_target_features()
+                for feat in layout.features:
+                    if feat.id not in untouched_features and not feat.req_files:
+                        structure_failures.append(f"spec/{feat.document}: needs at least one REQ file before readiness")
                 if reached_features is not None:
                     # Pass membership alone cannot classify verify-only preservation questions.
                     if (not isinstance(reached_features, list) or not isinstance(required_feature_passes, list)
@@ -297,7 +298,8 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
                         unrelated = unrelated_requirements(contents, set(reached_features))
             except (KeyError, ValueError):
                 pass  # already reported by the structure checks
-            _check_specs(files, verify_failures, allow_empty=bool(stubs) and stub_features == set(features or ()))
+            _check_specs(files, verify_failures,
+                         allow_empty=bool(untouched_features) and untouched_features == set(features or ()))
         questions = project_dir / "questions"
         if questions.exists() or questions.is_symlink():
             try:
@@ -306,19 +308,19 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
             except (OSError, ValueError) as error:
                 questions_failures.append(f"questions/: {error}")
     if features is None:
-        project_failures.append("feature results cannot be matched without a valid feature map")
+        project_failures.append("feature results cannot be matched without a valid Outline feature table")
     elif not isinstance(feature_results, dict):
         project_failures.append("feature results are missing or invalid")
     elif required_feature_passes is not None and (
          not isinstance(required_feature_passes, list)
-         or any(not isinstance(fid, str) or fid not in features or fid in stub_features
+         or any(not isinstance(fid, str) or fid not in features or fid in untouched_features
                 for fid in required_feature_passes)
          or len(set(required_feature_passes)) != len(required_feature_passes)):
         project_failures.append("required_feature_passes must name distinct mapped features with real criteria")
     else:
         required = features if required_feature_passes is None else required_feature_passes
         for feature in required:
-            verdict = "pointer only" if feature in stub_features else feature_results.get(feature, "no result")
+            verdict = "untouched target" if feature in untouched_features else feature_results.get(feature, "no result")
             feature_failures[feature_criterion_id(feature)] = [] if verdict == "pass" else [
                 f"feature {feature}: not passed ({verdict})",
             ]

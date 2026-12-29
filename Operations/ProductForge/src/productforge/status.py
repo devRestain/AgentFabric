@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import sys
 
-from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_scope, specs
+from productforge import integration_plan, registry, spec_graph, spec_graph_inputs, spec_layout, spec_scope, specs
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import _digest, spec_digest
 from productforge.modes import derive_mode
@@ -109,15 +109,14 @@ def _outline_edit_lines(directions: list[dict]) -> list[str]:
 
 def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict], *,
                    authority_snapshot: dict | None) -> list[str]:
-    if not (project_dir / "spec" / "Outline.md").exists():
+    if not (project_dir / "spec" / spec_layout.OUTLINE_PATH).exists():
         return ["아직 Outline이 없습니다."]
     try:
-        index = specs.parse_index(project_dir)
-        # The product title is the overview's; map.md is titled as a map.
-        title = specs._title(specs._spec_file(project_dir, "Outline.md").splitlines()) or index["title"]
+        layout = spec_layout.from_project_dir(project_dir)
+        title = layout.title
     except ValueError as error:
-        return ["기능 지도를 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
-    sliced = bool(index.get("slice"))
+        return ["기능 목록을 읽을 수 없습니다. 아래 오류를 먼저 고쳐야 합니다.", "", f"- {specs._inline(str(error))}"]
+    sliced = layout.sliced
     lines = [f"제목: {specs._inline(title)}", "",
              "| 기능 | REQ 대역 | 요구사항 수 | 최근 검증 결과 | 설명 |" + (" 목표 권위 |" if sliced else ""),
              "|---|---|---|---|---|" + ("---|" if sliced else "")]
@@ -129,8 +128,8 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
                     latest_slice[fid] = direction
     observed = authority_snapshot or {}
     states = []
-    for feature in index["features"]:
-        feature_id = feature["id"]
+    for feature in layout.features:
+        feature_id = feature.id
         try:
             count = str(len(specs.feature_requirements(project_dir, feature_id)))
         except ValueError:
@@ -143,9 +142,9 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
             elif outcome is not None and feature_id in cycle["detail"]["changed_features"]:
                 # Pre-cycle edits can invalidate verification even when Detail was skipped.
                 outcome = f"C-{cycle['cycle']} 재검증 대기"
-        low, high = feature["band"]
+        low, high = feature.band
         lines.append(f"| `{feature_id}` | REQ-{low}..REQ-{high} | {count} | {outcome or '아직 검증 전'} | "
-                     f"{_cell(feature['summary'])} |" + (f" `{feature['authority']}` |" if sliced else ""))
+                     f"{_cell(feature.summary)} |" + (f" `{feature.authority}` |" if sliced else ""))
         if sliced:
             active = observed.get("features", {}).get(feature_id, {})
             direction = latest_slice.get(feature_id, {})
@@ -156,10 +155,10 @@ def _feature_lines(project_dir: Path, cycles: list[dict], directions: list[dict]
                 states.append(f"- `{feature_id}`: 현재 권위 `target` (기본 브랜치 `{observed['commit']}`)")
             else:
                 states.append(f"- `{feature_id}`: 기본 브랜치의 현재 권위가 확인되지 않았습니다.")
-            if approved and feature_id in direction.get("abandoned", ()) and active.get("authority") == feature["authority"]:
+            if approved and feature_id in direction.get("abandoned", ()) and active.get("authority") == feature.authority:
                 states.append(f"- `{feature_id}`: 권위 이전 철회 ({direction['id']})")
-            elif approved and active and active["authority"] != feature["authority"] == direction["slice_plan"]["transfers"][feature_id]:
-                pending = "승격" if feature["authority"] == "specs" else "강등"
+            elif approved and active and active["authority"] != feature.authority == direction["slice_plan"]["transfers"][feature_id]:
+                pending = "승격" if feature.authority == "specs" else "강등"
                 states.append(f"- `{feature_id}`: {pending} 대기 ({approved['merged_at']})")
     return lines + (["", *states] if states else [])
 
@@ -423,7 +422,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
         sections.extend(["", "## 한눈에 보기", "", f"{fence}mermaid", flow, fence])
     if final := latest.get("final"):
         labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
-        by_id = {f"page:{item.key}": item for item in spec_graph.page_items({"Outline.md": page})}
+        by_id = {f"page:{item.key}": item for item in spec_graph.page_items(dict(project_spec_files(tree)))}
         if final["items"]:
             sections.extend(["", "## Outline과 근거", "", "| 항목 | 결과 | 근거 | 설명 |", "|---|---|---|---|"])
             for row in final["items"]:

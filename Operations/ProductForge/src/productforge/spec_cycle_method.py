@@ -9,7 +9,7 @@ import re
 
 from temporalio import workflow
 
-from productforge import registry, slice_plan, spec_admission, spec_scope, work_records as records
+from productforge import registry, slice_plan, spec_admission, spec_layout, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
     DIRECTIVE_DONE, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
@@ -32,7 +32,6 @@ from productforge.spec_feature_graph import (
     WriteCycleRecordInput,
     WriteQuestionsInput,
 )
-from productforge.specs import feature_of_spec_path
 from productforge.work_method import DirectorStop, Evaluation, NodeHandler, TechnicalStop, effect_id
 
 _FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal", PREREQUISITE_FAILED,
@@ -60,19 +59,30 @@ _REVIEW = {**SPEC_PROVIDER_ACTIVITY_ARGS, "retry_policy": replace(
 )}
 
 
-def _edit_feature(path: str) -> str | None:
-    return feature_of_spec_path(path.removeprefix("spec/")) if path.startswith("spec/") else None
+def _edit_feature(path: str, feature_dirs: dict[str, str] | None = None) -> str | None:
+    if not path.startswith("spec/"):
+        return None
+    rel = path[5:]
+    if feature_dirs:
+        for fid, directory in feature_dirs.items():
+            if rel.startswith(f"{directory}/"):
+                return fid
+        return None
+    parsed = spec_layout.classify(rel)
+    if parsed is not None and parsed.feature_slug:
+        return parsed.feature_slug
+    return None
 
 
-def _declared_scope_targets(scope: dict) -> tuple[set[str], set[str]]:
-    writes = {fid for edit in scope["edits"] if (fid := _edit_feature(edit["path"])) is not None}
+def _declared_scope_targets(scope: dict, feature_dirs: dict[str, str] | None = None) -> tuple[set[str], set[str]]:
+    writes = {fid for edit in scope["edits"] if (fid := _edit_feature(edit["path"], feature_dirs)) is not None}
     return writes, writes | set(scope["verify"])
 
 
-def _project_child_scope(scope: dict, fid: str) -> dict:
+def _project_child_scope(scope: dict, fid: str, feature_dirs: dict[str, str] | None = None) -> dict:
     if not scope:
         return {}
-    return {**scope, "edits": [edit for edit in scope["edits"] if _edit_feature(edit["path"]) == fid],
+    return {**scope, "edits": [edit for edit in scope["edits"] if _edit_feature(edit["path"], feature_dirs) == fid],
             "verify": {fid: scope["verify"][fid]} if fid in scope["verify"] else {}}
 
 
@@ -172,8 +182,9 @@ def _assignment_references(segment, fid):
             continue
         prior = segment.data.get("verified_trees", {}).get(source)
         commit, files = prior if prior is not None else (_candidate(segment), base)
+        fdirs = plan.get("feature_dirs")
         paths = ([ref["path"]] if kind == "spec" else
-                 [path for path in files if _edit_feature(path) == source])
+                 [path for path in files if _edit_feature(path, fdirs) == source])
         for path in paths:
             if meta := files.get(path):
                 references["spec", path] = {"commit": commit, "path": path, "blob": meta["blob"]}
@@ -246,7 +257,9 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         first_detail=not scope and run_detail and not (plan["detail_done_before"] or plan.get("managed_rework")),
         adjustments=adjustments, decisions=plan["feature_decisions"][fid],
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
-        source=plan["source"], evidence=plan["evidence"][fid], scope=_project_child_scope(scope, fid),
+        source=plan["source"], evidence=plan["evidence"][fid],
+        scope=_project_child_scope(scope, fid, plan.get("feature_dirs")),
+        feature_dir=plan.get("feature_dirs", {}).get(fid, ""),
         role_bindings=_cycle_role_bindings(segment.run), graph_contract_references=inputs.get("contract_references"), **task,
     ))
 
@@ -272,6 +285,7 @@ async def _feature_settled(segment, nid, eid, result, success):
     if _verified_pass(result) and fid in plan.get("read_verified_trees", ()):
         tree, _ = await _effect(segment.run, SPEC_REFERENCE_TREE_ACTIVITY, {
             **_checkout(segment.run), "feature": fid, "commit": result["verified_commit"],
+            **({"feature_dir": plan["feature_dirs"][fid]} if fid in plan.get("feature_dirs", {}) else {}),
         }, effect_id(f"{eid}.tree"), graph_id=segment.graph_id, options=_GIT)
         segment.data.setdefault("verified_trees", {})[fid] = (result["verified_commit"], tree["files"])
 
@@ -390,7 +404,8 @@ def _relation_groups(plan):
                                                        if fid in affected_features(row)],
              "adjustments": []} for fid in plan["all_features"]]
     chains = derive_chains({"assignments": rows, "deferred": [], "summary": "배분 후보"},
-                           rework["directions"], plan["all_features"], plan["shared_names"])
+                           rework["directions"], plan["all_features"], plan["shared_names"],
+                           feature_dirs=plan.get("feature_dirs"))
     groups = []
     for row in chains:
         if row.after is None:
@@ -439,7 +454,8 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
                 raise TechnicalStop(errors[0])
             raise DirectorStop("Spec Manager: " + "; ".join(errors))
         allocation = result["plan"]
-        chains = derive_chains(allocation, plan["rework"]["directions"], plan["all_features"], plan["shared_names"])
+        chains = derive_chains(allocation, plan["rework"]["directions"], plan["all_features"], plan["shared_names"],
+                               feature_dirs=plan.get("feature_dirs"))
         plan["allocation"] = record_plan(allocation, chains, plan["rework"]["own_items"])
         ref = await run.retain_evidence(effect_id(f"{graph_id}.allocation"), plan["allocation"])
         plan["read_verified_trees"] = [row.after for row in chains if row.after is not None]
@@ -511,17 +527,17 @@ def _finding_levels(review):
                           for n, finding in enumerate(review["findings"], 1)]
 
 
-def _slice_review_gaps(writes, review, directions):
+def _slice_review_gaps(writes, review, directions, feature_dirs=None):
     return [*(f"{row['id']}: 승인한 범위 밖의 수정이 필요합니다."
               for row in directions if not outline_direction(row) and not row["needs_owner"]
-              and not slice_plan.allows_direction(row, writes)),
+              and not slice_plan.allows_direction(row, writes, feature_dirs=feature_dirs)),
             *(f"보존 조건 {row['obligation']}: 승인한 근거로 확인하지 못했습니다."
               for row in review.get("preservation", []) if row["status"] == "missing")]
 
 
-def _read_only_failures(writes, features, directions):
+def _read_only_failures(writes, features, directions, feature_dirs=None):
     """Name verify-only features whose review failed when no permitted direction can still help them."""
-    if any(slice_plan.allows_direction(row, writes) for row in directions):
+    if any(slice_plan.allows_direction(row, writes, feature_dirs=feature_dirs) for row in directions):
         return []
     return [f"{fid}: 검증만 하기로 한 기능이 검토를 통과하지 못했습니다. 이번 범위에서는 이 기능을 고칠 수 없습니다."
             for fid, row in features.items() if fid not in writes and row["result"] == "budget_exhausted"]
@@ -615,7 +631,7 @@ class CycleMethod:
         selected = plan["verify_scope"] = [fid for fid in plan["all_features"]
                                           if fid in plan["verify_scope"] or fid in plan["shared_features"]]
         if scope:
-            writes, targets = _declared_scope_targets(scope)
+            writes, targets = _declared_scope_targets(scope, plan.get("feature_dirs"))
             if not targets or set(selected) - targets or set(plan["detail_scope"]) - writes:
                 raise TechnicalStop("Cycle preparation widened the admitted scope")
         if inputs.get("scope_ref"):
@@ -837,8 +853,8 @@ class CycleMethod:
         if slice_review:
             writes = set(plan["slice_writes"])
             directions = [*(plan["open_directions"][did] for did in sorted(open_ids)), *integrated.get("directions", [])]
-            scope_gaps.extend(_slice_review_gaps(writes, integrated, directions))
-            scope_gaps.extend(_read_only_failures(writes, features, directions))
+            scope_gaps.extend(_slice_review_gaps(writes, integrated, directions, plan.get("feature_dirs")))
+            scope_gaps.extend(_read_only_failures(writes, features, directions, plan.get("feature_dirs")))
         failures["gate-structure"].extend(scope_gaps)
         open_count = 0
         if direction_review:
@@ -873,7 +889,7 @@ class CycleMethod:
                     failures["gate-no-blocking-question"].append("최종 검토에서 소유자 답변이 필요한 질문이 생겼습니다.")
                 outline = any(outline_direction(row) for row in final["directions"])
                 if slice_review:
-                    scope_gaps.extend(_slice_review_gaps(writes, final, final["directions"]))
+                    scope_gaps.extend(_slice_review_gaps(writes, final, final["directions"], plan.get("feature_dirs")))
                 final_stop = bool(plan["scope"] or plan.get("failed_final_before") or not final["directions"])
                 open_count += len(final["directions"])
         outcomes = {key: "unmet" if messages else "satisfied" for key, messages in failures.items()}

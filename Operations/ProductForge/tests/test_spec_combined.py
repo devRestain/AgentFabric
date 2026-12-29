@@ -22,7 +22,8 @@ from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
 
 import productforge.config as pf_config
-from productforge import gate, source_pin, specs
+from productforge import gate, source_pin, spec_layout, specs
+from spec_tree import rule_doc
 from productforge import spec_feature_nodes as nodes
 from productforge import spec_v2_activities as v2act
 from productforge.hc_client import run_interactive_node
@@ -53,7 +54,11 @@ def feature_of(cwd: Path) -> str:
 
 
 def requirements_of(cwd: Path) -> Path:
-    return cwd / "work" / "requirements.md"
+    return next((cwd / "work").glob("REQ-*.md"))
+
+
+def feature_req(repo: Path, fid: str) -> str:
+    return f"demo/spec/{spec_layout.from_project_dir(repo / 'demo').by_id[fid].req_files[0]}"
 
 
 def fail(text: str = "기준이 부족합니다.") -> dict[str, Any]:
@@ -98,7 +103,7 @@ class Behavior:
                 self.released[node].set()
             await asyncio.wait_for(self.released[node].wait(), timeout=20)
         text = requirements_of(cwd).read_text(encoding="utf-8")
-        req = re.search(r"## REQ-(\d+)", text).group(1)  # type: ignore[union-attr]
+        req = re.search(r"# REQ-(\d+)", text).group(1)  # type: ignore[union-attr]
         result: dict[str, Any]
         if node in ("detail", "fix"):
             if fid in self.edit_fn:
@@ -108,7 +113,9 @@ class Behavior:
                 text += f"- AC-{req}-{count + 1}: {node} 보강 {number}\n  - Verify: 테스트\n"
             requirements_of(cwd).write_text(text, encoding="utf-8")
             for name, content in self.extra_files.get((fid, node), {}).items():
-                (cwd / "work" / name).write_text(content, encoding="utf-8")
+                dest = cwd / "work" / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8")
             result = {"summary": SUMMARY, "needs_human": False, "questions": []}
             if node == "detail":
                 directives = re.findall(r"D-\d+/D\d+", (cwd / "ctx" / "directions.md").read_text(encoding="utf-8")
@@ -296,10 +303,10 @@ async def test_full_cycle_carries_rejected_feature_question_without_opening_owne
         [item] = first["inbox"]
         [ruling] = first["inbox_rulings"]
         assert item["feature"] == "billing" and ruling["id"] == item["id"] and ruling["direction"] == ""
-        assert "search 기본" not in (rig.repo / "demo/spec/features/search/requirements.md").read_text()
+        assert "search 기본" not in (rig.repo / feature_req(rig.repo, "search")).read_text()
         assert git(rig.repo, "rev-parse", first["features"]["search"]["branch"])  # failed draft kept, never merged
-        main_search = (rig.repo / "demo/spec/features/search/requirements.md").read_text()
-        assert "detail 보강" not in main_search and "detail 보강" not in (rig.repo / "demo/spec/features/billing/requirements.md").read_text()
+        main_search = (rig.repo / feature_req(rig.repo, "search")).read_text()
+        assert "detail 보강" not in main_search and "detail 보강" not in (rig.repo / feature_req(rig.repo, "billing")).read_text()
 
         rig.reset()
         rig.behavior.reviews.clear()
@@ -323,7 +330,7 @@ async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in
         first = await rig.harness.cycle(1)
         assert first["merged"] == features
         # An owner outline edit touches only search's requirements; its first review in this cycle fails once.
-        path = "demo/spec/features/search/requirements.md"
+        path = feature_req(rig.repo, "search")
         put(rig.repo, path, (rig.repo / path).read_text() + "- AC-200-9: 수동 수정\n  - Verify: 확인\n")
         commit(rig.repo, path)
         rig.reset()
@@ -343,18 +350,20 @@ async def test_verify_only_cycle_runs_no_detail_and_a_failed_review_continues_in
 async def test_fact_edit_reverifies_its_owner_and_linked_features_only(make_rig):
     features = ["auth", "search", "billing"]
     rig = make_rig(features)
-    fact = "demo/spec/features/auth/facts.md"
-    text = "# 사실\n\n### F-1\n**세션 기한.** 한 시간 동안 유지합니다.\n"
-    put(rig.repo, fact, text)
-    for fid, link in (("auth", "facts.md"), ("search", "../auth/facts.md")):
-        req = f"demo/spec/features/{fid}/requirements.md"
-        put(rig.repo, req, (rig.repo / req).read_text() + f"\n[세션 기한]({link}#f-1)을 확인합니다.\n")
+    rule = "demo/spec/features/1-auth/기준/기준-1-01-세션-기한.md"
+    text = rule_doc("기준-1-01", "세션 기한", "한 시간 동안 유지합니다.")
+    put(rig.repo, rule, text)
+    auth_doc = "demo/spec/features/1-auth/1-auth.md"
+    put(rig.repo, auth_doc, (rig.repo / auth_doc).read_text() + "- [기준-1-01: 세션 기한](기준/기준-1-01-세션-기한.md)\n")
+    for fid, link in (("auth", "기준/기준-1-01-세션-기한.md"), ("search", "../1-auth/기준/기준-1-01-세션-기한.md")):
+        req = feature_req(rig.repo, fid)
+        put(rig.repo, req, (rig.repo / req).read_text() + f"\n[세션 기한]({link})을 확인합니다.\n")
     commit(rig.repo, "demo/spec")
     async with rig.harness.worker():
         first = await rig.harness.cycle(1)
         assert first["merged"] == features and first["gate"]["ready"]
-        put(rig.repo, fact, text.replace("한 시간", "두 시간"))
-        commit(rig.repo, fact)
+        put(rig.repo, rule, text.replace("한 시간", "두 시간"))
+        commit(rig.repo, rule)
         rig.reset()
         second = await rig.harness.cycle(2)
     assert rig.sends("detail") == set()
@@ -374,7 +383,7 @@ async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_r
         result = await rig.harness.cycle(1, adjustments=["D-3"], review_budget=2)
     assert result["merged"] == ["auth", "search"]
     assert result["features"]["billing"]["result"] == "budget_exhausted"
-    assert "보강" not in (rig.repo / "demo/spec/features/billing/requirements.md").read_text()
+    assert "보강" not in (rig.repo / feature_req(rig.repo, "billing")).read_text()
     assert git(rig.repo, "rev-parse", result["features"]["billing"]["branch"]) != main
     assert result["adjustments_status"]["D-3"]["status"] == "queued"
     assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
@@ -434,12 +443,12 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             reordered = source_pin.update_source_map("demo", fid, source, [b], updated_by="review", root=tmp_path)
             assert reordered["paths"] == [b, a]
 
-        shared = "demo/spec/contracts/index.md"
+        shared = "demo/spec/용어.md"
         put(
             rig.repo,
             shared,
             (rig.repo / shared).read_text(encoding="utf-8")
-            + "\n- **인증 토큰 규칙**: 만료 토큰은 거부합니다. 소유: auth.\n",
+            + "\n- 인증 토큰 규칙: 만료 토큰은 거부합니다.\n",
         )
         commit(rig.repo, shared)
         direction(rig.repo, "D-4", "outline_approve", "confirmed")
@@ -457,13 +466,13 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             "base_commit": base,
             "edits": [
                 {
-                    "path": "spec/features/auth/requirements.md",
-                    "start": 4,
-                    "end": 5,
+                    "path": "spec/features/1-auth/REQ-100-기본-요구.md",
+                    "start": 8,
+                    "end": 9,
                     "issue": "AC-100-1에 인증 토큰 규칙을 반영한다.",
                 }
             ],
-            "verify": {"auth": "공유 계약 변경 반영 확인"},
+            "verify": {"auth": "공유 용어 변경 반영 확인"},
         }
         second = await rig.harness.cycle(2, outline_approval="D-4", scope=scope, source=source)
 
@@ -498,7 +507,7 @@ async def test_scoped_micro_skips_integrated_review_and_halts_when_unrelated_pas
         scope = {
             "mode": "micro",
             "base_commit": base,
-            "edits": [{"path": "spec/features/auth/requirements.md", "start": 4, "end": 5,
+            "edits": [{"path": "spec/features/1-auth/REQ-100-기본-요구.md", "start": 8, "end": 9,
                        "issue": "AC-100-1에 만료 토큰 거부를 명시한다."}],
             "verify": {"auth": "만료 토큰 거부 기준 확인"},
         }
@@ -536,9 +545,9 @@ async def test_feature_notice_identity_changes_on_the_next_segment(make_rig):
     assert len({n.notice_id for n in ended}) == len({n.workflow_id for n in ended}) == 2
 
 
-TOKEN = "details/token-rules.md"
-TOKEN_V1 = "# 토큰 규칙\n\n만료 시간은 한 시간입니다.\n"
-TOKEN_V2 = "# 토큰 규칙\n\n만료 시간은 두 시간입니다.\n"
+TOKEN = "기준/기준-1-01-토큰-규칙.md"
+TOKEN_V1 = rule_doc("기준-1-01", "토큰 규칙", "만료 시간은 한 시간입니다.")
+TOKEN_V2 = rule_doc("기준-1-01", "토큰 규칙", "만료 시간은 두 시간입니다.")
 
 
 def add_token_rule(text: str, _node: str, _number: int) -> str:
@@ -549,25 +558,25 @@ async def test_real_children_commit_the_feature_directory_and_refuse_other_files
     rig = make_rig(["auth", "search"])
     rig.behavior.edit_fn["auth"] = add_token_rule
     rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
-    rig.behavior.extra_files[("search", "detail")] = {"map.md": "# 바꾼 지도\n"}  # a shared document
+    rig.behavior.extra_files[("search", "detail")] = {"Outline.md": "# 바꾼 개요\n"}  # a shared document
     spec = rig.repo / "demo/spec"
-    before = {name: (spec / name).read_bytes() for name in ("map.md", "features/search/requirements.md")}
+    before = {name: (spec / name).read_bytes() for name in ("Outline.md", "features/2-search/REQ-200-기본-요구.md")}
     base = git(rig.repo, "rev-parse", "HEAD")
     async with rig.harness.worker():
         first = await rig.harness.cycle(1)
         assert first["merged"] == ["auth"] and not first["gate"]["ready"]
-        assert (spec / "features/auth" / TOKEN).read_text(encoding="utf-8") == TOKEN_V1
-        assert "AC-100-2" in (spec / "features/auth/requirements.md").read_text(encoding="utf-8")
-        assert set(git(rig.repo, "diff", "--name-only", base, first["features"]["auth"]["verified_commit"],
+        assert (spec / "features/1-auth" / TOKEN).read_text(encoding="utf-8") == TOKEN_V1
+        assert "AC-100-2" in (spec / "features/1-auth/REQ-100-기본-요구.md").read_text(encoding="utf-8")
+        assert set(git(rig.repo, "-c", "core.quotePath=false", "diff", "--name-only", base, first["features"]["auth"]["verified_commit"],
                        "--", "demo/spec").splitlines()) == {
-            f"demo/spec/features/auth/{TOKEN}", "demo/spec/features/auth/requirements.md"}
+            f"demo/spec/features/1-auth/{TOKEN}", "demo/spec/features/1-auth/REQ-100-기본-요구.md"}
         refused = first["features"]["search"]
         assert refused["result"] == "scope_violation"
         finding = refused["findings"][-1]["text"]
-        assert "map.md" in finding and "requirements.md, facts.md, details/<name>.md" in finding
+        assert "Outline.md" in finding and "<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md" in finding
         assert {name: (spec / name).read_bytes() for name in before} == before
         prompt = rig.behavior.prompts[("auth", "detail", 1)]
-        assert "work/requirements.md" in prompt
+        assert "work/REQ-100-기본-요구.md" in prompt
         assert "## Feature files" in rig.behavior.prompts[("auth", "feature_review", 1)]
 
         rig.reset()
@@ -585,34 +594,34 @@ async def test_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(ma
     rig = make_rig(["auth", "search"])
     rig.behavior.edit_fn["auth"] = add_token_rule
     rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V1}
-    document = rig.repo / "demo/spec/features/auth" / TOKEN
+    document = rig.repo / "demo/spec/features/1-auth" / TOKEN
 
     def plan(path: str) -> dict[str, Any]:
         return {"mode": "focused", "base_commit": git(rig.repo, "rev-parse", "HEAD"),
-                "edits": [{"path": path, "start": 3, "end": 3, "issue": "만료 시간을 두 시간으로 바꾼다."}],
+                "edits": [{"path": path, "start": 6, "end": 6, "issue": "만료 시간을 두 시간으로 바꾼다."}],
                 "verify": {"auth": "만료 시간 확인"}}
 
     async with rig.harness.worker():
         assert (await rig.harness.cycle(1))["decision"] == "converged"
 
-        refused = await rig.harness.cycle(2, scope=plan("spec/features/auth/notes.md"))
+        refused = await rig.harness.cycle(2, scope=plan("spec/features/1-auth/notes.md"))
         assert refused["outcome"] == "failed" and refused["segments"] == 0
         assert "edit.path must be" in str(rig.harness.prepare_errors[-1])
 
-        # The writer also touches requirements.md, which the plan does not name.
+        # The writer also touches REQ-100, which the plan does not name.
         rig.reset()
         rig.harness.reviews.clear()
         rig.behavior.edit_fn["auth"] = lambda text, _node, _number: text + "\n계획에 없는 줄입니다.\n"
         rig.behavior.extra_files[("auth", "detail")] = {TOKEN: TOKEN_V2}
-        outside = await rig.harness.cycle(3, scope=plan(f"spec/features/auth/{TOKEN}"))
+        outside = await rig.harness.cycle(3, scope=plan(f"spec/features/1-auth/{TOKEN}"))
         assert outside["features"]["auth"]["result"] == "scope_violation" and outside["merged"] == []
-        assert "no admitted edits for requirements.md" in outside["features"]["auth"]["findings"][-1]["text"]
+        assert "no admitted edits for REQ-100-기본-요구.md" in outside["features"]["auth"]["findings"][-1]["text"]
         assert document.read_text(encoding="utf-8") == TOKEN_V1
 
         rig.reset()
         rig.harness.reviews.clear()
         rig.behavior.edit_fn["auth"] = lambda text, _node, _number: text
-        scope = plan(f"spec/features/auth/{TOKEN}")
+        scope = plan(f"spec/features/1-auth/{TOKEN}")
         done = await rig.harness.cycle(4, scope=scope)
     assert set(done["features"]) == {"auth"} and done["merged"] == ["auth"]
     assert rig.sends("detail") == {"auth"} == rig.sends("feature_review") and not rig.sends("find_fix")
@@ -623,16 +632,19 @@ async def test_scoped_cycle_is_admitted_by_path_and_held_to_the_planned_lines(ma
 
 async def test_structure_failures_send_real_children_to_fix_and_block_the_merge(make_rig):
     rig = make_rig(["auth", "search"])
-    unlinked = {"details/extra.md": "# 추가\n\n연결 전 문서입니다.\n"}
-    rig.behavior.extra_files[("auth", "detail")] = unlinked
-    rig.behavior.extra_files[("search", "detail")] = unlinked
+    rig.behavior.extra_files[("auth", "detail")] = {
+        "기준/기준-1-09-추가.md": rule_doc("기준-1-09", "추가", "연결 전 문서입니다."),
+    }
+    rig.behavior.extra_files[("search", "detail")] = {
+        "기준/기준-2-09-추가.md": rule_doc("기준-2-09", "추가", "연결 전 문서입니다."),
+    }
     rig.behavior.edit_fn["auth"] = lambda text, node, _number: (
-        text + "\n[추가](details/extra.md)\n" if node == "fix" else text)  # only `auth` repairs it
+        text + "\n[추가](기준/기준-1-09-추가.md)\n" if node == "fix" else text)  # only `auth` repairs it
     async with rig.harness.worker():
         result = await rig.harness.cycle(1)
     assert result["merged"] == ["auth"]
     assert result["features"]["auth"]["result"] == "pass" and result["features"]["auth"]["reviews"] == 2
-    assert "Structure check: work/details/extra.md" in rig.behavior.prompts[("auth", "fix", 1)]
+    assert "Structure check: work/기준/기준-1-09-추가.md" in rig.behavior.prompts[("auth", "fix", 1)]
     blocked = result["features"]["search"]
     assert blocked["result"] == "budget_exhausted" and not blocked["verified_commit"]
     assert [item["kind"] for item in blocked["findings"]] == ["gate"]

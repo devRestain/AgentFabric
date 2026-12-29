@@ -17,7 +17,7 @@ from spec_tree import spec_tree, write_spec
 
 
 PROJECT = "example"
-REQUIREMENTS = "spec/features/example/requirements.md"
+REQUIREMENTS = "spec/features/1-example/REQ-1-A-feature.md"
 SAMPLE_ID = f"pf.{PROJECT}.b1"
 
 
@@ -92,7 +92,7 @@ def example(tmp_path):
     specs = root / "Vaults/Specs"
     main = init(specs, "main")
     write_spec(specs / PROJECT, spec_tree({"example": (
-        1, 99, "# Example\n\n## REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
+        1, 99, "# REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
     (specs / PROJECT / "directions").mkdir()
     (specs / PROJECT / "directions/D-1.md").write_text(
         "---\nkind: outline_approve\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-11T00:00:00Z\n---\n"
@@ -440,7 +440,7 @@ def test_schema_refusal_does_not_write_work(example):
 def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(example, count):
     text = "가" * 1223
     spec_file = example.specs / PROJECT / REQUIREMENTS
-    lines = ["# Large", "", "## REQ-1: Large"]
+    lines = ["---", "tags: [층/요구사항]", "---", "# REQ-1: Large", "", "근거: Outline 1장"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     reviewed(example.specs / PROJECT)

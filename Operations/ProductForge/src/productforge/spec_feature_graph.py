@@ -19,6 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
+from productforge import spec_layout
 from productforge.integration_plan import InboxItem, NameUse, OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
 from productforge.spec_references import ContractReferences
@@ -432,20 +433,36 @@ def is_scoped(state: Mapping[str, Any]) -> bool:
     return bool(scope_mode(state))
 
 
-def _matches_feature_path(path: str, feature: str, project: str) -> bool:
-    prefixes = [f"spec/features/{feature}/"]
-    if project:
-        prefixes.append(f"{project}/spec/features/{feature}/")
-    for prefix in prefixes:
-        if path.startswith(prefix):
-            rel = path[len(prefix) :]
-            if rel and "\\" not in rel and all(part and part not in {".", ".."} for part in rel.split("/")):
-                return True
+def _matches_feature_path(
+    path: str,
+    feature: str,
+    project: str,
+    *,
+    feature_dir: str = "",
+    projected: bool = False,
+) -> bool:
+    rel = path
+    if project and rel.startswith(f"{project}/"):
+        rel = rel[len(project) + 1:]
+    if not rel.startswith("spec/"):
+        return False
+    spec_rel = rel[5:]
+    parsed = spec_layout.classify(spec_rel)
+    if parsed is None or parsed.feature_dir is None:
+        return False
+    if feature_dir:
+        return parsed.feature_dir == feature_dir
+    if projected:
+        return True
     return False
 
 
 def feature_scope_edits(
-    scope: Mapping[str, Any] | None, feature: str, project: str = ""
+    scope: Mapping[str, Any] | None,
+    feature: str,
+    project: str = "",
+    *,
+    feature_dir: str = "",
 ) -> list[dict[str, Any]]:
     """Return only the admitted edit entries belonging to `feature`."""
     if not scope or not feature:
@@ -453,12 +470,14 @@ def feature_scope_edits(
     raw_edits = scope.get("edits")
     if not raw_edits:
         return []
+    verify = scope.get("verify")
+    projected = isinstance(verify, Mapping) and set(verify.keys()) == {feature}
     matched: list[dict[str, Any]] = []
     for item in raw_edits:
         if not isinstance(item, Mapping):
             continue
         path = str(item.get("path", ""))
-        if _matches_feature_path(path, feature, project):
+        if _matches_feature_path(path, feature, project, feature_dir=feature_dir, projected=projected):
             matched.append(dict(item))
     return matched
 
@@ -481,6 +500,7 @@ def has_feature_edits(state: Mapping[str, Any]) -> bool:
             state.get("scope"),
             str(state.get("feature", "")),
             str(state.get("project", "")),
+            feature_dir=str(state.get("feature_dir", "")),
         )
     )
 
@@ -619,7 +639,7 @@ async def _commit_feature_after_writer(
         violating = list(res.get("violating_files", []))
         detail_msg = str(res.get("violation_detail", "")).strip()
         out["status"] = "scope_violation"
-        work_files = "the feature's work/ files (index.md, requirements.md, facts.md, details/<name>.md)"
+        work_files = "the feature's work/ files (<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md)"
         if detail_msg:
             finding_text = f"Scope violation in {node} for {work_files}: {detail_msg}"
             summary_text = "허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다."

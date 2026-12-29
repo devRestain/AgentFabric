@@ -116,7 +116,7 @@ class SpecFeatureWorkflow:
             initial_state["scope"] = dict(scope)
 
         for field in ("review_only", "goal", "slice_rows", "directions", "directives", "references", "contract_references",
-                      "graph_contract_references", "blocked_by", "defines", "defined_elsewhere"):
+                      "graph_contract_references", "blocked_by", "defines", "defined_elsewhere", "feature_dir"):
             if value := getattr(params, field):
                 initial_state[field] = value
 

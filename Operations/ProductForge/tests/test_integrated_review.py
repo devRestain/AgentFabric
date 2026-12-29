@@ -18,10 +18,10 @@ from test_spec_v2_workflows import commit, git, project, put
 FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
 FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
             "adoption-approval", "batch-operations", "operation-alignment"]
-EXPERIENCE = "spec/features/experience-synthesis/details/tier-classification-rules.md"
-RELEASE = "spec/features/release-review/details/skill-markdown-format.md"
-INTAKE = "spec/features/mailbox-intake/details/branch-and-contract-validation.md"
-RESILIENCE = "spec/features/intake-resilience/details/branch-fault-isolation.md"
+EXPERIENCE = "spec/features/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
+RELEASE = "spec/features/4-release-review/기준/기준-4-01-skill-markdown-format.md"
+INTAKE = "spec/features/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
+RESILIENCE = "spec/features/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
 EXPERIENCE_HEADING = "3. 필수 분류 메타데이터 및 저장 전 검증"
 INTAKE_HEADING = "송신자 서명 및 단일 부모 이력 검증 예외 처리"
 
@@ -44,10 +44,10 @@ def review(repository):
     root = repository
     checkout = project(root.parent, FEATURES)
     for path, text in {
-        EXPERIENCE: f"# 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
-        RELEASE: "# 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
-        INTAKE: f"# 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
-        RESILIENCE: "# 송신자 브랜치별 장애 격리\n",
+        EXPERIENCE: f"---\ntags: [층/기준]\n---\n# 기준-3-01: 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
+        RELEASE: "---\ntags: [층/기준]\n---\n# 기준-4-01: 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
+        INTAKE: f"---\ntags: [층/기준]\n---\n# 기준-1-01: 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
+        RESILIENCE: "---\ntags: [층/기준]\n---\n# 기준-2-01: 송신자 브랜치별 장애 격리\n",
     }.items():
         put(checkout, f"demo/{path}", text)
     sha = commit(checkout, "demo/spec")

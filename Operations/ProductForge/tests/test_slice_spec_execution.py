@@ -85,7 +85,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
                                   slice_plan=plan, source=source, executor_ref="pinned", admitted_commit=base)
     written = await activities.run_outline(params, root=tmp_path)
-    assert (wt / "demo/spec/map.md").is_file() and bool(written["investigations"]) == investigate
+    assert (wt / "demo/spec/Outline.md").is_file() and bool(written["investigations"]) == investigate
     assert calls == (["slice_outline-1", "slice_investigation-1", "slice_outline-1-resume"] if investigate
                      else ["slice_outline-1"])
     assert _git(wt, "rev-parse", "HEAD") == base
@@ -102,9 +102,9 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
     (wt / "demo/STATUS.md").write_text("check failed\n")
     pin = _commit(wt, "demo/STATUS.md")
-    (wt / "demo/spec/choices.md").write_text(files["choices.md"].decode() + "\n다시 씁니다.\n")
+    (wt / "demo/spec/용어.md").write_text(files["용어.md"].decode() + "\n- 검색: 다시 찾는 일.\n")
     again = dict(mode="outline", node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin)
-    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/choices.md"]
+    assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/용어.md"]
     extra.write_text("outside the scope")
     pin = _commit(wt, "demo/spec/extra.md")
     with pytest.raises(ValueError, match="outside scope"):
@@ -161,7 +161,7 @@ async def test_slice_review_requires_reconfirmation_for_neighbor_writes_or_missi
     writable = {"search", "promoted"}
     def direction(fid):
         return {"id": f"I-2-{fid}", "needs_owner": False, "changes": [
-            {"path": f"spec/features/{fid}/details/rules.md", "feature": fid}]}
+            {"path": f"spec/features/1-{fid}/기준/기준-1-01-rules.md", "feature": fid}]}
 
     preservation = {"preservation": [{"obligation": 1, "status": "supported"}]}
     assert _slice_review_gaps(writable, preservation, [direction("search"), direction("promoted")]) == []

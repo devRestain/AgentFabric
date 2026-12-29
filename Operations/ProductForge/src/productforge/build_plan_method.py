@@ -149,7 +149,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     for name in context.pop("agents_excerpts"):
         packet[f"target/{name}"] = admission._target_blob(repo, commit, name)
     prefixes = actions._target_prefixes(resolution)
-    packet["target-tree.txt"] = admission._git_text(repo, "ls-tree", "-r", "--name-only", commit, "--", *prefixes)
+    packet["target-tree.txt"] = admission._git_text(repo, "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", commit, "--", *prefixes)
     proposal, correction = params.get("proposal"), params.get("correction")
     if review:
         packet["proposal.json"] = json.dumps(proposal, ensure_ascii=False, indent=1)

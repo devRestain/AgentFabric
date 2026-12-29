@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 from operationkit import core, models, work
 from operationkit.canonical import canonical, sha256
-from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_references, spec_scope, work_records
+from productforge import config, gate, registry, slice_plan, source_pin, spec_admission, spec_layout, spec_references, spec_scope, work_records
 from productforge import specs as spec_format
 from productforge.acceptance import description, load_spec_files, parse_acceptance
 from productforge.models import OPERATION_ID as _OWNER
@@ -485,9 +485,11 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
         pin = _SPEC_REF.fullmatch(ref["ref"]) if isinstance(ref.get("ref"), str) else None
         if not pin or not _ancestor(spec_repo, pin[1], "refs/heads/main"):
             raise ValueError(f"{fid}: invalid effective Specs reference on default branch")
-        build._reference(repo, entries, locator, fid, ref, specs_repo=_SPECS_REMOTE,
-                         project=project, pin=ref["ref"], component=component)
         effective = spec_admission._ProjectTree(spec_repo, project, pin[1])
+        effective_layout = spec_layout.parse(dict(spec_admission.project_spec_files(effective)))
+        build._reference(repo, entries, locator, fid, ref, specs_repo=_SPECS_REMOTE,
+                         project=project, pin=ref["ref"], component=component,
+                         expected_path=f"{project}/spec/{effective_layout.feature_doc(fid)}")
         intent = spec_format.feature_authority(effective, fid)
         if not intent or intent["authority"] != "specs":
             raise ValueError(f"{fid}: effective reference must resolve to normative Specs criteria")
@@ -505,7 +507,7 @@ def _authority_snapshot(repo: Path, default: str, spec_repo: Path, tree: spec_ad
         try:
             intent = spec_format.feature_authority(tree, fid)
         except ValueError:
-            if not drafting and ("spec/map.md" in tree.files or "spec/Outline.md" in tree.files):
+            if not drafting and f"spec/{spec_layout.OUTLINE_PATH}" in tree.files:
                 raise
             intent = None  # no Specs outline yet
         locator = intent["locator"] if intent else None
@@ -581,10 +583,10 @@ def observe_slice_status(repo: Path, spec_repo: Path, project: str, pin: str, gh
     default = _verified_default(repo, gh)
     _source_inputs(plan, repo, default)
     main = spec_admission._ProjectTree(spec_repo, project, "refs/heads/main")
-    if "spec/map.md" not in tree.files:
+    if f"spec/{spec_layout.OUTLINE_PATH}" not in tree.files:
         return None
-    index = spec_format.parse_feature_map_text(tree.blob("spec/map.md").decode("utf-8"))
-    basis = dict(plan, edited_features=[row["id"] for row in index["features"]], verify_only_features=[], transfers={})
+    layout = spec_layout.parse(dict(spec_admission.project_spec_files(tree)))
+    basis = dict(plan, edited_features=[feat.id for feat in layout.features], verify_only_features=[], transfers={})
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, basis, gh)
     approvals = {}
     for row in planned:
@@ -847,6 +849,7 @@ def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_r
     snapshot = _authority_snapshot(repo, default, spec_repo, tree, project, plan, gh)
     chosen = {}
     obligations = plan["change"] + plan["preserve"]
+    layout = spec_layout.parse(dict(all_files))
     for fid in sorted(features):
         intent = spec_format.feature_authority(tree, fid)
         active = snapshot["features"][fid]["authority"]
@@ -856,8 +859,8 @@ def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_r
             raise ValueError(f"{fid}: declared transfer does not change effective authority")
         if snapshot["features"][fid]["locator"] is None:
             raise ValueError(f"{fid}: effective target authority needs a pinned local locator")
-        path = spec_format.feature_requirements_path(fid)
-        criteria = parse_acceptance([(path, tree.blob(f"spec/{path}"))])
+        req_blobs = [(path, tree.blob(f"spec/{path}")) for path in layout.req_files(fid)]
+        criteria = parse_acceptance(req_blobs) if req_blobs else {}
         reqs = {req for item in obligations if item["feature"] == fid for req in item.get("requirements", [])}
         if reqs - {ac["req"] for ac in criteria.values()}:
             raise ValueError(f"{fid}: plan names requirements outside the feature's final acceptance criteria")
@@ -878,19 +881,16 @@ def _slice_build(spec_repo: Path, project: str, pin: str, main_pin: str, scope_r
     return binding, snapshot
 
 
-def _opted_map(specs: Path, project: str, pin: str) -> dict | None:
+def _opted_layout(specs: Path, project: str, pin: str) -> spec_layout.SpecLayout | None:
     tree = spec_admission._ProjectTree(specs, project, pin)
-    if "spec/map.md" not in tree.files:
+    if f"spec/{spec_layout.OUTLINE_PATH}" not in tree.files:
         return None
-    raw = tree.blob("spec/map.md")
-    if "목표 권위".encode() not in raw:
-        return None
-    index = spec_format.parse_feature_map_text(raw.decode("utf-8"))
-    return index if index.get("slice") else None
+    layout = spec_layout.parse(dict(spec_admission.project_spec_files(tree)))
+    return layout if layout.sliced else None
 
 
 def _pure_fix(draft: dict, target: dict, target_pin: dict, default_pin: dict, specs: Path,
-              project: str, pin: str, index: dict, gh: Gh) -> dict:
+              project: str, pin: str, layout: spec_layout.SpecLayout, gh: Gh) -> dict:
     repo = Path(target["repo"])
     if _absolute(default_pin["repo"], "target_default.repo") != repo:
         raise ValueError("target_default repo differs from the integration target")
@@ -898,11 +898,11 @@ def _pure_fix(draft: dict, target: dict, target_pin: dict, default_pin: dict, sp
     if not _ancestor(repo, default, target_pin["commit"].lower()):
         raise ValueError("verified default-branch snapshot must be an ancestor of the integration base")
     cited = {int(match[1]) for item in draft["acceptance_criteria"] if (match := _AC_ID.fullmatch(item["criterion_id"]))}
-    rows = [row for row in index["features"] if any(row["band"][0] <= req <= row["band"][1] for req in cited)]
-    if not cited or any(not any(row["band"][0] <= req <= row["band"][1] for row in rows) for req in cited):
+    rows = [feat for feat in layout.features if any(feat.band[0] <= req <= feat.band[1] for req in cited)]
+    if not cited or any(not any(feat.band[0] <= req <= feat.band[1] for feat in rows) for req in cited):
         raise ValueError("pure fix must cite acceptance criteria owned by mapped features")
     tree = spec_admission._ProjectTree(specs, project, pin)
-    basis = {"source": {"component_root": target["integration_branch"]}, "edited_features": [row["id"] for row in rows],
+    basis = {"source": {"component_root": target["integration_branch"]}, "edited_features": [feat.id for feat in rows],
              "verify_only_features": [], "transfers": {}, "preserve": []}
     snapshot = _authority_snapshot(repo, default, specs, tree, project, basis, gh)
     if any(row.get("ref") != f"Specs@{pin}" for row in snapshot["features"].values()):
@@ -1053,14 +1053,14 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if (draft != request(draft.get("objective"), spec_pin, target_pin, planned)
                 or work.validate_draft(draft, work_id=work_id)):
             raise ValueError("invalid fixed BUILD planning draft")
-        if _opted_map(specs, project, sha):
+        if _opted_layout(specs, project, sha):
             raise ValueError("build_plan is not available for slice projects")
-    opted_map = _opted_map(specs, project, sha) if name == "build" and "scope_ref" not in build_inputs else None
-    if planned is not None and (opted_map or "scope_ref" in build_inputs):
+    opted_layout = _opted_layout(specs, project, sha) if name == "build" and "scope_ref" not in build_inputs else None
+    if planned is not None and (opted_layout or "scope_ref" in build_inputs):
         raise ValueError("Slice BUILD cannot use a build plan")
-    if opted_map and build_inputs.get("change_level") != "none":
-        raise ValueError("an opted-in feature map requires scope_ref for a BUILD change")
-    default_pin = _default_pin(content, required="scope_ref" in build_inputs or opted_map is not None)
+    if opted_layout and build_inputs.get("change_level") != "none":
+        raise ValueError("an opted-in feature layout requires scope_ref for a BUILD change")
+    default_pin = _default_pin(content, required="scope_ref" in build_inputs or opted_layout is not None)
     contract = core.load_adopted_core(base / "Core", op_root / "config/core-adoption.json")
     bindings = registry.scope_bindings(reg.bindings, team["roles"])
     resolution = {"project": project, "team": team, "team_digest": team_digest,
@@ -1126,9 +1126,9 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
                 contract_base = target_pin["commit"].lower()
                 resolution["page_roots"] = _page_roots(resolution["target"], contract_base)
             _require_current_review(specs, project, sha, base, contract_base)
-        elif opted_map:
+        elif opted_layout:
             resolution["authority_snapshot"] = _pure_fix(
-                draft, resolution["target"], target_pin, default_pin, specs, project, sha, opted_map, gh,
+                draft, resolution["target"], target_pin, default_pin, specs, project, sha, opted_layout, gh,
             )
             resolution["input_pins"]["target_default"] = default_pin
             _require_current_review(specs, project, sha, base, target_pin["commit"].lower(),

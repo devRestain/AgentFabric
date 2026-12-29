@@ -17,7 +17,7 @@ from productforge.gate import spec_digest
 from productforge.integration_plan import USAGE_LIMITED, open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
-    FEATURE_MAP_PATH, _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, last_outline_approval, parse_cycles,
+    _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, last_outline_approval, parse_cycles,
     parse_decisions, parse_directions, parse_questions, queued_adjustments,
 )
 
@@ -63,9 +63,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     questions = parse_questions(project_dir)
     spec = project_dir / "spec"
     index = spec / "Outline.md"
-    feature_map = spec / FEATURE_MAP_PATH
-    if spec.is_symlink() or index.is_symlink() or feature_map.is_symlink():
-        raise ValueError("spec/, spec/Outline.md and the feature map must not be symbolic links")
+    if spec.is_symlink() or index.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
+        raise ValueError("spec/ must not contain symbolic links")
 
     last_approval = last_outline_approval(directions)
     approved_n = last_approval["n"] if last_approval else 0

@@ -194,7 +194,8 @@ async def test_invalid_state_rejected_before_logging(tmp_path, mutate):
 def cli(tmp_path, monkeypatch):
     """Supply pinned specification files and acceptance criteria without a Git repository."""
     acceptance = ModuleType("productforge.acceptance")
-    files = [("demo/spec/main.md", b"## REQ-1: Sort\n## REQ-2: Export\n")]
+    files = [("demo/spec/features/1-sort/REQ-1-sort.md", b"# REQ-1: Sort\n"),
+             ("demo/spec/features/1-sort/REQ-2-export.md", b"# REQ-2: Export\n")]
     criteria = {
         "AC-1-1": {"id": "AC-1-1", "req": "REQ-1", "text": "Sorted", "verify": "Observe order",
                    "command": None, "expected": "Observe order"},
@@ -272,6 +273,6 @@ def test_cli_rejects_bad_sha_before_reading_commit(cli):
 
 
 def test_requirement_parser_excludes_fenced_example():
-    files = [("spec/a.md", b"~~~md\n## REQ-99: Example\n~~~\n## REQ-1: Real\n"),
-             ("spec/b.md", b"```\n## REQ-98: Example\n```\n## REQ-2: Real too\n")]
+    files = [("spec/features/1-a/REQ-1-real.md", b"~~~md\n# REQ-99: Example\n~~~\n# REQ-1: Real\n"),
+             ("spec/features/1-a/REQ-2-real.md", b"```\n# REQ-98: Example\n```\n# REQ-2: Real too\n")]
     assert lanes._requirements(files) == [{"id": "REQ-1", "title": "Real"}, {"id": "REQ-2", "title": "Real too"}]

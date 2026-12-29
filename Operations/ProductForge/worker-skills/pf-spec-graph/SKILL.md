@@ -4,120 +4,103 @@ description: Write, change or review a ProductForge specification as a graph of 
 ---
 # Specification graph
 
-A specification is a set of small nodes. Each decision is written once, in the node that owns it. Every other place links to that node and
-does not repeat it. The links are the graph: code reads them to find missing connections and to choose what a review must read. Links added
-to text that still repeats the value are worthless, so remove the repetition first.
+A specification is a four-level graph where **one file is one node** (except external rules, which stay rows of one table in `외부-규칙.md`). Each decision is written once in the node that owns it; every other place links to that node without repeating it. Code reads the links to catch missing connections and choose what each turn reads. Links added to text that still repeats the value are worthless—remove the repetition first.
 
-## Nodes
+## Four-level layout and nodes
 
-| Node | Where | Form |
+Every file under `<project>/spec/` uses NFC Hangul, ASCII letters, digits and hyphens, starts with YAML front matter carrying its layer tag, and opens its body with `# <제목>`.
+
+| Level / Node | Path | Front matter & form |
 |---|---|---|
-| Owner item | features, decisions, situations and scope cells on `index.md`, in the forms `pf-spec-author` defines | `page:<key>`; no visible ID. A feature's key is its linked feature ID or unlinked name; other items use the name without markup, and a situation also drops a closing comma, period or colon. A feature also depends on the text of its chapter. Names must be nonempty and unambiguous. |
-| Requirement | `features/<fid>/requirements.md` | `## REQ-<n>: <제목>` within its band, one intent sentence, `근거:` lines, then `- AC-<n>-<m>: <기준>` with `  - Verify: <검증 방법>` |
-| Fact | `features/<fid>/facts.md`, or `contracts/index.md` when no feature owns it | `### F-<n>`, then `**<이름>.** <한 문장>`, optional short prose or one table, optional `별명:` line |
-| External rule | a row of `external.md` | `X-<n>` in the first cell, pinned `contract-id/pointer` in the second, then the rule and a link to the node that acts on it |
-| Section | remaining Markdown under `spec/` | `path#heading` for each other `##` section; the opening text is also a node |
-| Decision | accepted ADR | `ADR-<n>`; cite it in plain text |
+| Outline (`Outline.md`) | `Outline.md` | `tags: [층/outline]`. `## 기능` table (`기능 | 하는 일 | 위치`) and numbered chapters (`## 1. …`) naming features `기능 n`. Never links `REQ-*` or `기준-*`. |
+| Feature | `features/<n>-<이름>/<n>-<이름>.md` | `id: <kebab-case>`, `reqs: REQ-<lo>..REQ-<hi>`, optional `authority: specs|target`, `tags: [층/기능]`. Links its `REQ-*` files. |
+| Requirement | `features/<n>-<이름>/REQ-<m>-<이름>.md` | `tags: [층/요구사항]`. `# REQ-<m>: <제목>` inside its feature's `reqs` band, one intent sentence, `근거: Outline <k>장` (and optional `ADR-<n>`), `- AC-<m>-<k>: <기준>`, `  - Verify: <검증 방법>`, optional `## 세부`. |
+| Rule (`기준`) | `features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md` | `tags: [층/기준]`. `# 기준-<n>-<nn>: <제목>`, short rule statement or small table, optional `코드 이름:` line claiming backticked identifiers. |
+| Terms | `용어.md` | `tags: [층/용어]`. ≤ 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` and `## 헷갈리기 쉬운 말`. |
+| External rule | a row of `외부-규칙.md` | `tags: [층/외부-규칙]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
+| Decision | accepted `decisions/ADR-<n>.md` | `ADR-<n>`; cite it in plain text (including on `근거:` lines). |
 
-An AC belongs to its REQ and is not a node. Keep REQ/AC IDs stable; do not reuse retired IDs. `details/<name>.md` holds long content needed by one REQ. F numbers are unique only in their file; IDs are `<fid>/F-<n>` or `shared/F-<n>`. A feature with no facts needs no `facts.md`.
+An AC belongs to its REQ and is not a separate node. Keep REQ, AC and 기준 IDs stable; do not reuse retired IDs. A single REQ file over **30 KB** is reported as a soft-limit note to split at the next Outline adjustment—never an automatic failure.
 
-Use relative links with readable text and short ID anchors: `[현재 반납 예정일](../loan/facts.md#f-2)`, `requirements.md#req-21`, `../../external.md#x-1` (from a feature directory). Write one plain `근거: <이름>` line per owner item, using the exact displayed name as in the table above.
+Use relative links with readable text: `[전체 대상 인계 표기](../3-경험-종합/기준/기준-3-04-전체-대상-인계-표기.md)`, `REQ-21-중단-복구.md`, `../../외부-규칙.md#x-1` (from a feature directory). Write `근거: Outline <k>장` (or comma-separated `Outline <k>장, ADR-<n>`) in every REQ file.
 
-**The Outline is the one exception to single definition.** The owner approves values there, so an item states the value the owner chose in
-plain words and links the node that owns it. The two must agree; changing such a value changes the Outline and needs the owner. Never put a
-number in the Outline that the owner did not choose.
+**The Outline is the one exception to single definition.** The owner approves values there, so `Outline.md` states owner-chosen values in plain words while the owning node defines the exact contract. The two must agree; never put a number in `Outline.md` that the owner did not choose.
 
-## What becomes a fact
+## What becomes a `기준`
 
-Make a fact when two or more requirements, or another feature, depend on the same decision: a field and its allowed values, a state, a code,
-a limit, a period, an order, who may act, or what happens to an item in a given situation.
+Create a `기준` file when **two or more REQs** (in the same feature or across features) depend on the same decision: a field and its allowed values, a state, a code, a limit, a period, an order, who may act, or what happens in a given situation.
 
-- **One fact is one decision that can change alone.** If half of it could change without the other half, split it.
-- **Name the decision, not the topic.** `거절 영수증의 내용` is a fact; `영수증 관련 규칙` is a folder.
-- **Keep it short:** about 400 characters or one small table. A longer one is usually several facts.
+- **One `기준` is one decision that can change alone.** If half of it could change without the other half, split it.
+- **Name the decision, not the topic.** `거절 영수증의 내용` is a rule; `영수증 관련 규칙` is a folder.
+- **Keep it short:** a few sentences or one small table.
 - **The owner is the feature that would have to change its behaviour** if the decision changed. A consumer never owns it.
-- **Users are requirements that link to the fact.** Links from other facts, `external.md` or the Outline do not count. A hand-off between two
-  features always counts as two users, even when only one requirement reads it.
-- **Used by one requirement only:** leave it in that requirement or its `details/`, also when the Outline shows the value.
-- **Avoid hubs.** A general principle that every feature would link to belongs once in `contracts/index.md`; link it only where a requirement tests
-  it. Every change to a hub sends all its users back to review.
-- **`별명:` claims names.** List comma-separated aliases, with code identifiers in backticks. Names and aliases belong to one fact only. Elsewhere a backticked alias needs the link to its fact in the same list item, table row or paragraph. If REQs or details of two features use the same backticked identifier, give it an owning fact unless it is a JSON literal, feature ID or pinned external name. Drop the backticks instead of claiming an ordinary word or tool name, such as `status` or `pytest`.
+- **Users are REQ files that link to the `기준`.** Links from other `기준`, `외부-규칙.md`, or feature overviews do not count. A `기준` used by `< 2` REQs is reported as a note to fold back into its single REQ.
+- **Used by one REQ only:** keep it inside that REQ (under `## 세부` if long).
+- **Avoid hubs.** Put a rule where it is owned; link it only where a REQ relies on it.
+- **`코드 이름:` claims code identifiers.** List comma-separated backticked code names. Every code name is unique across all `기준` `코드 이름:` lines and the `코드` column of `용어.md`. Elsewhere a backticked claimed code name needs a link to its `기준` in the same item, row or paragraph. If two features' REQs use the same backticked identifier, give it an owning `기준` unless it is a JSON literal, feature ID, or pinned external contract name. Drop the backticks instead of claiming an ordinary word or tool name (`status`, `pytest`).
 
 ## Writing a new specification
 
-1. Ground every REQ in the owner items it serves. Cover every linked feature with a REQ in its feature. Without slices, also cover every decision and situation item. Other uncovered items are for review, not automatic failures. Report missing authority or coverage instead of inventing it.
-2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns
-   it. Write those decisions as facts first. When the task supplies an outline of existing facts, search it and reuse one that already
-   decides the matter. When the task says who defines a name, follow it. Otherwise define a shared name in your own `facts.md` unless an
-   earlier feature or a shared file already defines it, and report the choice in your result. Unclear ownership of a name is not an Outline proposal; code reports duplicate definitions.
-3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the fact in that
-   sentence and do not repeat the value, even in Verify or in an example. Give a command-checkable or observable Verify with an expected result. Only a leading code span starting with `$ ` runs, e.g. ``Verify: `$ python3 -m unittest tests.test_x` passes.`` The command after `$ ` must exit 0. Express expected failure inside it (`` `$ ! cmd` ``); chain checks with `&&` so a failure cannot be masked, and avoid pipes, which hide it, or start with `set -o pipefail;`. All other spans are prose. Describe boundaries relative to the fact: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
-4. Read each supplied external contract rule by rule. Add an `external.md` row for a rule the product states, narrows or departs from; that row is
-   the only place the specification defines that rule. The node includes the row and the text resolved at the pinned commit. Write one `위임:` line per contract for all other rules. If an unstated case needs product behavior, handle it under step 5.
-5. When the inputs leave a case open, choose the simplest behaviour that keeps the Outline true and report the choice with its reason. If
-   the answer would change the Outline, do not choose; return the question.
-6. Read your nodes alone, without the neighbours. A fact must make sense by itself; an AC must make sense with only the facts it links.
+1. Ground every REQ in `근거: Outline <k>장` (plus any accepted `ADR-<n>`). Every Outline chapter must be cited by at least one REQ. Report missing authority or coverage instead of inventing it.
+2. Before writing any AC, walk each hand-off between requirements and features: what is passed, its values, its failure cases, and who owns it. Write shared rules as `기준` files first. Reuse existing `기준` from `ctx/outline.md`. When `defines` in `ctx/task.json` assigns a code name to your feature, define it via `코드 이름:` in a `기준` file under `work/기준/`.
+3. Write each AC as one behaviour and one observation. Where it needs a shared value, list, code, order or exception, link the `기준` file in that sentence and do not repeat the value, even in Verify or an example. Give a command-checkable or observable Verify with an expected result. Only a leading code span starting with `$ ` runs, e.g. ``Verify: `$ python3 -m unittest tests.test_x` passes.`` The command after `$ ` must exit 0. Express expected failure inside it (`` `$ ! cmd` ``); chain checks with `&&` and avoid unguarded pipes (or start with `set -o pipefail;`). Describe boundaries relative to the `기준`: "한도까지는 받아들이고 한 번 더 요청하면 거절한다".
+4. Read each supplied external contract rule by rule. Add an `외부-규칙.md` row for a rule the product states, narrows or departs from; write one `위임: <contract-id>` line per contract for all other rules.
+5. When inputs leave a case open, choose the simplest behaviour that keeps `Outline.md` true and report the choice with its reason. If the answer would change `Outline.md`, return a question instead.
+6. Read each node alone: a `기준` must make sense by itself; an AC must make sense with only the `기준` it links.
 
 ## Changing a specification
 
-1. Find the owning node and change it there. A feature writer defines facts only in their own `facts.md`, uses the staged outline and linked nodes as read-only context and returns changes elsewhere in `outline_proposals`. Do not write local variants.
-2. Check the staged users still hold. Fix any within scope and repeat from each node you change; report affected users outside scope.
-3. When a fact changes meaning, keep the ID only if it still answers the same question. Otherwise retire the ID and create a new node.
-4. When two places disagree, do not merge them silently. Record both statements with their locations and what you wrote. Decide only what the
-   task lets you decide; otherwise return the question.
+1. Find the owning node and change it there. A feature writer edits only its own `work/` directory (`<n>-<이름>.md`, `REQ-*.md`, `기준/기준-*.md`), reads `ctx/outline.md` and `ctx/nodes/` read-only, and returns changes elsewhere in `outline_proposals`. Do not write local variants.
+2. Check staged users still hold. Fix any within scope and report affected users outside scope.
+3. When a `기준` changes meaning, keep its ID only if it still answers the same question; otherwise retire the ID and create a new `기준`.
+4. When two places disagree, do not merge them silently. Record both statements with their locations and what you wrote. Decide only what the task lets you decide; otherwise return a question.
 
 ### Shared repair in a Cycle
 
-Use only the listed directions and structural errors as your task. Read the project `spec/`,
-`brief.md`, accepted decisions and supplied external references as needed; do not use other projects
-or Git history. Read the approved Outline and relevant decisions before changing a shared rule.
-Edit only `editable_files`. Do not edit the Outline, feature list or any feature file, and do not
-stage or commit. Keep every existing REQ in its band; only change bands for features named by that
-map direction. Work on the owning node, keep its citations accurate, and leave feature edits to their
-writers. If you cannot make a listed repair, leave that text unchanged and explain the obstacle in
-one short Korean summary. On a corrective turn, fix the reported errors, including undoing any
-of your own edits outside `editable_files`.
+Use only the listed directions and structural errors as your task. Read the project `spec/`, `brief.md`, accepted decisions and supplied external references as needed; do not use other projects or Git history. Edit only `editable_files` (`spec/용어.md` and `spec/외부-규칙.md`). Do not edit `Outline.md` or any feature file, and do not stage or commit. Leave feature edits to their writers. If you cannot make a listed repair, leave that text unchanged and explain the obstacle in one short Korean summary. On a corrective turn, fix the reported errors, including undoing any edits outside `editable_files`.
 
 ## Example
 
 Repeated decision (wrong): both features state the value, and they already differ.
 
 ```markdown
-<!-- experience-synthesis -->
+<!-- REQ-42 -->
 - AC-42-3: 전체 대상이면 `affected_operations`를 생략하거나 빈 배열로 둔다.
-<!-- release-review -->
+<!-- REQ-61 -->
 - AC-61-7: 전체 대상 초안은 `affected_operations`가 생략되거나 `null`일 때만 받는다.
 ```
 
-Single definition (right): one node decides, both requirements link to it.
+Single definition (right): one `기준` file decides, both REQs link to it.
 
 ```markdown
-<!-- experience-synthesis/facts.md -->
-### F-4
-**전체 대상의 인계 표기.** 전체 대상이면 `affected_operations`를 생략하거나 빈 배열로 둔다. 다른 값은 범위 오류다.
-별명: `affected_operations`
+<!-- features/3-경험-종합/기준/기준-3-04-전체-대상-인계-표기.md -->
+---
+tags: [층/기준]
+---
+# 기준-3-04: 전체 대상의 인계 표기
 
-<!-- experience-synthesis/requirements.md -->
-- AC-42-3: 전체 대상 개선안을 [인계 표기](facts.md#f-4)대로 넘긴다.
-  - Verify: 전체 대상 개선안을 한 건 만들어 다음 단계에 전달된 표기가 규칙을 따르는지 확인한다.
-<!-- release-review/requirements.md -->
-- AC-61-7: [인계 표기](../experience-synthesis/facts.md#f-4)에 맞는 초안만 검토 목록에 올린다.
+전체 대상이면 `affected_operations`를 생략하거나 빈 배열로 둔다. 다른 값은 범위 오류다.
+
+코드 이름: `affected_operations`
+
+<!-- features/3-경험-종합/REQ-42-개선안-인계.md -->
+- AC-42-3: 전체 대상 개선안을 [전체 대상의 인계 표기](기준/기준-3-04-전체-대상-인계-표기.md)대로 넘긴다.
+  - Verify: 전체 대상 개선안을 한 건 만들어 다음 단계에 전달된 표기가 기준을 따르는지 확인한다.
+
+<!-- features/4-배포-검토/REQ-61-검토-목록.md -->
+- AC-61-7: [전체 대상의 인계 표기](../3-경험-종합/기준/기준-3-04-전체-대상-인계-표기.md)에 맞는 초안만 검토 목록에 올린다.
   - Verify: 허용되는 표기마다 한 건씩과 범위 오류 한 건을 넣어, 허용된 것만 목록에 나오는지 확인한다.
 ```
 
 ## Reviewing
 
-- In a change review, start with the changed and deleted nodes, then their incoming and outgoing neighbours before and after the change. Use the outline to spot possible conflicts with unlinked nodes. Open one when you can name a concern, and check the neighbours of any node that also needs a change.
-- Report as findings: a decision stated in two places, a value repeated beside its link, a link whose text claims something the fact does not
-  say, a missing link you can name, an external rule whose target does not act on it, an Outline value that differs from its node, and lost behaviour or
-  an unreported merge after a rewrite.
-- A new node has never been reviewed. Read all of it, including its details.
-- A passing structure check proves that links exist, not that the statements are true.
+- Start with changed and deleted nodes, then their incoming and outgoing neighbours before and after the change. Use `outline.md` to spot conflicts with unlinked nodes; open one when you can name a concern.
+- Report as findings: a decision stated in two places, a value repeated beside its link, a link whose text claims something the `기준` does not say, a missing link you can name, an external rule whose target does not act on it, an Outline value that differs from its node, and lost behaviour or an unreported merge after a rewrite.
+- A new node has never been reviewed; read all of it. A passing structure check proves that links exist, not that the statements are true.
 
 ## Before you report
 
-- Shared values, lists and codes are defined only in their owning nodes; any Outline value agrees with its link.
-- Each fact has one owner, one decision, and at least two users or a user in another feature.
-- Each AC can be read with only the facts it links.
-- The task result lists every merge of differing statements, every choice you made for an open case and every open question. The specification
-  itself holds only the current decision.
+- Shared values, lists and code names are defined only in their owning `기준` (or `용어.md`); any Outline value agrees with its owning node.
+- Each `기준` has one owner, one decision, and at least two REQ users.
+- Each AC can be read with only the `기준` and external rules it links.
+- The task result lists every merge of differing statements, every choice you made for an open case and every open question.

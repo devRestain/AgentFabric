@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import re
 from typing import Any
 
-from productforge import specs
+from productforge import spec_layout
 
 ALLOWED_MODES = frozenset({"focused", "micro"})
 _FEATURE_ID_PATTERN = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
@@ -51,18 +51,36 @@ def _validate_feature_id(value: Any, label: str) -> str:
     return value
 
 
-def _parse_spec_path(value: Any) -> tuple[str, str | None]:
-    """Validate an exact project-relative spec Markdown path and extract feature id if any."""
+def _parse_spec_path(
+    value: Any,
+    *,
+    layout: spec_layout.SpecLayout | None = None,
+    feature_dirs: Mapping[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Validate an exact project-relative spec Markdown path and extract feature id or dir if any."""
     if not isinstance(value, str):
         raise ValueError(f"edit.path must be a string: {value!r}")
     if value.startswith("spec/"):
-        rel = value[len("spec/") :]
-        if specs.SPEC_PATH_RE.fullmatch(rel):
-            return value, specs.feature_of_spec_path(rel)
+        rel = value[len("spec/"):]
+        parsed = spec_layout.classify(rel)
+        if parsed is not None:
+            if parsed.feature_dir is None:
+                return value, None
+            if layout is not None:
+                fid = layout.feature_of_path(value)
+                if fid is None:
+                    raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
+                return value, fid
+            if feature_dirs:
+                for fid, directory in feature_dirs.items():
+                    if parsed.feature_dir == directory:
+                        return value, fid
+                raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
+            return value, parsed.feature_dir
     raise ValueError(
-        "edit.path must be spec/Outline.md, spec/map.md, spec/choices.md, spec/용어.md, spec/external.md, "
-        "spec/contracts/<name>.md, spec/background/<name>.md, spec/features/<fid>/index.md, "
-        f"spec/features/<fid>/requirements.md, spec/features/<fid>/facts.md or spec/features/<fid>/details/<name>.md: {value!r}"
+        "edit.path must be spec/Outline.md, spec/용어.md, spec/외부-규칙.md, "
+        "spec/features/<n>-<이름>/<n>-<이름>.md, spec/features/<n>-<이름>/REQ-<m>-<이름>.md "
+        f"or spec/features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md: {value!r}"
     )
 
 
@@ -74,14 +92,20 @@ def _validate_line_span(start: Any, end: Any) -> tuple[int, int]:
     return start, end
 
 
-def _normalize_edit(raw_edit: Any, *, require_issue: bool) -> tuple[dict[str, Any], str | None]:
+def _normalize_edit(
+    raw_edit: Any,
+    *,
+    require_issue: bool,
+    layout: spec_layout.SpecLayout | None = None,
+    feature_dirs: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Any], str | None]:
     if not isinstance(raw_edit, Mapping):
         raise ValueError("each edit must be an object")
     required = _EDIT_KEYS if require_issue else _CHECK_EDIT_REQUIRED_KEYS
     optional = frozenset() if require_issue else frozenset({"issue"})
     _validate_keys(raw_edit, required, "edit", optional=optional)
 
-    path, fid = _parse_spec_path(raw_edit["path"])
+    path, fid = _parse_spec_path(raw_edit["path"], layout=layout, feature_dirs=feature_dirs)
     start, end = _validate_line_span(raw_edit["start"], raw_edit["end"])
     normalized: dict[str, Any] = {"path": path, "start": start, "end": end}
     if require_issue or "issue" in raw_edit:
@@ -124,7 +148,12 @@ def _find_subsequence(haystack: list[str], needle: list[str], start: int) -> int
     return None
 
 
-def validate_scope(raw: dict[str, Any]) -> dict[str, Any]:
+def validate_scope(
+    raw: dict[str, Any],
+    *,
+    layout: spec_layout.SpecLayout | None = None,
+    feature_dirs: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """Validate and return a normalized copy of a bounded Scope payload.
 
     Callers remain responsible for verifying that ``base_commit`` exists in Git
@@ -151,9 +180,10 @@ def validate_scope(raw: dict[str, Any]) -> dict[str, Any]:
     spans_by_path: dict[str, list[tuple[int, int]]] = {}
     edited_features: set[str] = set()
     has_shared_edit = False
+    resolved_ids = layout is not None or bool(feature_dirs)
 
     for raw_edit in raw_edits:
-        edit, fid = _normalize_edit(raw_edit, require_issue=True)
+        edit, fid = _normalize_edit(raw_edit, require_issue=True, layout=layout, feature_dirs=feature_dirs)
         edits.append(edit)
         spans_by_path.setdefault(edit["path"], []).append((edit["start"], edit["end"]))
         if fid is None:
@@ -175,11 +205,14 @@ def validate_scope(raw: dict[str, Any]) -> dict[str, Any]:
     if not edits and not verify:
         raise ValueError("scope plan must not be wholly empty")
 
-    missing_verify = sorted(edited_features - verify.keys())
-    if missing_verify:
-        raise ValueError(
-            f"scope.verify must include every edited feature: missing {', '.join(missing_verify)}"
-        )
+    if resolved_ids:
+        missing_verify = sorted(edited_features - verify.keys())
+        if missing_verify:
+            raise ValueError(
+                f"scope.verify must include every edited feature: missing {', '.join(missing_verify)}"
+            )
+    elif edited_features and len(verify) < len(edited_features):
+        raise ValueError("scope.verify must include every edited feature")
 
     if mode == "micro":
         if not edits:
@@ -190,9 +223,12 @@ def validate_scope(raw: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"micro scope must target exactly one feature, got {sorted(edited_features)}"
             )
-        target_fid = next(iter(edited_features))
-        if set(verify.keys()) != {target_fid}:
-            raise ValueError(f"micro scope verify must contain only {target_fid!r}")
+        if resolved_ids:
+            target_fid = next(iter(edited_features))
+            if set(verify.keys()) != {target_fid}:
+                raise ValueError(f"micro scope verify must contain only {target_fid!r}")
+        elif len(verify) != 1:
+            raise ValueError(f"micro scope verify must contain only one feature, got {sorted(verify)}")
 
     return {
         "mode": mode,

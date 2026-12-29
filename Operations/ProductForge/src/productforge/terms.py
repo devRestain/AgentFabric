@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from productforge import specs
+from productforge import spec_layout, specs
 from productforge.source_pin import _git
 
 MAX_BYTES = 5 * 1024
@@ -45,12 +45,24 @@ def none(project: str) -> Terms:
     return Terms(project, "", NO_TERMS)
 
 
-def parse(text: str) -> dict[str, tuple[str, ...]]:
-    """Return each used word with its unused words, or raise ValueError with every problem."""
-    source = f"spec/{specs.TERMS_PATH}"
+def _body_with_offset(text: str) -> tuple[list[str], int]:
+    """Strip YAML front matter if present and return (body_lines, 0-based line offset)."""
+    raw = text.replace("\r\n", "\n")
+    if raw.startswith("---\n"):
+        try:
+            _, body, start = spec_layout.split_front_matter(f"spec/{spec_layout.TERMS_PATH}", raw)
+            return body.split("\n"), start - 1
+        except ValueError:
+            pass
+    return raw.splitlines(), 0
+
+
+def parse_rows(text: str) -> tuple[dict[str, tuple[str, ...]], dict[str, int]]:
+    """Parse terms table, returning (used_word -> unused_words, code_name -> 1-based line)."""
+    source = f"spec/{spec_layout.TERMS_PATH}"
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise ValueError(f"{source}: 5 KB를 넘습니다. 뜻을 짧게 줄여 주세요.")
-    lines = text.splitlines()
+    lines, offset = _body_with_offset(text)
     visible, _ = specs._markdown(lines)
     blocks: list[list[tuple[int, str]]] = []
     for number, line in visible:
@@ -67,25 +79,48 @@ def parse(text: str) -> dict[str, tuple[str, ...]]:
         raise ValueError(f"{source}: 표 다음에 '## {AMBIGUOUS}' 절이 하나 있어야 합니다.")
     problems: list[str] = []
     words: dict[str, tuple[str, ...]] = {}
+    codes: dict[str, int] = {}
     for number, line in blocks[0][2:]:
+        file_line = number + offset
         cells = specs._cells(line, source)
         if len(cells) != len(HEADER) or not cells[0] or not cells[1]:
-            problems.append(f"{source}:{number}: 칸은 다섯 개여야 하고 '쓰는 말'과 '뜻'은 비울 수 없습니다.")
+            problems.append(f"{source}:{file_line}: 칸은 다섯 개여야 하고 '쓰는 말'과 '뜻'은 비울 수 없습니다.")
             continue
         if cells[0] in words:
-            problems.append(f"{source}:{number}: '{cells[0]}'을(를) 두 번 적었습니다.")
+            problems.append(f"{source}:{file_line}: '{cells[0]}'을(를) 두 번 적었습니다.")
         words[cells[0]] = tuple(word for part in cells[2].split(",") if (word := part.strip()))
+        for match in specs._INLINE_CODE.finditer(cells[4]):
+            name = match[2].strip()
+            if not name:
+                continue
+            if name in codes:
+                problems.append(f"{source}:{file_line}: 코드 이름 '{name}'을(를) 두 번 적었습니다.")
+            else:
+                codes[name] = file_line
     for word in sorted(words.keys() & {unused for row in words.values() for unused in row}):
         problems.append(f"{source}: '{word}'이(가) 쓰는 말과 쓰지 않는 말에 모두 있습니다.")
     if problems:
         raise ValueError("\n".join(problems))
-    return words
+    return words, codes
+
+
+def parse(text: str) -> dict[str, tuple[str, ...]]:
+    """Return each used word with its unused words, or raise ValueError with every problem."""
+    return parse_rows(text)[0]
+
+
+def code_names(text: str) -> dict[str, int]:
+    """Return {code_name: 1-based line} declared in the terms table, or {} when malformed."""
+    try:
+        return parse_rows(text)[1]
+    except ValueError:
+        return {}
 
 
 def failures(content: bytes) -> list[str]:
     """Structure problems of the terms file, for the Outline check."""
     try:
-        parse(specs._decode(f"spec/{specs.TERMS_PATH}", content))
+        parse(specs._decode(f"spec/{spec_layout.TERMS_PATH}", content))
     except ValueError as error:
         return str(error).splitlines()
     return []
@@ -93,7 +128,7 @@ def failures(content: bytes) -> list[str]:
 
 def read(repo: str | Path, project: str, commit: str) -> Terms:
     """Return the terms at an exact Specs commit; missing or invalid terms stop the turn."""
-    path = f"{project}/spec/{specs.TERMS_PATH}"
+    path = f"{project}/spec/{spec_layout.TERMS_PATH}"
     found = _git(repo, "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}")
     if found.returncode:
         raise TermsError(f"용어 문서가 없어 작업을 시작하지 않았습니다: {commit[:12]}의 {path}")
@@ -129,14 +164,15 @@ def _pattern(word: str) -> re.Pattern[str]:
 
 
 def _prose(text: str) -> dict[int, str]:
-    """Lines outside fences and block quotes, without code spans, link targets and quotations."""
+    """Lines outside front matter, fences and block quotes, without code spans, link targets and quotations."""
+    lines, offset = _body_with_offset(text)
     prose = {}
-    for number, line in specs._markdown(text.splitlines())[0]:
+    for number, line in specs._markdown(lines)[0]:
         if line.lstrip().startswith(">") or specs._DEFINITION.fullmatch(line):
             continue
         for pattern in (specs._INLINE_CODE, _LINK_TARGET, _QUOTED):
             line = pattern.sub(" ", line)
-        prose[number] = line
+        prose[number + offset] = line
     return prose
 
 
@@ -171,10 +207,10 @@ def added_uses(words: Mapping[str, tuple[str, ...]], path: str, before: str, aft
 
 def added_failures(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> list[str]:
     """Check one turn's `spec/`-relative files against the terms of the tree it leaves."""
-    if specs.TERMS_PATH not in after or failures(after[specs.TERMS_PATH]):
+    if spec_layout.TERMS_PATH not in after or failures(after[spec_layout.TERMS_PATH]):
         return []  # The Outline check reports missing or invalid terms.
-    words = parse(after[specs.TERMS_PATH].decode("utf-8"))
+    words = parse(after[spec_layout.TERMS_PATH].decode("utf-8"))
     return [message for path, data in sorted(after.items())
-            if path.endswith(".md") and path != specs.TERMS_PATH and data != before.get(path)
+            if path.endswith(".md") and path != spec_layout.TERMS_PATH and data != before.get(path)
             for message in added_uses(words, f"spec/{path}", before.get(path, b"").decode("utf-8", "replace"),
                                       data.decode("utf-8", "replace"))]

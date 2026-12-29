@@ -10,6 +10,8 @@ import json
 import re
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
+from productforge import spec_layout
+
 NUMBER = r"[1-9][0-9]*"
 FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 DIRECTION_ID = rf"I-{NUMBER}-{NUMBER}"
@@ -170,9 +172,26 @@ def direction_id(cycle: int, position: int) -> str:
     return f"I-{cycle}-{position}"
 
 
-def _feature_path(path: str) -> str | None:
+def _legacy_feature_path(path: str) -> str | None:
     match = re.fullmatch(rf"spec/features/({FEATURE_ID})(?:\.md|/.+)", path)
     return match[1] if match else None
+
+
+def _feature_path(path: str, *, layout: spec_layout.SpecLayout | None = None,
+                  feature_dirs: Mapping[str, str] | None = None) -> str | None:
+    if layout is not None:
+        if fid := layout.feature_of_path(path):
+            return fid
+    if feature_dirs and path.startswith("spec/"):
+        rel = path[5:]
+        for fid, directory in feature_dirs.items():
+            if rel.startswith(f"{directory}/"):
+                return fid
+    if path.startswith("spec/"):
+        parsed = spec_layout.classify(path[5:])
+        if parsed is not None and parsed.feature_slug and spec_layout.FEATURE_ID_RE.fullmatch(parsed.feature_slug):
+            return parsed.feature_slug
+    return _legacy_feature_path(path)
 
 
 def affected_features(direction: Direction | AssignedDirection, findings: Sequence[dict] = ()) -> list[str]:
@@ -185,28 +204,38 @@ def affected_features(direction: Direction | AssignedDirection, findings: Sequen
 
 
 def shared_path(path: str) -> bool:
-    from productforge.specs import SPEC_PATH_RE
-
-    return (path.startswith("spec/") and bool(SPEC_PATH_RE.fullmatch(path[5:]))
-            and path != "spec/Outline.md" and _feature_path(path) is None)
+    return spec_layout.is_shared_spec_path(path)
 
 
 def outline_direction(direction: ReviewDirection) -> bool:
-    return any(change["path"] == "spec/Outline.md" for change in direction["changes"])
+    return any(spec_layout.is_outline_path_or_legacy(change["path"]) for change in direction["changes"])
 
 
-def split_directions(opened: Mapping[str, OpenDirection], *, answered_questions: Iterable[str] = ()) -> tuple[
-    dict[str, OpenDirection], dict[str, OpenDirection],
-]:
+def split_directions(
+    opened: Mapping[str, OpenDirection],
+    *,
+    answered_questions: Iterable[str] = (),
+    layout: spec_layout.SpecLayout | None = None,
+    feature_dirs: Mapping[str, str] | None = None,
+) -> tuple[dict[str, OpenDirection], dict[str, OpenDirection]]:
     """Project the two edit sets without mutating the review's open directions."""
     shared, features = {}, {}
     answered = set(answered_questions)
+
+    def _matches_feature_change(change: Change) -> bool:
+        fid = change["feature"]
+        if not fid:
+            return False
+        if layout is not None or feature_dirs:
+            return _feature_path(change["path"], layout=layout, feature_dirs=feature_dirs) == fid
+        return spec_layout.is_feature_spec_path(change["path"]) or _legacy_feature_path(change["path"]) == fid
+
     for did, row in opened.items():
         if row["outline"] or (row["needs_owner"] and row.get("question_id") not in answered):
             continue
         if edits := [change for change in row["changes"] if shared_path(change["path"])]:
             shared[did] = {**row, "changes": edits}
-        if edits := [change for change in row["changes"] if _feature_path(change["path"]) == change["feature"]]:
+        if edits := [change for change in row["changes"] if _matches_feature_change(change)]:
             features[did] = {**row, "changes": edits, "affected_features": sorted({edit["feature"] for edit in edits})}
         elif not row["changes"] and affected_features(row):
             features[did] = row
@@ -559,11 +588,18 @@ def _cyclic(links: Mapping[str, Iterable[str]]) -> bool:
     return False
 
 
-def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Sequence[str],
-                  shared_names: SharedNames = {}) -> list[ChainStep]:
+def derive_chains(
+    plan: Plan,
+    directions: Mapping[str, Direction],
+    features: Sequence[str],
+    shared_names: SharedNames = {},
+    *,
+    layout: spec_layout.SpecLayout | None = None,
+    feature_dirs: Mapping[str, str] | None = None,
+) -> list[ChainStep]:
     """Give graph composition ordered rows, direct blockers and reference selectors from a checked plan.
 
-    Features run in parallel unless they share a direction or a reference, both use a name that no fact
+    Features run in parallel unless they share a direction or a reference, both use a name that no 기준
     defines yet, or the Manager ordered them. Sharing an owner adjustment is not a reason to wait.
 
     Earlier feature selectors use verified files on pass, otherwise base files;
@@ -594,13 +630,13 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
             for kind, path in citations:
                 if path:
                     references[fid].add((kind, path))
-                    if owner := _feature_path(path):
+                    if owner := _feature_path(path, layout=layout, feature_dirs=feature_dirs):
                         relate(fid, owner, blocking)
     for did, fids in users.items():
         for a, b in combinations(fids, 2):
             relate(a, b, blocking)
         authority = directions[did]["authority"]
-        if authority["kind"] == "feature" and (owner := _feature_path(authority["path"])):
+        if authority["kind"] == "feature" and (owner := _feature_path(authority["path"], layout=layout, feature_dirs=feature_dirs)):
             votes[owner] += 1
     definer = {name: fid for fid, row in rows.items() for name in row.get("defines", [])}
     # These two only order features, so a later one sees the earlier result without being blocked by it.
@@ -631,7 +667,7 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
         remaining.difference_update(component)
         ranked = sorted(component, key=lambda f: (-votes[f], index[f]))
         hints: dict[str, set[str]] = {fid: set() for fid in ranked}
-        # Drop the edge that would close a hint cycle, deterministically in feature-map order.
+        # Drop the edge that would close a hint cycle, deterministically in feature-table order.
         for fid in sorted(component, key=index.__getitem__):
             for other in sorted(component.intersection(rows[fid].get("after", [])), key=index.__getitem__):
                 seen = set()
@@ -649,7 +685,7 @@ def derive_chains(plan: Plan, directions: Mapping[str, Direction], features: Seq
             ranked.remove(fid)
             refs: list[ReferenceRequest] = [{"kind": "feature", "feature": peer} for peer in earlier]
             for kind, path in sorted(references[fid]):
-                owner = _feature_path(path)
+                owner = _feature_path(path, layout=layout, feature_dirs=feature_dirs)
                 refs.append({"kind": kind, "path": path, **({"feature": owner} if owner in earlier else {})})
             result.append(ChainStep(fid, [peer for peer in earlier if peer in blocking[fid]], refs))
             earlier.append(fid)

@@ -69,7 +69,7 @@ def test_status_replays_open_directions_and_shows_latest_goals_deferrals_and_bud
     direction(project, 1, "outline_approve")
     digest = spec_digest(project)
     feature = "search"
-    path = "spec/features/search/requirements.md"
+    path = "spec/features/1-검색/REQ-100-제목으로-찾기.md"
     item = {"resolves": [1], "rule": "검색 규칙을 한곳에서 정합니다.",
             "authority": {"kind": "feature", "path": path, "heading": "REQ-100"}, "references": [],
             "changes": [{"feature": feature, "requirement": "REQ-100", "path": path, "action": "표현을 맞춥니다."}],
@@ -106,6 +106,13 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     repo = init_git_project(vaults, ["search"], approval="")
     project = repo / "demo"
     write(project, "spec/Outline.md", owner_page({"search": "찾기"}))
+    (project / "spec/features/1-search").rename(project / "spec/features/1-찾기")
+    fdoc = project / "spec/features/1-찾기/1-search.md"
+    fdoc.rename(project / "spec/features/1-찾기/1-찾기.md")
+    (project / "spec/features/1-찾기/1-찾기.md").write_text(
+        (project / "spec/features/1-찾기/1-찾기.md").read_text(encoding="utf-8").replace("# 1. search", "# 1. 찾기"),
+        encoding="utf-8",
+    )
     direction(project, 2, "outline_approve")
     digest = spec_digest(project)
     write_cycle(project, 1, digest=digest, approval="D-2")
@@ -135,7 +142,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
 
     # Exercise rendering at the parsed-record boundary.
     parse = specs._parse_cycle_file
-    change = {"feature": "search", "path": "spec/features/search/requirements.md", "requirement": "REQ-100"}
+    change = {"feature": "search", "path": "spec/features/1-search/REQ-100-기본-요구.md", "requirement": "REQ-100"}
 
     def reviewed(n, name, blob):
         cycle = parse(n, name, blob)
@@ -157,7 +164,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     monkeypatch.setattr(specs, "_parse_cycle_file", reviewed)
     assert status.main(args) == 0
     body = capsys.readouterr().out
-    assert "| 기능: 찾기 | 충족 | REQ-100 | 검색 |" in body
+    assert "| 기능: 1. 찾기 | 충족 | REQ-100 | 검색 |" in body
     assert "최종 검토 C-2: 통과" in body and "대신 정한 것\n\n- I-1-1: 정확한 말부터" in body
     assert "아직 해결되지 않은 결정" not in body and "승인 요청 조건: 충족" in body
     assert not status.decided_directions([reviewed(n, f"C-{n}.md", (checkout / f"demo/cycles/C-{n}.md").read_bytes())
@@ -295,8 +302,8 @@ def test_open_question_without_a_requirement(tmp_path):
 
 def test_unfinished_outline_is_reported_but_bad_records_raise(tmp_path):
     project = make_project(tmp_path)
-    write(project, "spec/map.md", "# 미완성\n")
-    assert "기능 지도를 읽을 수 없습니다" in render(project)
+    write(project, "spec/Outline.md", "# 미완성\n")
+    assert "기능 목록을 읽을 수 없습니다" in render(project)
     write(project, "directions/D-1.md", "broken")
     with pytest.raises(ValueError):
         render(project)
@@ -347,7 +354,7 @@ def test_feature_list_uses_the_map_and_overview_title(tmp_path):
     assert "| `search` | REQ-100..REQ-199 | 2 | C-1 통과 | 문서를 찾습니다. |" in features
     assert "| `save-note` | REQ-200..REQ-299 | 1 | C-1 리뷰 횟수 소진 |" in features
 
-    (project / "spec/features/save-note/requirements.md").unlink()
+    (project / "spec/features/2-메모-저장/REQ-200-저장.md").write_text("---\ntags: [층/요구사항]\n---\n## 깨진 제목\n", encoding="utf-8")
     assert "| `save-note` | REQ-200..REQ-299 | 읽을 수 없음 |" in section(render(project), "기능 목록")
 
 

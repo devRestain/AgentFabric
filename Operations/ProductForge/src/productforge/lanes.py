@@ -14,8 +14,8 @@ import sys
 from typing import Any
 from uuid import uuid4
 
-from productforge import system_one, terms
-from productforge.acceptance import acceptance_sources, authority_map
+from productforge import spec_layout, system_one, terms
+from productforge.acceptance import acceptance_sources, authority_layout
 from productforge.config import repo_root, state_root, validate_project_id
 from productforge.executors import api_role
 
@@ -156,8 +156,13 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
     for name, content in files:
         if not name.endswith(".md"):
             continue
+        text = content.decode("utf-8")
+        try:
+            _, body, _ = spec_layout.split_front_matter(name, text)
+        except ValueError:
+            body = text
         fence = None
-        for line in content.decode("utf-8").splitlines():
+        for line in body.splitlines():
             marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
             if fence is not None:
                 if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
@@ -166,7 +171,7 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
             if marker:
                 fence = marker[1]
                 continue
-            match = re.fullmatch(r"## (REQ-[1-9][0-9]*): (\S.*)", line)
+            match = re.fullmatch(r"# (REQ-[1-9][0-9]*): (\S.*)", line)
             if match:
                 if match[1] in requirements:
                     raise ValueError("duplicate requirement")
@@ -203,7 +208,7 @@ def _cli_state(args: argparse.Namespace, *, with_authority: bool = False) -> dic
         "criteria": [{key: item[key] for key in ("id", "text", "verify")}
                      for identifier, item in criteria.items() if identifier in ac_ids],
     }
-    return (state, authority_map(files) is not None) if with_authority else state
+    return (state, authority_layout(files) is not None) if with_authority else state
 
 
 def main(argv: list[str] | None = None) -> int:

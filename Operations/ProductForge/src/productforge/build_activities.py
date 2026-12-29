@@ -12,8 +12,8 @@ from urllib.parse import unquote, urlsplit
 from operationkit.canonical import canonical
 from temporalio import activity
 
-from productforge import branch_locks, config, specs, work_records
-from productforge.acceptance import authority_map, load_spec_files, mapped_sections, parse_acceptance
+from productforge import branch_locks, config, spec_layout, specs, work_records
+from productforge.acceptance import authority_layout, load_spec_files, mapped_sections, parse_acceptance
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
@@ -526,10 +526,17 @@ def target_handoffs(repo: Path, commit: str, component: str) -> tuple[dict, dict
 
 
 def _reference(repo: Path, entries: dict, locator: dict, fid: str, row: dict, *, specs_repo: str,
-               project: str, pin: str, component: str) -> None:
-    expected = {"repo": specs_repo, "project": project, "feature": fid, "ref": pin,
-                "path": f"{project}/spec/{specs.feature_requirements_path(fid)}"}
-    if row != expected:
+               project: str, pin: str, component: str, expected_path: str | None = None) -> None:
+    path_val = row.get("path")
+    if expected_path is not None:
+        valid_path = path_val == expected_path
+    else:
+        spec_prefix = f"{project}/spec/"
+        parsed = (spec_layout.classify(path_val.removeprefix(spec_prefix))
+                  if isinstance(path_val, str) and path_val.startswith(spec_prefix) else None)
+        valid_path = parsed is not None and parsed.kind == "feature"
+    expected = {"repo": specs_repo, "project": project, "feature": fid, "ref": pin, "path": path_val}
+    if not valid_path or row != expected:
         raise ValueError(f"{fid}: target reference must match the exact Specs repo/project/feature/pin/path")
     path = locator["path"]
     start, end, lines = _section(_document(repo, entries, path), locator["section"])
@@ -564,20 +571,19 @@ def _reference(repo: Path, entries: dict, locator: dict, fid: str, row: dict, *,
 
 
 def _feature_acceptance(files: list[tuple[str, bytes]], fid: str) -> dict:
-    name = specs.feature_requirements_path(fid)
-    try:
-        content = dict(files)[name]
-    except KeyError as error:
-        raise ValueError(f"{fid}: missing pinned requirements blob") from error
-    criteria = parse_acceptance([(name, content)])
-    index = authority_map(files)
-    feature = next((row for row in index["features"] if row["id"] == fid), None) if index is not None else None
-    if feature is None:
-        raise ValueError(f"{fid}: missing pinned authority row")
-    low, high = feature["band"]
+    layout = authority_layout(files)
+    if layout is None or fid not in layout.by_id:
+        raise ValueError(f"{fid}: missing pinned authority feature")
+    feat = layout.feature(fid)
+    contents = dict(files)
+    req_blobs = [(path, contents[path]) for path in feat.req_files if path in contents]
+    if not req_blobs:
+        raise ValueError(f"{fid}: missing pinned requirement files")
+    criteria = parse_acceptance(req_blobs)
+    low, high = feat.band
     if any(not low <= int(row["req"].removeprefix("REQ-")) <= high for row in criteria.values()):
         raise ValueError(f"{fid}: pinned requirements outside the mapped REQ band")
-    mapped_sections(files, [row["req"] for row in criteria.values()], check_details=True)
+    mapped_sections(files, [row["req"] for row in criteria.values()])
     return criteria
 
 
@@ -643,6 +649,7 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
         raise ValueError("Slice BUILD is missing its admitted Specs approval")
     sha = pin.removeprefix("Specs@")
     files = load_spec_files(specs_repo, sha, project)
+    cur_layout = spec_layout.parse(dict(files))
     tree = _ProjectTree(specs_repo, project, sha)
     baseline, before, after = (_tree(repo, commit, component) for commit in (default, base, head))
     active, active_trace = _handoff_docs(repo, baseline)
@@ -718,7 +725,8 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
             if former != "specs" or snapshot_row["ref"] != pin:
                 raise ValueError(f"{fid}: pure fix requires an already-authoritative exact Specs pin")
             _reference(repo, after, locator, fid, candidate[fid][1], specs_repo=repo_id,
-                       project=project, pin=pin, component=component)
+                       project=project, pin=pin, component=component,
+                       expected_path=f"{project}/spec/{cur_layout.feature_doc(fid)}")
             c_start, c_end, c_lines = _section(_document(repo, after, doc), locator["section"])
             if b_lines[b_start:b_end] != c_lines[c_start:c_end]:
                 raise ValueError(f"{fid}: pure fix changed the active primary section")
@@ -730,7 +738,8 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
             new_locator, row = candidate[fid]
             if locator and "section" in locator and locator != new_locator:
                 raise ValueError(f"{fid}: replace the local norm in its primary section")
-            _reference(repo, after, new_locator, fid, row, specs_repo=repo_id, project=project, pin=pin, component=component)
+            _reference(repo, after, new_locator, fid, row, specs_repo=repo_id, project=project, pin=pin, component=component,
+                       expected_path=f"{project}/spec/{cur_layout.feature_doc(fid)}")
             trace_criteria = feature_acs
         else:
             if fid in candidate:
@@ -746,19 +755,24 @@ def check_slice_candidate(target: dict, head: str, *, project: str, context: dic
                                            for line in local.splitlines() if line.strip()):
                 raise ValueError(f"{fid}: missing local normative text")
             if transfer:
-                requirements = specs.feature_requirements_path(fid)
                 old_sha = old_pin.removeprefix("Specs@")
-                old_link = f"https://github.com/{repo_id}/blob/{old_sha}/{project}/spec/{requirements}"
-                pinned = dict(files)
-                source_links = (pinned.get(path, b"").decode("utf-8").splitlines() for path in
-                                (requirements, specs.feature_doc_path(fid)))
-                if not any(target == old_link for lines in source_links
-                           for _, target in specs._link_targets(specs._markdown(lines)[0])):
-                    raise ValueError(f"{fid}: demotion must cite the exact previous Specs requirements")
-                # Local requirements are nested under the primary feature heading.
-                normalized = re.sub(r"(?m)^#{3,6}(?= REQ-)", "##", local)
-                trace_criteria = parse_acceptance([(new_locator["path"], normalized.encode())])
                 old_files = load_spec_files(specs_repo, old_sha, project)
+                old_layout = spec_layout.parse(dict(old_files))
+                old_feat = old_layout.feature(fid)
+                old_links = {
+                    f"https://github.com/{repo_id}/blob/{old_sha}/{project}/spec/{p}"
+                    for p in (old_feat.document, *old_feat.req_files)
+                }
+                pinned = dict(files)
+                cur_feat = cur_layout.feature(fid)
+                source_links = (pinned.get(path, b"").decode("utf-8").splitlines() for path in
+                                (cur_feat.document, *cur_feat.req_files))
+                if not any(target in old_links for lines in source_links
+                           for _, target in specs._link_targets(specs._markdown(lines)[0])):
+                    raise ValueError(f"{fid}: demotion must cite the exact previous Specs feature document")
+                # Local requirements are nested under the primary feature heading.
+                normalized = re.sub(r"(?m)^#{3,6}(?= REQ-)", "#", local)
+                trace_criteria = parse_acceptance([(new_locator["path"], normalized.encode())])
                 old_acs = _feature_acceptance(old_files, fid)
                 if any(row != trace_criteria[cid] for cid, row in old_acs.items() if cid in trace_criteria):
                     raise ValueError(f"{fid}: restored acceptance ID changed meaning")

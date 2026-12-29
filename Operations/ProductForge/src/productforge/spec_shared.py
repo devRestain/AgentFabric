@@ -10,7 +10,7 @@ from pathlib import Path
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import config, gate, integration_plan, schemas, spec_graph_inputs, spec_references, specs
+from productforge import config, gate, integration_plan, schemas, spec_graph_inputs, spec_layout, spec_references, specs
 from productforge import terms as project_terms
 from productforge.git_ops import ensure_task_worktree, head_commit, merge_head
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
@@ -54,25 +54,8 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
     if not paths:
         return commit, []
     after = dict(gate._files(worktree / params.project / "spec"))
-    if after.get("Outline.md") != before.get("Outline.md"):
+    if after.get(spec_layout.OUTLINE_PATH) != before.get(spec_layout.OUTLINE_PATH):
         raise ValueError("Outline은 사이클에서 바꿀 수 없습니다.")
-    if after.get("map.md") != before["map.md"]:
-        old = specs.parse_feature_map_text(before["map.md"].decode(), link_cells=True)["features"]
-        new = specs.parse_feature_map_text(after.get("map.md", b"").decode(), link_cells=True)["features"]
-        old_list, new_list = [[(row["id"], row["link"], row.get("authority")) for row in rows] for rows in (old, new)]
-        if old_list != new_list:
-            raise ValueError("기능 목록의 ID, 링크, 목표 권위는 사이클에서 바꿀 수 없습니다.")
-        named = {fid for direction in params.directions.values() if any(change["path"] == "spec/map.md"
-                                                                        for change in direction["changes"])
-                 for fid in direction["affected_features"]}
-        for previous, row in zip(old, new):
-            fid = row["id"]
-            if row["band"] != previous["band"] and fid not in named:
-                raise ValueError(f"{fid}: 통합 지시에 명시된 기능의 요구사항 번호 범위만 바꿀 수 있습니다.")
-            low, high = row["band"]
-            for req in specs.feature_requirements(worktree / params.project, fid):
-                if not low <= int(req[4:]) <= high:
-                    raise ValueError(f"{fid}: 기존 {req}가 변경된 번호 범위를 벗어납니다.")
     new_failures = set(specs._outline_failures(list(after.items()))) - set(specs._outline_failures(list(before.items())))
     new_failures.update(project_terms.added_failures(before, after))
     if new_failures:

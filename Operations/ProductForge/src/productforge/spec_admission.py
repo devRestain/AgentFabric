@@ -7,11 +7,11 @@ from pathlib import Path
 import re
 
 from operationkit import core
-from productforge import gate, integration_plan, registry, slice_plan, source_pin, spec_boundary, spec_scope, specs
+from productforge import gate, integration_plan, registry, slice_plan, source_pin, spec_boundary, spec_layout, spec_scope, specs
 from productforge.models import OPERATION_ID
 from productforge.source_pin import REGULAR_FILE_MODES, _git
 
-OUTLINE = f"spec/{specs.OUTLINE_PATH}"
+OUTLINE = f"spec/{spec_layout.OUTLINE_PATH}"
 
 _CRITERIA = {
     "spec_outline": {
@@ -272,22 +272,36 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if len(reach) + 4 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
             raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
     scope = inputs["scope"]
-    known = []
-    map_path = f"spec/{specs.FEATURE_MAP_PATH}"
-    if not plan and not cycle and map_path in tree.files:
-        raw = tree.blob(map_path)
-        if "목표 권위".encode() in raw and specs.parse_feature_map_text(specs._decode(map_path, raw)).get("slice"):
-            raise ValueError("opted-in slice Outline requires scope_ref: record the change as a plan of the current slice")
+    known: list[str] = []
+    origin_layout: spec_layout.SpecLayout | None = None
+    tree_files = dict(project_spec_files(tree)) if tree.spec_entries() else {}
+    origin_files = tree_files if origin is tree else (dict(project_spec_files(origin)) if origin.spec_entries() else {})
+    if not plan and not cycle and spec_layout.OUTLINE_PATH in tree_files:
+        try:
+            tree_layout = spec_layout.parse(tree_files)
+            if tree_layout.sliced:
+                raise ValueError("opted-in slice Outline requires scope_ref: record the change as a plan of the current slice")
+        except ValueError as err:
+            if "opted-in slice Outline" in str(err):
+                raise
     neighbors = scope["verify"].keys() - (changed if plan else set()) if scope else set()
-    if cycle or neighbors:
-        index = specs.parse_feature_map_text(specs._decode(map_path, origin.blob(map_path)))
-        known = [row["id"] for row in index["features"]]
-        if cycle and bool(plan) != bool(index.get("slice")):
-            raise ValueError("slice Cycle requires an opted-in map and scope_ref")
+    if cycle or neighbors or (scope and spec_layout.OUTLINE_PATH in origin_files):
+        origin_layout = spec_layout.parse(origin_files)
+        known = [feat.id for feat in origin_layout.features]
+        if cycle and bool(plan) != origin_layout.sliced:
+            raise ValueError("slice Cycle requires an opted-in feature layout and scope_ref")
+    if plan and origin_layout is not None:
+        for path in [*plan["spec_adds"], *(edit["path"] for edit in scope.get("edits", ()))]:
+            fid = origin_layout.feature_of_path(path)
+            if fid is not None and fid not in changed:
+                raise ValueError(f"SPEC write {path} is not owned by an edited or transferring feature")
     if scope:
+        if origin_layout is not None:
+            scope = spec_boundary.validate_scope(scope, layout=origin_layout)
+            inputs["scope"] = scope
         grouped = defaultdict(list)
         for edit in scope["edits"]:
-            if cycle and not specs.feature_of_spec_path(edit["path"].removeprefix("spec/")):
+            if cycle and (origin_layout is None or not origin_layout.feature_of_path(edit["path"])):
                 raise ValueError("Scoped Cycle edits must target feature files")
             grouped[edit["path"]].append(edit)
         for path, edits in grouped.items():
@@ -321,7 +335,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if inputs["cycle"] != previous + 1:
         raise ValueError(f"constraints.cycle must be the next record number ({previous + 1})")
     if not known:
-        raise ValueError("Cycle requires a feature map with at least one feature")
+        raise ValueError("Cycle requires a feature table with at least one feature")
     full_cycle = unfiltered_full_cycle(inputs)
     if not full_cycle and not plan and (integration_plan.open_directions(cycles) or integration_plan.pending_inbox(cycles)):
         raise ValueError("Open integration directions or inbox entries require mode: full")
@@ -330,14 +344,13 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         inputs["bootstrap"] = True
     cycle_candidates = list(scope["verify"]) if scope else known
     if plan:
-        files = project_spec_files(tree)
-        stub_features = {fid for fid in known if specs.feature_requirements_path(fid)
-                         in specs.pointer_only_requirements(files)}
-        if changed - set(known) or changed & stub_features:
+        assert origin_layout is not None
+        untouched = origin_layout.untouched_target_features()
+        if changed - set(known) or changed & untouched:
             raise ValueError("slice Cycle needs actual passes for all edited/transferring features")
         cycle_candidates = [fid for fid in known if fid in changed or fid in requested]
-        if stub_features & set(cycle_candidates):
-            raise ValueError("pointer-only preservation belongs in preserve, not the feature pass map")
+        if untouched & set(cycle_candidates):
+            raise ValueError("untouched target-owned preservation belongs in preserve, not the feature pass map")
         for fid, transfer in plan["transfers"].items():
             if specs.feature_authority(tree, fid)["authority"] != transfer:
                 raise ValueError(f"transfer intent does not match the feature map: {fid}")

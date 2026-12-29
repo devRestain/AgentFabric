@@ -108,12 +108,7 @@ and leave a usable resume point. Apply §1 and hand off Outline proposals to
 
 ## 4. Outline review and directions
 
-For outline review, summarize what changed, starting with `spec/Outline.md`,
-design choices and their alternatives/reasons, the feature map, and shared
-contracts. Use the §4 paths. Read related terms,
-background, feature files and the latest cycle/directives as needed. Report
-unapplied directives and outline findings. Share the observed draft PR link
-or say the result is local-only.
+For outline review, summarize what changed, starting with `spec/Outline.md` (including its `## 기능` table), `spec/용어.md`, and `spec/외부-규칙.md` if present. Use the §4 paths. Read related feature documents and the latest cycle/directives as needed. Report unapplied directives and outline findings. Share the observed draft PR link or say the result is local-only.
 
 Record the owner's direction in `$PW/$PROJECT/directions/D-$N.md`; for
 example:
@@ -183,12 +178,12 @@ list alone, while no Work of the project is open:
    ````
 
 3. Run `"$PY" -m productforge.outline_change show "$PW/$PROJECT" D-<n>` and give the owner its whole output
-   unchanged. Do not summarize the text.
+   unchanged (including the printed `확인 값: <digest>`). Do not summarize the text.
 4. Wait for an answer to that change by its number. Another "go on", or approval of something else said
    before or after, is not approval. If the owner wants other words, edit the draft and show it again.
-5. Run `"$PY" -m productforge.outline_change apply "$PW/$PROJECT" D-<n> --answer "<the owner's exact answer>"`.
-   It commits the record and the Outline together, and that is the approval; do not also record an
-   `outline_approve`.
+5. Run `"$PY" -m productforge.outline_change apply "$PW/$PROJECT" D-<n> --digest <digest> --answer "<the owner's exact answer>"`.
+   It verifies the record and Outline match the shown digest, commits both together, and that is the approval;
+   do not also record an `outline_approve`.
 
 If the command refuses, follow its reason; never edit the Outline by hand. When the feature list, a whole
 chapter or the flow of the product changes, reopen the Outline with an `outline_revise` instead, and say that
@@ -209,16 +204,15 @@ Confirm the canonical target, initiating source pin, changes, preserved invarian
 citations, exclusions, exact Outline/BUILD paths and REQ joins. For a promotion, confirm the
 current local path and heading or symbol for the writer's `Target locator` (`SPEC.md` §7).
 If the slice uses shared
-contracts configured for the project, include `spec/external.md` in `spec_adds` when it does not
+contracts configured for the project, include `spec/외부-규칙.md` in `spec_adds` when it does not
 exist: a Cycle cannot create a missing shared file. Show the current Outline, when it exists.
-After its approval, a plan that edits or adds `spec/Outline.md`, even for one feature link, reopens it: say so,
-and that the whole Outline needs a new approval afterwards. If its text calls a planned feature
-`기존 방식 유지`, plan that wording as an edit too. Before asking for confirmation, explain the
+After its approval, a plan that edits or adds `spec/Outline.md` reopens it: say so,
+and that the whole Outline needs a new approval afterwards. Before asking for confirmation, explain the
 exact feature directories and permitted shared files:
 
 > 이 계획을 확인해 주시면, 마지막으로 승인하신 Outline이 그대로일 때 Outline도 승인한 것으로 기록하겠습니다. 처음 쓰는 Outline이거나 바뀐 내용이 있으면 Outline을 보여 드리고 따로 승인을 받겠습니다.
 >
-> 상세 검증에서는 수정하거나 권위를 옮기기로 한 기능의 폴더 전체와 허용된 공통 문서를 고칠 수 있습니다. 허용된 공통 문서는 용어, 공통 규칙, 설계 선택, 배경 설명, 외부 규칙, 그리고 기능 지도의 번호 범위입니다. 검증만 하기로 한 기능은 파일을 바꾸지 않습니다. 그 밖의 수정이 필요하면 멈추고 범위를 다시 확인하겠습니다.
+> 상세 검증에서는 수정하거나 권위를 옮기기로 한 기능의 폴더 전체와 허용된 공통 문서(`용어.md`, `외부-규칙.md`)를 고칠 수 있습니다. 검증만 하기로 한 기능은 파일을 바꾸지 않습니다. 그 밖의 수정이 필요하면 멈추고 범위를 다시 확인하겠습니다.
 
 Embed the plan in the `outline_revise` using `SPEC.md` §4. When mode returns `outline_review`,
 after a successful Outline or after committing a plan that needs none, check the committed Outline
