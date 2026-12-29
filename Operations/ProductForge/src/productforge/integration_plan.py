@@ -271,6 +271,24 @@ def applied_replacements(cycles: Iterable[dict], adjustments: Iterable[dict]) ->
     return replaced_choices(row for row in adjustments if row["id"] in applied)
 
 
+def carried_out_adjustments(cycles: Iterable[dict], directions: Iterable[dict]) -> list[dict]:
+    """Applied adjusts; one closed by its replacement keeps only the directives a Cycle completed before that."""
+    cycles, applied = list(cycles), [row for row in directions if row["status"] == "applied"]
+    superseded, progress = {row.get("replaces") for row in applied}, directive_progress(cycles)
+    result = []
+    for row in applied:
+        # Without per-directive evidence, any sign of an earlier assignment counts as carried out.
+        if row["id"] in superseded and not any(
+            "directives" not in record["adjustments_status"][row["id"]] if row["id"] in record.get("adjustments_status", {})
+            else "adjustments_status" not in record and row["id"] in record.get("inputs", {}).get("adjustments", ())
+            for record in cycles
+        ):
+            row = {**row, "directives": [text for text in row["directives"]
+                                         if progress.get(f"{row['id']}/{text.partition(': ')[0]}") in DIRECTIVE_DONE]}
+        result.append(row)
+    return result
+
+
 def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
     pending = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):

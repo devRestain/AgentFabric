@@ -162,7 +162,7 @@ def test_ready_pr_body_uses_clean_pushed_head_and_optional_review_records(tmp_pa
     assert "아직 해결되지 않은 결정" not in body and "승인 요청 조건: 충족" in body
     assert not status.decided_directions([reviewed(n, f"C-{n}.md", (checkout / f"demo/cycles/C-{n}.md").read_bytes())
                                          for n in (1, 2)], [
-        {"kind": "adjust", "status": "applied", "directives": ["D1: I-1-1 대신 가나다 순으로 찾습니다."]}
+        {"id": "D-3", "kind": "adjust", "status": "applied", "directives": ["D1: I-1-1 대신 가나다 순으로 찾습니다."]}
     ])
     git(repo, "update-ref", "refs/heads/main", head)  # An earlier merged spec already showed its choices.
     assert "대신 정한 것" not in status.render_pr_body(repo, "demo", head)
