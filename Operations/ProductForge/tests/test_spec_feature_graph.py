@@ -37,17 +37,33 @@ from productforge.hc_client import ProviderLimitError
 from productforge.spec_feature_nodes import _limit_failure, commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
 
-from test_spec_feature_nodes import FEATURE_DETAILED, FEATURE_GAP, FID, PROJECT, git, make_repo, workspace_with
+from test_spec_feature_nodes import (
+    FDIR,
+    FDOC,
+    FEATURE_DETAILED,
+    FEATURE_GAP,
+    FEATURE_SKELETON,
+    FID,
+    FREQ,
+    FRULE,
+    PROJECT,
+    git,
+    make_repo,
+    workspace_with,
+)
 
 FEATURE_SCOPED = (
-    "# 검색\n"
+    "---\n"
+    "tags: [층/요구사항]\n"
+    "---\n"
+    "# REQ-200: 검색 기본\n"
     "\n"
-    "## REQ-200: 검색 기본\n"
+    "근거: Outline 2장\n"
+    "\n"
     "- AC-200-1: 결과를 돌려준다.\n"
     "  - Verify: `true`\n"
     "\n"
-    "## REQ-201: 정렬\n"
-    "- AC-201-1: 최신순으로 정렬한다.\n"
+    "- AC-200-2: 최신순으로 정렬한다.\n"
     "  - Verify: `true`\n"
 )
 
@@ -83,7 +99,7 @@ class Script:
     def workspace(self, state: SpecFeatureState, text: str | None, extra: dict[str, str] | None = None) -> str:
         self._ws += 1
         if text is None:  # unchanged: the committed file, byte for byte
-            text = git(self.repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}/requirements.md") + "\n"
+            text = git(self.repo, "show", f"HEAD:{PROJECT}/spec/{FDIR}/{FREQ}") + "\n"
         ws = workspace_with(self.repo.parent / "stub-ws" / str(self._ws), text, extra=extra)
         return str(ws)
 
@@ -191,6 +207,7 @@ async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, **chan
     params = SpecFeatureInput(
         project=PROJECT, feature=FID, cycle=2, worktree=str(repo), branch="wt-demo",
         base_commit=git(repo, "rev-parse", "HEAD"),
+        feature_dir=changes.pop("feature_dir", FDIR),
         role_bindings={"spec_draft_full": ["antigravity:neon:xhigh"],
                        "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
                        "spec_issue_review": ["claude:sonnet-5.6:high"]},
@@ -245,7 +262,7 @@ async def test_without_detail_zero_issues_goes_find_fix_then_review_pass(tempora
 
 @pytest.mark.asyncio
 async def test_detail_path_commits_the_draft_and_numbers_four_steps(temporal_env, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
     script.detail = {"adjustments": {"D-3": "applied"}}
     script.find_fix = {"issues": [{"id": "I-1", "severity": "medium", "requirement": "REQ-200", "text": "x", "status": "fixed"}],
@@ -352,7 +369,7 @@ async def test_scope_violation_stops_without_committing_or_reviewing(temporal_en
 
 @pytest.mark.asyncio
 async def test_detail_outline_proposal_keeps_the_draft_but_never_goes_on(temporal_env, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
     script.detail = {"proposals": ["기능 지도에 항목 추가"]}
     result, notices = await run_child(temporal_env, repo, script, run_detail=True)
@@ -365,7 +382,7 @@ async def test_detail_outline_proposal_keeps_the_draft_but_never_goes_on(tempora
 
 @pytest.mark.asyncio
 async def test_managed_detail_with_a_proposal_still_gets_its_review(temporal_env, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
     script.detail = {"proposals": ["공유 계약의 문구를 지워 주세요."]}
     result, _ = await run_child(temporal_env, repo, script, run_detail=True, goal="상세를 채운다.")
@@ -376,7 +393,7 @@ async def test_managed_detail_with_a_proposal_still_gets_its_review(temporal_env
 
 @pytest.mark.asyncio
 async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(temporal_env, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
     write, attempts = script.detail_fn, []
 
@@ -418,7 +435,7 @@ async def test_limit_at_the_last_production_attempt(temporal_env, tmp_path, monk
 
 @pytest.mark.asyncio
 async def test_a_distant_reset_ends_the_feature_and_keeps_its_committed_draft(temporal_env, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, search_text="# 검색\n\n## REQ-200: 검색 기본\n\n의도.\n")
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
     script.detail = {"proposals": ["공유 문구를 고쳐 주세요."]}
 
@@ -449,9 +466,9 @@ def _scoped_plan(
         "edits": (
             [
                 {
-                    "path": f"spec/features/{FID}/requirements.md",
-                    "start": 4,
-                    "end": 5,
+                    "path": f"spec/{FDIR}/{FREQ}",
+                    "start": 8,
+                    "end": 9,
                     "issue": "REQ-200 검증 기준 보완",
                 }
             ]
@@ -468,7 +485,7 @@ async def test_focused_scoped_detail_skips_find_fix_and_runs_targeted_diff_revie
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
     base = git(repo, "rev-parse", "HEAD")
-    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n- AC-200-2", "  - Verify: `pytest -k search`\n\n- AC-200-2")
     script = Script(repo, reviews=[PASS])
     script.detail = {"text": edited}
     result, notices = await run_child(
@@ -489,17 +506,20 @@ async def test_focused_scoped_fix_validates_cumulative_edits_against_scope_base_
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
     base = git(repo, "rev-parse", "HEAD")
-    # Detail replaces lines 4..5 with 3 lines (shifting later line numbers in HEAD), keeping lines 1..3 and 6..9 intact.
+    # Detail replaces lines 8..9 with 3 lines (shifting later line numbers in HEAD), keeping lines 1..7 and 10..12 intact.
     after_detail = (
-        "# 검색\n"
+        "---\n"
+        "tags: [층/요구사항]\n"
+        "---\n"
+        "# REQ-200: 검색 기본\n"
         "\n"
-        "## REQ-200: 검색 기본\n"
+        "근거: Outline 2장\n"
+        "\n"
         "- AC-200-1: 결과를 돌려준다.\n"
         "  - Verify: `pytest -k search`\n"
         "  - 비고: 빈 입력 허용\n"
         "\n"
-        "## REQ-201: 정렬\n"
-        "- AC-201-1: 최신순으로 정렬한다.\n"
+        "- AC-200-2: 최신순으로 정렬한다.\n"
         "  - Verify: `true`\n"
     )
     # Fix updates only inside the same admitted region (cumulative against `base`).
@@ -528,7 +548,7 @@ async def test_focused_scoped_unrelated_write_is_rejected_before_copy_and_commit
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
     base = git(repo, "rev-parse", "HEAD")
-    in_scope = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    in_scope = FEATURE_SCOPED.replace("  - Verify: `true`\n\n- AC-200-2", "  - Verify: `pytest -k search`\n\n- AC-200-2")
     out_of_scope = in_scope.replace("최신순으로 정렬한다.", "무단으로 바꾼 정렬 규칙.")
     script = Script(repo, reviews=[fail("추가 보완 필요"), PASS])
     if where == "detail":
@@ -542,7 +562,7 @@ async def test_focused_scoped_unrelated_write_is_rejected_before_copy_and_commit
     assert result["result"] == "scope_violation" and result["verified_commit"] == ""
     assert "find_fix" not in [c[0] for c in script.calls]
     assert git(repo, "status", "--porcelain") == ""
-    on_disk = (repo / PROJECT / "spec" / "features" / FID / "requirements.md").read_text(encoding="utf-8")
+    on_disk = (repo / PROJECT / "spec" / FDIR / FREQ).read_text(encoding="utf-8")
     assert "무단으로 바꾼 정렬 규칙." not in on_disk
     if where == "detail":
         assert [c[0] for c in script.calls] == ["detail"]
@@ -585,7 +605,7 @@ async def test_micro_scoped_child_runs_one_edit_one_review_and_failure_does_not_
 ) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SCOPED)
     base = git(repo, "rev-parse", "HEAD")
-    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n## REQ-201", "  - Verify: `pytest -k search`\n\n## REQ-201")
+    edited = FEATURE_SCOPED.replace("  - Verify: `true`\n\n- AC-200-2", "  - Verify: `pytest -k search`\n\n- AC-200-2")
     script = Script(repo, reviews=[fail("범위 밖 변경 필요")])
     script.detail = {"text": edited}
     result, notices = await run_child(
@@ -624,36 +644,37 @@ def test_legacy_route_helpers_preserve_behavior_without_scope_key() -> None:
 
 def test_feature_scope_edits_directory_allowlist() -> None:
     edits = [
-        {"path": f"spec/features/{FID}/index.md", "start": 1, "end": 2, "issue": "overview"},
-        {"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "req"},
-        {"path": f"spec/features/{FID}/details/limits.md", "start": 2, "end": 3, "issue": "detail"},
-        {"path": f"{PROJECT}/spec/features/{FID}/details/new-topic.md", "start": 1, "end": 1, "issue": "new"},
-        {"path": f"spec/features/{FID}-extra/index.md", "start": 1, "end": 1, "issue": "sibling"},
-        {"path": f"spec/features/{FID}.md", "start": 1, "end": 1, "issue": "flat"},
-        {"path": "spec/features/other/requirements.md", "start": 1, "end": 1, "issue": "other"},
-        {"path": f"other/spec/features/{FID}/index.md", "start": 1, "end": 1, "issue": "wrong proj"},
-        {"path": "spec/contracts/index.md", "start": 1, "end": 1, "issue": "shared"},
-        {"path": f"spec/features/{FID}/", "start": 1, "end": 1, "issue": "dir only"},
-        {"path": f"spec/features/{FID}/../other/index.md", "start": 1, "end": 1, "issue": "traversal"},
+        {"path": f"spec/{FDIR}/{FDOC}", "start": 1, "end": 2, "issue": "overview"},
+        {"path": f"spec/{FDIR}/{FREQ}", "start": 4, "end": 5, "issue": "req"},
+        {"path": f"spec/{FDIR}/{FRULE}", "start": 2, "end": 3, "issue": "rule"},
+        {"path": f"{PROJECT}/spec/{FDIR}/기준/기준-2-02-새규칙.md", "start": 1, "end": 1, "issue": "new"},
+        {"path": "spec/features/1-인증/1-인증.md", "start": 1, "end": 1, "issue": "sibling"},
+        {"path": "spec/features/other.md", "start": 1, "end": 1, "issue": "flat"},
+        {"path": "spec/features/3-기타/REQ-300-기타.md", "start": 1, "end": 1, "issue": "other"},
+        {"path": f"other/spec/{FDIR}/{FDOC}", "start": 1, "end": 1, "issue": "wrong proj"},
+        {"path": "spec/용어.md", "start": 1, "end": 1, "issue": "shared"},
+        {"path": f"spec/{FDIR}/", "start": 1, "end": 1, "issue": "dir only"},
+        {"path": f"spec/{FDIR}/../1-인증/1-인증.md", "start": 1, "end": 1, "issue": "traversal"},
     ]
     scope = {"mode": "focused", "base_commit": "a" * 40, "edits": edits, "verify": {FID: "check"}}
 
     # Only documents of the feature directory, with and without the <project>/ prefix.
-    assert [e["issue"] for e in feature_scope_edits(scope, FID, PROJECT)] == [
-        "overview", "req", "detail", "new",
+    assert [e["issue"] for e in feature_scope_edits(scope, FID, PROJECT, feature_dir=FDIR)] == [
+        "overview", "req", "rule", "new",
     ]
-    assert [e["issue"] for e in feature_scope_edits(scope, FID)] == [
-        "overview", "req", "detail",
+    assert [e["issue"] for e in feature_scope_edits(scope, FID, feature_dir=FDIR)] == [
+        "overview", "req", "rule",
     ]
 
 
 def test_route_helpers_with_a_scope() -> None:
-    detail_edit = {"path": f"spec/features/{FID}/details/limits.md", "start": 1, "end": 2, "issue": "fix"}
-    shared_edit = {"path": "spec/contracts/rules.md", "start": 1, "end": 2, "issue": "shared"}
+    detail_edit = {"path": f"spec/{FDIR}/{FRULE}", "start": 1, "end": 2, "issue": "fix"}
+    shared_edit = {"path": "spec/용어.md", "start": 1, "end": 2, "issue": "shared"}
 
     state_scoped: dict[str, Any] = {
         "project": PROJECT,
         "feature": FID,
+        "feature_dir": FDIR,
         "run_detail": True,
         "review_budget": 4,
         "scope": {
@@ -710,26 +731,27 @@ async def test_commit_feature_after_writer_scope_violation_message(monkeypatch) 
     out = await _commit_feature_after_writer(base_state, "detail", 0)  # type: ignore[arg-type]
     assert out["status"] == "scope_violation"
     msg = out["findings"][-1]["text"]
-    assert "index.md, requirements.md, facts.md, details/<name>.md" in msg
+    assert "<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md" in msg
     assert f"work/{FID}.md" not in msg
 
     async def fake_detail_violation(name, arg, **kwargs):
         return {
             "scope_violation": True,
-            "violating_files": ["index.md"],
+            "violating_files": [FDOC],
             "violation_detail": "out of span",
         }
 
     monkeypatch.setattr(sfg.workflow, "execute_activity", fake_detail_violation)
     scoped_state = {
         **base_state,
+        "feature_dir": FDIR,
         "scope": {
             "mode": "focused",
             "base_commit": "a" * 40,
-            "edits": [{"path": f"spec/features/{FID}/index.md", "start": 1, "end": 2, "issue": "edit"}],
+            "edits": [{"path": f"spec/{FDIR}/{FDOC}", "start": 1, "end": 2, "issue": "edit"}],
             "verify": {FID: "check"},
         },
     }
     out_detail = await _commit_feature_after_writer(scoped_state, "fix", 1)  # type: ignore[arg-type]
-    assert "index.md, requirements.md, facts.md, details/<name>.md" in out_detail["findings"][-1]["text"]
+    assert "<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md" in out_detail["findings"][-1]["text"]
     assert "out of span" in out_detail["findings"][-1]["text"]

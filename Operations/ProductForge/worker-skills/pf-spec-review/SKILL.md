@@ -4,20 +4,20 @@ description: Independently review one feature specification in full or diff mode
 ---
 # Reviewing a feature specification
 
-Follow `pf-spec-graph`. Read only your feature under `work/` and the staged context in `ctx/`, including linked facts, external rules and pinned references. This is a read-only review; do not run Git. Follow the mode named by the prompt:
+Follow `pf-spec-graph`. Read only the staged feature files under `work/` (`<n>-<이름>.md`, `REQ-*.md`, `기준/기준-*.md`) and the staged context in `ctx/`, including linked `기준`, external rules and pinned references. This is a read-only review; do not run Git. Follow the mode named by the prompt:
 
 - For each Verify under review, only a leading `` `$ command` `` runs and success is exit 0. Check that expected failures use `` `$ ! cmd` `` or an explicit assertion in the command; treat unmarked code spans as prose. Do not run the commands.
-- **Full:** judge the whole feature against the staged inputs and intended
+- **Full:** judge the staged feature files against the staged inputs and intended
   behavior. Confirm every listed issue at its cited location.
 - **Diff:** confirm the enumerated items at their cited locations, look for
   regressions in `ctx/review.diff`, and check whole-file gate format (markers,
-  REQ band, and non-empty AC/Verify). Do not add new medium/low findings on
-  unchanged text. Report a pre-existing gate failure or violation of a shared fact or external rule as
+  REQ band, `근거:`, and non-empty AC/Verify). Do not add new medium/low findings on
+  unchanged text. Report a pre-existing gate failure or violation of a shared `기준` or external rule as
   `high` with `kind: preexisting_high`.
 - **Scoped diff (`focused` / `micro`):** no new issue hunt on unchanged text.
   Verify every approved plan item in `ctx/scope.json` even when `ctx/review.diff`
   is empty, check changed hunks for regressions, verify any stated shared
-  dependency or verification reason against the staged facts, external rules and ontology, and check whole-feature
+  dependency or verification reason against the staged `기준`, external rules and the project terms in your instructions, and check whole-feature
   gate format (markers, REQ band, non-empty AC/Verify). Report outside-scope
   blockers only (never expect edits outside admitted ranges); in review-only or
   `micro` runs, no follow-up `fix` runs and failures never broaden scope.
@@ -36,7 +36,7 @@ and each preservation in `ctx/slice.json` against pinned evidence; do not widen 
 full post-change norm, still-applicable acceptance and explicit behavior replacements. No pass
 on missing or conflicting evidence; report an evidence request or owner question, not wider work.
 
-Readability notes on newly added or edited owner-facing text are advisory: report them only as non-blocking notes, never as failing findings, and never for untouched text.
+Readability notes on newly added or edited owner-facing text and `ctx/graph-notes.md` entries (such as a REQ over 30 KB or a single-use `기준`) are advisory: report them only as non-blocking notes, never as failing findings, and never for untouched text.
 
 `pass` requires no remaining high or medium findings; low (including
 readability) never causes failure by itself. For actionable findings give the

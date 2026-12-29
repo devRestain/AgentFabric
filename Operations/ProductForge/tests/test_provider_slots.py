@@ -18,7 +18,8 @@ from operationkit.limits import Decision
 from productforge import executors as ex
 from productforge import hc_client
 from productforge import provider_slots as slots
-from productforge.hc_client import make_pane_name, run_interactive_node
+from productforge.hc_client import append_launch_log, make_pane_name, run_interactive_node
+from spec_tree import DEMO_TERMS
 
 
 # --------------------------------------------------------------------------- provider slots
@@ -155,14 +156,14 @@ async def test_node_launches_the_registry_argv_in_the_given_folder(node: dict[st
     hc = fake_hc_cls(on_send=_finish_on_send(result), boot_status={"app": "claude-code", "state": "idle"})
     out = await run_interactive_node(
         "spec_issue_review", "feature_review", "prompt body", result,
-        workflow_id="wf-plain", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, check_files=False,
+        terms=DEMO_TERMS, workflow_id="wf-plain", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, check_files=False,
         trust_settle_delay=0.0,
     )
     assert out["verdict"] == "pass"
     (name, cwd, command), = hc.launched
     assert name == make_pane_name("wf-plain", "feature_review", 1)
     assert cwd == node["ws"]
-    assert command == list(ex.resolve("spec_issue_review").argv)  # exactly the registry argv, no wrapper
+    assert command == list(ex.resolve("spec_issue_review", terms=DEMO_TERMS).argv)  # exactly the registry argv, no wrapper
     assert hc.prepared and hc.prepared[0].role == "spec_issue_review"
     assert hc.killed == [name] and hc.removed == [name]
     log = json.loads((node["run"] / "launches.jsonl").read_text(encoding="utf-8").splitlines()[0])
@@ -178,10 +179,13 @@ async def test_reconcile_adopts_a_valid_result_and_frees_the_slot(
     result.write_text(json.dumps(REVIEW_OK), encoding="utf-8")
     pane = make_pane_name("wf-adopt", "feature_review", 1)
     slots._write_lease("claude", pane, node["root"], {})
+    node["run"].mkdir(exist_ok=True)
+    append_launch_log(node["run"] / "launches.jsonl", pane=pane, attempt=1, workflow_id="wf-adopt", node="feature_review", round_num=1,
+                      role="spec_issue_review", command=["x"], cwd=node["ws"], terms=DEMO_TERMS.digest)
     hc = fake_hc_cls()
     out = await run_interactive_node(
         "spec_issue_review", "feature_review", "p", result,
-        workflow_id="wf-adopt", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True, slot_root=node["root"],
+        terms=DEMO_TERMS, workflow_id="wf-adopt", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True, slot_root=node["root"],
         check_files=False,
     )
     assert out["verdict"] == "pass" and hc.launched == []
@@ -204,13 +208,16 @@ async def test_reconcile_reattaches_a_live_pane_and_holds_its_slot(
             hc.panes[p]["status"] = {"app": "claude-code", "state": "done"}
             hc.panes[p]["turn"] = 1
 
+    node["run"].mkdir(exist_ok=True)
+    append_launch_log(node["run"] / "launches.jsonl", pane=pane, attempt=1, workflow_id="wf-re", node="feature_review", round_num=1,
+                      role="spec_issue_review", command=["x"], cwd=node["ws"], terms=DEMO_TERMS.digest)
     hc = fake_hc_cls(
         initial_pane={"name": pane, "address": "t5", "state": "live", "status": {"app": "claude-code", "state": "working"}, "status_ms": 5, "turn": 0},
         on_wait=on_wait,
     )
     out = await run_interactive_node(
         "spec_issue_review", "feature_review", "p", result,
-        workflow_id="wf-re", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True,
+        terms=DEMO_TERMS, workflow_id="wf-re", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True,
         slot_root=node["root"], trust_settle_delay=0.0, check_files=False,
     )
     assert out["verdict"] == "pass" and hc.launched == []
@@ -230,7 +237,7 @@ async def test_launch_failure_releases_the_lease(
     with pytest.raises(RuntimeError, match="hc run failed"):
         await run_interactive_node(
             "spec_issue_review", "feature_review", "p", node["result"] / "r.json",
-            workflow_id="wf-x", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True, slot_root=node["root"],
+            terms=DEMO_TERMS, workflow_id="wf-x", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True, slot_root=node["root"],
             check_files=False,
         )
     assert slots.slot_usage("claude", node["root"]) == []
@@ -264,7 +271,7 @@ async def test_slot_wait_heartbeats_then_launches_once_a_slot_frees(
     monkeypatch.setattr(hc_client.asyncio, "sleep", sleep)
     out = await run_interactive_node(
         "spec_issue_review", "feature_review", "p", result,
-        workflow_id="wf-wait", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True,
+        terms=DEMO_TERMS, workflow_id="wf-wait", round_num=1, cwd=node["ws"], run_dir=node["run"], hc=hc, slot=True,
         slot_root=node["root"], slot_poll=0.0, trust_settle_delay=0.0, check_files=False,
     )
     assert out["verdict"] == "pass"
@@ -280,7 +287,7 @@ async def test_default_path_without_slot_takes_no_lease(tmp_path: Path, fake_hc_
     hc = fake_hc_cls(on_send=_finish_on_send(result), boot_status={"app": "claude-code", "state": "idle"})
     out = await run_interactive_node(
         "spec_issue_review", "feature_review", "p", result,
-        workflow_id="wf-plain", round_num=1, cwd=tmp_path, run_dir=tmp_path / "run", hc=hc,
+        terms=DEMO_TERMS, workflow_id="wf-plain", round_num=1, cwd=tmp_path, run_dir=tmp_path / "run", hc=hc,
         command=["claude", "--model", "x"], trust_settle_delay=0.0, check_files=False,
     )
     assert out["verdict"] == "pass"
@@ -293,7 +300,7 @@ async def test_slot_needs_a_harness_when_nothing_names_one(tmp_path: Path, fake_
     with pytest.raises(ValueError, match="needs a harness"):
         await run_interactive_node(
             "spec_issue_review", "feature_review", "p", tmp_path / "r.json",
-            workflow_id="wf-s", round_num=1, cwd=tmp_path, run_dir=tmp_path / "run", hc=fake_hc_cls(),
+            terms=DEMO_TERMS, workflow_id="wf-s", round_num=1, cwd=tmp_path, run_dir=tmp_path / "run", hc=fake_hc_cls(),
             command=["x"], slot=True,
         )
 
@@ -325,7 +332,7 @@ async def test_a_turn_waits_for_earlier_turns_or_reports_the_reset(tmp_path: Pat
 
     async def run(name: str):
         return await run_interactive_node(
-            "spec_issue_review", "feature_review", "Review", result, workflow_id=name, round_num=1, cwd=tmp_path,
+            "spec_issue_review", "feature_review", "Review", result, terms=DEMO_TERMS, workflow_id=name, round_num=1, cwd=tmp_path,
             run_dir=tmp_path / name, command=["fake"], harness="claude", hc=hc, slot=True, slot_root=tmp_path,
             slot_poll=0, turn_usage=room)
 

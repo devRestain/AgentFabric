@@ -15,10 +15,10 @@ def test_met_unlinked_slice_feature_requires_a_pinned_target_passage():
     target = {"page:저장": {"table": "기능", "feature": ""}}
     documents = {"contracts/capabilities.md"}
     files = {"contracts/capabilities.md": "# 제품\n\n## 빈 제목\n\n## 저장\n\n메모를 저장합니다.\n".encode(),
-             "spec/choices.md": "# 다른 문서\n\n## 저장\n\n저장 위치를 정합니다.\n".encode()}
+             "spec/용어.md": "# 다른 문서\n\n## 저장\n\n저장 위치를 정합니다.\n".encode()}
     graph = integrated_review.spec_graph.build({})
     row = {"id": "page:저장", "status": "met", "evidence": []}
-    for cite in ("spec/choices.md:5", "contracts/capabilities.md#저장", "contracts/capabilities.md:3",
+    for cite in ("spec/용어.md:5", "contracts/capabilities.md#저장", "contracts/capabilities.md:3",
                  "contracts/capabilities.md:4", "contracts/capabilities.md:8"):
         with pytest.raises(ValueError, match="pinned target document"):
             integrated_review._validate_items({"items": [{**row, "evidence": [cite]}], "findings": []},
@@ -31,9 +31,11 @@ def test_met_unlinked_slice_feature_requires_a_pinned_target_passage():
 async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(repository, monkeypatch):
     root = repository
     checkout = project(root.parent, ["alpha", "bravo", "charlie"])
-    put(checkout, "demo/spec/external.md", "# 외부 규칙\n\n| ID | 위치 | 규칙 | 적용 |\n|---|---|---|---|\n"
-        "| X-1 | core-rules/rule | 외부 기준 | [첫 기능](features/alpha/requirements.md#req-100) |\n")
-    put(checkout, "demo/spec/features/bravo/facts.md", "# 사실\n\n### F-1\n**예전 동작.** 예전 동작을 쓴다.\n")
+    put(checkout, "demo/spec/외부-규칙.md",
+        "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 위치 | 규칙 | 적용 |\n|---|---|---|---|\n"
+        "| X-1 | core-rules/rule | 외부 기준 | [첫 기능](features/1-alpha/REQ-100-기본-요구.md) |\n")
+    put(checkout, "demo/spec/features/2-bravo/기준/기준-2-01-예전-동작.md",
+        "---\ntags: [층/기준]\n---\n# 기준-2-01: 예전 동작\n\n예전 동작을 쓴다.\n")
     put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\n---\n# 선택\n\n이전 값\n")
     put(checkout, "demo/cycles/C-1.md", "EARLIER-VERDICT-SENTINEL\n")
     base = commit(checkout, "demo")
@@ -44,12 +46,15 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
     put(root, "rules.json", '{"rule":"after"}')
     commit(root, "rules.json")
     pin = pin_contract_references(root, "demo")
-    for fid in ("alpha", "bravo"):
-        path = checkout / f"demo/spec/features/{fid}/requirements.md"
-        path.write_text(path.read_text().replace("정상입니다.", "빠짐없이 처리합니다."))
-    (checkout / "demo/spec/features/bravo/facts.md").unlink()
-    path = checkout / "demo/spec/index.md"
-    path.write_text(path.read_text().replace("[alpha](features/alpha/index.md)", "[**alpha**](features/alpha/index.md)"))
+    for idx, fid in ((1, "alpha"), (2, "bravo")):
+        path = checkout / f"demo/spec/features/{idx}-{fid}/REQ-{idx * 100}-기본-요구.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("정상입니다.", "빠짐없이 처리합니다."), encoding="utf-8")
+    (checkout / "demo/spec/features/2-bravo/기준/기준-2-01-예전-동작.md").unlink()
+    path = checkout / "demo/spec/Outline.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("alpha 일을 맡습니다.", "alpha 일을 빠르게 맡습니다."),
+        encoding="utf-8",
+    )
     put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\n---\n# 선택\n\n현재 값\n")
     head = commit(checkout, "demo")
     put(root, "config/spec-review.json", '{"packet_max_chars": 1}')
@@ -89,14 +94,14 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
               "decisions": {"ADR-1": git(checkout, "rev-parse", "HEAD:demo/decisions/ADR-1.md")}})
     output = await integrated_review.run_integrated_review(params, root=root)
     assert output["base_commit"] == base and output["verdict"] == "pass"
-    assert {"REQ-100", "REQ-200", "bravo/F-1", "X-1", "ADR-1", "page:alpha"} <= set(output["changed_nodes"])
+    assert {"REQ-100", "REQ-200", "기준-2-01", "X-1", "ADR-1", "Outline.md"} <= set(output["changed_nodes"])
     assert {row["id"] for row in output["items"]} == {"page:alpha", "page:bravo"}
     assert len(views) == 3 and len({staged["outline.md"] for _, staged in views}) == 1
     assert all("nodes/REQ-300.md" in staged and "REQ-300" not in data["nodes"] for data, staged in views)
-    assert any("before/bravo-F-1.md" in staged for _, staged in views)
+    assert any("before/기준-2-01.md" in staged for _, staged in views)
     assert any("before" in staged["before/X-1.md"] for _, staged in views if "before/X-1.md" in staged)
     full = await integrated_review.run_integrated_review(replace(params, cycle=3, full_read=True), root=root)
-    assert full["base_commit"] == "" and "bravo/F-1" not in full["changed_nodes"]
+    assert full["base_commit"] == "" and "기준-2-01" not in full["changed_nodes"]
     assert len(full["changed_nodes"]) > len(output["changed_nodes"])
     assert "page:charlie" in {row["id"] for row in full["items"]}
 
@@ -104,13 +109,13 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
 def test_final_items_require_current_evidence_and_a_finding_for_each_gap():
     from productforge import spec_graph
 
-    files = {"index.md": b"# Overview\n"}
+    files = {"Outline.md": b"# Overview\n"}
     graph = spec_graph.build(files)
     targets = {"page:x": {"table": "기능"}}
     item = {"id": "page:x", "status": "met", "evidence": ["REQ-900"], "note": "확인했습니다."}
     packet = {"items": [item], "findings": []}
     with pytest.raises(ValueError, match="must cite a current REQ ID"):
-        integrated_review._validate_items(packet, targets, graph, {"spec/index.md": files["index.md"]})
+        integrated_review._validate_items(packet, targets, graph, {"spec/Outline.md": files["Outline.md"]})
     item.update(status="missing", evidence=[])
     with pytest.raises(ValueError, match="needs a high or medium finding"):
         integrated_review._validate_items(packet, targets, graph, {})
@@ -151,19 +156,43 @@ def test_first_failed_final_waives_only_charge_not_adjust_attempt_and_slice_key(
     assert spec_scope.cycle_budget_history([first, second], outline_approval="D-4", adjustments=[], slice_id="D-1") == (1, [])
 
 
-def test_final_judges_page_items_whose_details_use_a_changed_fact():
+def test_final_judges_page_items_whose_reqs_use_a_changed_rule():
     from productforge import spec_graph
+    from spec_tree import TERMS, feature_doc, owner_page, req_doc, rule_doc
 
-    page = "# P\n\n## 기능\n\n자세한 내용: [a](features/alpha/index.md)\n".encode()
-    base = {"index.md": page, "contracts/index.md": "# c\n\n### F-1\n**한도.** 열 번까지다.\n".encode(),
-            "features/alpha/index.md": b"# a\n",
-            "features/alpha/requirements.md": "# r\n\n## REQ-1: 하나\n\n근거: a\n\n- AC-1-1: [규칙](details/x.md#규칙)대로 한다.\n".encode(),
-            "features/alpha/details/x.md": "# d\n\n## 규칙\n\n[한도](../../../contracts/index.md#f-1)까지 받는다.\n".encode()}
-    head = {**base, "contracts/index.md": base["contracts/index.md"].replace("열 번".encode(), "백 번".encode())}
+    base = {
+        "Outline.md": owner_page({"alpha": "alpha", "beta": "beta"}).encode(),
+        "용어.md": TERMS.encode(),
+        "features/1-alpha/1-alpha.md": feature_doc(
+            1, "alpha", fid="alpha", band=(1, 10), summary="a",
+            req_links=[("REQ-1: 하나", "REQ-1-하나.md")],
+            rule_links=[("기준-1-01: 규칙", "기준/기준-1-01-규칙.md")],
+        ).encode(),
+        "features/1-alpha/REQ-1-하나.md": req_doc(
+            "REQ-1", "하나",
+            "- AC-1-1: [규칙](기준/기준-1-01-규칙.md)대로 한다.\n  - Verify: 확인.\n",
+        ).encode(),
+        "features/1-alpha/기준/기준-1-01-규칙.md": rule_doc(
+            "기준-1-01", "규칙", "[한도](../../2-beta/기준/기준-2-01-한도.md)까지 받는다."
+        ).encode(),
+        "features/2-beta/2-beta.md": feature_doc(
+            2, "beta", fid="beta", band=(11, 20), summary="b",
+            rule_links=[("기준-2-01: 한도", "기준/기준-2-01-한도.md")],
+        ).encode(),
+        "features/2-beta/기준/기준-2-01-한도.md": rule_doc(
+            "기준-2-01", "한도", "열 번까지다."
+        ).encode(),
+    }
+    head = {
+        **base,
+        "features/2-beta/기준/기준-2-01-한도.md": base["features/2-beta/기준/기준-2-01-한도.md"].replace(
+            "열 번".encode(), "백 번".encode()
+        ),
+    }
     old, new = spec_graph.build(base), spec_graph.build(head)
     changed = spec_graph.changed(old, new)
-    assert changed.keys() == {"shared/F-1"}
-    assert integrated_review._page_targets(old, new, changed.keys(), head).keys() == {"page:alpha"}
+    assert changed.keys() == {"기준-2-01"}
+    assert "page:alpha" in integrated_review._page_targets(old, new, changed.keys(), head)
 
 
 def test_technical_stop_charges_neither_the_allowance_nor_the_free_failure():

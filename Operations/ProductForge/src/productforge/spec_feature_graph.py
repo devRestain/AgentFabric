@@ -19,6 +19,7 @@ from productforge.graph import (
     NOTIFY_TIMEOUT,
     SPEC_NODE_ACTIVITY_METADATA,
 )
+from productforge import spec_layout
 from productforge.integration_plan import InboxItem, NameUse, OpenDirection, Plan, Previous, ReviewDirection, ReworkItems
 from productforge.models import NotifyInput, SpecFeatureState
 from productforge.spec_references import ContractReferences
@@ -48,7 +49,7 @@ class OutlineActivityInput:
     executor_ref: str | None = None
     role_bindings: dict[str, list[str]] = field(default_factory=dict)
     slice_plan: dict[str, Any] = field(default_factory=dict)
-    admitted_commit: str = ""  # Specs pin of a slice Work; its scope base is where the plan was confirmed
+    admitted_commit: str = ""  # Specs pin of the Work; a slice's scope base is where its plan was confirmed
     authority_snapshot: dict[str, Any] = field(default_factory=dict)
     contract_references: ContractReferences | None = None
 
@@ -62,23 +63,23 @@ class OutlineCheckInput:
     commit: str = ""
     contract_references: ContractReferences | None = None
     scope_ref: str = ""
+    base_commit: str = ""  # the Work's start; words added since then are checked against the terms
+    draft: bool = False
 
 
 @dataclass
 class CommitV2SpecInput:
-    """Activity input for committing revision 2 spec edits (`outline` or `detail`)."""
+    """Activity input for committing Outline edits."""
 
     worktree: str
     project: str
-    mode: str  # "outline" | "detail"
     node: str
     round: int
-    base_commit: str = ""
-    previous_cycle_commit: str = ""
     scope: dict[str, Any] = field(default_factory=dict)
     spec_adds: list[str] = field(default_factory=list)
     admitted_commit: str = ""
     discard: bool = False
+    slice_plan: dict | None = None
 
 
 @dataclass
@@ -92,6 +93,7 @@ class CommitFeatureSpecInput:
     cycle: int
     round: int = 0  # review round of a `fix`; 0 = none
     workspace: str = ""  # the node's working folder (its `work/` directory is inspected)
+    terms_commit: str = ""
     discard: bool = False  # check scope, but copy and commit nothing
     scope: dict[str, Any] = field(default_factory=dict)  # optional focused/micro plan for cumulative edit check
 
@@ -138,6 +140,7 @@ class CommitV2RecordsInput:
     label: str
     round: int
     expected_parent: str = field(default="", metadata={"omit_empty": True})
+    keep_draft: bool = False
 
 
 class ComposeFeatureSummary(TypedDict):
@@ -150,7 +153,9 @@ class ComposeSpecCycleInput:
     """Cycle method → spec Manager: pinned rework, no writable worktree or whole-spec content."""
 
     workflow_id: str
+    worktree: str  # code reads only the terms here, at base_commit
     project: str
+    base_commit: str
     cycle: int
     rework: ReworkItems
     feature_summaries: list[ComposeFeatureSummary]  # in feature-map order
@@ -170,6 +175,7 @@ class ComposeSpecCycleOutput:
 
     plan: Plan | None = None
     errors: list[str] = field(default_factory=list)
+    terms: str = ""  # digest of the terms the Manager received
 
 
 @dataclass
@@ -237,6 +243,7 @@ class MergePassedFeaturesInput:
     cycle: int
     candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
+    prior_bases: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     decisions: dict[str, dict[str, str]] = field(default_factory=dict)
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
@@ -283,6 +290,7 @@ class IntegratedReviewActivityInput:
     base_contract_commit: str = field(default="", metadata={"omit_empty": True})
     final_review: bool = field(default=False, metadata={"omit_empty": True})
     full_read: bool = field(default=False, metadata={"omit_empty": True})
+    terms_commit: str = field(default="", metadata={"omit_empty": True})
     decided: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
 
 
@@ -315,7 +323,6 @@ class ReadinessGateV2Input:
     integrated: dict[str, Any] | None
     feature_results: dict[str, str]
     open_high_issues: int
-    outline_approved: bool
     include_criteria: bool = False
     expected_commit: str = ""
     required_feature_passes: list[str] | None = None
@@ -429,20 +436,31 @@ def is_scoped(state: Mapping[str, Any]) -> bool:
     return bool(scope_mode(state))
 
 
-def _matches_feature_path(path: str, feature: str, project: str) -> bool:
-    prefixes = [f"spec/features/{feature}/"]
-    if project:
-        prefixes.append(f"{project}/spec/features/{feature}/")
-    for prefix in prefixes:
-        if path.startswith(prefix):
-            rel = path[len(prefix) :]
-            if rel and "\\" not in rel and all(part and part not in {".", ".."} for part in rel.split("/")):
-                return True
-    return False
+def _matches_feature_path(
+    path: str,
+    feature: str,
+    project: str,
+    *,
+    feature_dir: str = "",
+    projected: bool = False,
+) -> bool:
+    rel = path
+    if project and rel.startswith(f"{project}/"):
+        rel = rel[len(project) + 1:]
+    parsed = spec_layout.classify(spec_layout.strip_spec_prefix(rel) or "")
+    if parsed is None or parsed.feature_dir is None:
+        return False
+    if feature_dir:
+        return parsed.feature_dir == feature_dir
+    return projected
 
 
 def feature_scope_edits(
-    scope: Mapping[str, Any] | None, feature: str, project: str = ""
+    scope: Mapping[str, Any] | None,
+    feature: str,
+    project: str = "",
+    *,
+    feature_dir: str = "",
 ) -> list[dict[str, Any]]:
     """Return only the admitted edit entries belonging to `feature`."""
     if not scope or not feature:
@@ -450,12 +468,14 @@ def feature_scope_edits(
     raw_edits = scope.get("edits")
     if not raw_edits:
         return []
+    verify = scope.get("verify")
+    projected = isinstance(verify, Mapping) and set(verify.keys()) == {feature}
     matched: list[dict[str, Any]] = []
     for item in raw_edits:
         if not isinstance(item, Mapping):
             continue
         path = str(item.get("path", ""))
-        if _matches_feature_path(path, feature, project):
+        if _matches_feature_path(path, feature, project, feature_dir=feature_dir, projected=projected):
             matched.append(dict(item))
     return matched
 
@@ -478,6 +498,7 @@ def has_feature_edits(state: Mapping[str, Any]) -> bool:
             state.get("scope"),
             str(state.get("feature", "")),
             str(state.get("project", "")),
+            feature_dir=str(state.get("feature_dir", "")),
         )
     )
 
@@ -600,6 +621,7 @@ async def _commit_feature_after_writer(
             cycle=int(state["cycle"]),
             round=round_num,
             workspace=str(state.get("workspace", "")),
+            terms_commit=state.get("terms_commit", ""),
             discard=discard,
             scope=dict(state.get("scope") or {}),
         ),
@@ -616,7 +638,7 @@ async def _commit_feature_after_writer(
         violating = list(res.get("violating_files", []))
         detail_msg = str(res.get("violation_detail", "")).strip()
         out["status"] = "scope_violation"
-        work_files = "the feature's work/ files (index.md, requirements.md, facts.md, details/<name>.md)"
+        work_files = "the feature's work/ files (<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md)"
         if detail_msg:
             finding_text = f"Scope violation in {node} for {work_files}: {detail_msg}"
             summary_text = "허용된 수정 범위 밖을 변경해 범위 위반으로 중단했습니다."

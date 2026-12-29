@@ -10,17 +10,20 @@ from temporalio import activity
 
 from productforge import config, schemas, spec_graph, spec_manager
 from productforge.spec_feature_graph import SPEC_CYCLE_COMPOSE_ACTIVITY, ComposeSpecCycleInput, ComposeSpecCycleOutput
+from spec_tree import TERMS_DIGEST
+from test_spec_v2_workflows import git, project
 
 REF = "pi:gpt-6.2-sol:high"
 ITEM = "D-5/D2"
 
 
 @pytest.fixture
-def params():
+def params(tmp_path):
+    repo = project(tmp_path, ["reader"])
     return ComposeSpecCycleInput(
-        "pf-cycle-probe", "demo", 7,
+        "pf-cycle-probe", str(repo), "demo", git(repo, "rev-parse", "HEAD"), 7,
         {"directions": {}, "directives": {ITEM: "확인 절차를 명확히 한다."}, "own_items": {}},
-        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/reader/requirements.md": 256}, 2,
+        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/features/1-reader/REQ-100-기본-요구.md": 256}, 2,
         REF, {"spec_manager": [REF]},
     )
 
@@ -38,7 +41,7 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     op = tmp_path / "Operations/ProductForge"
     for directory in ("config", "souls", "worker-skills"):
         shutil.copytree(config.operation_root() / directory, op / directory)
-    spec = tmp_path / "Vaults/Specs/demo/spec/features/reader/requirements.md"
+    spec = tmp_path / "Vaults/Specs/demo/spec/features/1-reader/REQ-100-기본-요구.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("PRIVATE WHOLE SPEC")
     invalid = {"assignments": [], "deferred": [], "summary": "아직 배분하지 않았습니다."}
@@ -66,14 +69,15 @@ async def test_manager_gets_exact_refusal_once_and_only_returns_checked_data(tmp
     assert hc.prepared[0].role == "spec_manager" and hc.prepared[0].executor == REF
     assert hc.killed == hc.removed == [hc.launched[0][0]]
     assert schemas.result_validator.get() is None
-    assert result == (ComposeSpecCycleOutput(plan=valid) if correction_succeeds else ComposeSpecCycleOutput(errors=refusals))
+    assert result == (ComposeSpecCycleOutput(plan=valid, terms=TERMS_DIGEST) if correction_succeeds
+                      else ComposeSpecCycleOutput(errors=refusals, terms=TERMS_DIGEST))
     if correction_succeeds:
         assert await spec_manager.run_compose_spec_cycle(params, root=tmp_path, hc=hc) == result
         assert len(hc.launched) == 1
 
 
 def test_manager_reads_each_undefined_name_once_with_its_uses(params):
-    use = {fid: {"at": f"spec/features/{fid}/requirements.md:3", "text": f"- AC: `state`를 {fid}에서 읽는다."}
+    use = {fid: {"at": f"spec/features/1-{fid}/REQ-100-기본-요구.md:3", "text": f"- AC: `state`를 {fid}에서 읽는다."}
            for fid in ("reader", "writer")}
     named = [{"feature": fid, "kind": "gate", "text": f"{row['at']}: {spec_graph.undefined_name('state')}"}
              for fid, row in use.items()]

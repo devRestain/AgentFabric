@@ -54,15 +54,15 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
     return (0 if new else consumed), new
 
 
-def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], *, outline_approval: str,
+def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], *, outline_approval: str = "",
                            current_cycle: int) -> dict:
-    """Replay passes in this approval; carry from the last integrated cycle globally."""
+    """Replay passes across approvals (pass reuse is tied to basis text, not approval ID); carry from last integrated cycle."""
+    del outline_approval  # Kept optional for callers; pass reuse depends on feature basis text.
     feature_set = set(all_features)
     prior = sorted((rec for rec in cycles if rec["cycle"] < current_cycle), key=lambda rec: rec["cycle"])
-    same_outline = [rec for rec in prior if rec["outline_approval"] == outline_approval]
 
     passes = {}
-    for rec in same_outline:
+    for rec in prior:
         for fid in rec["detail"]["changed_features"]:
             passes.pop(fid, None)
         merged = set(rec["merged"])

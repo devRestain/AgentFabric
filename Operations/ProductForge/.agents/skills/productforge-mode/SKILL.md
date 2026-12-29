@@ -64,6 +64,10 @@ open Q to the interview first. If the owner wants all nodes read, pass that requ
 relevant; route a replacement through `productforge-interview`.
 For a `slice_scope` stop, show the edits or evidence its summary names and return to
 `productforge-interview` for a plan amendment; do not retry unchanged or broaden the Work.
+An approved Outline changes in two ways only (`SPEC.md` §4). Route a change of a few sentences that keeps the
+feature list to an Outline sentence change in `productforge-interview` §4: the exact text is shown, the owner
+answers that change by its number, and no other "go on" counts. Route a new, split, merged or renamed feature, or
+a larger rewrite, to an `outline_revise`, which reopens the Outline and needs a whole new approval.
 For a slice, `outline_round` means the latest confirmed plan still has Outline changes to write,
 also after a failed or unfinished Outline: propose that D ID again.
 For a slice, verify default-branch authority separately from Specs approval and the integration head (see

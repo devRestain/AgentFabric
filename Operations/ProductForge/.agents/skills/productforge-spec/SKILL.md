@@ -38,6 +38,9 @@ and `spec-git` step 2, then pin the clean branch:
 BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
 ```
 
+Admission refuses a Cycle whose Outline differs from the approved one, and an Outline Work that could write
+an approved Outline that no confirmed direction reopened; route both through `productforge-interview` §4. It also
+stops when `spec/용어.md` is missing or invalid.
 Re-read the approved hunks at that pin. If the approved spec changed, re-plan
 and re-confirm. Check any prior passes required by the scope contract before dispatch.
 For a slice, verify the S-D20 hold and the prior disposition (`spec-git`), then use
@@ -156,7 +159,7 @@ On a `usage_limited` stop, report which features finished and which did not, and
 from `usage_policy show`. Propose a new Cycle after that reset; the allowance is not charged.
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
-For a slice Outline, use `productforge-interview` to settle page approval from the committed
+For a slice Outline, use `productforge-interview` to settle the Outline approval from the committed
 result. For a slice Cycle, compare the recorded D blob, source and evidence manifest to the
 admitted plan and exact digest; require real selected passes and supported preservation for
 convergence. Run `spec-git` step 3's cumulative check with the original admission pin.

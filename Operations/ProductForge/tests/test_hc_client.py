@@ -13,6 +13,7 @@ import pytest
 from productforge import hc_client
 from productforge.graph import SPEC_NODE_ACTIVITY_METADATA
 from productforge.hc_client import (
+    append_launch_log,
     HC_WAIT_TIMEOUT_SECS,
     HcClient,
     PaneStatus,
@@ -21,6 +22,7 @@ from productforge.hc_client import (
     normalize_status,
     run_interactive_node,
 )
+from spec_tree import DEMO_TERMS
 
 
 @pytest.mark.asyncio
@@ -36,7 +38,7 @@ async def test_build_detects_usage_error_from_hc_status(tmp_path, fake_hc_cls):
     hc.send = rate_limited
     with pytest.raises(hc_client.ProviderLimitError, match="usage limit"):
         await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
-                                   workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+                                   terms=DEMO_TERMS, workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
                                    command=["fake-provider"], executor_ref="claude:sonnet-5.6:high", hc=hc)
     pane, *_ = hc.launched[0]
     assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
@@ -57,7 +59,7 @@ async def test_build_detects_limit_on_idle_pi_screen_without_a_result(tmp_path, 
     hc.send = limited
     with pytest.raises(hc_client.ProviderLimitError):
         await run_interactive_node("build_review", "build_review", "Review", tmp_path / "result.json",
-                                   workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
+                                   terms=DEMO_TERMS, workflow_id="limit-test", round_num=1, cwd=tmp_path, run_dir=tmp_path,
                                    command=["fake-provider"], executor_ref="pi:gpt-6.2-sol:high", hc=hc)
     pane, *_ = hc.launched[0]
     assert len(hc.sent) == 1 and hc.killed == hc.removed == [pane]
@@ -131,7 +133,7 @@ async def test_a_limited_turn_can_be_launched_again_after_the_reset(tmp_path, fa
     async def attempt(number):
         monkeypatch.setattr(hc_client, "_activity_attempt", lambda: number)
         return await run_interactive_node(
-            "spec_issue_review", "feature_review", "Review", result, workflow_id="limit-test", round_num=1,
+            "spec_issue_review", "feature_review", "Review", result, terms=DEMO_TERMS, workflow_id="limit-test", round_num=1,
             cwd=tmp_path, run_dir=tmp_path, command=["fake-provider"], executor_ref="claude:sonnet-5.6:high", hc=hc,
             relaunch_limited=True)
 
@@ -300,6 +302,8 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         encoding="utf-8",
     )
 
+    append_launch_log(run_dir / "launches.jsonl", pane=pane, attempt=1, workflow_id=wf_id, node="find_fix", round_num=1,
+                      role="spec_feature_fixer", command=["x"], cwd=tmp_path, terms=DEMO_TERMS.digest)
     fake_hc = fake_hc_cls(
         initial_pane={
             "name": pane,
@@ -314,7 +318,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
         "find_fix",
         "prompt body",
         res_path,
-        workflow_id=wf_id,
+        terms=DEMO_TERMS, workflow_id=wf_id,
         round_num=1,
         cwd=tmp_path,
         run_dir=run_dir,
@@ -326,7 +330,7 @@ async def test_reconcile_adopt_existing_valid_result_without_launch(
     assert fake_hc.sent == []
     assert fake_hc.killed == [pane]
     assert fake_hc.removed == [pane]
-    assert not (run_dir / "launches.jsonl").exists()
+    assert len((run_dir / "launches.jsonl").read_text().splitlines()) == 1
 
 
 @pytest.mark.asyncio
@@ -361,6 +365,9 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
             hc_inst.panes[p]["status"] = {"app": "claude-code", "state": "done"}
             hc_inst.panes[p]["turn"] = 1
 
+    run_dir.mkdir(parents=True)
+    append_launch_log(run_dir / "launches.jsonl", pane=pane, attempt=1, workflow_id=wf_id, node="feature_review", round_num=1,
+                      role="spec_issue_review", command=["x"], cwd=tmp_path, terms=DEMO_TERMS.digest)
     fake_hc = fake_hc_cls(
         initial_pane={
             "name": pane,
@@ -377,7 +384,7 @@ async def test_reconcile_reattaches_live_working_pane_with_heartbeats(
         "feature_review",
         "review prompt",
         res_path,
-        workflow_id=wf_id,
+        terms=DEMO_TERMS, workflow_id=wf_id,
         round_num=1,
         cwd=tmp_path,
         run_dir=run_dir,
@@ -441,7 +448,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
         "feature_review",
         "full prompt contents",
         res_path,
-        workflow_id=wf_id,
+        terms=DEMO_TERMS, workflow_id=wf_id,
         round_num=1,
         cwd=tmp_path,
         run_dir=run_dir,
@@ -491,7 +498,7 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
             "find_fix",
             "prompt",
             res_path,
-            workflow_id=wf_id,
+            terms=DEMO_TERMS, workflow_id=wf_id,
             round_num=1,
             cwd=tmp_path,
             run_dir=run_dir,
@@ -522,7 +529,7 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
             "outline",
             "prompt",
             res_path,
-            workflow_id=wf_id,
+            terms=DEMO_TERMS, workflow_id=wf_id,
             round_num=1,
             cwd=tmp_path,
             run_dir=run_dir,

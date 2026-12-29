@@ -10,7 +10,8 @@ from pathlib import Path
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import config, gate, integration_plan, schemas, spec_graph_inputs, spec_references, specs
+from productforge import config, gate, integration_plan, schemas, spec_graph_inputs, spec_layout, spec_references, specs
+from productforge import terms as project_terms
 from productforge.git_ops import ensure_task_worktree, head_commit, merge_head
 from productforge.hc_client import HcClient, PaneOutputError, ProviderLimitError, run_interactive_node
 from productforge.source_pin import _git
@@ -38,7 +39,7 @@ def _draft_paths(worktree: Path) -> set[str]:
 
 
 def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str, bytes],
-                     allowed: set[str], subject: str) -> tuple[str, list[str]]:
+                     allowed: set[str], subject: str, terms: project_terms.Terms) -> tuple[str, list[str]]:
     """Check the worktree at pane settlement and reconcile one exact prior commit on retry."""
     commit, *parents = _git(worktree, "rev-list", "--parents", "-n", "1", "HEAD", check=True).stdout.decode().split()
     paths = _draft_paths(worktree)
@@ -53,26 +54,10 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
     if not paths:
         return commit, []
     after = dict(gate._files(worktree / params.project / "spec"))
-    if after.get("index.md") != before.get("index.md"):
-        raise ValueError("소유자 페이지는 사이클에서 바꿀 수 없습니다.")
-    if after.get("map.md") != before["map.md"]:
-        old = specs.parse_feature_map_text(before["map.md"].decode(), link_cells=True)["features"]
-        new = specs.parse_feature_map_text(after.get("map.md", b"").decode(), link_cells=True)["features"]
-        old_list, new_list = [[(row["id"], row["link"], row.get("authority")) for row in rows] for rows in (old, new)]
-        if old_list != new_list:
-            raise ValueError("기능 목록의 ID, 링크, 목표 권위는 사이클에서 바꿀 수 없습니다.")
-        named = {fid for direction in params.directions.values() if any(change["path"] == "spec/map.md"
-                                                                        for change in direction["changes"])
-                 for fid in direction["affected_features"]}
-        for previous, row in zip(old, new):
-            fid = row["id"]
-            if row["band"] != previous["band"] and fid not in named:
-                raise ValueError(f"{fid}: 통합 지시에 명시된 기능의 요구사항 번호 범위만 바꿀 수 있습니다.")
-            low, high = row["band"]
-            for req in specs.feature_requirements(worktree / params.project, fid):
-                if not low <= int(req[4:]) <= high:
-                    raise ValueError(f"{fid}: 기존 {req}가 변경된 번호 범위를 벗어납니다.")
+    if after.get(spec_layout.OUTLINE_PATH) != before.get(spec_layout.OUTLINE_PATH):
+        raise ValueError("Outline은 사이클에서 바꿀 수 없습니다.")
     new_failures = set(specs._outline_failures(list(after.items()))) - set(specs._outline_failures(list(before.items())))
+    new_failures.update(project_terms.added_failures(before, after, pinned=terms))
     if new_failures:
         raise ValueError("\n".join(sorted(new_failures)))
     return commit, sorted(paths)
@@ -92,12 +77,13 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
     allowed = {f"{params.project}/{path}" for path in paths}
     subject = f"spec({params.project}): shared repair c{params.cycle}"
 
-    def validate(_result: dict) -> None:
-        _validated_paths(worktree, params, before, allowed, subject)
+    terms = await asyncio.to_thread(project_terms.read, worktree, params.project, params.base_commit)
 
+    def validate(_result: dict) -> None:
+        _validated_paths(worktree, params, before, allowed, subject, terms)
     if task["head"] != params.base_commit:
         validate({})
-        return {"commit": task["head"], "branch": branch}
+        return {"commit": task["head"], "branch": branch, "terms": terms.digest}
 
     directory = config.run_dir(params.workflow_id, base)
     result_path = directory / "shared_repair.json"
@@ -115,17 +101,17 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
                                    workflow_id=params.workflow_id, round_num=params.cycle, cwd=worktree, run_dir=directory,
                                    hc=hc, check_files=False, correct_draft=True, slot=True, slot_root=base,
                                    role_bindings=params.role_bindings,
-                                   executor_ref=params.executor_ref)
+                                   executor_ref=params.executor_ref, terms=terms)
     except PaneOutputError as error:
         return {"errors": error.validation_error.splitlines()}
     finally:
         schemas.result_validator.reset(token)
-    commit, changed = _validated_paths(worktree, params, before, allowed, subject)
+    commit, changed = _validated_paths(worktree, params, before, allowed, subject, terms)
     if commit == params.base_commit and changed:
         await asyncio.to_thread(_git, worktree, "add", "--", *changed, check=True)
         await asyncio.to_thread(_git, worktree, "commit", "-m", subject, check=True)
         commit = await head_commit(worktree)
-    return {"commit": commit, "branch": branch}
+    return {"commit": commit, "branch": branch, "terms": terms.digest}
 
 
 @activity.defn(name="v2_repair_shared_spec")

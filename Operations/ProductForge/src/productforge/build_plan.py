@@ -620,17 +620,12 @@ def impact(root: Path, plan: dict, new_pin: str) -> dict:
         reqs = {row["req"] for row in rows.values()}
         material = acceptance.requirement_material(files, sorted(reqs), adrs=adrs, contracts=excerpts)
         def basis(req):
-            seen, pending = {}, [req]
-            for key in pending:
-                if key not in seen:
-                    links = sorted(material["links"][key])
-                    text = material["texts"][key]
-                    if key == req:
-                        text = "\n".join(line for line in text.splitlines() if not (
-                            acceptance._AC.fullmatch(line) or acceptance._VERIFY.fullmatch(line)))
-                    seen[key] = [text, links]
-                    pending.extend(links)
-            return core.core_digest(seen)
+            texts = material["texts"]
+            statement = "\n".join(line for line in texts[req].splitlines() if not (
+                acceptance._AC.fullmatch(line) or acceptance._VERIFY.fullmatch(line)))
+            return core.core_digest({req: statement, **{
+                key: texts[key] for key in material["links"][req]
+            }})
         return {req: basis(req) for req in reqs}
     try:
         earlier, later = rules(plan["pin"], old, before), rules(new_pin, new, after)

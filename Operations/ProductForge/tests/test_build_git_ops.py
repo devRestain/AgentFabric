@@ -14,7 +14,7 @@ import pytest
 from productforge.build_activities import _requirement_context, run_integrate, run_worker_task
 from productforge import branch_locks, config
 from productforge.config import results_dir, run_dir
-from productforge.executors import command_for
+from productforge import executors
 from productforge import git_ops
 from productforge.git_ops import (
     abort_merge, diff_between, ensure_task_worktree, find_scope_violations,
@@ -24,6 +24,7 @@ from productforge.git_ops import (
 from productforge.hc_client import ProviderLimitError, make_pane_name
 from productforge.models import RunWorkerTaskInput
 from productforge.schemas import resolve_schema_name, schema_json, validate_node_result, eval_target_criteria
+from spec_tree import DEMO_TERMS
 
 
 def _assert_requirement_prompt(root, workflow_id, node, sections, long):
@@ -339,11 +340,11 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
         )
 
     hc1 = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=on_send)
-    first = await run_worker_task(params, hc=hc1, root=root)
+    first = await run_worker_task(params, terms=DEMO_TERMS, hc=hc1, root=root)
     _assert_requirement_prompt(root, wf_id, "worker-T1", params.requirement_sections, long)
     assert first["start_commit"] == base_sha
     assert len(hc1.launched) == 1
-    assert hc1.launched[0][2] == command_for("build_implement")
+    assert hc1.launched[0][2] == list(executors.resolve("build_implement", terms=DEMO_TERMS).argv)
     assert first["commit_violations"] == []
     assert first["scope_violations"] == ["README.md"]  # recorded, not fatal!
     assert first["changed_paths"] == ["README.md", "src/app.py"]
@@ -360,7 +361,7 @@ async def test_run_worker_task_scope_violation_and_worker_loss_reconcile(
             "turn": 1,
         }
     )
-    reconciled = await run_worker_task(params, hc=hc2, root=root)
+    reconciled = await run_worker_task(params, terms=DEMO_TERMS, hc=hc2, root=root)
     assert hc2.launched == []
     assert hc2.sent == []
     assert hc2.killed == [pane_name]
@@ -493,7 +494,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
 
         hc.send = lose_response
         with pytest.raises(RuntimeError, match="Lost integrator response"):
-            await run_integrate(**kwargs, root=root)
+            await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
     if mode == "cas_race":
         git = branch_locks._git
 
@@ -507,7 +508,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
 
         monkeypatch.setattr(branch_locks, "_git", concurrent_commit)
         with pytest.raises(branch_locks.RollbackRefused, match="git update-ref failed"):
-            await run_integrate(**kwargs, root=root)
+            await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         assert await head_commit(integration) == observed != recorded
         assert outside_edit.read_text() == "Concurrent commit\n"
         refusal, = (directory / "merge-2.rollback-failed").glob("*.json")
@@ -517,9 +518,9 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
     elif mode in pending_failures:
         if mode in ("limit", "limit_dirty"):
             with pytest.raises(ProviderLimitError, match="usage limit"):
-                await run_integrate(**kwargs, root=root)
+                await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         else:
-            result = await run_integrate(**kwargs, root=root)
+            result = await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
             assert not result["integrate_ok"] and result["integration_head"] == observed
             if mode == "bad_output":
                 assert "failed schema validation" in result["summary"]
@@ -527,7 +528,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
                 assert result["summary"] == summary
             assert result["questions"] == ([dict(question, raised_by="build_integrate")]
                                            if mode in ("needs_spec", "spec_dirty") else [])
-            assert await run_integrate(**kwargs, root=root) == result
+            assert await run_integrate(**kwargs, terms=DEMO_TERMS, root=root) == result
         assert await head_commit(integration) == observed and len(hc.launched) == 1
         if mode.endswith("_dirty"):
             assert await has_merge_in_progress(integration)
@@ -537,7 +538,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
             assert "outside the merge paths" in saved["reason"]
             if mode == "limit_dirty":
                 with pytest.raises(ProviderLimitError, match="usage limit"):
-                    await run_integrate(**kwargs, root=root)
+                    await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
                 assert len(hc.launched) == 1
             else:
                 assert result["cleanup_blocked"]
@@ -563,10 +564,10 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
             assert (snapshots / "blobs" / saved["index"]["src/app.py"]["2"]["blob"]).read_text() == "VALUE = 2\n"
             assert (snapshots / "blobs" / saved["index"]["automatic.txt"]["0"]["blob"]).read_text() == "Cleanly merged file\n"
             if mode == "limit":
-                assert (await run_integrate(**kwargs, root=root))["integrate_ok"]
+                assert (await run_integrate(**kwargs, terms=DEMO_TERMS, root=root))["integrate_ok"]
                 assert len(hc.launched) == 2
     elif mode in ("resolve", "short_sha", "recover"):
-        result = await run_integrate(**kwargs, root=root)
+        result = await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         assert result["integrate_ok"] and result["integration_head"] == recorded
         assert json.loads((directory / "merge-2.output.json").read_bytes())["commit"] == recorded
         assert hc.prepared[0].role == "build_integrate"
@@ -574,10 +575,10 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert all(text in prompt for text in ("Behavior 1.", "Inspect case 1.", "Behavior 2.", "Inspect case 2."))
         assert "Behavior 3." not in prompt
         assert (integration / "src/app.py").read_text() == "VALUE = 5\n"
-        assert await run_integrate(**kwargs, root=root) == result
+        assert await run_integrate(**kwargs, terms=DEMO_TERMS, root=root) == result
         assert len(hc.launched) == 1
     elif mode == "out_of_scope":
-        result = await run_integrate(**kwargs, root=root)
+        result = await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         assert not result["integrate_ok"] and "outside the recorded conflict set" in result["summary"]
         assert result["integration_head"] == result["merged_tasks"][0]["commit"] == await head_commit(integration)
         backup = json.loads((directory / "merge-2.rollback.json").read_bytes())
@@ -586,7 +587,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert _git(integration, "rev-parse", backup["backup_ref"]) == recorded
         assert (integration / "src/app.py").read_text() == "VALUE = 2\n"
         assert await is_worktree_clean(integration)
-        assert await run_integrate(**kwargs, root=root) == result
+        assert await run_integrate(**kwargs, terms=DEMO_TERMS, root=root) == result
         assert len(hc.launched) == 1
     elif mode not in ("unreviewed", "wrong_head"):
         expected = {
@@ -598,7 +599,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         }[mode]
         for _ in range(2):
             with pytest.raises(branch_locks.RollbackRefused, match=expected):
-                await run_integrate(**kwargs, root=root)
+                await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         assert await head_commit(integration) == observed
         assert not _git(integration, "for-each-ref", f"refs/productforge/rollback/{owner['work_id']}")
         if mode in ("extra_commit_dirty", "dirty", "unrelated_head"):
@@ -608,7 +609,7 @@ async def test_integration_uses_only_exact_reviewed_heads_and_conflict_paths(tmp
         assert data["owner"] == owner and data["observed_head"] == observed and expected in data["reason"]
     else:
         with pytest.raises((RuntimeError, ValueError), match="review"):
-            await run_integrate(**kwargs, root=root)
+            await run_integrate(**kwargs, terms=DEMO_TERMS, root=root)
         assert not hc.launched and await head_commit(integration) == base
 
 

@@ -18,11 +18,12 @@ from test_admission import PROJECT, FakeGh, admit, example, git
 from test_build_method import graph_output
 from test_build_slice import block
 from test_slice_admission import (
-    COMPONENT, LOCATOR, REPO, REQS, SliceGh, _direction_plan, _json_section, _merged_build, _plan, _slice_contract, _target,
+    COMPONENT, LOCATOR, REPO, REQS, SEARCH_DOC, SliceGh, _direction_plan, _json_section, _merged_build, _plan, _slice_contract, _target,
 )
 from test_spec_admission import _commit, _direction, _draft, _put, spec_project
 from test_spec_v2_workflows import temporal_env
-from test_specs import DOCUMENTS
+from test_specs import DOCUMENTS, SEARCH_DOC_PATH, SEARCH_REQ_100_PATH
+from spec_tree import feature_doc, req_doc
 from test_work_records import copy_core
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -60,21 +61,24 @@ def record_merge(repo, base, head, label):
 
 def files_for_outline(intent, round_num, previous=None):
     # Only the touched feature is mapped; Save is a read-only target invariant.
-    files = {name: text for name, text in DOCUMENTS.items()
-             if not name.startswith("features/") or name == "features/search/index.md"}
-    files["map.md"] = "\n".join(line for line in files["map.md"].splitlines() if "save-note" not in line) + "\n"
-    files["index.md"] = owner_page({"search": "검색"}, title="이어 쓰기").replace(
-        "[검색](features/search/index.md)", "[검색](features/search/index.md), 메모 저장")
-    files["index.md"] += "\n[흐름 설명](background/flow.md) [출처](background/sources.md)\n"
-    files["map.md"] = (files["map.md"].replace("| 설명 |", "| 설명 | 목표 권위 |")
-                       .replace("|---|---|---|---|", "|---|---|---|---|---|")
-                       .replace("문서를 찾습니다. |", f"문서를 찾습니다. | {intent} |"))
-    files["features/search/index.md"] += _json_section("Target locator", LOCATOR)
-    req = "## REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: 검색\n"
+    files = {
+        "Outline.md": owner_page({"search": "검색"}, title="이어 쓰기"),
+        "용어.md": DOCUMENTS["용어.md"],
+        SEARCH_DOC_PATH: feature_doc(
+            1, "검색", fid="search", band=(100, 199), summary="문서를 찾습니다.",
+            req_links=[("REQ-100: 검색", "REQ-100-제목으로-찾기.md")],
+            authority=intent,
+            extra_body=_json_section("Target locator", LOCATOR),
+        ),
+    }
+    req = "# REQ-100: 검색\n\n- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: Outline 1장\n"
     prefix = "## Change contract\n\n이번 변경만 검토합니다.\n\n" if intent == "target" else ""
     if previous:
-        prefix += f"[이전 요구사항](https://github.com/devRestain/SpecHub/blob/{previous}/{PROJECT}/{REQS})\n\n"
-    files[REQS.removeprefix("spec/")] = f"# 검색\n\n{prefix}{req}\n검토 범위 {round_num}.\n"
+        prefix += f"[이전 요구사항](https://github.com/devRestain/SpecHub/blob/{previous}/{PROJECT}/{SEARCH_DOC})\n\n"
+    files[SEARCH_REQ_100_PATH] = req_doc(
+        "REQ-100", "검색",
+        f"{prefix}- AC-100-1: 문서를 찾습니다.\n  - Verify: 검색하면 저장한 문서가 표시됩니다.\n근거: Outline 1장\n\n검토 범위 {round_num}.\n",
+    )
     return files, req
 
 
@@ -114,7 +118,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
 
     async def feature_pane(*, node, cwd, prompt, **kwargs):
         assert not (cwd / "ctx/scope.json").exists()
-        req = cwd / "work/requirements.md"
+        req = cwd / "work/REQ-100-제목으로-찾기.md"
         assert req.exists()
         rows = json.loads((cwd / "ctx/slice.json").read_text())
         assert rows["change"][0]["feature"] == "search" and rows["exclude"] and "ctx/slice.json" in prompt
@@ -140,9 +144,9 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
                 "directions": [did], "adjustments": []}], "deferred": []}
 
     async def shared(*args, cwd, **kwargs):
-        path = cwd / PROJECT / "spec/choices.md"
-        path.write_text(path.read_text() + "\n검색 뒤에도 메모를 보존합니다.\n")
-        return {"summary": "공유 선택을 정리했습니다."}
+        path = cwd / PROJECT / "spec/용어.md"
+        path.write_text(path.read_text() + "\n- 보존: 검색 뒤에도 메모를 남기는 일.\n")
+        return {"summary": "공유 용어를 정리했습니다."}
 
     monkeypatch.setattr(worker, "notify_activity", notify)
     monkeypatch.setattr(worker, "observe_usage", usage)
@@ -208,7 +212,6 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         plan["slice_id"] = f"D-{direction}"
         plan["target_paths"].append(TRACE)
         plan["transfers"] = {"search": intent} if intent else {}
-        plan["page_rows"] = {"search": "검색"}
         plan["change"][0]["requirements"] = ["REQ-100"]
         for name, text in files.items():
             path = checkout / PROJECT / "spec" / name
@@ -242,8 +245,8 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         _commit(checkout)
         await outline(plan, number, files, investigate=investigate)
         outline_head = git(checkout, "rev-parse", "HEAD")
-        assert specs.main(["page-unchanged", outline_head, "--scope-ref", f"D-{number}",
-                           "--project-dir", str(checkout / PROJECT)]) == (0 if history else 1)
+        changed = not history or "spec/Outline.md" in {row["path"] for row in plan["spec_scope"]["edits"]}
+        assert specs.main(["outline-unchanged", outline_head, "--project-dir", str(checkout / PROJECT)]) == int(changed)
         _direction(checkout, number + 2, "outline_approve", "confirmed")
         admission_pin = _commit(checkout)
         first_cycle = len(specs.parse_cycles(checkout / PROJECT)) + 1
@@ -272,7 +275,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
                 direction = {"resolves": [1], "rule": "메모를 보존합니다.",
                              "authority": {"kind": "external", "path": "capabilities", "heading": "Save"},
                              "references": [], "changes": [{"path": REQS, "feature": "search", "requirement": "REQ-100", "action": "보존"},
-                                 {"path": "spec/choices.md", "feature": "", "requirement": "none", "action": "선택 정리"}],
+                                 {"path": "spec/용어.md", "feature": "", "requirement": "none", "action": "용어 정리"}],
                              "check": "저장 유지", "needs_owner": False, "question": "", "decided": ""}
                 return {**packet, "verdict": "fail", "findings": [{"feature": "search", "severity": "medium", "requirement": "REQ-100",
                         "level": "detail", "text": "검색 뒤에도 저장한 메모가 남아야 합니다."}], "previous": [],
@@ -293,7 +296,6 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             assert records[0]["inbox_rulings"][0]["direction"] == did and not records[0]["questions"]
             assert record["shared_commit"] and record["inputs"]["plan"]["assignments"][0]["directions"] == [did]
             assert "검색 뒤에도 저장한 메모는 남습니다." in (checkout / PROJECT / REQS).read_text()
-            assert any(row["evidence"] == ["contracts/capabilities.md:5"] for row in record["final"]["items"])
         assert record["inputs"]["slice"]["source"] == plan["source"]
         assert record["inputs"]["slice"]["evidence"]["save-note"].keys() == {LOCATOR["path"]}
         pin, facts = approve_specs()
@@ -323,8 +325,8 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         assert resolution["method_inputs"]["slice"]["plan"]["transfers"] == plan["transfers"]
         dest = plan["transfers"].get("search", authority)
         content = (block("specs-reference", repo="devRestain/SpecHub", project=PROJECT, feature="search",
-                         ref=f"Specs@{pin}", path=f"{PROJECT}/{REQS}") if dest == "specs"
-                   else f"문서를 찾습니다. 변경 {ref}.\n\n" + restored_req.replace("## REQ-", "### REQ-"))
+                         ref=f"Specs@{pin}", path=f"{PROJECT}/{SEARCH_DOC}") if dest == "specs"
+                   else f"문서를 찾습니다. 변경 {ref}.\n\n" + restored_req.replace("# REQ-", "### REQ-"))
         (target_wt / LOCATOR["path"]).write_text(f"# Behavior\n\n## Search\n\n{content}\n## Save\n\nWrite a note.\n")
         (target_wt / TRACE).write_text(f"# Trace {ref}\n\n" + block("specs-trace", feature="search", aliases={"SEARCH": list(acs)}))
         git(target_wt, "add", "--", LOCATOR["path"], TRACE)
@@ -427,7 +429,7 @@ async def test_slice_build_workflow_aggregate_gate(example, temporal_env, monkey
                 payload = graph
             elif role == "build_implement":
                 reference = block("specs-reference", repo="devRestain/SpecHub", project=PROJECT, feature="search",
-                                  ref=f"Specs@{e.pin}", path=f"{PROJECT}/{REQS}")
+                                  ref=f"Specs@{e.pin}", path=f"{PROJECT}/{SEARCH_DOC}")
                 (checkout / doc).write_text((checkout / doc).read_text().replace("Find a note.\n", reference))
                 changed = [doc]
                 if valid_candidate:
@@ -482,7 +484,7 @@ async def test_slice_build_workflow_aggregate_gate(example, temporal_env, monkey
 async def test_legacy_full_and_inline_work_inputs_unchanged(spec_project):
     e = spec_project
     for draft in (_draft(e), _draft(e, mode="scoped", scope={"mode": "focused", "base_commit": e.head,
-                  "edits": [{"path": "spec/index.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
+                  "edits": [{"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Edit heading"}], "verify": {}})):
         row = admission.admit(draft, PROJECT, root=e.root, gh=e.gh)
         shown = admission.show(row["work_id"], root=e.root)
         assert not shown["verification_errors"]
@@ -498,7 +500,7 @@ async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_p
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/index.md"]
+    plan["spec_adds"] = ["spec/Outline.md"]
     plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)

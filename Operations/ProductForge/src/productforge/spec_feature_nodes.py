@@ -39,7 +39,8 @@ from temporalio.exceptions import ApplicationError
 
 from productforge import executors as pf_executors
 from productforge import provider_slots as pf_slots
-from productforge import source_pin, spec_graph, spec_graph_inputs, spec_references, specs
+from productforge import source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
+from productforge import terms as project_terms
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
@@ -83,10 +84,9 @@ MAX_FEATURE_BYTES = 2_000_000
 DEFAULT_ISSUE_CAP = 10
 IMPROVEMENT_OPENING = "이 cycle의 Detail은 과거 지적을 개선하기 위한 작업이다."
 AC_GAP_REASON = "AC/Verify 보완"
-_REQ_HEADING = re.compile(r"^##\s+(REQ-[1-9][0-9]*)\b", re.MULTILINE)
+_REQ_HEADING = re.compile(r"^#\s+(REQ-[1-9][0-9]*):", re.MULTILINE)
 _DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-_REQUIRED_FILES = ("index.md", "requirements.md")
 _REGULAR_GIT_MODES = ("100644", "100755")
 # Marks the findings that code, not a reviewer, raises and re-checks.
 _STRUCTURE_PREFIX = "Structure check: "
@@ -181,7 +181,7 @@ def _sha(data: bytes) -> str:
 
 
 def _validate_scope_plan(
-    scope: Mapping[str, Any], *, feature: str = "", project: str = ""
+    scope: Mapping[str, Any], *, feature: str = "", project: str = "", feature_dir: str = "",
 ) -> tuple[str, str]:
     """Validate an active scoped plan dict and return `(mode, base_commit)`."""
     mode = scope_mode({"scope": scope})
@@ -194,7 +194,7 @@ def _validate_scope_plan(
     if raw_edits is not None and not isinstance(raw_edits, list):
         raise ValueError(f"scope.edits must be a list, got {type(raw_edits).__name__}")
     if feature:
-        for item in feature_scope_edits(scope, feature, project):
+        for item in feature_scope_edits(scope, feature, project, feature_dir=feature_dir):
             start = item.get("start")
             end = item.get("end")
             issue = item.get("issue")
@@ -243,12 +243,10 @@ async def _commit_exists(wt: Path, rev: str) -> bool:
     return code == 0
 
 
-def _is_feature_file(name: str) -> bool:
+def _is_feature_file(feat: spec_layout.FeatureLayout, name: str) -> bool:
     """True for a feature-relative path a feature directory may hold."""
-    if name in (*_REQUIRED_FILES, "facts.md"):
-        return True
-    head, _, tail = name.partition("/")
-    return head == "details" and tail.endswith(".md") and bool(specs.FEATURE_ID_RE.fullmatch(tail[:-3]))
+    parsed = spec_layout.classify(f"{feat.directory}/{name}")
+    return parsed is not None and parsed.feature_number == feat.number
 
 
 async def _git_tree(wt: Path, rev: str, directory: str) -> list[tuple[str, str]]:
@@ -265,21 +263,96 @@ async def _git_tree(wt: Path, rev: str, directory: str) -> list[tuple[str, str]]
     return entries
 
 
-async def _feature_tree(wt: Path, rev: str, project: str, fid: str) -> dict[str, bytes]:
-    """The committed files of a feature directory, keyed by feature-relative path."""
-    directory = f"{project}/spec/features/{fid}"
+async def _feature_tree_with_layout(
+    wt: Path, rev: str, project: str, fid: str
+) -> tuple[spec_layout.FeatureLayout, dict[str, bytes]]:
+    """The feature layout and committed files of a feature directory, keyed by feature-relative path."""
+    committed_files, _ = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, rev)
+    layout = spec_layout.parse(committed_files)
+    if fid not in layout.by_id:
+        raise ValueError(f"Feature {fid!r} is not in {project}/spec/{spec_layout.OUTLINE_PATH} at {rev[:12]}")
+    feat = layout.feature(fid)
+    directory = f"{project}/spec/{feat.directory}"
     files: dict[str, bytes] = {}
     for mode, name in await _git_tree(wt, rev, directory):
-        if mode not in _REGULAR_GIT_MODES or not _is_feature_file(name):
+        if mode not in _REGULAR_GIT_MODES or not _is_feature_file(feat, name):
             raise ValueError(f"{directory}/{name} is not an allowed feature file at {rev[:12]}")
         content = await _git_show(wt, rev, f"{directory}/{name}")
         if content is None:
             raise RuntimeError(f"git show failed for {directory}/{name} at {rev[:12]}")
         files[name] = content
-    missing = [name for name in _REQUIRED_FILES if name not in files]
-    if missing:
-        raise ValueError(f"{directory}/{missing[0]} does not exist at {rev[:12]}")
-    return dict(sorted(files.items()))
+    doc_rel = feat.document.removeprefix(feat.prefix)
+    if doc_rel not in files:
+        raise ValueError(f"{directory}/{doc_rel} does not exist at {rev[:12]}")
+    return feat, dict(sorted(files.items()))
+
+
+async def _feature_tree(wt: Path, rev: str, project: str, fid: str) -> dict[str, bytes]:
+    _, files = await _feature_tree_with_layout(wt, rev, project, fid)
+    return files
+
+
+def _target_reqs_for_state(
+    state: SpecFeatureState,
+    feat: spec_layout.FeatureLayout,
+    *,
+    include_findings: bool = False,
+) -> set[str] | None:
+    """Return a narrowed set of REQ IDs when this turn targets specific REQs, else None for whole feature."""
+    all_reqs = {
+        parsed.req_id
+        for p in feat.req_files
+        if (parsed := spec_layout.classify(p)) is not None and parsed.req_id
+    }
+    if len(all_reqs) <= 1 or state.get("first_detail"):
+        return None
+    scoped = scope_mode(state)
+    if scoped:
+        edits = feature_scope_edits(state.get("scope"), feat.id, state.get("project", ""), feature_dir=feat.directory)
+        if not edits:
+            return None
+        reqs: set[str] = set()
+        for edit in edits:
+            rel = str(edit["path"]).removeprefix("spec/")
+            parsed = spec_layout.classify(rel)
+            if parsed is None or parsed.kind != "req" or not parsed.req_id:
+                return None
+            reqs.add(parsed.req_id)
+        return reqs if reqs and reqs < all_reqs else None
+    if state.get("adjustments") or state.get("directives"):
+        return None
+    if not (state.get("goal") or state.get("review_only") or include_findings):
+        return None
+    reqs = set()
+    for direction in state.get("directions", ()):
+        changes = [c for c in direction.get("changes", ()) if c.get("feature") == feat.id]
+        if not changes:
+            return None
+        for chg in changes:
+            req = str(chg.get("requirement", ""))
+            parsed = spec_layout.classify(str(chg.get("path", "")).removeprefix("spec/"))
+            if parsed is not None and parsed.kind == "req" and parsed.req_id:
+                reqs.add(parsed.req_id)
+            elif spec_layout.REQ_ID_RE.fullmatch(req) and req in all_reqs:
+                reqs.add(req)
+            else:
+                return None
+    items = list(state.get("carried_findings", ()))
+    if include_findings:
+        items.extend(state.get("findings", ()))
+    for item in items:
+        if item.get("feature") and item["feature"] != feat.id:
+            continue
+        req = str(item.get("requirement", ""))
+        if spec_layout.REQ_ID_RE.fullmatch(req) and req in all_reqs:
+            reqs.add(req)
+        else:
+            return None
+    return reqs if reqs and reqs < all_reqs else None
+
+
+def _staging_manifest_path(workspace: Path) -> Path:
+    return workspace.parent / f"{workspace.name}.staging.json"
 
 
 def _introduced_failures(before: list[str], after: list[str]) -> list[str]:
@@ -301,43 +374,50 @@ class FeatureContext:
 
     project: str
     fid: str
+    feat: spec_layout.FeatureLayout
     worktree: Path
     head: str
     band: tuple[int, int]
     summary: str
-    feature_text: str  # requirements.md
+    feature_text: str  # joined REQ files
     requirements: list[str]
-    tree: dict[str, bytes]
+    tree: dict[str, bytes]  # complete feature directory at HEAD
+    staged_tree: dict[str, bytes]  # subset staged into work/ (equals tree unless REQ-targeted)
+    targeted_reqs: frozenset[str] | None
     graph_files: dict[str, str]
     graph_notes: list[str]
     structure: list[dict[str, Any]]
+    terms: project_terms.Terms  # at the run's base commit
 
     @property
     def rel(self) -> str:
         """Repo-relative path of the feature directory, ending in `/`."""
-        return f"{self.project}/spec/{specs.feature_paths_prefix(self.fid)}"
+        return f"{self.project}/spec/{self.feat.prefix}"
+
+    @property
+    def doc_name(self) -> str:
+        return self.feat.document.removeprefix(self.feat.prefix)
 
     @property
     def band_label(self) -> str:
         return f"REQ-{self.band[0]}..REQ-{self.band[1]}"
 
 
-async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> FeatureContext:
+async def load_context(
+    state: SpecFeatureState, *, root: Path | None = None, include_findings: bool = False,
+) -> FeatureContext:
     """Read the feature at HEAD and the pinned graph view it is being reviewed against."""
     project = validate_project_id(state["project"])
     fid = _validate_feature_id(state["feature"])
     wt = Path(state["worktree"])
     base = state["base_commit"]
     head = await head_commit(wt)
-    tree = await _feature_tree(wt, head, project, fid)
+    feat, tree = await _feature_tree_with_layout(wt, head, project, fid)
     for content in tree.values():
         content.decode("utf-8")
     before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
-    prefix = specs.feature_paths_prefix(fid)
-    parsed = specs.parse_feature_map_text(before[specs.FEATURE_MAP_PATH].decode("utf-8"))
-    entry = next((item for item in parsed["features"] if item["id"] == fid), None)
-    if entry is None:
-        raise ValueError(f"Feature {fid!r} is not in the feature map of {project}/spec/{specs.FEATURE_MAP_PATH}")
+    terms = await asyncio.to_thread(project_terms.read, wt, project, state.get("terms_commit") or base)
+    prefix = feat.prefix
     view = await asyncio.to_thread(spec_graph_inputs.feature_view, before, wt, project, base, fid, tree,
                                    state.get("references", ()))
     graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project,
@@ -352,23 +432,51 @@ async def load_context(state: SpecFeatureState, *, root: Path | None = None) -> 
     awaited = state.get("defined_elsewhere", {})
     failures = [*(spec_graph_inputs.location(p) for p in problems
                   if spec_graph_inputs.feature_owner(graph, p) == fid and p.name not in awaited),
-                *(f"spec/{prefix}facts.md: Define {name!r} as a fact alias. This task assigns its definition to this feature."
+                *(f"spec/{prefix}기준/: Define {name!r} as `코드 이름:` in a 기준 file. This task assigns its definition to this feature."
                   for name in state.get("defines", ()) if name not in graph.defined_names),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
+
+    target_reqs = _target_reqs_for_state(state, feat, include_findings=include_findings)
+    if target_reqs is not None:
+        doc_rel = feat.document.removeprefix(prefix)
+        wanted_spec = {feat.document}
+        for rpath in feat.req_files:
+            parsed = spec_layout.classify(rpath)
+            if parsed is not None and parsed.req_id in target_reqs:
+                wanted_spec.add(rpath)
+                if parsed.req_id in graph.nodes:
+                    for lid in graph.nodes[parsed.req_id].links:
+                        lnode = graph.nodes.get(lid)
+                        if lnode is not None and lnode.feature == fid and lnode.kind == "rule":
+                            wanted_spec.add(lnode.path)
+        staged_tree = {name: raw for name, raw in tree.items()
+                       if name == doc_rel or f"{prefix}{name}" in wanted_spec}
+        deps = spec_graph.feature_dependencies(graph, fid, req_ids=target_reqs)
+        source_paths = sorted(wanted_spec)
+    else:
+        staged_tree = dict(tree)
+        deps = spec_graph.feature_dependencies(graph, fid)
+        source_paths = None
+
     graph_files = {"outline.md": spec_graph.outline(graph)}
-    if specs.CONTRACTS_PATH in view:
-        graph_files[specs.CONTRACTS_PATH] = view[specs.CONTRACTS_PATH].decode("utf-8")
-    for node in spec_graph.feature_dependencies(graph, fid, for_basis=False):
-        if node.kind != "page":  # the outline already contains the whole page
-            name, text = spec_graph.node_document(node)
+    for node in deps:
+        if node.kind != "outline":
+            name, text = spec_graph.stage_feature_dependency(graph, fid, node, source_paths=source_paths)
             graph_files[f"nodes/{name}"] = text
-    feature_text = tree["requirements.md"].decode("utf-8")
-    return FeatureContext(project, fid, wt, head, tuple(entry["band"]), entry["summary"], feature_text,
-                          list(dict.fromkeys(_REQ_HEADING.findall(feature_text))), tree, graph_files,
-                          [spec_graph_inputs.location(note) for note in notes
-                           if spec_graph_inputs.feature_owner(graph, note) == fid], structure)
+
+    req_texts = [tree[p.removeprefix(prefix)].decode("utf-8") for p in feat.req_files if p.removeprefix(prefix) in tree]
+    feature_text = "\n\n".join(req_texts)
+    req_ids = [parsed.req_id for p in feat.req_files if (parsed := spec_layout.classify(p)) and parsed.req_id]
+    return FeatureContext(
+        project, fid, feat, wt, head, feat.band, feat.summary, feature_text,
+        req_ids, tree, staged_tree, frozenset(target_reqs) if target_reqs is not None else None,
+        graph_files,
+        [spec_graph_inputs.location(note) for note in notes
+         if spec_graph_inputs.feature_owner(graph, note) == fid],
+        structure, terms,
+    )
 
 
 def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -512,21 +620,29 @@ def _build_workspace(
     work_files: dict[str, bytes],
     files: dict[str, str],
     with_source: bool,
+    staging_manifest: dict[str, Any] | None = None,
 ) -> None:
     if ws.root.exists():
         shutil.rmtree(ws.root)
     for name in ("work", "ctx", "result"):
         (ws.root / name).mkdir(parents=True)
-    (ws.work_dir / "details").mkdir()
+    (ws.work_dir / spec_layout.RULES_SUBDIR).mkdir()
     for rel, raw in work_files.items():
-        (ws.work_dir / rel).write_bytes(raw)
+        target = ws.work_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
     for rel, text in files.items():
         target = ws.root / "ctx" / rel
-        target.parent.mkdir(exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         target.chmod(0o444)
     if with_source:
         (ws.root / "source").mkdir()
+    manifest_path = _staging_manifest_path(ws.root)
+    if staging_manifest is not None:
+        manifest_path.write_text(json.dumps(staging_manifest, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    elif manifest_path.exists():
+        manifest_path.unlink()
 
 
 def _source_files(ws: NodeWorkspace) -> list[str]:
@@ -626,12 +742,17 @@ async def prepare_workspace(
     source = dict(state.get("source") or {})
     expected = frozenset(state.get("evidence") or [])
     if await _needs_rebuild(ws, hc):
+        manifest = (
+            {"staged": sorted(ctx.staged_tree), "feature_dir": ctx.feat.directory}
+            if ctx.targeted_reqs is not None else None
+        )
         await asyncio.to_thread(
             _build_workspace,
             ws,
-            work_files=ctx.tree,
+            work_files=ctx.staged_tree,
             files=files,
             with_source=bool(source),
+            staging_manifest=manifest,
         )
         await _stage_task_references(ws, ctx, state)
         if source:
@@ -693,7 +814,12 @@ def _overview(
         "\n`ctx/slice.json` holds this feature's rows of the slice plan the owner confirmed: `change` is the wanted behavior, "
         "every `preserve` row must stay true, and `exclude` is out of scope." if "slice.json" in ctx_files else ""
     )
-    listing = "\n".join(f"  - `{ws.root}/work/{name}`" for name in ctx.tree)
+    listing = "\n".join(f"  - `{ws.root}/work/{name}`" for name in ctx.staged_tree)
+    subset_note = (
+        "\nOnly the targeted REQ file(s) and their linked 기준 files are staged in `work/`; "
+        "untouched files of this feature remain preserved automatically."
+        if ctx.targeted_reqs is not None else ""
+    )
     if not writable:
         access = "READ-ONLY"
         rules = ""
@@ -702,33 +828,32 @@ def _overview(
         rules = "\nCreate, rename and delete NO file in this scoped run."
     else:
         access = "WRITABLE: the only files you may edit"
-        rules = """
-Optional files are `work/facts.md` and `work/details/<name>.md` (`<name>` is lowercase kebab-case).
-Never delete or rename `work/index.md` or
-`work/requirements.md`. Leave no other file in `work/` (no notes, backups or temporary files):
-one disallowed or empty file rejects your WHOLE edit."""
+        rules = f"""
+Allowed files are `work/{ctx.doc_name}`, `work/REQ-<m>-<이름>.md`, and `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`
+(NFC Hangul, ASCII letters, digits and hyphens). Never delete or rename `work/{ctx.doc_name}`.
+Leave no other file in `work/` (no notes, backups or temporary files): one disallowed or empty file rejects your WHOLE edit."""
     return f"""## Working folder
 Your working folder is `{ws.root}`. Read and edit only files inside this working folder.
 Do not open the Specs repository, Git history or unstaged files. Do not run git or launch subagents or extra terminals.
 - `{ws.root}/work/` your feature directory ({access}):
-{listing}{rules}
+{listing}{subset_note}{rules}
 {ctx_lines}{source_line}
 - `{ws.root}/result/` the ONLY other place you may write: the result JSON file named below
 Read `ctx/outline.md` and the linked nodes staged read-only in `ctx/nodes/`. Each node file names
-its ID and source path. Open the full `ctx/contracts/index.md` when you need shared rules not shown
-in the outline, if that file is staged. Use original spec-relative links, not workspace paths.{slice_line}
+its ID and source path. Use original spec-relative links, not workspace paths.{slice_line}
 Report missing context or needed edits outside your feature.
-Feature `{ctx.fid}` owns `{ctx.band_label}` ({ctx.summary}). Every `## REQ-<n>` heading lives in
-`work/requirements.md` and stays inside that band; no other file has a `## REQ-` heading."""
+Feature `{ctx.fid}` (#{ctx.feat.number}, `{ctx.feat.directory}`) owns `{ctx.band_label}` ({ctx.summary}).
+Put each requirement in its own `work/REQ-<m>-<이름>.md` file with `# REQ-<m>: <제목>` inside `{ctx.band_label}`
+and a `근거: Outline <k>장` line; extract shared rules used by two or more REQs to `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`."""
 
 
 _SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
 
 _REVIEW_SCOPE = """## Feature files
-"The file" in this task means every file of the feature under `work/`: `index.md`,
-`requirements.md`, `facts.md` and `details/<name>.md`. `ctx/review.diff`, when present, covers all of them,
+"The file" in this task means every staged file of the feature under `work/`: `<n>-<이름>.md`,
+`REQ-<m>-<이름>.md`, and `기준/기준-<n>-<nn>-<이름>.md`. `ctx/review.diff`, when present, covers all of them,
 including added and removed files. `ctx/run.diff` shows the edits made in this run.
-When present, `ctx/graph-notes.md` contains non-blocking findings to consider.
+When present, `ctx/graph-notes.md` contains non-blocking findings (such as REQs over 30 KB or single-use 기준) to consider.
 """
 
 
@@ -776,8 +901,8 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths. "
-        "`defines` lists the shared names this feature must define in its `facts.md`; other features rely on them. "
-        "`defined_elsewhere` maps each other name to the feature that defines it: link that fact when it is supplied, "
+        "`defines` lists the shared code names this feature must define via `코드 이름:` in a `기준/` file; other features rely on them. "
+        "`defined_elsewhere` maps each other name to the feature that defines it: link that 기준 when it is supplied, "
         "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
         f"{judgement}\n"
     )
@@ -823,7 +948,7 @@ for it), `not_needed` (nothing to change here; say why) or `not_applied` (could 
         )
         task = f"""## Task: scoped `{scoped_mode}` edit (admitted plan items ONLY)
 Apply ONLY the approved edits listed below to the files under `work/` that their `path` names
-(`spec/features/{ctx.fid}/<name>` is `work/<name>`).
+(`spec/{ctx.feat.directory}/<name>` is `work/<name>`).
 - Edit ONLY inside the admitted 1-based inclusive line ranges (`start`..`end`, measured against the
   original base file at `scope.base_commit`). Code mechanically rejects any edit outside these
   ranges as a `scope_violation` before commit.
@@ -832,7 +957,7 @@ Apply ONLY the approved edits listed below to the files under `work/` that their
 - Do NOT hunt for new issues, do NOT rewrite untouched text, and do NOT fill unrelated AC/Verify
   gaps outside the admitted ranges.{micro_note}
 - If fixing an admitted issue genuinely requires changes outside the admitted ranges or in shared
-  contracts/ontology/index/other features, do NOT edit outside scope: report shared changes in
+  rules/terms/Outline/other features, do NOT edit outside scope: report shared changes in
   `"outline_proposals"` (or set `"needs_human": true` with a blocking question if a product
   decision is required).
 
@@ -869,10 +994,11 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
                 "Accepted decisions are binding context only, not additional work:\n" + decisions_text)
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
-`requirements.md` is an outline skeleton (REQ headings with intent and `근거:` lines). Write the behavior,
-edge cases, boundary/error flows, `AC-<n>-<m>` and `Verify:` for every requirement of the
-feature, from `ctx/outline.md`, the linked nodes, the accepted decisions and the directions
-below. Preserve the source for claims about current implementation."""
+`work/{ctx.doc_name}` is an outline skeleton. Create one `work/REQ-<m>-<이름>.md` file per requirement
+in `{ctx.band_label}` (with `# REQ-<m>: <제목>`, `근거: Outline <k>장`, behavior, edge cases,
+boundary/error flows, `- AC-<m>-<k>:` and `  - Verify:`), link them from `work/{ctx.doc_name}`, and
+extract shared rules used by two or more REQs into `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`.
+Preserve the source for claims about current implementation."""
     else:
         primary = _json(carried) if carried else "[]"
         secondary = (
@@ -1291,6 +1417,7 @@ async def _run_node(
             round_num=ws.round_num,
             cwd=ws.root,
             run_dir=state_run_dir(state["workflow_id"], root=root),
+            terms=ctx.terms,
             project=ctx.project,
             hc=hc,
             check_files=False,
@@ -1306,7 +1433,7 @@ async def _run_node(
 
 
 def _log_entry(
-    state: SpecFeatureState, ws: NodeWorkspace, node: str, role: str, **extra: Any
+    ctx: FeatureContext, ws: NodeWorkspace, node: str, role: str, **extra: Any
 ) -> dict[str, Any]:
     return {
         "node": node,
@@ -1315,6 +1442,7 @@ def _log_entry(
         "pane": ws.pane,
         "attempt": _attempt(),
         "result_path": str(ws.result_path),
+        "terms": ctx.terms.digest,
         **extra,
     }
 
@@ -1386,9 +1514,9 @@ async def run_feature_detail(
         verify_reason = ""
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
-                state["scope"], feature=ctx.fid, project=ctx.project
+                state["scope"], feature=ctx.fid, project=ctx.project, feature_dir=ctx.feat.directory,
             )
-            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
+            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project, feature_dir=ctx.feat.directory)
             if not scoped_edits:
                 raise ValueError(f"Scoped detail for {ctx.fid!r} has no admitted edits")
             verify_reason = feature_verify_reason(state["scope"], ctx.fid)
@@ -1478,7 +1606,7 @@ async def run_feature_detail(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "detail",
                 "spec_draft_full",
@@ -1554,7 +1682,7 @@ async def run_feature_find_fix(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "find_fix",
                 "spec_feature_fixer",
@@ -1580,7 +1708,7 @@ async def _build_review_diff(
         return None
     # Show added and removed files in full, whatever Git config says.
     code, out, _ = await _run_git(
-        ctx.worktree, "diff", "--no-color", "--no-ext-diff", "--no-renames", diff_base, ctx.head, "--", ctx.rel
+        ctx.worktree, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", diff_base, ctx.head, "--", ctx.rel
     )
     if code != 0:
         return None
@@ -1604,7 +1732,7 @@ async def run_feature_review(
     """Judge the committed HEAD in full-file, diff, or scoped diff mode (`spec_issue_review`, read-only)."""
     review_num = int(state["reviews"]) + 1
     try:
-        ctx = await load_context(state)
+        ctx = await load_context(state, include_findings=review_num > 1)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
         )
@@ -1614,9 +1742,9 @@ async def run_feature_review(
         verify_reason = ""
         if scoped_mode:
             scoped_mode, scope_base = _validate_scope_plan(
-                state["scope"], feature=ctx.fid, project=ctx.project
+                state["scope"], feature=ctx.fid, project=ctx.project, feature_dir=ctx.feat.directory,
             )
-            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
+            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project, feature_dir=ctx.feat.directory)
             verify_reason = feature_verify_reason(state["scope"], ctx.fid)
     except ValueError as exc:
         _fail_fast(exc)
@@ -1757,7 +1885,7 @@ async def run_feature_review(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "review",
                 "spec_issue_review",
@@ -1788,9 +1916,9 @@ async def run_feature_review(
 
 
 def _review_tampered(ws: NodeWorkspace, ctx: FeatureContext) -> list[str]:
-    """Names in the review `work/` directory that differ from the committed files."""
-    found, violations = _inspect_work_tree(ws.work_dir)
-    changed = [name for name in sorted({*found, *ctx.tree}) if found.get(name) != ctx.tree.get(name)]
+    """Names in the review `work/` directory that differ from the staged files."""
+    found, violations = _inspect_work_tree(ws.work_dir, ctx.feat)
+    changed = [name for name in sorted({*found, *ctx.staged_tree}) if found.get(name) != ctx.staged_tree.get(name)]
     return merge_unique(violations, changed)
 
 
@@ -1810,7 +1938,7 @@ async def run_feature_fix(
     try:
         if state.get("review_only"):
             raise ValueError("fix is not permitted in a review-only task")
-        ctx = await load_context(state)
+        ctx = await load_context(state, include_findings=True)
         decisions_text = format_decisions_context(
             ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
         )
@@ -1823,9 +1951,9 @@ async def run_feature_fix(
                     f"fix is not permitted for {ctx.fid!r} in {scoped_mode} scope without edit allowance"
                 )
             scoped_mode, scope_base = _validate_scope_plan(
-                state["scope"], feature=ctx.fid, project=ctx.project
+                state["scope"], feature=ctx.fid, project=ctx.project, feature_dir=ctx.feat.directory,
             )
-            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project)
+            scoped_edits = feature_scope_edits(state["scope"], ctx.fid, ctx.project, feature_dir=ctx.feat.directory)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1877,7 +2005,7 @@ async def run_feature_fix(
         "node_log": [
             *state.get("node_log", []),
             _log_entry(
-                state,
+                ctx,
                 ws,
                 "fix",
                 "spec_feature_fixer",
@@ -1914,20 +2042,25 @@ def _read_work_file(path: Path, name: str) -> tuple[bytes | None, str]:
     return content, ""
 
 
-def _inspect_work_tree(work: Path) -> tuple[dict[str, bytes], list[str]]:
+def _inspect_work_tree(
+    work: Path, feat: spec_layout.FeatureLayout
+) -> tuple[dict[str, bytes], list[str]]:
     """(Allowed files by relative path, violations) without following symlinks."""
     if work.is_symlink() or not work.is_dir():
         return {}, [str(work.name) + "/"]
     entries: list[tuple[str, Path]] = []
     for entry in os.scandir(work):
-        if entry.name == "details" and entry.is_dir(follow_symlinks=False):
-            entries.extend((f"details/{child.name}", Path(child.path)) for child in os.scandir(entry.path))
+        if entry.name == spec_layout.RULES_SUBDIR and entry.is_dir(follow_symlinks=False):
+            entries.extend(
+                (f"{spec_layout.RULES_SUBDIR}/{child.name}", Path(child.path))
+                for child in os.scandir(entry.path)
+            )
         else:
             entries.append((entry.name, Path(entry.path)))
     files: dict[str, bytes] = {}
     violations: list[str] = []
     for name, path in sorted(entries):
-        if not _is_feature_file(name):
+        if not _is_feature_file(feat, name):
             violations.append(name)
             continue
         content, violation = _read_work_file(path, name)
@@ -1937,7 +2070,9 @@ def _inspect_work_tree(work: Path) -> tuple[dict[str, bytes], list[str]]:
             assert content is not None
             files[name] = content
     seen = {name for name, _ in entries}
-    violations.extend(f"{name} (missing)" for name in _REQUIRED_FILES if name not in seen)
+    doc_rel = feat.document.removeprefix(feat.prefix)
+    if doc_rel not in seen:
+        violations.append(f"{doc_rel} (missing)")
     return files, violations
 
 
@@ -1949,22 +2084,21 @@ def _write_atomic(path: Path, content: bytes) -> None:
 
 def _apply_feature_tree(directory: Path, files: dict[str, bytes]) -> None:
     """Make the worktree's feature directory hold exactly `files` (idempotent)."""
-    details = directory / "details"
-    for path in (directory.parent.parent, directory.parent, directory, details):
+    rules_dir = directory / spec_layout.RULES_SUBDIR
+    for path in (directory.parent.parent, directory.parent, directory, rules_dir):
         if path.is_symlink():
             raise RuntimeError(f"Feature worktree path is a symbolic link: {path}")
-    existing = [path for path in directory.iterdir() if path != details]
-    if details.is_dir():
-        existing.extend(details.iterdir())
+    existing = [path for path in directory.iterdir() if path != rules_dir]
+    if rules_dir.is_dir():
+        existing.extend(rules_dir.iterdir())
     for path in existing:
-        # Git does not see an empty directory, so one may linger; it holds nothing to remove.
         if path.is_dir() and not path.is_symlink():
             continue
         if path.relative_to(directory).as_posix() not in files:
             path.unlink()
     for name, content in files.items():
         target = directory / name
-        target.parent.mkdir(exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_symlink() or not target.is_file() or target.read_bytes() != content:
             _write_atomic(target, content)
 
@@ -1977,13 +2111,14 @@ async def _check_tree_scope(
     files: dict[str, bytes],
 ) -> tuple[list[str], str]:
     """Scoped check against `scope.base_commit`: (violating files, detail)."""
-    _, scope_base = _validate_scope_plan(scope, feature=feature, project=project)
-    if not await _commit_exists(wt, scope_base):
-        raise ValueError(f"Scope base_commit does not exist in {wt}: {scope_base}")
-    base = await _feature_tree(wt, scope_base, project, feature)
-    prefix = f"spec/{specs.feature_paths_prefix(feature)}"
+    base_commit = str(scope.get("base_commit", ""))
+    if not await _commit_exists(wt, base_commit):
+        raise ValueError(f"Scope base_commit does not exist in {wt}: {base_commit}")
+    base_feat, base = await _feature_tree_with_layout(wt, base_commit, project, feature)
+    _, scope_base = _validate_scope_plan(scope, feature=feature, project=project, feature_dir=base_feat.directory)
+    prefix = f"spec/{base_feat.prefix}"
     edits: dict[str, list[dict[str, Any]]] = {}
-    for item in feature_scope_edits(scope, feature, project):
+    for item in feature_scope_edits(scope, feature, project, feature_dir=base_feat.directory):
         path = str(item["path"]).removeprefix(f"{project}/")
         if not path.startswith(prefix) or path[len(prefix) :] not in base:
             raise ValueError(f"{path} does not exist at scope base_commit {scope_base[:12]}")
@@ -2014,25 +2149,18 @@ async def commit_feature_spec_changes(
     workspace: str | Path,
     discard: bool = False,
     scope: Mapping[str, Any] | None = None,
+    terms_commit: str = "",
 ) -> dict[str, Any]:
-    """Verify `work/`, make `spec/features/<fid>/` of the feature worktree match it and commit.
-
-    Only that directory may be written, added to or deleted from. In scoped runs (`focused` /
-    `micro`), also mechanically validates the cumulative text against the Git blobs at
-    `scope['base_commit']` via `spec_boundary.check_text_scope` BEFORE copying to the feature
-    worktree or committing, preserving exact CR/LF bytes with no silent edits.
-
-    `discard` checks scope but copies nothing (a find+fix edit without a reported issue). A
-    retry after a crash is idempotent: identical files produce no second commit.
-    """
+    """Verify `work/`, make the feature directory of the feature worktree match it and commit."""
     validate_project_id(project)
     _validate_feature_id(feature)
     wt = Path(worktree)
     if not wt.is_dir():
         raise RuntimeError(f"Feature worktree does not exist: {wt}")
     message = f"spec({project}): {node} {feature} c{cycle}" + (f" r{round_num}" if round_num else "")
-    directory = f"{project}/spec/features/{feature}"
     head_before = await head_commit(wt)
+    feat, committed_before = await _feature_tree_with_layout(wt, head_before, project, feature)
+    directory = f"{project}/spec/{feat.directory}"
     unchanged: dict[str, Any] = {
         "committed": False,
         "scope_violation": False,
@@ -2042,9 +2170,22 @@ async def commit_feature_spec_changes(
         "discarded": False,
     }
 
-    files, violations = await asyncio.to_thread(_inspect_work_tree, Path(workspace) / "work")
+    ws_path = Path(workspace)
+    work_files, violations = await asyncio.to_thread(_inspect_work_tree, ws_path / "work", feat)
     if violations:
         return {**unchanged, "scope_violation": True, "violating_files": violations}
+
+    # If the node ran with a targeted subset of REQs staged, preserve unstaged feature files from HEAD.
+    manifest_path = _staging_manifest_path(ws_path)
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        staged_names = set(manifest.get("staged", ()))
+        files = {
+            **{name: raw for name, raw in committed_before.items() if name not in staged_names},
+            **work_files,
+        }
+    else:
+        files = work_files
 
     code, status_raw, err = await _run_git(wt, "status", "--porcelain=v1", "-z", "-uall")
     if code != 0:
@@ -2053,7 +2194,7 @@ async def commit_feature_spec_changes(
     stray = sorted(
         path
         for path in _parse_porcelain_z(status_raw)
-        if not (path.startswith(f"{directory}/") and _is_feature_file(path[len(directory) + 1 :]))
+        if not (path.startswith(f"{directory}/") and _is_feature_file(feat, path[len(directory) + 1 :]))
     )
     if stray:
         raise RuntimeError(f"Feature worktree {wt} has unexpected changes: {', '.join(stray)}")
@@ -2063,9 +2204,16 @@ async def commit_feature_spec_changes(
         if violating:
             return _scope_violation_commit_result(head_before, detail, violating)
 
-    changed = await _feature_tree(wt, head_before, project, feature) != files
+    changed = committed_before != files
     if discard or not changed:
         return {**unchanged, "changed": changed, "discarded": discard and changed}
+
+    pinned = await asyncio.to_thread(project_terms.read, wt, project, terms_commit or head_before)
+    prefix = feat.directory + "/"
+    failures = project_terms.added_failures({prefix + p: raw for p, raw in committed_before.items()},
+                                          {prefix + p: raw for p, raw in files.items()}, pinned=pinned)
+    if failures:
+        return _scope_violation_commit_result(head_before, "\n".join(failures), [])
 
     await asyncio.to_thread(_apply_feature_tree, wt / directory, files)
     # `-A` stages deletions too; the status check above limits what the directory can contribute.
@@ -2101,6 +2249,7 @@ async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -> dict[s
             workspace=params.workspace,
             discard=params.discard,
             scope=params.scope,
+            terms_commit=params.terms_commit,
         )
     except ValueError as exc:
         _fail_fast(exc)

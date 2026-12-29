@@ -10,6 +10,7 @@ import pytest
 from productforge import acceptance, build_activities, build_method, lanes, work_activities
 from productforge.work_method import DirectorStop
 from productforge.work_records import load_core
+from spec_tree import TERMS, feature_doc, owner_page, req_doc
 from temporalio.exceptions import ApplicationError
 from test_build_method import graph_output, method
 from test_work_records import RUN_ID
@@ -22,10 +23,12 @@ CODE = f"{COMPONENT}/code.py"
 NEIGHBOR = f"{COMPONENT}/neighbor.py"
 LOCATOR = {"path": DOC, "section": "Search"}
 SPEC_REPO = "devRestain/SpecHub"
-REQ_PATH = "spec/features/search/requirements.md"
+FEATURE_DOC_PATH = "spec/features/1-search/1-search.md"
+REQ_PATH = "spec/features/1-search/REQ-10-Search.md"
 MAIN_DOC = "# Demo\n\n## Search\n\nSearch is case insensitive.\n\n## Other\n\nDo not change this section.\n"
 AC = "- AC-10-1: Search is case insensitive.\n  - Verify: Search for HELLO and find hello.\n"
-REQ = "## REQ-10: Search\n\n" + AC
+REQ_BODY = f"근거: Outline 1장\n\n{AC}"
+REQ = req_doc("REQ-10", "Search", REQ_BODY)
 
 
 def git(repo, *args, input=None):
@@ -51,7 +54,7 @@ def block(kind, **row):
 
 
 def reference(spec_pin, **changes):
-    row = {"repo": SPEC_REPO, "project": "demo", "feature": "search", "ref": spec_pin, "path": f"demo/{REQ_PATH}"}
+    row = {"repo": SPEC_REPO, "project": "demo", "feature": "search", "ref": spec_pin, "path": f"demo/{FEATURE_DOC_PATH}"}
     return block("specs-reference", **(row | changes))
 
 
@@ -63,12 +66,18 @@ def trace(**aliases):
     return block("specs-trace", feature="search", aliases=aliases or {"SEARCH-1": ["AC-10-1"]})
 
 
-def map_md(intent):
-    return ("# Map\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 | 목표 권위 |\n|---|---|---|---|---|\n"
-            f"| `search` | [Search](features/search/index.md) | REQ-10..REQ-19 | Search | {intent} |\n")
+def feature_index(intent, *, with_req=True, with_locator=True, extra=""):
+    loc = f"## Target locator\n```json\n{json.dumps(LOCATOR)}\n```\n" if with_locator else ""
+    body = f"{loc}\n{extra}".strip()
+    return feature_doc(
+        1, "search", fid="search", band=(10, 19), summary="Search.",
+        req_links=[("REQ-10: Search", "REQ-10-Search.md")] if with_req else [],
+        authority=intent,
+        extra_body=body,
+    )
 
 
-FEATURE_INDEX = "# Search\n\n## Target locator\n```json\n" + json.dumps(LOCATOR) + "\n```\n"
+OUTLINE_MD = owner_page({"search": "search"})
 
 
 @pytest.fixture
@@ -82,8 +91,12 @@ def slice_case(tmp_path):
     target_repo, spec_repo = repos
     base = commit(target_repo, {DOC: MAIN_DOC, CODE: "# Base", NEIGHBOR: "# Preserve"})
     git(target_repo, "update-ref", "refs/heads/main", base)
-    files = {"demo/spec/map.md": map_md("specs"), f"demo/{REQ_PATH}": REQ,
-             "demo/spec/features/search/index.md": FEATURE_INDEX}
+    files = {
+        "demo/spec/Outline.md": OUTLINE_MD,
+        "demo/spec/용어.md": TERMS,
+        f"demo/{FEATURE_DOC_PATH}": feature_index("specs"),
+        f"demo/{REQ_PATH}": REQ,
+    }
     pin = "Specs@" + commit(spec_repo, files)
     snapshot = {"repo": "devRestain/AgentFabric", "branch": "main", "commit": base,
                 "features": {"search": {"authority": "target", "locator": LOCATOR},
@@ -141,7 +154,7 @@ def test_withdrawn_promotion_does_not_change_authority(slice_case):
 
     # Q1 supplies owner-confirmed abandonment and a new admission. The old
     # approved promotion is history, not effective authority for the next slice.
-    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": map_md("target")})
+    context["pin"] = "Specs@" + commit(spec_repo, {f"demo/{FEATURE_DOC_PATH}": feature_index("target")})
     handoff = context["slice"]
     handoff["base_commit"] = withdrawn
     handoff["plan"]["transfers"] = {}
@@ -154,14 +167,16 @@ def test_demote_exact_active_contract(slice_case):
     old_pin = context["pin"]
     promoted = commit(repo, {DOC: candidate_doc(reference(old_pin)), TRACE: trace()})
     git(repo, "update-ref", "refs/heads/main", promoted)
-    previous = f"https://github.com/{SPEC_REPO}/blob/{old_pin.removeprefix('Specs@')}/demo/{REQ_PATH}"
-    context["pin"] = "Specs@" + commit(spec_repo, {"demo/spec/map.md": map_md("target"),
-                                                   f"demo/{REQ_PATH}": f"{REQ}\n[Previous requirements]({previous})\n"})
+    previous = f"https://github.com/{SPEC_REPO}/blob/{old_pin.removeprefix('Specs@')}/demo/{FEATURE_DOC_PATH}"
+    context["pin"] = "Specs@" + commit(spec_repo, {
+        f"demo/{FEATURE_DOC_PATH}": feature_index("target"),
+        f"demo/{REQ_PATH}": f"{REQ}\n[Previous feature]({previous})\n",
+    })
     handoff = context["slice"]
     handoff["base_commit"] = handoff["authority_snapshot"]["commit"] = promoted
     handoff["authority_snapshot"]["features"]["search"].update(authority="specs", ref=old_pin)
     handoff["plan"]["transfers"]["search"] = "target"
-    norm = "Search is case insensitive.\n\n" + REQ.replace("## ", "### ", 1)
+    norm = "Search is case insensitive.\n\n### REQ-10: Search\n\n" + AC
     head = commit(repo, {DOC: MAIN_DOC.replace("Search is case insensitive.\n", norm), TRACE: "# Local trace\n\n" + trace()})
     assert candidate(target, context, head)["changed_paths"] == [DOC, TRACE]
     assert git(repo, "rev-parse", "main") == promoted
@@ -298,14 +313,27 @@ def test_compiler_inserts_aggregate_before_manager_check_and_requires_exact_path
     assert any("exact admitted slice path" in error for error in build_method.validate_build_graph(graph, **method, target_paths=paths))
 
 
-def test_only_validated_pointer_requirements_can_be_empty():
-    files = [("map.md", map_md("target").encode()), ("features/search/index.md", FEATURE_INDEX.encode()),
-             ("features/search/requirements.md", b"# Search\n\n[Target locator](index.md)\n")]
-    assert acceptance.parse_acceptance(files) == {}
-    assert lanes._requirements(acceptance.acceptance_sources(files)) == []
-    with pytest.raises(ValueError, match="Target locator|validated target locator"):
-        acceptance.parse_acceptance([files[0], (files[1][0], b"# Search"), files[2]])
-    with pytest.raises(ValueError, match="validated target pointer"):
-        acceptance.parse_acceptance(files[:-1] + [(files[-1][0], b"# Search\n\nUnvalidated prose")])
+def test_only_validated_target_features_can_be_empty():
+    base_files = [
+        ("Outline.md", OUTLINE_MD.encode()),
+        ("용어.md", TERMS.encode()),
+        ("features/1-search/1-search.md", feature_index("target", with_req=False).encode()),
+    ]
+    assert acceptance.parse_acceptance(base_files) == {}
+    assert lanes._requirements(acceptance.acceptance_sources(base_files)) == []
+    # Without untouched text or a Target locator, target feature without REQ files fails.
+    no_locator = (
+        "---\nid: search\nreqs: REQ-10..REQ-19\nauthority: target\ntags: [층/기능]\n---\n"
+        "# 1. search\n\nSearch behavior needs detailing.\n"
+    ).encode()
+    with pytest.raises(ValueError, match="Target locator"):
+        acceptance.parse_acceptance([base_files[0], base_files[1], ("features/1-search/1-search.md", no_locator)])
+    # A malformed AC inside a REQ file is still rejected.
+    with_bad_req = [
+        base_files[0],
+        base_files[1],
+        ("features/1-search/1-search.md", feature_index("target", with_req=True).encode()),
+        ("features/1-search/REQ-10-Search.md", (REQ + "- AC-10-2 missing colon\n").encode()),
+    ]
     with pytest.raises(ValueError, match="malformed AC"):
-        acceptance.parse_acceptance(files[:-1] + [(files[-1][0], f"{REQ}- AC-10-2 missing colon\n".encode())])
+        acceptance.parse_acceptance(with_bad_req)

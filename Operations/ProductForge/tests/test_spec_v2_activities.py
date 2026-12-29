@@ -11,7 +11,7 @@ import pytest
 
 from productforge import spec_v2_activities as v2act
 from productforge.config import results_dir
-from productforge.executors import command_for
+from productforge import executors, terms
 from productforge.gate import spec_digest
 from productforge.git_ops import head_commit
 from productforge.spec_feature_graph import (
@@ -73,9 +73,9 @@ def _init_v2_specs_repo(
     (proj / "brief.md").write_text("# 개요\n사용자 친화적인 데모 앱입니다.\n", encoding="utf-8")
 
     write_spec(proj, spec_tree({
-        fid: (lo, lo + 99, f"# {fid}\n\n## REQ-{lo}: {fid} 기본 동작\n- AC-{lo}-1: 정상 동작한다.\n  - Verify: `true`\n")
+        fid: (lo, lo + 99, f"# REQ-{lo}: {fid} 기본 동작\n- AC-{lo}-1: 정상 동작한다.\n  - Verify: `true`\n")
         for lo, fid in zip(range(100, 100 * len(features) + 1, 100), features)
-    }, title=project, contracts="공통 오류 형식을 따릅니다."))
+    }, title=project))
     (proj / "directions" / "D-1.md").write_text(
         "---\nkind: outline_revise\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:00:00Z\n---\n"
         "## User words\n검색 기능을 추가해 주세요.\n\n## Directives\n- D1: 검색 기능을 기능 지도에 추가한다.\n",
@@ -112,7 +112,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             json.dumps(
                 {
                     "summary": "개요와 기능 지도를 작성했습니다.",
-                    "files": ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"],
+                    "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/2-search/REQ-200-search-기본-동작.md"],
                     "needs_human": False,
                     "questions": [],
                     "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영 완료"}],
@@ -122,6 +122,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             encoding="utf-8",
         )
 
+    base = await head_commit(wt)
     hc_outline = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_outline_send)
     out = await run_outline(
         OutlineActivityInput(
@@ -131,12 +132,13 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             round=1,
             attempt=1,
             directions=["D-1"],
+            admitted_commit=base,
         ),
         hc=hc_outline,
         root=root,
     )
-    assert hc_outline.launched[0][2] == command_for("spec_draft_full")
-    assert out["files"] == ["demo/spec/index.md", "demo/spec/ontology.md", "demo/spec/features/search/requirements.md"]
+    assert hc_outline.launched[0][2] == list(executors.resolve("spec_draft_full", terms=terms.read(wt, "demo", base)).argv)
+    assert out["files"] == ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/2-search/REQ-200-search-기본-동작.md"]
     outline_prompt = (
         root / "States" / "Operations" / "productforge" / "runs" / "wf-outline-1" / "prompts" / "outline_r1.md"
     ).read_text(encoding="utf-8")
@@ -179,7 +181,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
         hc=hc_int,
         root=root,
     )
-    assert hc_int.launched[0][2] == command_for("spec_macro_review")
+    assert hc_int.launched[0][2] == list(executors.resolve("spec_macro_review", terms=terms.read(wt, "demo", base_sha)).argv)
     assert len(hc_int.sent) == 2  # wrong digest triggered one corrective prompt
     assert int_out["digest"] == expected_digest
 
@@ -228,36 +230,12 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     )
     assert wt_retry["created"] is False and wt_retry["reconciled"] is True
 
-    # 3. detail commit rejects edits to spec/index.md and tracks changed_features via base_commit..HEAD.
-    (specs_repo / "demo" / "spec" / "index.md").write_text("# changed\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="features/<fid>/"):
-        await commit_v2_spec_changes(
-            specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-        )
-    _git(specs_repo, "checkout", "--", "demo/spec/index.md")
-
-    (specs_repo / "demo" / "spec" / "features" / "auth" / "requirements.md").write_text(
-        "# 인증\n\n## REQ-100: 인증 상세\n- AC-100-1: 토큰 확인\n  - Verify: `true`\n",
-        encoding="utf-8",
-    )
-    det_commit = await commit_v2_spec_changes(
-        specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-    )
-    assert det_commit["committed"] is True
-    assert det_commit["changed_features"] == ["auth"]
-    # Retry after commit still reports changed_features from base_commit..HEAD!
-    det_retry = await commit_v2_spec_changes(
-        specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-    )
-    assert det_retry["committed"] is False
-    assert det_retry["changed_features"] == ["auth"]
-
-    # 4. commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
+    # commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
     (specs_repo / "demo" / "STATUS.md").write_text("# 상태\n", encoding="utf-8")
-    (specs_repo / "demo" / "spec" / "ontology.md").write_text("# dirty\n", encoding="utf-8")
+    (specs_repo / "demo" / "spec" / "용어.md").write_text("# dirty\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="outside demo/spec/"):
         await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
-    _git(specs_repo, "checkout", "--", "demo/spec/ontology.md")
+    _git(specs_repo, "checkout", "--", "demo/spec/용어.md")
 
     rec_ok = await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
     assert rec_ok["committed"] is True and rec_ok["files"] == ["demo/STATUS.md"]
@@ -276,44 +254,26 @@ async def test_git_scope_enforcement_and_idempotent_retries(
 
 
 @pytest.mark.asyncio
-async def test_detail_commit_scope_is_the_feature_directory(tmp_path: Path) -> None:
+async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: Path) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
-    base = await head_commit(repo)
-    auth = repo / "demo" / "spec" / "features" / "auth"
-
-    async def commit_detail(number: int) -> dict[str, Any]:
-        return await commit_v2_spec_changes(
-            repo, "demo", mode="detail", node="detail", round_num=number, base_commit=base
-        )
-
-    (auth / "details").mkdir()
-    (auth / "details" / "token-rules.md").write_text("# 토큰\n", encoding="utf-8")
-    for name in ("index.md", "requirements.md"):
-        path = auth / name
-        path.write_text(path.read_text(encoding="utf-8") + "\n[토큰](details/token-rules.md)\n", encoding="utf-8")
-    created = await commit_detail(1)
-    assert created["committed"] is True and created["changed_features"] == ["auth"]
-    assert created["files"] == [
-        f"demo/spec/features/auth/{name}" for name in ("details/token-rules.md", "index.md", "requirements.md")
-    ]
-    (auth / "details" / "token-rules.md").rename(auth / "details" / "token.md")
-    renamed = await commit_detail(2)
-    assert renamed["committed"] is True
-    assert _git(repo, "status", "--porcelain") == ""
-
-    for rel in (
-        "spec/index.md", "spec/map.md", "spec/choices.md", "spec/contracts/index.md",
-        "spec/features/auth.md", "spec/features/auth/notes.md", "spec/features/auth/details/deep/x.md",
-        "spec/features/auth/details/Bad_Name.md",
-    ):
-        path = repo / "demo" / rel
-        original = path.read_bytes() if path.exists() else None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# 범위 밖\n", encoding="utf-8")
-        with pytest.raises(RuntimeError, match="features/<fid>/"):
-            await commit_detail(3)
-        if original is None:
-            path.unlink()
-        else:
-            path.write_bytes(original)
-    assert _git(repo, "status", "--porcelain") == ""
+    # Reopen Outline (D-4) and add a 3rd feature to Outline.md without creating its file.
+    (repo / "demo/directions/D-4.md").write_text(
+        "---\nkind: outline_revise\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:05:00Z\n---\n"
+        "## User words\n알림 기능 추가.\n\n## Directives\n- D1: 알림 기능을 추가한다.\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "--", "demo/directions/D-4.md")
+    _git(repo, "commit", "-m", "reopen outline")
+    outline_path = repo / "demo/spec/Outline.md"
+    outline_text = outline_path.read_text(encoding="utf-8").replace(
+        "| [2. search](features/2-search/2-search.md) | search 일을 맡습니다. | 1장 |",
+        "| [2. search](features/2-search/2-search.md) | search 일을 맡습니다. | 1장 |\n"
+        "| [3. 알림](features/3-알림/3-알림.md) | 알림을 보냅니다. | 1장 |",
+    )
+    outline_path.write_text(outline_text, encoding="utf-8")
+    committed = await commit_v2_spec_changes(repo, "demo", node="outline", round_num=1)
+    assert committed["committed"] is True
+    skeleton = repo / "demo/spec/features/3-알림/3-알림.md"
+    assert skeleton.is_file()
+    assert "요구사항: 아직 없음" in skeleton.read_text(encoding="utf-8")
+    assert "demo/spec/features/3-알림/3-알림.md" in committed["files"]

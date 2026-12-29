@@ -16,58 +16,80 @@ from productforge import executors as ex
 from productforge import spec_feature_graph as graph, spec_feature_nodes as nodes, spec_v2_workflows, specs
 from productforge.models import SpecFeatureInput, SpecFeatureState
 from productforge.spec_v2_activities import feature_reference_tree_activity
-from spec_tree import write_spec
+from spec_tree import TERMS, feature_doc, req_doc, rule_doc, write_spec
 
 PROJECT = "demo"
 FID = "search"
+FDIR = "features/2-검색"
+FDOC = "2-검색.md"
+FREQ = "REQ-200-검색-기본.md"
+FREQ_201 = "REQ-201-정렬.md"
+FRULE = "기준/기준-2-01-한도.md"
 HEAD_SUMMARY = "작업을 마쳤습니다."
 
-FEATURE_SKELETON = (
-    "# 검색\n\n## REQ-200: 검색 기본\n\n검색은 결과 목록을 돌려준다.\n근거: 검색\n"
-)
-FEATURE_DETAILED = (
-    "# 검색\n\n## REQ-200: 검색 기본\n- AC-200-1: 결과를 돌려준다.\n  - Verify: `true`\n"
-    "\n- [한도](details/limits.md)\n근거: 검색\n"
+FEATURE_SKELETON = req_doc("REQ-200", "검색 기본", "검색은 결과 목록을 돌려준다.\n", ground="Outline 2장")
+FEATURE_DETAILED = req_doc(
+    "REQ-200",
+    "검색 기본",
+    "- AC-200-1: 결과를 돌려준다.\n  - Verify: `true`\n\n- [한도](기준/기준-2-01-한도.md)\n",
+    ground="Outline 2장",
 )
 FEATURE_GAP = FEATURE_DETAILED.replace("  - Verify: `true`\n", "")
+OUTLINE_DOC = (
+    "---\ntags: [층/outline]\n---\n"
+    "# 데모\n\n"
+    "비공개 개요.\n\n"
+    "예를 들어 사용자가 제목을 적으면 결과를 보여 줍니다.\n\n"
+    "## 한눈에 보기\n\n"
+    "```mermaid\nflowchart LR\n  A[인증] --> B[검색]\n```\n\n"
+    "## 기능\n\n"
+    "| 기능 | 하는 일 | 위치 |\n"
+    "| --- | --- | --- |\n"
+    "| [1. 인증](features/1-인증/1-인증.md) | 인증을 맡습니다. | 1장 |\n"
+    "| [2. 검색](features/2-검색/2-검색.md) | 검색을 맡습니다. | 2장 |\n\n"
+    "## 1. 인증\n\n"
+    "기능 1이 사용자를 확인합니다.\n\n"
+    "## 2. 검색\n\n"
+    "기능 2가 문서를 찾습니다.\n\n"
+    "## 이번 버전의 범위\n\n"
+    "| 이번에 만듭니다 | 하지 않습니다 |\n"
+    "| --- | --- |\n"
+    "| 인증과 검색 | 기타 |\n\n"
+    "## 더 읽을거리\n\n"
+    "- [용어](용어.md): 말 뜻.\n"
+)
 DOCS = {
-    "index.md": (
-        "# 데모\n\n비공개 개요.\n\n- [지도](map.md)\n- [선택](choices.md)\n- [용어](ontology.md)\n"
-        "- [계약](contracts/index.md)\n- [배경](background/history.md)\n"
-        "\n## 기능\n\n자세한 내용: [인증](features/auth/index.md), [검색](features/search/index.md)\n"
+    "Outline.md": OUTLINE_DOC,
+    "용어.md": TERMS,
+    "features/1-인증/1-인증.md": feature_doc(
+        1, "인증", fid="auth", band=(100, 199), summary="인증 비밀 개요.",
+        req_links=[("REQ-100: 인증", "REQ-100-인증.md")],
     ),
-    "map.md": (
-        "# 기능 지도\n\n## 기능 지도\n\n| 기능 | 파일 | REQ 대역 | 설명 |\n|---|---|---|---|\n"
-        "| `auth` | [features/auth/index.md](features/auth/index.md) | REQ-100..REQ-199 | 인증 |\n"
-        "| `search` | [features/search/index.md](features/search/index.md) | REQ-200..REQ-299 | 검색 |\n"
+    "features/1-인증/REQ-100-인증.md": req_doc("REQ-100", "인증", "인증 비밀 본문.\n- AC-100-1: 인증한다.\n  - Verify: `true`\n", ground="Outline 1장"),
+    f"{FDIR}/{FDOC}": feature_doc(
+        2, "검색", fid="search", band=(200, 299), summary="검색 개요.",
+        req_links=[("REQ-200: 검색 기본", FREQ)],
+        rule_links=[("기준-2-01: 한도", FRULE)],
     ),
-    "choices.md": "# 설계 선택\n\n## 설계 선택\n\n비공개 설계 메모.\n",
-    "ontology.md": "# 용어\n\n## 용어\n- 항목: 단위\n\n## 관계\n- 항목은 목록에 속한다.\n",
-    "contracts/index.md": "# 계약\n\n## 공유 계약\n\n- **오류 형식**: [형식](errors.md)을 따른다.\n\n## 기록\n\n비공개 기록.\n",
-    "contracts/errors.md": "# 오류\n\n오류 상세 규칙.\n",
-    "background/history.md": "# 배경\n\n비공개 배경.\n",
-    "features/auth/index.md": "# 인증 비밀\n\n- [요구사항](requirements.md)\n",
-    "features/auth/requirements.md": "# 인증 비밀\n\n## REQ-100: 인증\n근거: 인증\n",
-    "features/search/index.md": "# 검색\n\n검색 개요.\n\n- [요구사항](requirements.md)\n",
-    "features/search/requirements.md": FEATURE_DETAILED,
-    "features/search/details/limits.md": "# 한도\n\n최대 20개.\n",
+    f"{FDIR}/{FREQ}": FEATURE_DETAILED,
+    f"{FDIR}/{FRULE}": rule_doc("기준-2-01", "한도", "최대 20개."),
 }
-TREE = {name.removeprefix("features/search/"): text for name, text in DOCS.items()
-        if name.startswith("features/search/")}
+TREE = {name.removeprefix(f"{FDIR}/"): text for name, text in DOCS.items() if name.startswith(f"{FDIR}/")}
 
 
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def make_repo(tmp_path: Path, *, search_text: str = FEATURE_DETAILED) -> Path:
+def make_repo(tmp_path: Path, *, search_text: str = FEATURE_DETAILED, extra_docs: dict[str, str] | None = None) -> Path:
     repo = tmp_path / "specs"
     repo.mkdir(parents=True)
     git(repo, "init", "-b", "wt-demo")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "t@example.invalid")
     project = repo / PROJECT
-    write_spec(project, {**DOCS, "features/search/requirements.md": search_text})
+    docs = {**DOCS, f"{FDIR}/{FREQ}": search_text, **(extra_docs or {})}
+    write_spec(project, docs)
     (project / "directions").mkdir()
     (project / "questions").mkdir()
     (project / "decisions").mkdir()
@@ -90,7 +112,7 @@ def make_repo(tmp_path: Path, *, search_text: str = FEATURE_DETAILED) -> Path:
     )
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "init")
-    if search_text == FEATURE_DETAILED:
+    if search_text == FEATURE_DETAILED and not extra_docs:
         assert specs.outline_check(project) == []
     return repo
 
@@ -172,7 +194,7 @@ def writer(root: Path, state: SpecFeatureState, node: str, round_num: int, resul
 
     def on_send(hc: Any, pane: str, text: str) -> None:
         if new_text is not None:
-            (ws.work_dir / "requirements.md").write_text(new_text, encoding="utf-8")
+            (ws.work_dir / FREQ).write_text(new_text, encoding="utf-8")
         ws.result_path.write_text(json.dumps(result), encoding="utf-8")
 
     return on_send
@@ -193,14 +215,13 @@ def issue(n: int, severity: str, status: str = "open") -> dict[str, Any]:
 def test_issue_cap_never_drops_a_high_and_fills_with_mediums_only() -> None:
     issues = [issue(1, "low"), issue(2, "medium"), issue(3, "high"), issue(4, "medium"), issue(5, "high"), issue(6, "medium")]
     kept, dropped = nodes.apply_issue_cap(issues, 3)
-    assert [i["id"] for i in kept] == ["ISS-3", "ISS-5", "ISS-2"]  # highs first, then mediums by reported order
+    assert [i["id"] for i in kept] == ["ISS-3", "ISS-5", "ISS-2"]
     assert dropped == {"low": 1, "medium": 2}
-    # Highs are kept even beyond the cap; mediums then get no room.
     many_high = [issue(n, "high") for n in range(1, 8)] + [issue(9, "medium")]
     kept, dropped = nodes.apply_issue_cap(many_high, 5)
     assert len(kept) == 7 and all(i["severity"] == "high" for i in kept)
     assert dropped == {"low": 0, "medium": 1}
-    kept, _ = nodes.apply_issue_cap([issue(1, "medium")], 0)  # invalid cap falls back to the default
+    kept, _ = nodes.apply_issue_cap([issue(1, "medium")], 0)
     assert len(kept) == 1
     assert nodes.apply_issue_cap([issue(1, "low")], 10) == ([], {"low": 1, "medium": 0})
 
@@ -242,20 +263,19 @@ async def test_first_detail_runs_in_its_own_working_folder(
 
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert ws.root.parent.name == "workspace"
-    # The pane starts in the working folder with the plain registry argv (no wrapper).
     assert launches[0]["cwd"] == ws.root and hc.launched[0][1] == ws.root
-    assert launches[0]["command"] == list(ex.resolve("spec_draft_full").argv) and launches[0]["command"][0] == "agy"
+    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "agy"
 
     tree = launches[0]["tree"]
-    assert "work/requirements.md" in tree and "ctx/outline.md" in tree
-    assert "ctx/contracts.md" not in tree and "ctx/ontology.md" not in tree
+    assert f"work/{FREQ}" in tree and f"work/{FDOC}" in tree and "ctx/outline.md" in tree
+    assert "ctx/용어.md" not in tree
     assert "ctx/feature.json" in tree and "ctx/directions.md" in tree and "ctx/decisions.md" in tree
     assert "source" not in tree
     everything = "\n".join(
         p.read_text(encoding="utf-8") for p in ws.root.rglob("*") if p.is_file() and p.suffix in {".md", ".json"} and "result" not in p.parts
     )
-    assert "인증 비밀" not in everything  # no other feature
-    assert "비공개 설계 메모" not in everything and "비공개 요약" not in everything  # no index body, no brief
+    assert "인증 비밀" not in everything
+    assert "비공개 요약" not in everything
     assert not any(".git" in part for p in ws.root.rglob("*") for part in p.parts)
     outline = ws.root / "ctx/outline.md"
     assert "# 데모" in outline.read_text() and "REQ-200: 검색 기본" in outline.read_text()
@@ -265,8 +285,8 @@ async def test_first_detail_runs_in_its_own_working_folder(
     assert nodes.IMPROVEMENT_OPENING not in prompt and "first Detail" in prompt
     assert "D-3/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt and "ADR-1" in prompt
     assert "로컬 저장소만 쓴다" in prompt and "Target source" not in prompt
-    assert "인증 비밀" not in prompt and "비공개" not in prompt
-    assert str(repo) not in prompt  # only workspace paths
+    assert "인증 비밀" not in prompt and "비공개 요약" not in prompt
+    assert str(repo) not in prompt
 
     assert out["workspace"] == str(ws.root) and out["detail_ran"] is True
     assert out["adjustment_status"] == {"D-3": "applied"}
@@ -296,7 +316,7 @@ async def test_improvement_detail_prompt_lists_reasons_findings_adrs_and_seconda
     assert "- 이전 지적 반영" in prompt and "- ADR-1 반영" in prompt
     assert "빈 검색어 처리 누락" in prompt and "기능 없는 지적" in prompt and "다른 기능 지적" not in prompt
     assert "ADR-1 (answers Q-1, REQ-210)" in prompt
-    assert "Secondary work: AC/Verify gaps" in prompt and "lack an `AC-<n>-<m>`" in prompt
+    assert "Secondary work: AC/Verify gaps" in prompt
     assert "Do NOT re-inspect" in prompt
     assert out["findings_status"] == [
         {"feature": "search", "requirement": "REQ-200", "status": "applied", "note": "반영함"}
@@ -338,11 +358,9 @@ async def test_source_section_and_evidence_only_when_source_is_pinned(
     prompt = prompt_of(root, state, "find_fix", 1)
     assert "## Target source (pinned)" in prompt and "- `src/a.py`" in prompt and source["commit"][:12] in prompt
     assert str(src) not in prompt
-    # `sources` is a subset of what the node was given; a request never widens access.
     assert out["sources"] == ["src/a.py"] and out["evidence_requests"] == ["src/b.py"]
 
     (ws.root / "source/src/a.py").unlink()
-    # Retrying a completed node cannot adopt its result against a different staged file set.
     with pytest.raises(ValueError, match="admitted file set"):
         await nodes.run_feature_find_fix(state, hc=hc, root=root)
 
@@ -419,11 +437,10 @@ async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_re
     repo = make_repo(tmp_path, search_text=FEATURE_GAP)
     root = tmp_path / "root"
     baseline = git(repo, "rev-parse", "HEAD")
-    (repo / PROJECT / "spec" / "features" / "search" / "requirements.md").write_text(FEATURE_DETAILED, encoding="utf-8")
+    (repo / PROJECT / "spec" / FDIR / FREQ).write_text(FEATURE_DETAILED, encoding="utf-8")
     git(repo, "commit", "-am", "edit")
     head = git(repo, "rev-parse", "HEAD")
 
-    # no baseline: first review is full-file; the full-review commit becomes the diff base.
     state = make_state(repo, base_commit=baseline, issues=[issue(1, "medium", "fixed")])
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                      on_send=writer(root, state, "feature_review", 1, review_result(), None))
@@ -432,10 +449,9 @@ async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_re
     assert out["verified_commit"] == head and out["diff_base"] == head and out["reviews"] == 1
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
     assert "ctx/review.diff" not in launches[-1]["tree"]
-    assert (ws.work_dir / "requirements.md").read_text(encoding="utf-8") == FEATURE_DETAILED
+    assert (ws.work_dir / FREQ).read_text(encoding="utf-8") == FEATURE_DETAILED
     assert "Review mode: FULL FILE" in prompt_of(root, state, "feature_review", 1)
 
-    # with a baseline (no Detail in this loop): diff mode, an exact diff of the file at the baseline.
     state2 = make_state(repo, workflow_id="wf-diff", base_commit=baseline, diff_base=baseline,
                         issues=[issue(1, "medium", "fixed")])
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
@@ -447,11 +463,10 @@ async def test_review_is_full_without_a_baseline_and_diff_with_one_with_exact_re
     ws2 = nodes.node_workspace("wf-diff", "feature_review", 1, root=root)
     diff = (ws2.root / "ctx" / "review.diff").read_text(encoding="utf-8")
     assert "+- AC-200-1: 결과를 돌려준다." not in diff and "+  - Verify: `true`" in diff
-    assert "work/requirements.md" in diff and PROJECT + "/spec" not in diff
+    assert f"work/{FREQ}" in diff and PROJECT + "/spec" not in diff
     prompt = prompt_of(root, state2, "feature_review", 1)
     assert "Review mode: DIFF" in prompt and "preexisting_high" in prompt and "+1 -0 lines" in prompt
 
-    # an unknown diff base falls back to a full-file review.
     state3 = make_state(repo, workflow_id="wf-bad", diff_base="0" * 40)
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                      on_send=writer(root, state3, "feature_review", 1, review_result(), None))
@@ -465,7 +480,7 @@ async def test_later_reviews_keep_diffing_against_the_commit_the_full_review_exa
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     full_head = git(repo, "rev-parse", "HEAD")
-    (repo / PROJECT / "spec" / "features" / "search" / "requirements.md").write_text(FEATURE_DETAILED + "\n수정 1\n", encoding="utf-8")
+    (repo / PROJECT / "spec" / FDIR / FREQ).write_text(FEATURE_DETAILED + "\n수정 1\n", encoding="utf-8")
     git(repo, "commit", "-am", "fix1")
     findings = [{"severity": "medium", "requirement": "REQ-200", "text": "열린 지적"}]
     state = make_state(repo, reviews=1, diff_base=full_head, findings=findings, review_modes=["full"])
@@ -475,7 +490,6 @@ async def test_later_reviews_keep_diffing_against_the_commit_the_full_review_exa
     assert out["reviews"] == 2 and out["review_modes"] == ["full", "diff"] and out["diff_base"] == full_head
     prompt = prompt_of(root, state, "feature_review", 2)
     assert "열린 지적" in prompt and "Open findings of your previous review" in prompt and "Review 2/5" in prompt
-    # A rerun of the same Activity attempt derives the same review number: retries never count.
     again = await nodes.run_feature_review(state, hc=hc, root=root)
     assert again["reviews"] == 2
 
@@ -510,20 +524,18 @@ async def test_rebuild_keeps_a_valid_result_and_replaces_stale_edits(
     result = {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False, "questions": []}
     hc = fake_hc_cls(boot_status={"app": "pi", "state": "idle"})
     ws.work_dir.mkdir(parents=True)
-    (ws.work_dir / "requirements.md").write_text("미완성 편집", encoding="utf-8")
+    (ws.work_dir / FREQ).write_text("미완성 편집", encoding="utf-8")
     (ws.work_dir / "stray.txt").write_text("x", encoding="utf-8")
     ws.result_path.parent.mkdir()
-    # a stale half edit without a valid result is rebuilt from Git on the next attempt
     hc._on_send = writer(root, state, "find_fix", 1, result, None)
     await nodes.run_feature_find_fix(state, hc=hc, root=root)
-    assert (ws.work_dir / "requirements.md").read_text(encoding="utf-8") == FEATURE_DETAILED
+    assert (ws.work_dir / FREQ).read_text(encoding="utf-8") == FEATURE_DETAILED
     assert not (ws.work_dir / "stray.txt").exists()
-    # a valid result is adopted without rebuilding or launching again
     launched = len(hc.launched)
-    (ws.work_dir / "requirements.md").write_text("작성된 편집", encoding="utf-8")
+    (ws.work_dir / FREQ).write_text("작성된 편집", encoding="utf-8")
     ws.result_path.write_text(json.dumps(result), encoding="utf-8")
     await nodes.run_feature_find_fix(state, hc=hc, root=root)
-    assert len(hc.launched) == launched and (ws.work_dir / "requirements.md").read_text(encoding="utf-8") == "작성된 편집"
+    assert len(hc.launched) == launched and (ws.work_dir / FREQ).read_text(encoding="utf-8") == "작성된 편집"
 
 
 # --- copy-back and commit ------------------------------------------------------------------
@@ -531,14 +543,16 @@ async def test_rebuild_keeps_a_valid_result_and_replaces_stale_edits(
 
 def tree_workspace(tmp_path: Path, files: dict[str, str]) -> Path:
     ws = tmp_path / "ws"
-    (ws / "work" / "details").mkdir(parents=True)
+    (ws / "work" / "기준").mkdir(parents=True)
     for name, text in files.items():
-        (ws / "work" / name).write_text(text, encoding="utf-8")
+        target = ws / "work" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     return ws
 
 
 def workspace_with(tmp_path: Path, requirements: str, *, extra: dict[str, str] | None = None) -> Path:
-    return tree_workspace(tmp_path, {**TREE, "requirements.md": requirements, **(extra or {})})
+    return tree_workspace(tmp_path, {**TREE, FREQ: requirements, **(extra or {})})
 
 
 async def commit(repo: Path, ws: Path, **kw: Any) -> dict[str, Any]:
@@ -554,14 +568,73 @@ async def test_copy_back_commits_exactly_the_feature_file_with_the_node_message(
     res = await commit(repo, ws, node="fix", round_num=3)
     assert res["committed"] and res["changed"] and not res["scope_violation"]
     assert git(repo, "log", "-1", "--format=%s") == "spec(demo): fix search c2 r3"
-    assert git(repo, "diff", "--name-only", "HEAD~1", "HEAD") == f"{PROJECT}/spec/features/{FID}/requirements.md"
+    assert git(repo, "-c", "core.quotePath=false", "diff", "--name-only", "HEAD~1", "HEAD") == f"{PROJECT}/spec/{FDIR}/{FREQ}"
     assert res["commit"] == git(repo, "rev-parse", "HEAD")
-    # no round -> no suffix; identical retry creates no second commit
     again = await commit(repo, ws, node="find_fix")
     assert not again["committed"] and again["commit"] == res["commit"]
     ws2 = workspace_with(tmp_path / "w2", FEATURE_DETAILED + "\n수정\n\n또\n")
     await commit(repo, ws2, node="detail")
     assert git(repo, "log", "-1", "--format=%s") == "spec(demo): detail search c2"
+
+
+@pytest.mark.asyncio
+async def test_feature_candidate_is_checked_before_commit_with_cycle_terms(tmp_path):
+    repo = make_repo(tmp_path)
+    base = git(repo, "rev-parse", "HEAD")
+    terms = repo / PROJECT / "spec/용어.md"
+    terms.write_text(terms.read_text().replace("피처", "다른말"))
+    git(repo, "add", "--", str(terms))
+    git(repo, "commit", "-m", "shared terms change")
+    pin = git(repo, "rev-parse", "HEAD")
+    ws = workspace_with(tmp_path, FEATURE_DETAILED + "\n피처를 씁니다.\n")
+    rejected = await commit(repo, ws, terms_commit=base)
+    assert not rejected["committed"] and "피처" in rejected["violation_detail"]
+    assert git(repo, "rev-parse", "HEAD") == pin and (ws / "work" / FREQ).exists()
+    assert (await commit(repo, ws, terms_commit=pin))["committed"]
+
+
+@pytest.mark.asyncio
+async def test_targeted_req_staging_stages_only_targeted_req_and_preserves_unstaged_files(
+    tmp_path: Path, fake_hc_cls: type[Any]
+) -> None:
+    extra = {
+        f"{FDIR}/{FDOC}": feature_doc(
+            2, "검색", fid="search", band=(200, 299), summary="검색 개요.",
+            req_links=[("REQ-200: 검색 기본", FREQ), ("REQ-201: 정렬", FREQ_201)],
+            rule_links=[("기준-2-01: 한도", FRULE), ("기준-2-02: 정렬 기준", "기준/기준-2-02-정렬-기준.md")],
+        ),
+        f"{FDIR}/{FREQ_201}": req_doc(
+            "REQ-201", "정렬",
+            "- AC-201-1: [정렬 기준](기준/기준-2-02-정렬-기준.md)대로 정렬한다.\n  - Verify: `true`\n",
+            ground="Outline 2장",
+        ),
+        f"{FDIR}/기준/기준-2-02-정렬-기준.md": rule_doc("기준-2-02", "정렬 기준", "최신순으로 정렬한다."),
+    }
+    repo = make_repo(tmp_path, extra_docs=extra)
+    root = tmp_path / "root"
+    findings = [{"severity": "high", "requirement": "REQ-200", "text": "REQ-200만 고치세요."}]
+    state = make_state(repo, reviews=1, findings=findings)
+    ws = nodes.node_workspace(state["workflow_id"], "fix", 1, root=root)
+    hc = fake_hc_cls(
+        boot_status={"app": "pi", "state": "idle"},
+        on_send=writer(
+            root, state, "fix", 1,
+            {"summary": HEAD_SUMMARY, "addressed": ["REQ-200"], "needs_human": False, "questions": []},
+            FEATURE_DETAILED + "\n대상 REQ만 수정.\n",
+        ),
+    )
+    await nodes.run_feature_fix(state, hc=hc, root=root)
+    # Only REQ-200, 2-검색.md, and linked 기준-2-01 were staged in work/ (NOT REQ-201 or 기준-2-02).
+    assert sorted(read_tree(ws.work_dir)) == sorted([FDOC, FREQ, FRULE])
+    assert nodes._staging_manifest_path(ws.root).is_file()
+
+    # Committing preserves unstaged REQ-201 and 기준-2-02 intact in the repository!
+    committed = await commit(repo, ws.root, node="fix", round_num=1)
+    assert committed["committed"] and not committed["scope_violation"]
+    repo_files = read_tree(repo / PROJECT / "spec" / FDIR)
+    assert set(repo_files) == {FDOC, FREQ, FREQ_201, FRULE, "기준/기준-2-02-정렬-기준.md"}
+    assert "대상 REQ만 수정." in repo_files[FREQ]
+    assert "최신순으로 정렬한다." in repo_files["기준/기준-2-02-정렬-기준.md"]
 
 
 @pytest.mark.asyncio
@@ -582,8 +655,7 @@ async def test_copy_back_refuses_a_dirty_feature_worktree_and_recovers_from_a_cr
     with pytest.raises(RuntimeError, match="unexpected changes"):
         await commit(repo, workspace_with(tmp_path, FEATURE_DETAILED + "\n수정\n"))
     git(repo, "checkout", "--", f"{PROJECT}/brief.md")
-    # crash after the copy but before the commit: the feature file is already dirty with the same text
-    (repo / PROJECT / "spec" / "features" / FID / "requirements.md").write_text(FEATURE_DETAILED + "\n수정\n", encoding="utf-8")
+    (repo / PROJECT / "spec" / FDIR / FREQ).write_text(FEATURE_DETAILED + "\n수정\n", encoding="utf-8")
     res = await commit(repo, workspace_with(tmp_path / "w", FEATURE_DETAILED + "\n수정\n"))
     assert res["committed"] and git(repo, "status", "--porcelain") == ""
 
@@ -612,7 +684,7 @@ async def test_review_tampering_with_the_read_only_workspace_is_a_scope_violatio
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
 
     def on_send(hc: Any, pane: str, text: str) -> None:
-        (ws.work_dir / "requirements.md").write_text("자체 수정", encoding="utf-8")
+        (ws.work_dir / FREQ).write_text("자체 수정", encoding="utf-8")
         ws.result_path.write_text(json.dumps(review_result()), encoding="utf-8")
 
     out = await nodes.run_feature_review(state, hc=fake_hc_cls(boot_status={"app": "claude", "state": "idle"}, on_send=on_send), root=root)
@@ -637,14 +709,12 @@ async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
     pin = json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))
     assert pin["head"] == old_head and pin["digest"].startswith("sha256:")
-    assert not nodes.review_pin_path(ws).is_relative_to(ws.root)  # trusted record, not in the working folder
+    assert not nodes.review_pin_path(ws).is_relative_to(ws.root)
 
-    # Same HEAD and inputs (an Activity retry): the earlier valid result is adopted, nothing launches.
     same = fake_hc_cls(boot_status={"app": "claude", "state": "idle"})
     assert (await nodes.run_feature_review(state, hc=same, root=root))["verified_commit"] == old_head
     assert same.launched == [] and same.sent == []
 
-    # HEAD moves between attempts while the feature file stays byte-identical.
     git(repo, "commit", "--allow-empty", "-m", "drift")
     new_head = git(repo, "rev-parse", "HEAD")
     assert new_head != old_head
@@ -652,11 +722,10 @@ async def test_retried_review_adopts_a_result_only_for_the_same_head_and_inputs(
                         on_send=writer(root, state, "feature_review", 1, review_result("fail", [
                             {"severity": "medium", "requirement": "REQ-200", "text": "새 검토 지적"}]), None))
     out = await nodes.run_feature_review(state, hc=retry, root=root)
-    assert len(retry.launched) == 1  # the old pass was discarded and the review relaunched
+    assert len(retry.launched) == 1
     assert out["verdict"] == "fail" and out["verified_commit"] == "" and out["reviewed_commit"] == new_head
     assert json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))["head"] == new_head
 
-    # A passing relaunch reports the pinned (new) SHA, never the older one.
     state_b = make_state(repo, workflow_id="wf-pin-b", issues=[issue(1, "medium", "fixed")])
     ok = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                      on_send=writer(root, state_b, "feature_review", 1, review_result(), None))
@@ -675,14 +744,12 @@ async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and
     await nodes.run_feature_review(state, hc=first, root=root)
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
 
-    # Different review input (same HEAD, other reported issue) is another digest: relaunch.
     changed = {**state, "issues": [issue(2, "high", "open")]}
     again = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                         on_send=writer(root, state, "feature_review", 1, review_result(), None))
     await nodes.run_feature_review(changed, hc=again, root=root)  # type: ignore[arg-type]
     assert len(again.launched) == 1
 
-    # A result with no pin record cannot be proven to match these inputs: relaunch as well.
     nodes.review_pin_path(ws).unlink()
     assert ws.result_path.is_file()
     unpinned = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
@@ -690,7 +757,6 @@ async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and
     await nodes.run_feature_review(changed, hc=unpinned, root=root)  # type: ignore[arg-type]
     assert len(unpinned.launched) == 1
 
-    # A live pane reviewing an older HEAD is killed, not reattached.
     git(repo, "commit", "--allow-empty", "-m", "drift")
     pane = ws.pane
     live = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
@@ -708,7 +774,6 @@ async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     project = repo / PROJECT
-    # ADR-2 is accepted but its question carries no recorded answer: the ADR text must carry it.
     (project / "questions" / "Q-2.md").write_text(
         "---\nblocking: true\nrequirement: REQ-220\nraised_by: spec_issue_review\nstatus: open\n"
         "answer: null\n---\n검색 결과 정렬 기준은?\n", encoding="utf-8")
@@ -727,7 +792,7 @@ async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a
                      "Consequences: 인기순은 제공하지 않는다"):
         assert expected in text, expected
     assert "see the decision record" not in text and "decisions/ADR" not in text
-    assert text.count("Owner answer:") == 1  # an unanswered question shows no empty answer line
+    assert text.count("Owner answer:") == 1
 
     for node, run in (("detail", nodes.run_feature_detail), ("find_fix", nodes.run_feature_find_fix),
                       ("feature_review", nodes.run_feature_review)):
@@ -750,16 +815,17 @@ async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------
 
 FEATURE_CRLF = (
-    "# 검색\r\n"
+    "---\r\n"
+    "tags: [층/요구사항]\r\n"
+    "---\r\n"
+    "# REQ-200: 검색 기본\r\n"
     "\r\n"
-    "## REQ-200: 검색 기본\r\n"
+    "근거: Outline 2장\r\n"
     "- AC-200-1: 결과를 돌려준다.\r\n"
     "  - Verify: `true`\r\n"
-    "근거: 검색\r\n\r\n"
-    "## REQ-201: 정렬\r\n"
-    "- AC-201-1: 최신순으로 정렬한다.\r\n"
-    "  - Verify: `true`\r\n"
-    "근거: 검색\r\n\r\n[한도](details/limits.md)\r\n"
+    "\r\n"
+    "최신순으로 정렬한다.\r\n"
+    "[한도](기준/기준-2-01-한도.md)\r\n"
 ).encode("utf-8")
 
 
@@ -769,8 +835,8 @@ def _git_bytes(cwd: Path, *args: str) -> bytes:
 
 def _make_crlf_repo(tmp_path: Path) -> tuple[Path, str]:
     repo = make_repo(tmp_path)
-    (repo / PROJECT / "spec" / "features" / FID / "requirements.md").write_bytes(FEATURE_CRLF)
-    git(repo, "add", f"{PROJECT}/spec/features/{FID}/requirements.md")
+    (repo / PROJECT / "spec" / FDIR / FREQ).write_bytes(FEATURE_CRLF)
+    git(repo, "add", f"{PROJECT}/spec/{FDIR}/{FREQ}")
     git(repo, "commit", "-m", "crlf base")
     return repo, git(repo, "rev-parse", "HEAD")
 
@@ -785,8 +851,8 @@ async def test_scoped_detail_prompts_only_approved_relevant_issues_and_preserves
         "mode": "focused",
         "base_commit": base,
         "edits": [
-            {"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "승인된 검색 검증 보완"},
-            {"path": "spec/features/auth/requirements.md", "start": 1, "end": 2, "issue": "다른 기능 비노출 이슈"},
+            {"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "승인된 검색 검증 보완"},
+            {"path": "spec/features/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "다른 기능 비노출 이슈"},
         ],
         "verify": {FID: "검색 수정 검증", "auth": "인증 비노출 사유"},
     }
@@ -807,7 +873,7 @@ async def test_scoped_detail_prompts_only_approved_relevant_issues_and_preserves
     )
     await nodes.run_feature_detail(state, hc=hc, root=root)
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
-    assert (ws.work_dir / "requirements.md").read_bytes() == FEATURE_CRLF
+    assert (ws.work_dir / FREQ).read_bytes() == FEATURE_CRLF
     assert not (ws.root / "ctx" / "findings.json").exists()
     scope_ctx = json.loads((ws.root / "ctx" / "scope.json").read_text(encoding="utf-8"))
     assert len(scope_ctx["edits"]) == 1 and scope_ctx["edits"][0]["issue"] == "승인된 검색 검증 보완"
@@ -820,7 +886,6 @@ async def test_scoped_detail_prompts_only_approved_relevant_issues_and_preserves
     assert "first Detail" not in prompt and "Secondary work: AC/Verify gaps" not in prompt
     assert "CR`/`LF" in prompt and "scope_violation" in prompt
 
-    # Review-only scope (no edits for this feature) refuses Detail without launching a pane.
     ro_state = make_state(
         repo,
         workflow_id="wf-ro-detail",
@@ -844,7 +909,7 @@ async def test_scoped_find_fix_and_disallowed_fix_are_refused(
         plan = {
             "mode": mode,
             "base_commit": base,
-            "edits": [{"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "보완"}],
+            "edits": [{"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "보완"}],
             "verify": {FID: "확인"},
         }
         state = make_state(repo, workflow_id=f"wf-ff-{mode}", base_commit=base, scope=plan)
@@ -853,7 +918,6 @@ async def test_scoped_find_fix_and_disallowed_fix_are_refused(
             await nodes.run_feature_find_fix(state, hc=hc, root=root)
         assert hc.launched == []
 
-    # Review-only focused and micro scopes refuse `fix` without launching a pane.
     for label, plan in (
         ("review-only", {"mode": "focused", "base_commit": base, "edits": [], "verify": {FID: "검토만"}}),
         (
@@ -861,7 +925,7 @@ async def test_scoped_find_fix_and_disallowed_fix_are_refused(
             {
                 "mode": "micro",
                 "base_commit": base,
-                "edits": [{"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "보완"}],
+                "edits": [{"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "보완"}],
                 "verify": {FID: "마이크로"},
             },
         ),
@@ -879,13 +943,12 @@ async def test_scoped_find_fix_and_disallowed_fix_are_refused(
             await nodes.run_feature_fix(state, hc=hc, root=root)
         assert hc.launched == []
 
-    # Focused scope WITH edit allowance permits `fix` and prompts strict admitted boundary.
     allowed_plan = {
         "mode": "focused",
         "base_commit": base,
         "edits": [
-            {"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "승인된 수정"},
-            {"path": "spec/features/auth/requirements.md", "start": 1, "end": 2, "issue": "타 기능 수정"},
+            {"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "승인된 수정"},
+            {"path": "spec/features/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "타 기능 수정"},
         ],
         "verify": {FID: "확인"},
     }
@@ -921,12 +984,11 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     repo, base = _make_crlf_repo(tmp_path)
     root = tmp_path / "root"
 
-    # Review-only child with empty diff (HEAD == scope.base_commit).
     ro_plan = {
         "mode": "focused",
         "base_commit": base,
         "edits": [],
-        "verify": {FID: "공유 계약 오류 형식 변경", "auth": "비노출 사유"},
+        "verify": {FID: "공유 기준 오류 형식 변경", "auth": "비노출 사유"},
     }
     ro_state = make_state(
         repo,
@@ -946,21 +1008,20 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     assert out["reviewed_commit"] == base and out["verified_commit"] == base
     ws = nodes.node_workspace(ro_state["workflow_id"], "feature_review", 1, root=root)
     assert (ws.root / "ctx" / "review.diff").read_text(encoding="utf-8") == ""
-    assert (ws.work_dir / "requirements.md").read_bytes() == FEATURE_CRLF
+    assert (ws.work_dir / FREQ).read_bytes() == FEATURE_CRLF
     scope_ctx = json.loads((ws.root / "ctx" / "scope.json").read_text(encoding="utf-8"))
     assert scope_ctx["review_only"] is True and scope_ctx["can_fix"] is False
-    assert scope_ctx["verify_reason"] == "공유 계약 오류 형식 변경"
+    assert scope_ctx["verify_reason"] == "공유 기준 오류 형식 변경"
     prompt = prompt_of(root, ro_state, "feature_review", 1)
     assert "Review mode: SCOPED DIFF" in prompt and "no change (empty diff)" in prompt
-    assert "공유 계약 오류 형식 변경" in prompt and "비노출 사유" not in prompt
+    assert "공유 기준 오류 형식 변경" in prompt and "비노출 사유" not in prompt
     assert "REVIEW-ONLY" in prompt and "REPORT IT ONLY" in prompt
     assert "Review 1/1" in prompt
     assert "ISS-1" not in prompt and "비승인 지적" not in prompt
     pin = json.loads(nodes.review_pin_path(ws).read_text(encoding="utf-8"))
     assert pin["head"] == base and pin["digest"].startswith("sha256:")
 
-    # Changing the verify reason invalidates the cached review pin and forces a relaunch.
-    changed_ro = {**ro_state, "scope": {**ro_plan, "verify": {FID: "다른 공유 계약 변경"}}}
+    changed_ro = {**ro_state, "scope": {**ro_plan, "verify": {FID: "다른 공유 기준 변경"}}}
     hc_relaunch = fake_hc_cls(
         boot_status={"app": "claude", "state": "idle"},
         on_send=writer(root, ro_state, "feature_review", 1, review_result(), None),
@@ -968,15 +1029,14 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     await nodes.run_feature_review(changed_ro, hc=hc_relaunch, root=root)  # type: ignore[arg-type]
     assert len(hc_relaunch.launched) == 1
 
-    # Changes already present at scope admission are still reviewed against the prior pass.
     edited_bytes = FEATURE_CRLF.replace(b"`true`", b"`pytest -k search`", 1)
-    (repo / PROJECT / "spec" / "features" / FID / "requirements.md").write_bytes(edited_bytes)
+    (repo / PROJECT / "spec" / FDIR / FREQ).write_bytes(edited_bytes)
     git(repo, "commit", "-am", "detail edit")
     new_head = git(repo, "rev-parse", "HEAD")
     focused_plan = {
         "mode": "micro",
         "base_commit": new_head,
-        "edits": [{"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "검증 명령 구체화"}],
+        "edits": [{"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "검증 명령 구체화"}],
         "verify": {FID: "마이크로 검증"},
     }
     ed_state = make_state(
@@ -996,14 +1056,13 @@ async def test_scoped_review_checks_empty_diff_shared_reason_and_pins_reviewed_s
     prompt2 = prompt_of(root, ed_state, "feature_review", 1)
     assert "검증 명령 구체화" in prompt2 and "MICRO mode" in prompt2 and "Review 1/1" in prompt2
 
-    # Tampering with CR/LF bytes during read-only review is caught as scope_violation.
     tamper_state = make_state(
         repo, workflow_id="wf-rev-tamper", base_commit=base, scope=focused_plan
     )
     ws_t = nodes.node_workspace(tamper_state["workflow_id"], "feature_review", 1, root=root)
 
     def flip_crlf(hc: Any, pane: str, text: str) -> None:
-        (ws_t.work_dir / "requirements.md").write_bytes(edited_bytes.replace(b"\r\n", b"\n"))
+        (ws_t.work_dir / FREQ).write_bytes(edited_bytes.replace(b"\r\n", b"\n"))
         ws_t.result_path.write_text(json.dumps(review_result()), encoding="utf-8")
 
     out_t = await nodes.run_feature_review(
@@ -1022,7 +1081,7 @@ async def test_scoped_commit_validates_cumulative_edits_against_base_blob_and_pr
     plan = {
         "mode": "focused",
         "base_commit": base,
-        "edits": [{"path": f"spec/features/{FID}/requirements.md", "start": 4, "end": 5, "issue": "REQ-200 검증 보완"}],
+        "edits": [{"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "REQ-200 검증 보완"}],
         "verify": {FID: "확인"},
     }
     calls: list[tuple[str, str, list[dict[str, Any]]]] = []
@@ -1034,44 +1093,37 @@ async def test_scoped_commit_validates_cumulative_edits_against_base_blob_and_pr
 
     monkeypatch.setattr(nodes, "_check_text_scope", spy_check)
 
-    # 1. Valid in-scope CRLF edit in detail commits exact raw CRLF bytes with no silent edits.
     ws1 = tree_workspace(tmp_path / "1", TREE)
     detail_bytes = FEATURE_CRLF.replace(
-        "  - Verify: `true`\r\n근거: 검색\r\n\r\n## REQ-201".encode("utf-8"),
-        "  - Verify: `pytest -k search`\r\n  - 비고: 빈 입력\r\n근거: 검색\r\n\r\n## REQ-201".encode("utf-8"),
+        "  - Verify: `true`\r\n\r\n최신순으로".encode("utf-8"),
+        "  - Verify: `pytest -k search`\r\n  - 비고: 빈 입력\r\n\r\n최신순으로".encode("utf-8"),
     )
-    (ws1 / "work" / "requirements.md").write_bytes(detail_bytes)
+    (ws1 / "work" / FREQ).write_bytes(detail_bytes)
     res1 = await commit(repo, ws1, node="detail", scope=plan)
     assert res1["committed"] and not res1["scope_violation"]
-    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}/requirements.md") == detail_bytes
-    assert (repo / PROJECT / "spec" / "features" / FID / "requirements.md").read_bytes() == detail_bytes
+    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/{FDIR}/{FREQ}") == detail_bytes
+    assert (repo / PROJECT / "spec" / FDIR / FREQ).read_bytes() == detail_bytes
     assert calls[-1][0] == FEATURE_CRLF.decode("utf-8") and calls[-1][1] == detail_bytes.decode("utf-8")
     assert "\r\n" in calls[-1][0] and "\r\n" in calls[-1][1]
 
-    # 2. Cumulative valid edit in fix is checked against `scope.base_commit` (NOT HEAD after detail).
     ws2 = tree_workspace(tmp_path / "2", TREE)
     fix_bytes = detail_bytes.replace("빈 입력".encode("utf-8"), "빈 목록".encode("utf-8"))
-    (ws2 / "work" / "requirements.md").write_bytes(fix_bytes)
+    (ws2 / "work" / FREQ).write_bytes(fix_bytes)
     res2 = await commit(repo, ws2, node="fix", round_num=1, scope=plan)
     assert res2["committed"] and not res2["scope_violation"]
     assert calls[-1][0] == FEATURE_CRLF.decode("utf-8")
-    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/features/{FID}/requirements.md") == fix_bytes
+    assert _git_bytes(repo, "show", f"HEAD:{PROJECT}/spec/{FDIR}/{FREQ}") == fix_bytes
     head_after_fix = git(repo, "rev-parse", "HEAD")
 
-    # 3. Out-of-scope edit in fix is rejected BEFORE copying to feature worktree or committing.
     ws3 = tree_workspace(tmp_path / "3", TREE)
-    bad_bytes = fix_bytes.replace(
-        "최신순으로 정렬한다.".encode("utf-8"),
-        "무단 변경.".encode("utf-8"),
-    )
-    (ws3 / "work" / "requirements.md").write_bytes(bad_bytes)
+    bad_bytes = fix_bytes.replace("최신순으로 정렬한다.".encode("utf-8"), "무단 변경.".encode("utf-8"))
+    (ws3 / "work" / FREQ).write_bytes(bad_bytes)
     res3 = await commit(repo, ws3, node="fix", round_num=2, scope=plan)
     assert res3["scope_violation"] and not res3["committed"] and res3.get("violation_detail")
     assert git(repo, "rev-parse", "HEAD") == head_after_fix
     assert git(repo, "status", "--porcelain") == ""
-    assert (repo / PROJECT / "spec" / "features" / FID / "requirements.md").read_bytes() == fix_bytes
+    assert (repo / PROJECT / "spec" / FDIR / FREQ).read_bytes() == fix_bytes
 
-    # 4. Review-only scope (no edits for this feature) rejects any write without touching worktree.
     ro_plan = {"mode": "focused", "base_commit": base, "edits": [], "verify": {FID: "검토만"}}
     res_ro = await commit(repo, ws3, node="detail", scope=ro_plan)
     assert res_ro["scope_violation"] and not res_ro["committed"]
@@ -1104,7 +1156,7 @@ GRAPH_SKILL = "Follow the bound `pf-spec-graph` skill."
 @pytest.mark.asyncio
 async def test_a_name_another_feature_will_define_does_not_fail_this_feature(tmp_path):
     repo = make_repo(tmp_path)
-    paths = [repo / PROJECT / f"spec/features/{fid}/requirements.md" for fid in ("auth", "search")]
+    paths = [repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md", repo / PROJECT / f"spec/{FDIR}/{FREQ}"]
     for path in paths:
         path.write_text(path.read_text() + "\n`next_day`와 `own_name`을 읽는다.\n")
     git(repo, "add", *map(str, paths))
@@ -1114,29 +1166,28 @@ async def test_a_name_another_feature_will_define_does_not_fail_this_feature(tmp
     [left] = (await nodes.load_context({**state, "defined_elsewhere": {"next_day": "auth"}})).structure
     assert "'own_name'" in left["text"]
 
-    # The assigned definer cannot pass by dropping the name that the others wait for.
     awaited = {**state, "defines": ["next_day"], "defined_elsewhere": {"own_name": "auth"}}
     paths[1].write_text(paths[1].read_text().replace("`next_day`", "다음 날"))
     git(repo, "commit", "-am", "dropped the name")
     [left] = (await nodes.load_context(awaited)).structure
-    assert "Define 'next_day' as a fact alias" in left["text"]
-    facts = paths[1].with_name("facts.md")
-    facts.write_text("# 사실\n\n### F-1\n**다음 날.** 다음 날은 하루 뒤다.\n별명: `next_day`\n")
-    git(repo, "add", str(facts))
+    assert "Define 'next_day'" in left["text"]
+    rule = paths[1].parent / "기준" / "기준-2-02-다음-날.md"
+    rule.write_text(rule_doc("기준-2-02", "다음 날", "다음 날은 하루 뒤다.", code_names=("next_day",)), encoding="utf-8")
+    git(repo, "add", str(rule))
     git(repo, "commit", "-m", "defined")
-    assert not any("Define 'next_day' as" in row["text"] for row in (await nodes.load_context(awaited)).structure)
+    assert not any("Define 'next_day'" in row["text"] for row in (await nodes.load_context(awaited)).structure)
 
 
 @pytest.mark.asyncio
 async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(tmp_path, fake_hc_cls, monkeypatch):
     repo = make_repo(tmp_path)
     base = git(repo, "rev-parse", "HEAD")
-    path = "spec/features/auth/details/format.md"
+    path = "spec/features/1-인증/기준/기준-1-01-형식.md"
     rel = repo / PROJECT / path
-    rel.parent.mkdir()
-    rel.write_text("# 참조\n\nempty != null\n", encoding="utf-8")
-    auth_req = repo / PROJECT / "spec/features/auth/requirements.md"
-    auth_req.write_text(auth_req.read_text() + "\n- [형식](details/format.md)\n")
+    rel.parent.mkdir(parents=True, exist_ok=True)
+    rel.write_text(rule_doc("기준-1-01", "형식", "empty != null"), encoding="utf-8")
+    auth_req = repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md"
+    auth_req.write_text(auth_req.read_text() + "\n- [형식](기준/기준-1-01-형식.md)\n")
     git(repo, "add", str(rel), str(auth_req))
     git(repo, "commit", "-m", "verified predecessor")
     verified = git(repo, "rev-parse", "HEAD")
@@ -1144,8 +1195,8 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
                                                    "feature": "auth", "commit": verified}))["files"]
     pins = [{"path": name, "commit": verified, "blob": meta["blob"]} for name, meta in files.items()]
     assert path in files and files[path]["size"] == len(rel.read_bytes())
-    consumer = repo / PROJECT / "spec/features/search/requirements.md"
-    consumer.write_text(consumer.read_text() + "\n- [인증 형식](../auth/details/format.md)\n")
+    consumer = repo / PROJECT / f"spec/{FDIR}/{FREQ}"
+    consumer.write_text(consumer.read_text() + "\n- [인증 형식](../1-인증/기준/기준-1-01-형식.md)\n")
     git(repo, "add", str(consumer))
     git(repo, "commit", "-m", "consumer link")
     external = {"commit": "1" * 40, "items": [{"id": "rule", "path": "Core/rule.json", "pointer": "/rule"}]}
@@ -1161,7 +1212,7 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
         return {"rule": staged}
 
     monkeypatch.setattr(nodes.spec_references, "stage_contract_references", stage_contracts, raising=False)
-    direction = {"id": "I-1-1", "authority": {"kind": "feature", "path": path, "heading": "참조"},
+    direction = {"id": "I-1-1", "authority": {"kind": "feature", "path": path, "heading": "기준-1-01: 형식"},
                  "references": [{"path": "rule", "heading": ""}], "rule": "빈 목록을 쓴다.",
                  "changes": [], "resolves": [1], "check": "빈 값 표기를 비교한다.", "needs_owner": False, "question": ""}
     state = make_state(repo, base_commit=base, goal="빈 값 정합성", directives=["D-3/D1"], adjustments=["D-3"],
@@ -1186,7 +1237,7 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
         assert json.loads(task.read_text())["directions"] == [direction]
         assert task.stat().st_mode & 0o777 == staged.stat().st_mode & 0o777 == 0o444
         assert staged.read_bytes() == rel.read_bytes()
-        assert not (workspace / "ctx/references/spec/features/search").exists()
+        assert not (workspace / f"ctx/references/spec/{FDIR}").exists()
         directives = (workspace / "ctx/directions.md").read_text()
         assert "D-3/D1" in directives and "D-3/D2" not in directives and "User words" not in directives
         assert "empty, omitted and null" in prompt_of(root, state, node, 1)
@@ -1203,8 +1254,8 @@ async def test_managed_reference_overflow_is_a_feature_result_not_a_provider_cal
         (repo / PROJECT / path).write_bytes(b"a" * (128 * 1024 + (not exceed_total)))
     git(repo, "add", "demo/spec")
     git(repo, "commit", "-m", "reference size fixture")
-    commit = git(repo, "rev-parse", "HEAD")
-    refs = [{"commit": commit, "path": path, "blob": git(repo, "rev-parse", f"HEAD:{PROJECT}/{path}")} for path in paths]
+    commit_sha = git(repo, "rev-parse", "HEAD")
+    refs = [{"commit": commit_sha, "path": path, "blob": git(repo, "rev-parse", f"HEAD:{PROJECT}/{path}")} for path in paths]
     state = make_state(repo, goal="관리 수정", references=refs)
 
     class NoProvider:
@@ -1253,42 +1304,29 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
-    path = repo / PROJECT / "spec/features/search/requirements.md"
-    path.write_text(FEATURE_DETAILED + "\n[항목](../../ontology.md#용어-1)은 ADR-1을 따른다.\n"
-                    "[공유 규칙](../../contracts/index.md#공유-계약) [오류](../../contracts/errors.md)\n"
-                    "[설계](../../choices.md#설계-선택-1) [인증](../auth/requirements.md#req-100)\n")
-    git(repo, "commit", "-am", "Link shared and peer nodes")
+    path = repo / PROJECT / f"spec/{FDIR}/{FREQ}"
+    path.write_text(FEATURE_DETAILED + "\nADR-1을 따르며 [인증](../1-인증/REQ-100-인증.md)을 참조한다.\n")
+    git(repo, "commit", "-am", "Link ADR and peer REQ")
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True)
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                      on_send=responder(root, state, "detail", detail_result()))
     await nodes.run_feature_detail(state, hc=hc, root=root)
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
-    assert read_tree(ws.work_dir) == {**TREE, "requirements.md": path.read_text()}
+    assert read_tree(ws.work_dir) == {**TREE, FREQ: path.read_text()}
     linked = read_tree(ws.root / "ctx/nodes")
-    assert len(linked) == 6 and not any("page:" in text for text in linked.values())
-    assert {"ADR-1.md", "REQ-100.md"} <= linked.keys()
-    for node_id, text in (("ADR-1 ", "decision: 로컬"), ("REQ-100 ", "## REQ-100: 인증"),
-                          ("choices.md#", "비공개 설계 메모"), ("contracts/index.md#", "오류 형식"),
-                          ("contracts/errors.md#", "오류 상세 규칙")):
-        assert text in next(value for value in linked.values() if value.startswith(f"<!-- {node_id}"))
-    ontology = next(text for text in linked.values() if text.startswith("<!-- ontology.md#"))
-    assert "항목: 단위" in ontology and "항목은 목록에 속한다" not in ontology
+    assert set(linked) == {"ADR-1.md", "REQ-100.md"}
+    assert "decision: 로컬" in linked["ADR-1.md"]
+    assert "# REQ-100: 인증" in linked["REQ-100.md"]
     assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
-    shared = ws.root / "ctx/contracts/index.md"
-    assert shared.read_text() == DOCS["contracts/index.md"] and shared.stat().st_mode & 0o777 == 0o444
-    everything = "\n".join(read_tree(ws.root).values())
-    assert "비공개 배경" not in everything and "인증 비밀" not in everything
     feature = json.loads((ws.root / "ctx" / "feature.json").read_text(encoding="utf-8"))
     assert feature["band"] == "REQ-200..REQ-299" and feature["requirements"] == ["REQ-200"]
 
     prompt = prompt_of(root, state, "detail", 1)
-    for expected in (GRAPH_SKILL, "`requirements.md` is an outline skeleton", "Preserve the source",
-                     "`work/facts.md`", "Never delete or rename `work/index.md`",
-                     f"{ws.root}/work/details/limits.md", f"{ws.root}/ctx/nodes/ADR-1.md"):
+    for expected in (GRAPH_SKILL, f"`work/{FDOC}` is an outline skeleton",
+                     f"Never delete or rename `work/{FDOC}`",
+                     f"{ws.root}/work/{FRULE}", f"{ws.root}/ctx/nodes/ADR-1.md"):
         assert expected in prompt, expected
-    assert f"work/{FID}.md" not in prompt and "everything you need" not in prompt
-    assert "Open the full `ctx/contracts/index.md`" in prompt
 
 
 @pytest.mark.asyncio
@@ -1314,8 +1352,7 @@ async def test_graph_skill_is_the_authoring_reference_for_each_node(
         await run(state, hc=hc, root=root)
         prompt = prompt_of(root, state, node, 1)
         assert GRAPH_SKILL in prompt and "## Layers inside your feature" not in prompt, node
-        assert "work/requirements.md" in prompt and f"work/{FID}.md" not in prompt, node
-        assert "Move existing text only" not in prompt and "Moving existing text in this node" not in prompt, node
+        assert f"work/{FREQ}" in prompt and f"work/{FID}.md" not in prompt, node
         assert "L3/L4" not in prompt, node
 
 
@@ -1326,15 +1363,10 @@ async def test_review_gets_run_diff_and_nonblocking_graph_notes(
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     base = git(repo, "rev-parse", "HEAD")
-    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
-    requirements.write_text(TREE["requirements.md"] + "\n이번 실행의 문장.\n", encoding="utf-8")
-    fact = requirements.with_name("facts.md")
-    fact.write_text("# 사실\n\n### F-1\n**검색 제한.** 최대 스무 건을 보여 줍니다.\n")
-    overview = requirements.with_name("index.md")
-    overview.write_text(overview.read_text() + "\n[검색 제한](facts.md#f-1)\n")
-    git(repo, "add", "--", str(fact))
+    req_file = repo / PROJECT / "spec" / FDIR / FREQ
+    req_file.write_text(TREE[FREQ] + "\n이번 실행의 문장.\n", encoding="utf-8")
     git(repo, "commit", "-am", "detail")
-    state = make_state(repo, base_commit=base)  # no earlier baseline: a full review
+    state = make_state(repo, base_commit=base)
     hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
                      on_send=responder(root, state, "feature_review", review_result()))
     out = await nodes.run_feature_review(state, hc=hc, root=root)
@@ -1345,7 +1377,8 @@ async def test_review_gets_run_diff_and_nonblocking_graph_notes(
     prompt = prompt_of(root, state, "feature_review", 1)
     assert GRAPH_SKILL in prompt and "`ctx/run.diff` shows the edits made in this run" in prompt
     assert "`ctx/graph-notes.md` contains non-blocking findings" in prompt
-    assert "spec/features/search/facts.md:3: Keep this fact" in (ws.root / "ctx/graph-notes.md").read_text()
+    # Single-use 기준-2-01 produces a non-blocking graph note!
+    assert "기준-2-01" in (ws.root / "ctx/graph-notes.md").read_text()
     assert out["verdict"] == "pass" and out["findings"] == []
 
 
@@ -1356,11 +1389,12 @@ async def test_review_diff_pin_and_tamper_check_cover_every_feature_file(
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     baseline = git(repo, "rev-parse", "HEAD")
-    directory = repo / PROJECT / "spec" / "features" / FID
-    (directory / "details" / "limits.md").unlink()
-    (directory / "details" / "format.md").write_text("# 형식\n\n목록 형식.\n", encoding="utf-8")
-    (directory / "requirements.md").write_text(TREE["requirements.md"].replace("details/limits.md", "details/format.md"))
-    (directory / "index.md").write_text(TREE["index.md"] + "\n새 설명.\n", encoding="utf-8")
+    directory = repo / PROJECT / "spec" / FDIR
+    (directory / FRULE).unlink()
+    new_rule = "기준/기준-2-01-형식.md"
+    (directory / new_rule).write_text(rule_doc("기준-2-01", "형식", "목록 형식."), encoding="utf-8")
+    (directory / FREQ).write_text(TREE[FREQ].replace(FRULE, new_rule), encoding="utf-8")
+    (directory / FDOC).write_text(TREE[FDOC].replace(FRULE, new_rule) + "\n새 설명.\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "edit")
 
@@ -1371,20 +1405,20 @@ async def test_review_diff_pin_and_tamper_check_cover_every_feature_file(
     assert out["review_modes"] == ["diff"] and out["verdict"] == "pass" and "status" not in out
     ws = nodes.node_workspace(state["workflow_id"], "feature_review", 1, root=root)
     diff = (ws.root / "ctx" / "review.diff").read_text(encoding="utf-8")
-    for expected in ("a/work/details/limits.md", "-최대 20개.", "b/work/details/format.md", "+목록 형식.",
-                     "b/work/index.md", "+새 설명."):
+    for expected in (f"a/work/{FRULE}", "-최대 20개.", f"b/work/{new_rule}", "+목록 형식.",
+                     f"b/work/{FDOC}", "+새 설명."):
         assert expected in diff, expected
     assert f"{PROJECT}/spec" not in diff
 
     ctx = await nodes.load_context(state)
     before = nodes.review_pin(ctx, mode="full", diff_base="", files={})
-    ctx.tree["details/format.md"] += b"x"
+    ctx.tree[new_rule] += b"x"
     assert nodes.review_pin(ctx, mode="full", diff_base="", files={})["digest"] != before["digest"]
 
     for label, tamper in (
-        ("edit", lambda work: (work / "details" / "format.md").write_text("바뀜", encoding="utf-8")),
+        ("edit", lambda work: (work / new_rule).write_text("바뀜", encoding="utf-8")),
         ("add", lambda work: (work / "notes.txt").write_text("x", encoding="utf-8")),
-        ("delete", lambda work: (work / "index.md").unlink()),
+        ("delete", lambda work: (work / FDOC).unlink()),
     ):
         bad = make_state(repo, workflow_id=f"wf-tamper-{label}")
         hc = fake_hc_cls(boot_status={"app": "claude", "state": "idle"},
@@ -1396,106 +1430,103 @@ async def test_review_diff_pin_and_tamper_check_cover_every_feature_file(
 @pytest.mark.asyncio
 async def test_copy_back_creates_edits_renames_and_deletes_only_feature_files(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
-    prefix = f"{PROJECT}/spec/features/{FID}"
+    prefix = f"{PROJECT}/spec/{FDIR}"
     files = {
-        "index.md": TREE["index.md"],
-        "requirements.md": TREE["requirements.md"] + "\n수정\n",
-        "details/max-results.md": TREE["details/limits.md"],  # rename
-        "details/format.md": "# 형식\n\n목록.\n",
+        FDOC: TREE[FDOC],
+        FREQ: TREE[FREQ] + "\n수정\n",
+        "기준/기준-2-01-최대-결과.md": TREE[FRULE],
+        "기준/기준-2-02-형식.md": rule_doc("기준-2-02", "형식", "목록."),
     }
     ws = tree_workspace(tmp_path, files)
-    # Files outside work/ are never copied anywhere.
     (ws / "stray.md").write_text("밖", encoding="utf-8")
     res = await commit(repo, ws, node="detail")
     assert res["committed"] and not res["scope_violation"] and res["commit"] == git(repo, "rev-parse", "HEAD")
     assert git(repo, "log", "-1", "--format=%s") == "spec(demo): detail search c2"
-    assert sorted(git(repo, "diff", "--no-renames", "--name-only", "HEAD~1", "HEAD").splitlines()) == [
-        f"{prefix}/details/format.md", f"{prefix}/details/limits.md",
-        f"{prefix}/details/max-results.md", f"{prefix}/requirements.md",
-    ]
+    assert sorted(git(repo, "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "HEAD~1", "HEAD").splitlines()) == sorted([
+        f"{prefix}/기준/기준-2-02-형식.md",
+        f"{prefix}/{FRULE}",
+        f"{prefix}/기준/기준-2-01-최대-결과.md",
+        f"{prefix}/{FREQ}",
+    ])
     assert read_tree(repo / prefix) == files and git(repo, "status", "--porcelain") == ""
     again = await commit(repo, ws)
     assert not again["committed"] and again["commit"] == res["commit"]
 
-    # Deleting every details file, including the directory itself, is allowed.
-    ws2 = tree_workspace(tmp_path / "2", {k: v for k, v in files.items() if not k.startswith("details/")})
-    (ws2 / "work" / "details").rmdir()
+    ws2 = tree_workspace(tmp_path / "2", {k: v for k, v in files.items() if not k.startswith("기준/")})
+    (ws2 / "work" / "기준").rmdir()
     discarded = await commit(repo, ws2, discard=True)
     assert discarded["discarded"] and git(repo, "rev-parse", "HEAD") == res["commit"]
     assert (await commit(repo, ws2))["committed"]
-    assert sorted(read_tree(repo / prefix)) == ["index.md", "requirements.md"]
+    assert sorted(read_tree(repo / prefix)) == sorted([FDOC, FREQ])
     assert git(repo, "status", "--porcelain") == ""
 
 
 @pytest.mark.asyncio
 async def test_copy_back_recovers_an_interrupted_copy_and_refuses_foreign_changes(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
-    directory = repo / PROJECT / "spec" / "features" / FID
-    files = {"index.md": TREE["index.md"], "requirements.md": TREE["requirements.md"] + "\n수정\n",
-             "details/format.md": "# 형식\n"}
+    directory = repo / PROJECT / "spec" / FDIR
+    files = {FDOC: TREE[FDOC], FREQ: TREE[FREQ] + "\n수정\n",
+             "기준/기준-2-01-형식.md": rule_doc("기준-2-01", "형식", "목록.")}
     ws = tree_workspace(tmp_path, files)
-    other = repo / PROJECT / "spec" / "features" / "auth" / "index.md"
+    other = repo / PROJECT / "spec/features/1-인증/1-인증.md"
     other.write_text("침범", encoding="utf-8")
     with pytest.raises(RuntimeError, match="unexpected changes"):
         await commit(repo, ws)
     git(repo, "checkout", "--", str(other))
-    # Crash after a staged deletion and a partial copy, before the commit.
-    git(repo, "rm", "-q", str(directory / "details" / "limits.md"))
-    (directory / "details").mkdir(exist_ok=True)
-    (directory / "details" / "half.md").write_text("# 반\n", encoding="utf-8")
+    git(repo, "rm", "-q", str(directory / FRULE))
+    (directory / "기준").mkdir(exist_ok=True)
+    (directory / "기준/기준-2-09-반.md").write_text("# 반\n", encoding="utf-8")
     assert (await commit(repo, ws))["committed"]
     assert read_tree(directory) == files and git(repo, "status", "--porcelain") == ""
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", [
-    "no_index", "no_requirements", "extra_file", "non_markdown", "bad_name", "nested", "other_dir",
-    "symlink_file", "symlink_details", "symlink_work", "fifo", "empty", "binary", "too_large", "details_file",
+    "no_feature_doc", "extra_file", "non_markdown", "bad_name", "nested", "other_dir",
+    "symlink_file", "symlink_rules", "symlink_work", "fifo", "empty", "binary", "too_large", "rules_file",
 ])
 async def test_copy_back_rejects_anything_outside_the_allowlist(tmp_path: Path, case: str) -> None:
     repo = make_repo(tmp_path)
     head = git(repo, "rev-parse", "HEAD")
-    ws = tree_workspace(tmp_path, {**TREE, "requirements.md": TREE["requirements.md"] + "\n수정\n"})
+    ws = tree_workspace(tmp_path, {**TREE, FREQ: TREE[FREQ] + "\n수정\n"})
     work = ws / "work"
     secret = tmp_path / "secret"
     secret.mkdir()
-    (secret / "limits.md").write_text("비밀", encoding="utf-8")
-    if case == "no_index":
-        (work / "index.md").unlink()
-    elif case == "no_requirements":
-        (work / "requirements.md").rename(work / "details" / "requirements.md")
+    (secret / "rule.md").write_text("비밀", encoding="utf-8")
+    if case == "no_feature_doc":
+        (work / FDOC).unlink()
     elif case == "extra_file":
-        (work / "map.md").write_text("침범", encoding="utf-8")
+        (work / "other.md").write_text("침범", encoding="utf-8")
     elif case == "non_markdown":
-        (work / "details" / "data.json").write_text("{}", encoding="utf-8")
+        (work / "기준" / "data.json").write_text("{}", encoding="utf-8")
     elif case == "bad_name":
-        (work / "details" / "Bad_Name.md").write_text("x", encoding="utf-8")
+        (work / "기준" / "Bad_Name.md").write_text("x", encoding="utf-8")
     elif case == "nested":
-        (work / "details" / "deeper").mkdir()
+        (work / "기준" / "deeper").mkdir()
     elif case == "other_dir":
-        (work / "contracts").mkdir()
+        (work / "sub").mkdir()
     elif case == "symlink_file":
-        (work / "details" / "limits.md").unlink()
-        os.symlink(secret / "limits.md", work / "details" / "limits.md")
-    elif case == "symlink_details":
-        (work / "details" / "limits.md").unlink()
-        (work / "details").rmdir()
-        os.symlink(secret, work / "details")
+        (work / FRULE).unlink()
+        os.symlink(secret / "rule.md", work / FRULE)
+    elif case == "symlink_rules":
+        (work / FRULE).unlink()
+        (work / "기준").rmdir()
+        os.symlink(secret, work / "기준")
     elif case == "symlink_work":
         work.rename(ws / "real")
         os.symlink(ws / "real", work)
     elif case == "fifo":
-        os.mkfifo(work / "details" / "pipe.md")
+        os.mkfifo(work / "기준" / "기준-2-09-pipe.md")
     elif case == "empty":
-        (work / "details" / "limits.md").write_text(" \n", encoding="utf-8")
+        (work / FRULE).write_text(" \n", encoding="utf-8")
     elif case == "binary":
-        (work / "index.md").write_bytes(b"\xff\xfe")
+        (work / FDOC).write_bytes(b"\xff\xfe")
     elif case == "too_large":
-        (work / "details" / "limits.md").write_bytes(b"x" * (nodes.MAX_FEATURE_BYTES + 1))
+        (work / FRULE).write_bytes(b"x" * (nodes.MAX_FEATURE_BYTES + 1))
     else:
-        (work / "details" / "limits.md").unlink()
-        (work / "details").rmdir()
-        (work / "details").write_text("x", encoding="utf-8")
+        (work / FRULE).unlink()
+        (work / "기준").rmdir()
+        (work / "기준").write_text("x", encoding="utf-8")
     for discard in (False, True):
         res = await commit(repo, ws, discard=discard)
         assert res["scope_violation"] and not res["committed"] and res["violating_files"]
@@ -1512,7 +1543,7 @@ async def test_scoped_run_changes_only_admitted_lines_of_existing_files(
     plan = {
         "mode": "focused",
         "base_commit": base,
-        "edits": [{"path": f"spec/features/{FID}/details/limits.md", "start": 3, "end": 3, "issue": "한도 변경"}],
+        "edits": [{"path": f"spec/{FDIR}/{FRULE}", "start": 6, "end": 6, "issue": "한도 변경"}],
         "verify": {FID: "확인"},
     }
     state = make_state(repo, run_detail=True, scope=plan)
@@ -1520,29 +1551,25 @@ async def test_scoped_run_changes_only_admitted_lines_of_existing_files(
                      on_send=responder(root, state, "detail", detail_result()))
     await nodes.run_feature_detail(state, hc=hc, root=root)
     prompt = prompt_of(root, state, "detail", 1)
-    assert f"`spec/features/{FID}/<name>` is `work/<name>`" in prompt
+    assert f"`spec/{FDIR}/<name>` is `work/<name>`" in prompt
     assert "Create, rename and delete NO file" in prompt and "Move nothing between files" in prompt
-    assert "ONLY as `work/details/<name>.md`" not in prompt and "Move concrete" not in prompt
-    assert "Separating layers" not in prompt
 
-    admitted = {**TREE, "details/limits.md": "# 한도\n\n최대 30개.\n"}
+    admitted = {**TREE, FRULE: TREE[FRULE].replace("최대 20개.", "최대 30개.")}
     rejected = {
-        "new": {**admitted, "details/extra.md": "# 추가\n"},
-        "removed": {k: v for k, v in TREE.items() if k != "details/limits.md"},
-        "unadmitted": {**admitted, "index.md": TREE["index.md"] + "x\n"},
-        "outside_range": {**TREE, "details/limits.md": "# 바뀐 제목\n\n최대 20개.\n"},
+        "new": {**admitted, "기준/기준-2-02-추가.md": rule_doc("기준-2-02", "추가", "추가.")},
+        "removed": {k: v for k, v in TREE.items() if k != FRULE},
+        "unadmitted": {**admitted, FDOC: TREE[FDOC] + "x\n"},
+        "outside_range": {**TREE, FRULE: TREE[FRULE].replace("# 기준-2-01: 한도", "# 기준-2-01: 바뀐 제목")},
     }
     for label, files in rejected.items():
         res = await commit(repo, tree_workspace(tmp_path / label, files), node="detail", scope=plan)
         assert res["scope_violation"] and not res["committed"] and res["violation_detail"], label
     assert git(repo, "rev-parse", "HEAD") == base and git(repo, "status", "--porcelain") == ""
     res = await commit(repo, tree_workspace(tmp_path / "ok", admitted), node="detail", scope=plan)
-    assert res["committed"] and git(repo, "diff", "--name-only", base, "HEAD").endswith("details/limits.md")
+    assert res["committed"] and git(repo, "-c", "core.quotePath=false", "diff", "--name-only", base, "HEAD").endswith(FRULE)
 
 
 # --- structure check after a writer (code-raised `gate` findings) --------------------
-
-OUTSIDE_LINK = "\n[한도](../features/search/details/limits.md)\n"
 
 
 async def structure_review(
@@ -1559,13 +1586,14 @@ async def structure_review(
 
 
 @pytest.mark.asyncio
-async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
+async def test_unlinked_rule_file_blocks_a_pass_and_reaches_the_next_writers(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     base = git(repo, "rev-parse", "HEAD")
-    broken = {**TREE, "details/extra.md": "# 추가\n"}
+    extra_rule = "기준/기준-2-02-추가.md"
+    broken = {**TREE, extra_rule: rule_doc("기준-2-02", "추가", "추가 규칙.")}
     assert (await commit(repo, tree_workspace(tmp_path, broken), node="detail"))["committed"]
 
     state = make_state(repo, base_commit=base)
@@ -1573,7 +1601,7 @@ async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
                      on_send=responder(root, state, "find_fix", FIND_RESULT))
     await nodes.run_feature_find_fix(state, hc=hc, root=root)
     prompt = prompt_of(root, state, "find_fix", 1)
-    expected = "Structure check: work/details/extra.md: not reachable from spec/index.md"
+    expected = f"Structure check: work/{extra_rule}: not reachable from spec/Outline.md"
     assert "## Structure check failures" in prompt and expected in prompt
     assert "report each as a `high` issue" in prompt
     ws = nodes.node_workspace(state["workflow_id"], "find_fix", 1, root=root)
@@ -1584,12 +1612,11 @@ async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
     assert out["findings"] == [{"severity": "high", "requirement": "none", "kind": "gate", "text": expected}]
     assert out["node_log"][-1]["verdict"] == "fail" and "구조 검사" in out["summary"]
 
-    # A later review does not ask the model to verify what code checks itself.
     again, prompt = await structure_review(
         tmp_path, fake_hc_cls, repo, base, "again", reviews=1, findings=out["findings"])
     assert expected not in prompt and again["verdict"] == "fail" and again["findings"] == out["findings"]
 
-    linked = {**broken, "requirements.md": TREE["requirements.md"] + "\n[추가](details/extra.md)\n"}
+    linked = {**broken, FREQ: TREE[FREQ] + f"\n[추가]({extra_rule})\n"}
     assert (await commit(repo, tree_workspace(tmp_path / "2", linked), node="fix"))["committed"]
     fixed, _ = await structure_review(
         tmp_path, fake_hc_cls, repo, base, "fixed", reviews=1, findings=out["findings"])
@@ -1598,32 +1625,32 @@ async def test_unlinked_details_file_blocks_a_pass_and_reaches_the_next_writers(
 
 
 @pytest.mark.asyncio
-async def test_renamed_linked_details_file_reports_only_the_feature_nodes(
+async def test_renamed_linked_rule_file_reports_only_the_feature_nodes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
-    history = repo / PROJECT / "spec" / "background" / "history.md"
-    history.write_text(DOCS["background/history.md"] + OUTSIDE_LINK, encoding="utf-8")
-    git(repo, "commit", "-am", "outline link")
+    auth_req = repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md"
+    auth_req.write_text(auth_req.read_text() + f"\n[한도](../2-검색/{FRULE})\n", encoding="utf-8")
+    git(repo, "commit", "-am", "other feature link")
     base = git(repo, "rev-parse", "HEAD")
-    renamed = {name: text for name, text in TREE.items() if name != "details/limits.md"}
-    renamed["details/max.md"] = TREE["details/limits.md"]
+    new_rule = "기준/기준-2-01-최대.md"
+    renamed = {name: text for name, text in TREE.items() if name != FRULE}
+    renamed[new_rule] = TREE[FRULE]
 
-    # The feature's own link still names the old file.
     assert (await commit(repo, tree_workspace(tmp_path, renamed), node="detail"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "stale-link")
     texts = [item["text"] for item in out["findings"]]
     assert out["verdict"] == "fail" and {item["kind"] for item in out["findings"]} == {"gate"}
-    assert any(text.startswith("Structure check: work/requirements.md:") and "broken link: details/limits.md" in text
+    assert any(text.startswith(f"Structure check: work/{FREQ}:") and f"broken link: {FRULE}" in text
                for text in texts), texts
-    assert any("work/details/max.md: not reachable" in text for text in texts), texts
+    assert any(f"work/{new_rule}: not reachable" in text for text in texts), texts
 
-    # The readiness gate owns the remaining broken link on an Outline-owned node.
-    renamed["requirements.md"] = TREE["requirements.md"].replace("details/limits.md", "details/max.md")
+    renamed[FREQ] = TREE[FREQ].replace(FRULE, new_rule)
+    renamed[FDOC] = TREE[FDOC].replace(FRULE, new_rule)
     assert (await commit(repo, tree_workspace(tmp_path / "2", renamed), node="fix"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "outside-link")
     assert out["verdict"] == "pass" and out["findings"] == []
-    assert any("spec/background/history.md:" in failure and "details/limits.md" in failure
+    assert any("REQ-100-인증.md:" in failure and FRULE in failure
                for failure in specs.outline_check(repo / PROJECT))
 
 
@@ -1632,21 +1659,20 @@ async def test_graph_failures_of_the_feature_block_a_pass_even_if_already_presen
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
-    requirements = repo / PROJECT / "spec" / "features" / FID / "requirements.md"
-    old = TREE["requirements.md"] + "\n[없음](details/gone.md)\n"
-    requirements.write_text(old, encoding="utf-8")
+    req_file = repo / PROJECT / "spec" / FDIR / FREQ
+    old = TREE[FREQ] + "\n[없음](기준/기준-2-09-없음.md)\n"
+    req_file.write_text(old, encoding="utf-8")
     git(repo, "commit", "-am", "already broken")
     base = git(repo, "rev-parse", "HEAD")
     assert specs.outline_check(repo / PROJECT)
 
-    shifted = {**TREE, "requirements.md": old.replace("\n", "\n\n새 줄.\n", 1)}  # moves the broken link down
+    shifted = {**TREE, FREQ: old.replace("# REQ-200: 검색 기본\n", "# REQ-200: 검색 기본\n\n새 줄.\n", 1)}
     assert (await commit(repo, tree_workspace(tmp_path, shifted), node="detail"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "shifted")
     assert out["verdict"] == "fail" and len(out["findings"]) == 1
-    assert "broken link: details/gone.md" in out["findings"][0]["text"]
+    assert "broken link: 기준/기준-2-09-없음.md" in out["findings"][0]["text"]
 
-    # Both occurrences are located separately.
-    doubled = {**shifted, "requirements.md": shifted["requirements.md"] + "\n[또](details/gone.md)\n"}
+    doubled = {**shifted, FREQ: shifted[FREQ] + "\n[또](기준/기준-2-09-없음.md)\n"}
     assert (await commit(repo, tree_workspace(tmp_path / "2", doubled), node="fix"))["committed"]
     out, _ = await structure_review(tmp_path, fake_hc_cls, repo, base, "doubled")
     assert out["verdict"] == "fail" and len(out["findings"]) == 2

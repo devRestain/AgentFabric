@@ -15,7 +15,7 @@ def integrated_finding(feature, *, level="detail"):
             "text": "공통 규칙과 맞지 않습니다."}
 
 
-def test_carry_crosses_approval_but_passes_do_not():
+def test_carry_and_passes_cross_approval_because_reuse_follows_basis():
     first = cycle_record(1, approval="D-4", digest=DIGEST)
     second = cycle_record(2, approval="D-6", digest=DIGEST,
                           results={"search": "pass", "save-note": "needs_human", "deleted": "needs_human"})
@@ -27,7 +27,8 @@ def test_carry_crosses_approval_but_passes_do_not():
                                         integrated_finding("old-export"), global_detail]
     second["questions"] = ["Q-5", "Q-6"]
     assert spec_scope.summarize_prior_cycles(FEATURES, [second, first], outline_approval="D-9", current_cycle=3) == {
-        "prior_pass_records": {}, "carried_from": "C-2",
+        "prior_pass_records": {"search": {"cycle": 2, "basis": "", "final_commit": "", "verified_commit": ""}},
+        "carried_from": "C-2",
         "carried_findings": [{**feature_finding, "feature": "save-note", "level": "detail"}, detail, global_detail],
         "excluded_findings": 3, "detail_done_before": True, "carry_source_questions": ["Q-5", "Q-6"],
     }
@@ -95,7 +96,7 @@ def test_answered_questions_and_accepted_adrs_are_mapped_or_recorded_only(tmp_pa
     replace(project, "decisions/ADR-4.md", "accepted", "proposed")
     question(project, 6, status="answered", answer="다른 사이클 답변")
 
-    bands = {f["id"]: f["band"] for f in specs.parse_index(project)["features"]}
+    bands = {f.id: list(f.band) for f in specs.parse_index(project).features}
     reasons, records = spec_scope.map_answered_questions(["Q-1", "Q-2", "Q-3", "Q-4", "Q-5"],
                                                           specs.parse_questions(project),
                                                           specs.parse_decisions(project), bands)
@@ -164,7 +165,7 @@ def test_verify_scope_includes_changes_findings_and_every_missing_pass():
     }) == ["sync", "import"]
 
 
-def test_pass_digest_tracks_own_files_but_not_unlinked_shared_prose(tmp_path):
+def test_pass_digest_tracks_own_files_but_not_unlinked_other_feature_prose(tmp_path):
     from productforge import spec_graph
 
     project = make_project(tmp_path)
@@ -173,15 +174,17 @@ def test_pass_digest_tracks_own_files_but_not_unlinked_shared_prose(tmp_path):
         return spec_scope.basis_digest(**{**BASIS_INPUT, "feature_basis": spec_graph.feature_basis(graph, "search")})
 
     before = digest()
-    (project / "spec/contracts/identifiers.md").write_text("# 식별자\n\n변경됨\n")
+    # Unlinked change in another feature's REQ does not invalidate search's basis.
+    save_req = project / "spec/features/2-메모-저장/REQ-200-저장.md"
+    save_req.write_text(save_req.read_text(encoding="utf-8") + "\n추가 메모\n", encoding="utf-8")
     assert digest() == before
-    detail = project / "spec/features/search/details/limits.md"
-    original = detail.read_bytes()
-    detail.write_text("# 한도\n\n변경됨\n")
+    rule = project / "spec/features/1-검색/기준/기준-1-01-한도.md"
+    original = rule.read_bytes()
+    rule.write_text(rule.read_text(encoding="utf-8") + "\n변경됨\n", encoding="utf-8")
     assert digest() != before
-    detail.unlink()
+    rule.unlink()
     assert digest() != before
-    detail.with_name("other.md").write_bytes(original)
+    rule.with_name("기준-1-03-다른-한도.md").write_bytes(original)
     assert digest() != before
-    detail.with_name("other.md").rename(detail)
+    rule.with_name("기준-1-03-다른-한도.md").rename(rule)
     assert digest() == before

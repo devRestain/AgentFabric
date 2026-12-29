@@ -549,7 +549,7 @@ async def diff_between(
 ) -> str:
     """Return unified diff between base_commit and head_ref in worktree."""
     wt = Path(worktree)
-    code, out, err = await _run_git(wt, "diff", f"{base_commit}..{head_ref}")
+    code, out, err = await _run_git(wt, "-c", "core.quotePath=false", "diff", f"{base_commit}..{head_ref}")
     if code != 0:
         raise RuntimeError(
             f"git diff {base_commit}..{head_ref} failed in {wt}: {_decode(err) or _decode(out)}"

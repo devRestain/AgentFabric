@@ -6,7 +6,7 @@ description: Find and fix issues in one feature specification, then fix only ope
 
 For `shared_repair`, use the shared repair procedure in `pf-spec-graph` instead of this feature procedure.
 
-Follow `pf-spec-graph`. Edit only your feature under `work/`. Use the staged context in `ctx/`, including linked facts, external rules, pinned references and findings. Do not inspect unstaged files or Git history. Write plain Korean. Use `needs_human` for blocking questions.
+Follow `pf-spec-graph`. Edit only your feature under `work/`. Use the staged context in `ctx/`, including linked shared rules, external rules, pinned references and findings. Do not inspect unstaged files or Git history. Write plain Korean. Use `needs_human` for blocking questions.
 
 When `ctx/task.json` is present, change only its assigned work and use the
 read-only `ctx/references/` files. Follow the direction's owner answer where it

@@ -110,6 +110,8 @@ At the workflow boundary, validate the records written by the calling skill.
 Inspect changed and staged paths before committing, substituting the exact
 record paths for the example below. Any other changed path stops the commit.
 Use the record-only check here so malformed Outline drafts do not block owner records.
+An `outline_edit` record is confirmed and committed only by `productforge.outline_change apply`, together with
+`spec/Outline.md` (`productforge-interview` §4). Do not commit that pair here; regenerate STATUS after it.
 Regenerate STATUS from the resulting commit, with the observed PR facts:
 
 ```sh

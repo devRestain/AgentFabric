@@ -14,8 +14,8 @@ import sys
 from typing import Any
 from uuid import uuid4
 
-from productforge import system_one
-from productforge.acceptance import acceptance_sources, authority_map
+from productforge import spec_layout, system_one, terms
+from productforge.acceptance import acceptance_sources, authority_layout
 from productforge.config import repo_root, state_root, validate_project_id
 from productforge.executors import api_role
 
@@ -25,7 +25,7 @@ NO_THRESHOLD = 0.3
 QUESTIONS = {
     "outline_changes": {
         "type": "noul",
-        "instructions": "Does `request` change the product decisions shown on the owner page or the mapped feature list?",
+        "instructions": "Does `request` change the product decisions shown in the Outline or the mapped feature list?",
         "criteria": {
             "true": "The request changes a product promise or owner decision, or adds, removes or replaces a mapped feature.",
             "false": "The existing product promises, owner decisions and feature list stay intact, even if internal shared rules, terms or REQ bands change.",
@@ -80,8 +80,8 @@ def route_answers(probabilities: dict[str, float]) -> dict:
     ]
     levels = {
         "none": "관찰 가능한 동작이 바뀌지 않거나 기존 수용 기준이 요청한 동작을 이미 정의합니다.",
-        "detail": "소유자 페이지와 기능 목록은 그대로 두고 상세 명세를 바꿉니다.",
-        "outline": "소유자 페이지의 결정이나 기능 목록을 바꾸는 요청입니다.",
+        "detail": "Outline과 기능 목록은 그대로 두고 상세 명세를 바꿉니다.",
+        "outline": "Outline의 결정이나 기능 목록을 바꾸는 요청입니다.",
     }
     for outline, spec_content, behavior, specified in product(*possibilities):
         if outline:
@@ -99,10 +99,11 @@ def route_answers(probabilities: dict[str, float]) -> dict:
 
 
 def _validated_state(state: dict) -> dict:
-    if not isinstance(state, dict) or set(state) != {"request", "requirements", "criteria"}:
-        raise ValueError("state must contain request, requirements and criteria")
-    if not isinstance(state["request"], str) or not state["request"].strip():
-        raise ValueError("request must be non-empty text")
+    if not isinstance(state, dict) or set(state) != {"request", "terms", "requirements", "criteria"}:
+        raise ValueError("state must contain request, terms, requirements and criteria")
+    for key in ("request", "terms"):
+        if not isinstance(state[key], str) or not state[key].strip():
+            raise ValueError(f"{key} must be non-empty text")
     for key, fields, pattern in (
         ("requirements", {"id", "title"}, r"REQ-[1-9][0-9]*"),
         ("criteria", {"id", "text", "verify"}, r"AC-[1-9][0-9]*-[1-9][0-9]*"),
@@ -155,8 +156,13 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
     for name, content in files:
         if not name.endswith(".md"):
             continue
+        text = content.decode("utf-8")
+        try:
+            _, body, _ = spec_layout.split_front_matter(name, text)
+        except ValueError:
+            body = text
         fence = None
-        for line in content.decode("utf-8").splitlines():
+        for line in body.splitlines():
             marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
             if fence is not None:
                 if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
@@ -165,7 +171,7 @@ def _requirements(files: list[tuple[str, bytes]]) -> list[dict]:
             if marker:
                 fence = marker[1]
                 continue
-            match = re.fullmatch(r"## (REQ-[1-9][0-9]*): (\S.*)", line)
+            match = re.fullmatch(r"# (REQ-[1-9][0-9]*): (\S.*)", line)
             if match:
                 if match[1] in requirements:
                     raise ValueError("duplicate requirement")
@@ -197,11 +203,12 @@ def _cli_state(args: argparse.Namespace, *, with_authority: bool = False) -> dic
         raise ValueError("cited acceptance criterion is outside the selected requirements")
     state = {
         "request": args.request_file.read_text(encoding="utf-8"),
+        "terms": terms.read(args.specs_root, args.project, args.spec_sha.lower()).text,
         "requirements": [item for item in requirements if item["id"] in req_ids],
         "criteria": [{key: item[key] for key in ("id", "text", "verify")}
                      for identifier, item in criteria.items() if identifier in ac_ids],
     }
-    return (state, authority_map(files) is not None) if with_authority else state
+    return (state, authority_layout(files) is not None) if with_authority else state
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -225,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
-        detail = str(error) if isinstance(error, ChangeLevelError) else type(error).__name__
+        detail = str(error) if isinstance(error, (ChangeLevelError, terms.TermsError)) else type(error).__name__
         print(f"Change-level classification failed ({detail})", file=sys.stderr)
         return 1
 
