@@ -68,7 +68,8 @@ def test_approval_pins_bytes_and_round_trips_owner_text(project):
     contents = "  승인 | & <br>\r\n다음 줄\n\n"
     first = records.record_approval(project, "승인-1", "개요 전체", contents, now=NOW)
     assert records.record_approval(project, "승인-1", "개요 전체", contents, now=NOW) == first
-    assert records.Records.from_tree(tree(project)).approvals[0].words == contents
+    # Only the newline that ends the words file is dropped.
+    assert records.Records.from_tree(tree(project)).approvals[0].words == contents.removesuffix("\n")
     assert spec_admission.require_approved_outline(tree(project))["commit"] == first
     path = project / spec_admission.OUTLINE
     original = path.read_bytes()
@@ -76,7 +77,7 @@ def test_approval_pins_bytes_and_round_trips_owner_text(project):
     commit(project)
     with pytest.raises(spec_admission.OutlineApprovalRequired):
         spec_admission.require_approved_outline(tree(project))
-    assert records.Records.from_tree(tree(project)).approvals[0].words == contents
+    assert records.Records.from_tree(tree(project)).approvals[0].words == contents.removesuffix("\n")
 
 
 def test_reopening_and_unrun_replacement_are_story_state(project):

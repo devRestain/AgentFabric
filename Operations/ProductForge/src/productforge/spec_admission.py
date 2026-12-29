@@ -233,7 +233,7 @@ def approved_outline(tree: _ProjectTree, *, historical: bool = False) -> dict | 
     def after(commit, earlier):
         return commit and commit != earlier and _git(tree.repo, "merge-base", "--is-ancestor", earlier, commit).returncode == 0
 
-    for story in sorted(data.stories.values(), key=lambda item: item.number):
+    for story in sorted(data.stories.values(), key=lambda item: (item.reopens, item.number)):  # a reopening wins
         if story.old or story.status not in {"반영-기다림", "반영됨"}:
             continue
         if story.reopens and not historical:

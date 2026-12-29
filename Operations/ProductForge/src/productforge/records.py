@@ -14,6 +14,7 @@ import posixpath
 import re
 import sys
 from tempfile import TemporaryDirectory
+from textwrap import shorten
 import unicodedata
 
 DIRECTORY = "결정"
@@ -33,6 +34,7 @@ APPROVAL_HEADER = (
     "# 승인\n\n| 번호 | 날짜 | 무엇을 | 소유자의 말 | 이전 번호 |\n"
     "| --- | --- | --- | --- | --- |\n"
 )
+_TASK = re.compile(r"- ([1-9][0-9]*)(?: \((모든 기능|기능 [1-9][0-9]*(?:, [1-9][0-9]*)*)\))?: (\S.*)")
 _SECTIONS = ("상황", "질문", "소유자의 말", "결정", "할 일", "바뀐 것")
 
 
@@ -57,19 +59,28 @@ def _path(sid: str, title: str) -> str:
     return f"{DIRECTORY}/{sid}-{_slug(title)}.md"
 
 
+def _scan(text: str) -> tuple[list[tuple[str, bool]], str | None]:
+    """Mark each line that is outside fenced code; also return a fence left open. Only a line feed ends a line."""
+    rows, fence = [], None
+    for line in re.findall(r"[^\n]*\n|[^\n]+", text):
+        match = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        rows.append((line, fence is None and not match))
+        if match and fence is None:
+            fence = match[1]
+        elif match and match[1].startswith(fence) and not match[2].strip():
+            fence = None
+    return rows, fence
+
+
 def _split_markdown_sections(text: str) -> tuple[str, list[tuple[str, str]]]:
     """Split top-level '## ' sections outside fenced code blocks."""
     sections: list[tuple[str, str]] = []
     prefix = text
     current: str | None = None
-    start, fence, offset = 0, None, 0
-    for line in text.splitlines(keepends=True):
-        if match := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line):
-            if fence is None:
-                fence = match[1]
-            elif match[1].startswith(fence) and not match[2].strip():
-                fence = None
-        elif fence is None and (match := re.fullmatch(r"## (.+)\n?", line)):
+    start, offset = 0, 0
+    rows, fence = _scan(text)
+    for line, outside in rows:
+        if outside and (match := re.fullmatch(r"## (.+)\n?", line)):
             if current is None:
                 prefix = text[:offset]
             else:
@@ -141,6 +152,7 @@ class Story:
     sections: Mapping[str, str]
     words: tuple[str, ...]
     tasks: Mapping[int, str]
+    task_features: Mapping[int, tuple[int, ...]]  # only items that name features; empty means every feature
     newline: str = "\n"
 
     @property
@@ -149,13 +161,28 @@ class Story:
 
     @property
     def authored(self) -> str:
-        sections = "".join(f"## {heading}\n{text}" for heading, text in self.sections.items() if heading != "바뀐 것")
+        """The text that is delivered and pinned: a replaced item only says which story decides it now."""
+        shown = dict(self.sections)
+        if dropped := self.dropped:
+            shown["할 일"] = "".join(
+                f"- {match[1]}: 이제 {dropped[int(match[1])]}에서 정합니다.\n"
+                if outside and (match := _TASK.match(line)) and int(match[1]) in dropped else line
+                for line, outside in _scan(shown["할 일"])[0])
+        sections = "".join(f"## {heading}\n{text}" for heading, text in shown.items() if heading != "바뀐 것")
         return f"# {self.id}: {self.title}\n{sections.rstrip(chr(10))}\n"
 
     @property
     def digest(self) -> str:
         """Exclude mutable front matter and generated changes."""
         return sha256(self.authored.encode()).hexdigest()
+
+    @property
+    def dropped(self) -> dict[int, str]:
+        """Items that a later story replaced before any Cycle carried them out."""
+        if self.outline_edits:
+            return {}
+        return {int(n): sid for n, sid in re.findall(
+            rf"(?m)^- 할 일 ([1-9][0-9]*): 반영하지 않고 이제 ({STORY_ID})에서 정합니다\.$", self.sections.get("바뀐 것", ""))}
 
     @property
     def valid(self) -> bool:
@@ -243,25 +270,26 @@ def parse(path: str, raw: bytes) -> Story:
             raise ValueError("답을 기다리는 이야기는 질문을 적고 답은 비워 두세요.")
         if status not in {"답-기다림", "바뀜"} and sections.get("질문", "").strip() and not words:
             raise ValueError("답한 질문에는 소유자의 말을 기록하세요.")
-        tasks, fence = {}, None
-        for line in sections.get("할 일", "").splitlines():
-            if found := re.match(r"^(`{3,}|~{3,})(.*)", line):
-                if fence is None:
-                    fence = found[1]
-                elif found[1].startswith(fence) and not found[2].strip():
-                    fence = None
-            elif fence is None and line.strip():
-                found = re.fullmatch(r"- ([1-9][0-9]*): (\S.*)", line)
+        tasks, task_features = {}, {}
+        for line, outside in _scan(sections.get("할 일", ""))[0]:
+            if outside and line.strip():
+                found = _TASK.fullmatch(line.rstrip("\n"))
                 if not found or int(found[1]) in tasks:
-                    raise ValueError("할 일은 '- 1: …'처럼 서로 다른 번호로 적으세요.")
-                tasks[int(found[1])] = found[2]
+                    raise ValueError("할 일은 '- 1: …'이나 '- 1 (기능 1, 3): …'처럼 서로 다른 번호로 적으세요.")
+                tasks[int(found[1])] = found[3]
+                if found[2]:
+                    named = tuple(map(int, re.findall(r"[0-9]+", found[2])))
+                    if len(set(named)) != len(named):
+                        raise ValueError("할 일의 기능은 서로 다른 번호로 적으세요.")
+                    task_features[int(found[1])] = named
         if status == "반영-기다림" and not tasks:
             raise ValueError("반영을 기다리는 결정에는 할 일이 있어야 합니다.")
         if tasks and status in {"유효", "답-기다림"}:
             raise ValueError("이 상태에는 할 일을 적지 않습니다.")
         story = Story(path, sid, title, status, tuple(map(int, features)), bool(blocking), old,
-                      replaced_by, body, sections, words, tasks, newline)
-        story.outline_edits
+                      replaced_by, body, sections, words, tasks, task_features, newline)
+        if story.outline_edits and len(tasks) > 1:
+            raise ValueError("개요 문장 수정은 할 일 하나로만 적고, 다른 할 일은 새 이야기로 적으세요.")
         return story
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from None
@@ -311,7 +339,7 @@ def parse_approvals(raw: bytes) -> list[Approval]:
         raise ValueError(f"{APPROVALS}: 승인 표의 머리글이 맞지 않습니다.")
     rows = []
     last = None
-    for line in text.removeprefix(APPROVAL_HEADER).splitlines(keepends=True):
+    for line in re.findall(r"[^\n]*\n|[^\n]+", text.removeprefix(APPROVAL_HEADER)):
         match = re.fullmatch(r"\| (.*?) \| (.*?) \| (.*?) \| (.*?) \| (.*?) \|\n", line)
         if not match:
             raise ValueError(f"{APPROVALS}: 승인 한 건은 한 행에 적으세요.")
@@ -404,7 +432,10 @@ class Records:
                          "kind": "outline_revise" if story.reopens else "adjust",
                          "status": {"반영-기다림": "confirmed" if story.reopens else "queued",
                                     "반영됨": "applied", "바뀜": "superseded"}[story.status],
-                         "directives": [f"D{n}: {text}" for n, text in story.tasks.items()],
+                         "directives": [f"D{n}: {text}" for n, text in story.tasks.items() if n not in story.dropped],
+                         "features": list(story.features),
+                         "directive_features": {f"D{n}": list(named) for n, named in story.task_features.items()
+                                                if n not in story.dropped},
                          **({"slice_plan": plan} if plan is not None else {}),
                          **({"abandoned": abandoned} if abandoned else {})})
         return rows
@@ -474,6 +505,18 @@ def feature_list(text: str, feature_path: str, stories: Iterable[Story]) -> str:
     return _join_markdown_sections(prefix, pairs)
 
 
+def authored_spec(name: str, raw: bytes) -> bytes:
+    """A spec file (path under spec/) as its authors wrote it, without the generated decision list."""
+    if not re.fullmatch(r"기능/([^/]+)/\1\.md", name):
+        return raw
+    try:
+        prefix, pairs = _split_markdown_sections(raw.decode("utf-8"))
+    except ValueError:
+        return raw
+    kept = [row for row in pairs if row[0].rstrip(" \t") != VALID_DECISIONS.removeprefix("## ")]
+    return (_join_markdown_sections(prefix, kept).rstrip() + "\n").encode()
+
+
 def revise_state(story: Story, status: str, *, changes: str | None = None, replaced_by: str | None = None,
                  confirmation: str | None = None, blocking: bool | None = None) -> bytes:
     """Keep authored bytes intact, appending a separately supplied confirmation if present."""
@@ -516,28 +559,30 @@ def revise_state(story: Story, status: str, *, changes: str | None = None, repla
 
 
 def apply_work_items(project: Path, ids: Iterable[str]) -> list[str]:
+    from productforge import spec_layout
     from productforge.specs import parse_cycles
 
     current = Records.from_dir(project)
     selected = [current.stories[ident] for ident in dict.fromkeys(ids)]
     cycles = parse_cycles(project)
+    try:
+        numbers = {feat.id: str(feat.number) for feat in spec_layout.from_project_dir(project).features}
+    except (OSError, ValueError):
+        numbers = {}
     for story in selected:
         if story.status == "반영됨":
             continue
         if story.status != "반영-기다림" or not story.tasks or story.outline_edits:
             raise ValueError(f"{story.id}: 반영을 기다리는 Cycle 또는 개요 작업이 아닙니다.")
-        cycle = next((row for row in reversed(cycles) if
-                      row.get("adjustments_status", {}).get(story.id, {}).get("status") == "applied"), None)
+        states = [(row["cycle"], state) for row in cycles if (state := row.get("adjustments_status", {}).get(story.id))]
+        cycle = next((number for number, state in reversed(states) if state["status"] == "applied"), None)
         old_changes = story.sections.get("바뀐 것", "").rstrip("\n")
         if cycle:
-            state = cycle["adjustments_status"][story.id]
-            items = [str(number) for number in story.tasks]
-            known = [str(number) for number in story.features]
-            detail = (f"- C-{cycle['cycle']}: 할 일 {', '.join(items)} 반영 확인"
-                      + (f" (기능 {', '.join(known)})" if known else "."))
-            if state["features"]:
-                detail += " " + ", ".join(fid for fid, mark in state["features"].items() if mark == "applied")
-            old_changes = "\n".join(filter(None, (old_changes, detail.rstrip())))
+            items = [str(number) for number in story.tasks if number not in story.dropped]
+            reported = sorted({numbers.get(fid, fid) for _, state in states
+                               for fid, mark in state["features"].items() if mark == "applied"}, key=lambda n: (len(n), n))
+            detail = f"- C-{cycle}: 할 일 {', '.join(items)} 반영 확인" + (f" (기능 {', '.join(reported)})" if reported else "") + "."
+            old_changes = "\n".join(filter(None, (old_changes, detail)))
         _write(project / story.path, revise_state(story, "반영됨", changes=old_changes or None))
     return [story.id for story in selected]
 
@@ -589,12 +634,19 @@ def _question_situation(requirement: str, role: str) -> str:
     return f"{role} 검토에서 {requirement}에 답이 필요했다." if requirement != "none" else f"{role} 검토에서 답이 필요했다."
 
 
+def _question_text(text: str) -> str:
+    """Keep a reviewer's Markdown inside the question section."""
+    rows, fence = _scan(text.strip())
+    body = "".join("#" + line if outside and line.startswith("## ") else line for line, outside in rows)
+    return body + (f"\n{fence}" if fence else "")
+
+
 def match_questions(data: Records, question: dict) -> list[str]:
     situation = _question_situation(question["requirement"], question.get("raised_by") or "ProductForge")
     return [story.id for story in data.stories.values()
             if story.status != "바뀜"
             and story.sections["상황"].strip("\n") == situation
-            and story.sections.get("질문", "").strip("\n") == question["text"].strip()]
+            and story.sections.get("질문", "").strip("\n") == _question_text(question["text"]).strip("\n")]
 
 
 def record_question(project: Path, text: str, requirement: str, role: str, *, blocking: bool) -> str:
@@ -618,8 +670,10 @@ def record_question(project: Path, text: str, requirement: str, role: str, *, bl
         return story.id
     situation = _question_situation(requirement, role)
     sid = f"결정-{data.next_number():03}"
-    title = " ".join(text.split())[:60].rstrip() or "검토에서 물을 것"
-    write_story(project, sid, title, status="답-기다림", situation=situation, question=text,
+    title = shorten(text, 40, placeholder="") or " ".join(text.split())[:40]
+    if not re.search(r"[가-힣A-Za-z0-9]", unicodedata.normalize("NFC", title)):
+        title = "검토에서 물을 것"
+    write_story(project, sid, title, status="답-기다림", situation=situation, question=_question_text(text),
                 features=features, blocking=blocking)
     return sid
 
@@ -647,6 +701,30 @@ def commit_files(repo: Path, base: str, files: Mapping[str, bytes], message: str
     return tip
 
 
+def settle_commit(repo: Path) -> None:
+    """Finish a commit_files that stopped after moving HEAD: its files may still be the parent's in the folder or index."""
+    from productforge.source_pin import _git, _text
+
+    subject = _text(_git(repo, "log", "-1", "--format=%s", "HEAD").stdout)
+    if not re.match(rf"spec\([^)]+\): (?:{APPROVAL_ID} |개요 문장 수정 {STORY_ID}$)", subject):
+        return
+
+    def blob(spec):
+        found = _git(repo, "cat-file", "blob", spec)
+        return None if found.returncode else found.stdout
+
+    names = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD", check=True).stdout.decode().split("\0")
+    behind = []
+    for name in filter(None, names):
+        old, new = blob(f"HEAD^:{name}"), blob(f"HEAD:{name}")
+        path = repo / name
+        found = {path.read_bytes() if path.is_file() else None, blob(f":{name}")}
+        if found != {new} and found <= {old, new}:
+            behind.append(name)
+    if behind:
+        _git(repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", *behind, check=True)
+
+
 def refresh_feature_lists(project: Path) -> list[str]:
     from productforge import spec_layout
 
@@ -671,23 +749,37 @@ def annotate_replacement(project: Path, previous: str, successor: str, *, part: 
     story = data.stories.get(previous)
     if not story or successor not in data.stories or previous == successor:
         raise ValueError("기존 결정과 대신하는 결정을 모두 적으세요.")
-    if story.replaced_by == successor:
+    item = re.fullmatch(r"할 일 ([1-9][0-9]*)", part or "")
+    number = int(item[1]) if item else 0
+    if story.replaced_by == successor or story.dropped.get(number) == successor:
         return story.path
     if story.replaced_by:
-        raise ValueError(f"{previous}: 이미 {story.replaced_by}로 바뀌었습니다.")
+        raise ValueError(f"{previous}: 이미 {story.replaced_by}에서 정합니다.")
     if not part and story.status == "반영됨" and story.outline_edits:
         raise ValueError("이미 반영한 개요 문장 수정은 통째로 바꿀 수 없습니다. --part로 바뀐 부분만 적거나 새 문장 수정 또는 개요 다시 조정을 쓰세요.")
-    if not part and story.status == "반영-기다림":
+    status = story.status if part else "바뀜"
+    dropped = ""
+    if story.status == "반영-기다림" and (item or not part):
         from productforge.integration_plan import performed_items
 
         row = next((row for row in data.work_items() if row["id"] == previous), None)
-        if row and performed_items(parse_cycles(project), row):
+        done = {int(key[1:]) for key in performed_items(parse_cycles(project), row)} if row else set()
+        if not part and done:
             raise ValueError("Cycle에서 이미 반영한 할 일이 있습니다. 바뀐 부분만 적으세요.")
-    notice = f"- {part}: 이제 {successor}에서 정합니다." if part else f"- {successor}(으)로 바뀌었습니다."
+        if item:
+            if number not in story.tasks or number in story.dropped:
+                raise ValueError(f"{previous}: {part}은 바꿀 수 있는 할 일이 아닙니다.")
+            if story.outline_edits or story.reopens:
+                raise ValueError(f"{previous}: 개요를 바꾸는 할 일은 --part 없이 통째로 바꾸세요.")
+            if number not in done:
+                dropped = "반영하지 않고 "
+                if story.tasks.keys() <= {number, *story.dropped, *done}:
+                    status = "반영됨"
+    notice = f"- {part}: {dropped}이제 {successor}에서 정합니다." if part else f"- 이제 {successor}에서 정합니다."
     prior = story.sections.get("바뀐 것", "").rstrip("\n")
     if notice in prior.splitlines():
         return story.path
-    raw = revise_state(story, story.status if part else "바뀜", changes="\n".join(filter(None, (prior, notice))),
+    raw = revise_state(story, status, changes="\n".join(filter(None, (prior, notice))),
                        replaced_by=None if part else successor)
     Records({**directory_files(project), story.path: raw})
     _write(project / story.path, raw)
@@ -700,6 +792,8 @@ def record_approval(project: Path, aid: str, kind: str, words: str, *, now: date
     from productforge.source_pin import _git, _text
 
     repo, project_id = project.parent, project.name
+    settle_commit(repo)
+    given, words = words, re.sub(r"\r?\n\Z", "", words)  # the end of the file it was read from
     relative = f"{project_id}/{APPROVALS}"
     base = _text(_git(repo, "rev-parse", "HEAD", check=True).stdout)
     current = Records.from_dir(project)
@@ -710,7 +804,7 @@ def record_approval(project: Path, aid: str, kind: str, words: str, *, now: date
         raise ValueError("승인 번호를 적으세요.")
     if number <= len(rows):
         prior = rows[number - 1]
-        if (prior.kind, prior.words) == (kind, words):
+        if prior.kind == kind and prior.words in (words, given):
             return approval_commit(repo, project_id, _text(_git(repo, "rev-parse", "HEAD", check=True).stdout), prior)
         raise ValueError(f"{aid}: 다른 말로 기록한 승인이 있습니다.")
     if number != len(rows) + 1:
@@ -781,6 +875,7 @@ def main(argv: list[str] | None = None) -> int:
     approval.add_argument("words", type=Path, help="UTF-8 file containing only the owner's message")
     args = parser.parse_args(argv)
     try:
+        settle_commit(args.project_dir.resolve().parent)
         if args.command == "next":
             rows = Records.from_dir(args.project_dir)
             print(f"결정-{rows.next_number():03} 승인-{len(rows.approvals) + 1}")

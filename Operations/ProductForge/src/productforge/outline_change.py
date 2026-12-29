@@ -103,6 +103,7 @@ def confirms(sid: str, answer: str) -> bool:
 
 
 def show(project_dir: Path, sid: str, *, root: Path | None = None) -> str:
+    records.settle_commit(project_dir.parent)
     story, _, digest, _ = prepare(project_dir, sid, root=root)
     lines = [f"개요 문장 수정 {sid}", f"확인 값: {digest}"]
     for n, (old, new) in enumerate(story.outline_edits, 1):
@@ -116,6 +117,7 @@ def apply(project_dir: Path, sid: str, answer: str, *, digest: str, root: Path |
         raise ValueError(f"‘{sid} 승인’이라고만 답해야 반영합니다.")
     with admission.admission_lock(root):
         repo, project = project_dir.parent, project_dir.name
+        records.settle_commit(repo)
         base = _text(_git(repo, "rev-parse", "HEAD", check=True).stdout)
         tree = spec_admission._ProjectTree(repo, project, base)
         existing = records.Records.from_tree(tree).stories.get(sid)
