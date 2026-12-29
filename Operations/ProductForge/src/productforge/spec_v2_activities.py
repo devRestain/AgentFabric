@@ -2032,6 +2032,10 @@ async def merge_passed_features_activity(
     if candidate and params.candidates:
         base_files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, candidate)
         base_layout = spec_layout.parse(base_files)
+    cycle_files = base_files
+    if shared:
+        cycle_files, _ = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, params.base_commit)
+    cycle_terms = cycle_files.get(spec_layout.TERMS_PATH, b"")
     for idx, cand in enumerate(params.candidates, start=1):
         fid = _validate_feature_id(cand["feature"])
         branch = cand["branch"]
@@ -2069,6 +2073,7 @@ async def merge_passed_features_activity(
             prefix = f"{fdir}/" if fdir else ""
             view = await asyncio.to_thread(spec_graph_inputs.feature_view, base_files, wt, project, candidate,
                                            fid, {name.removeprefix(prefix): raw for name, raw in files}, cand.get("references", ()))
+            view = {**view, spec_layout.TERMS_PATH: cycle_terms}  # The words this pass was written and reviewed with.
             graph = (await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project, params.contract_references)).build()
             basis = pass_basis(graph, fid)
         # Never merge by branch name, even if its ref moves after the check above.

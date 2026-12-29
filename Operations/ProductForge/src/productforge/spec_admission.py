@@ -220,7 +220,7 @@ class OutlineApprovalRequired(ValueError):
 
 def approved_outline(tree: _ProjectTree, *, before: int | None = None, historical: bool = False) -> dict | None:
     """Resolve the approval and its bytes at the first confirmation, never a later record edit."""
-    from productforge.outline_change import sentence_change
+    from productforge.outline_change import confirms, sentence_change
 
     for row in reversed(project_directions(tree)):
         if before is not None and row["n"] >= before:
@@ -249,6 +249,8 @@ def approved_outline(tree: _ProjectTree, *, before: int | None = None, historica
         at = _ProjectTree(tree.repo, tree.project, commit)
         raw = at.blob(OUTLINE) if OUTLINE in at.files else None
         if record["kind"] == "outline_edit":
+            if not confirms(row["id"], record["user_words"].strip().rpartition("\n")[2]):
+                continue
             previous = approved_outline(at, before=row["n"])
             try:
                 if not previous or previous["outline"] is None or sentence_change(previous["outline"], record) != raw:

@@ -62,10 +62,12 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
     assert [line.split()[2] for line in chain] == [candidate, verified]
     assert await merge_passed_features_activity(merge) == result
     assert result["merged"] == ["auth"] and result["commit"] == git(repo, "rev-parse", "HEAD")
+    assert result["stale_passes"] == []
 
 
 @pytest.mark.asyncio
-async def test_merge_invalidates_a_reused_pass_if_shared_terms_change_its_basis(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fresh", [False, True])
+async def test_merge_invalidates_a_pass_if_shared_terms_change_its_basis(tmp_path, monkeypatch, fresh):
     from productforge import spec_graph, spec_graph_inputs, spec_scope
 
     repo = project(tmp_path, ["auth"])
@@ -78,8 +80,16 @@ async def test_merge_invalidates_a_reused_pass_if_shared_terms_change_its_basis(
     pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("| 기능 |", "| 기능 |", 1)
                                     .replace("| 기능 |", "| 기능 | 새 뜻 ", 1)))
     candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]
+    row, prior = [], {"auth": basis}
+    if fresh:  # Written and reviewed in this Cycle, still with the words at its base.
+        prepared = await prepare_cycle_worktrees_activity(PrepareCycleWorktreesInput(
+            str(repo), str(repo), "demo", 1, params.base_commit, ["auth"], candidate))
+        child = prepared["worktrees"]["auth"]
+        req = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
+        put(Path(child["worktree"]), req, (Path(child["worktree"]) / req).read_text() + "\n기능 내용 보완\n")
+        row, prior = [{"feature": "auth", "branch": child["branch"], "verified_commit": commit(Path(child["worktree"]), req)}], {}
     result = await merge_passed_features_activity(MergePassedFeaturesInput(
-        str(repo), "demo", 1, base_commit=params.base_commit, shared_commit=candidate, prior_bases={"auth": basis},
+        str(repo), "demo", 1, row, base_commit=params.base_commit, shared_commit=candidate, prior_bases=prior,
     ))
     assert result["stale_passes"] == ["auth"]
 

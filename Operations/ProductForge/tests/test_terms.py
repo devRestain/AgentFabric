@@ -64,3 +64,9 @@ def test_check_uses_the_terms_the_turn_leaves():
     after = {**before, "Outline.md": "# a\n수락을\n".encode()}
     assert terms.added_failures(before, after) == ["spec/Outline.md:2: '수락' 대신 '받음'을(를) 쓰세요."]
     assert terms.added_failures(before, {**after, "용어.md": TEXT.replace("수락, ", "").encode()}) == []
+
+
+def test_a_shorter_preferred_word_does_not_hide_a_longer_unused_one():
+    words = {"검토": (), "공개": ("검토 승인",), "기준표": (), "표": ("기준",)}
+    assert len(terms.added_uses(words, "spec/a.md", "", "검토 승인을 기다립니다.\n")) == 1
+    assert terms.added_uses(words, "spec/a.md", "", "검토를 기다립니다. 기준표는 그대로입니다.\n") == []

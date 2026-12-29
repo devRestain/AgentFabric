@@ -122,6 +122,14 @@ def test_only_the_first_confirmation_can_approve_bytes(repo, amend_old):
         assert modes.derive_mode(repo, "demo", spec_pr=pr)["next_action"] == "outline_review"
 
 
+def test_a_record_without_the_owners_answer_approves_nothing(repo):
+    put(repo, OUTLINE, text(repo).replace(OLD, NEW))
+    edit(repo, "D-3", (OLD, NEW), status="confirmed")
+    commit(repo, "demo")
+    with pytest.raises(spec_admission.OutlineApprovalRequired):
+        spec_admission.require_approved_outline(tree(repo))
+
+
 def test_draft_reopening_does_not_withdraw_approval(repo):
     direction(repo, "D-3", "outline_revise", "draft")
     assert spec_admission.require_approved_outline(tree(repo))["id"] == "D-2"

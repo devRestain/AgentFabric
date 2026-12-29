@@ -117,6 +117,10 @@ def _message(failure: str) -> str:
     return re.sub(r"^(spec/[^:]*):\d+:", r"\1:", failure)  # Line numbers move with the change.
 
 
+def confirms(did: str, answer: str) -> bool:
+    return answer.strip() in {f"{did} 승인", f"{did} 승인."}
+
+
 def show(project_dir: Path, did: str, *, root: Path | None = None) -> str:
     row, _, digest, _, _ = prepare(project_dir, did, root=root)
     lines = [f"Outline 문장 수정 {did}", f"확인 값: {digest}"]
@@ -136,7 +140,7 @@ def apply(
     now: datetime | None = None,
 ) -> str:
     """Commit the record with the owner's answer and the changed Outline together."""
-    if answer.strip() not in {f"{did} 승인", f"{did} 승인."}:
+    if not confirms(did, answer):
         raise ValueError(f"‘{did} 승인’이라고만 답해야 반영합니다.")
     with admission.admission_lock(root):
         return _apply(project_dir, did, answer, digest, root, now)

@@ -200,15 +200,21 @@ def added_uses(words: Mapping[str, tuple[str, ...]], path: str, before: str, aft
     for word, row in words.items():
         for unused in row:
             instead.setdefault(unused, []).append(word)
-    preferred = re.compile("|".join(_pattern(word).pattern for word in sorted(words, key=len, reverse=True)), re.IGNORECASE)
-    def prose(text):
-        return {n: preferred.sub(lambda match: " " * len(match[0]), line) for n, line in _prose(text).items()}
-    old, new = prose(before), prose(after)
+    before_lines, after_lines = _prose(before), _prose(after)
     hunks = [(range(a + 1, b + 1), range(c + 1, d + 1)) for tag, a, b, c, d in SequenceMatcher(
         None, before.splitlines(), after.splitlines(), autojunk=False).get_opcodes() if tag in ("replace", "insert")]
     found = []
     for unused, use in instead.items():
         pattern = _pattern(unused)
+        longer = [_pattern(word) for word in words if len(word) > len(unused) and unused in word]
+
+        def without(lines, longer=longer):
+            """Hide only preferred words that contain this unused word."""
+            for word in longer:
+                lines = {n: word.sub(lambda match: " " * len(match[0]), line) for n, line in lines.items()}
+            return lines
+
+        old, new = without(before_lines), without(after_lines)
         for removed, added in hunks:
             uses = list(_uses(new, added, pattern))
             for number in dict.fromkeys(uses[sum(1 for _ in _uses(old, removed, pattern)):]):
