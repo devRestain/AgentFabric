@@ -205,7 +205,7 @@ def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset())
             for row in packet.get("directions", []):
                 if choice := row.get("decided"):
                     candidates[row["id"]] = choice
-    replaced = integration_plan.replaced_choices(row for row in directions if row["status"] == "applied")
+    replaced = integration_plan.replaced_choices(integration_plan.carried_out_adjustments(cycles, directions))
     return {did: choice for did, choice in resolved.items() if did not in replaced}
 
 
