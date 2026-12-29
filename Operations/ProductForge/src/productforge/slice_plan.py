@@ -320,7 +320,10 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     allowed.update(row["path"] for row in project_directions(base) if row["id"] in applied)
     writes = writable_features(plan)
     recorded = changed_at(tree.repo, head, f"{tree.project}/cycles/C-{latest['cycle']}.md")
-    reviewed, current = (root.spec_entries() for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
+    def authored(root):
+        return {f"spec/{name}": records.authored_spec(name, raw) for name, raw in project_spec_files(root)}
+
+    reviewed, current, admitted = (authored(root) for root in (_ProjectTree(tree.repo, tree.project, recorded), tree, base))
     if reviewed != current:
         raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
     base_layout = spec_layout.parse(dict(project_spec_files(base)))
@@ -330,6 +333,8 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     unexpected = []
     for path in filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0")):
         rel = path.removeprefix(prefix)
+        if rel in reviewed and reviewed[rel] == admitted.get(rel):
+            continue  # Only its generated decision list changed.
         if not path.startswith(prefix) or not (rel in allowed or cycle_path(rel, writes, layout=cur_layout)):
             unexpected.append(path)
     if unexpected:

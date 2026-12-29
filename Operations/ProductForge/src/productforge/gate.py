@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 import stat
 
+from productforge import records
+
 
 _ID = r"[1-9][0-9]*"
 _REQ = re.compile(rf"# (REQ-({_ID})): (\S.*)")
@@ -47,6 +49,7 @@ def _files(directory: Path) -> list[tuple[str, bytes]]:
 def _digest(files: list[tuple[str, bytes]]) -> str:
     digest = hashlib.sha256()
     for name, content in files:
+        content = records.authored_spec(name, content)
         # Length framing prevents path/content boundaries from colliding. Hash
         # raw bytes, including line endings, and paths relative to spec/.
         path = name.encode("utf-8")
@@ -58,7 +61,7 @@ def _digest(files: list[tuple[str, bytes]]) -> str:
 
 
 def spec_digest(project_dir: Path) -> str:
-    """Hash all spec/ files by sorted relative path and exact file bytes.
+    """Hash all spec/ files by sorted relative path and file bytes, without the generated decision lists.
 
     Missing directories, links and special files raise ValueError; filesystem
     read errors raise OSError. An empty spec/ has the SHA-256 of empty bytes.
@@ -180,7 +183,7 @@ def check_v2(project_dir: Path, *, integrated: dict | None, feature_results: dic
     Missing/malformed inputs fail closed. Requirement, structure and digest
     checks share one in-memory spec/ snapshot; digest is "" when unreadable.
     """
-    from productforge import records, spec_graph_inputs, spec_layout, specs
+    from productforge import spec_graph_inputs, spec_layout, specs
 
     project_dir = Path(project_dir)
     questions_failures: list[str] = []

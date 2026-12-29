@@ -166,6 +166,8 @@ class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
     directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
+    directive_features: NotRequired[dict[str, list[str]]]  # features that an item names itself
+    story_features: NotRequired[dict[str, list[str]]]  # whom a story concerns; not an assignment
 
 
 def direction_id(cycle: int, position: int) -> str:
@@ -404,6 +406,19 @@ def open_adjust_directives(directions: Iterable[dict], cycles: Iterable[dict]) -
     return result
 
 
+def named_features(directions: Iterable[dict], features: Mapping[int, str], every: Iterable[str]) -> tuple[dict, dict]:
+    """Resolve the features that adjustment items and their stories name, by Outline number."""
+    items, stories = {}, {}
+    for row in directions:
+        if concerned := [features[n] for n in row["features"] if n in features]:
+            stories[row["id"]] = concerned
+        for key, numbers in row["directive_features"].items():
+            if unknown := [n for n in numbers if n not in features]:
+                raise ValueError(f"{row['id']} 할 일 {key[1:]}: 개요에 없는 기능 번호입니다: {', '.join(map(str, unknown))}")
+            items[f"{row['id']}/{key}"] = [features[n] for n in numbers] or list(every)
+    return items, stories
+
+
 def adjustment_completed(direction: dict, progress: Mapping[str, str]) -> bool:
     """Tell finalize whether every directive in the owner D has a cumulative completed status."""
     return bool(direction["directives"]) and all(
@@ -551,6 +566,9 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
             errors.append(f"{did}: assign to exactly these affected features: {', '.join(sorted(expected)) or '(none)'}")
     for item in sorted(directives.keys() - taken.keys() - deferred):
         errors.append(f"{item}: must assign the directive or defer it")
+    for item, named in rework.get("directive_features", {}).items():
+        if item in taken and taken[item] != set(named):
+            errors.append(f"{item}: assign to exactly the features it names, or defer it: {', '.join(named)}")
     for fid in sorted(own.keys() - assigned - deferred):
         errors.append(f"{fid}: must assign the feature or defer its own items")
     return errors

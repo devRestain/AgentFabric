@@ -1151,13 +1151,14 @@ def stage_feature_dependency(graph: Graph, feature: str, node: Node, *, source_p
     return name, header + req_core_text(raw_target)
 
 
-def feature_basis(graph: Graph, feature: str) -> bytes:
+def feature_basis(graph: Graph, feature: str, pinned: Iterable[str] = ()) -> bytes:
     """Hash everything a feature's pass rests on:
-    1. Its own directory files (exact bytes)
+    1. Its own directory files (exact bytes, without the generated decision list)
     2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and decision stories
     3. Terms rows whose preferred word, forbidden word or code name occurs in its own files
     4. Outline chapters cited by its requirements in `근거:`
     5. Its own row of the Outline `## 기능` table
+    6. Decision stories that are valid for it, or waiting and `pinned` by the Cycle
     """
     from productforge import terms
 
@@ -1168,15 +1169,20 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
     else:
         prefix = ""
         row_bytes = b""
-    own = [(path, data) for path, data in sorted(graph._files.items())
+    own = [(path, records.authored_spec(path, data)) for path, data in sorted(graph._files.items())
            if (prefix and path.startswith(prefix)) or (not prefix and path in {
                n.path for n in graph.nodes.values() if n.feature == feature
            })]
+    number = graph.layout.by_id[feature].number if graph.layout and feature in graph.layout.by_id else None
+    chosen = set(pinned)
+    stories = [story for story in graph.story_basis.values() if (story.valid or story.id in chosen)
+               and (not story.features or number in story.features)]
+    covered = {story.id for story in stories}
     linked = [
         (node.id, (stage_feature_dependency(graph, feature, node)[1].partition("\n\n")[2] if node.kind == "req"
                    else _text(graph._content[node.id].lines)).encode("utf-8"),
          graph._content[node.id].pinned or b"", graph._content[node.id].delegation)
-        for node in feature_dependencies(graph, feature)
+        for node in feature_dependencies(graph, feature) if node.id not in covered
     ]
     terms_bytes = terms.used_rows(graph._files.get(spec_layout.TERMS_PATH, b""), (data for _, data in own))
     cited_chapters = sorted({
@@ -1189,8 +1195,6 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
         (cnum, graph.chapters[cnum].text.encode("utf-8"))
         for cnum in cited_chapters if cnum in graph.chapters
     ]
-    number = graph.layout.by_id[feature].number if graph.layout and feature in graph.layout.by_id else None
-    stories = [story for story in graph.story_basis.values() if not story.features or number in story.features]
     parts = [b"spec-graph-feature-v3", b"stories", str(len(stories)).encode()]
     for story in stories:
         parts.extend((story.id.encode(), story.digest.encode()))

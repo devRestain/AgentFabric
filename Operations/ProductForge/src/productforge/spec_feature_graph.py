@@ -247,6 +247,7 @@ class MergePassedFeaturesInput:
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_writes: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    adjustments: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     shared_commit: str = field(default="", metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
 

@@ -50,6 +50,8 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "Code runs features one after another when they share a direction, a reference or an undefined name; `relation_groups` "
         "shows those groups if everything were assigned. Use `after` with `after_reason` only when a feature must read "
         "text that another one changes in this round; `feature_links` shows who reads whom.\n"
+        "`directive_features` lists the features that an adjustment directive names: assign it to all of them and no other, or defer it. "
+        "`story_features` says whom a story concerns; you still decide where each of its other directives goes.\n"
         "Never ask questions, add or change rules, or edit other files. Return only the plan JSON with a short "
         "Korean summary.\n\n"
         f"Result JSON schema:\n{schemas.schema_json(schemas.SPEC_CYCLE_PLAN_SCHEMA)}\n\n"

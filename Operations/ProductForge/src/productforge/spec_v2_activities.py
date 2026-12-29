@@ -204,9 +204,18 @@ async def _diff_changed_features(
             _extract_feature_from_path(project, rel, layout=head_layout)
             or _extract_feature_from_path(project, rel, layout=base_layout)
         )
-        if fid is not None:
+        if fid is not None and not await _only_decision_list(worktree, project, rel, base_commit, head):
             features.add(fid)
     return sorted(features)
+
+
+async def _only_decision_list(worktree: Path, project: str, path: str, before: str, after: str = "") -> bool:
+    """Whether only the generated decision list of a feature document differs; no `after` reads the folder."""
+    name = path.removeprefix(f"{project}/spec/")
+    old = await _git_blob(worktree, before, path)
+    file = worktree / path
+    new = await _git_blob(worktree, after, path) if after else file.read_bytes() if file.is_file() else None
+    return name != path and None not in (old, new) and records.authored_spec(name, old) == records.authored_spec(name, new)
 
 
 def feature_worktree_path(
@@ -628,7 +637,8 @@ async def commit_v2_record_changes(
     if code != 0:
         raise RuntimeError(f"git status failed in {wt}: {_decode(err)}")
     changed_paths = _parse_porcelain_z(status_raw)
-    disallowed = [p for p in changed_paths if not _is_allowed_record_path(project, p)]
+    disallowed = [p for p in changed_paths if not _is_allowed_record_path(project, p)
+                  and not await _only_decision_list(wt, project, p, "HEAD")]
     if disallowed:
         raise RuntimeError(
             f"Record commit for {project} found disallowed modified paths "
@@ -1274,7 +1284,8 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, 
             diff, paths, _ = await _run_git(wt, "--no-replace-objects", "diff", "--name-only", "-z", parent, head, "--")
             changed = sorted(part.decode("utf-8") for part in paths.split(b"\0") if part)
             if code or diff or _decode(history) != expected or record not in changed or not all(
-                _is_allowed_record_path(project, path) for path in changed
+                [_is_allowed_record_path(project, path) or await _only_decision_list(wt, project, path, parent, head)
+                 for path in changed]
             ):
                 _fail_fast(ValueError("Integration HEAD moved before committing the managed Cycle records"))
             await _require_clean(wt)
@@ -1288,6 +1299,8 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, 
                                       "-m", f"{project}: unmergeable Outline draft r{params.round}", "--", f"{project}/spec/")
         if code:
             _fail_fast(ValueError(f"Outline 초안을 따로 보관하지 못했습니다: {_decode(err)}"))
+    if params.label == "cycle-records":
+        await asyncio.to_thread(records.refresh_feature_lists, Path(params.worktree) / validate_project_id(params.project))
     return await commit_v2_record_changes(
         params.worktree,
         params.project,
@@ -1558,7 +1571,14 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "stories": owner_records.review_stories(),
             "tasks": {row["id"]: row["digest"] for row in directions if row["id"] in {*adjustments, params.scope_ref}},
         }
-        feature_decisions = {feat.id: [story.id for story in owner_records.valid(feat.number)] for feat in layout.features}
+        # The waiting stories of this Cycle: the same set in what a feature reads and in its pass basis.
+        feature_decisions = {feat.id: [story.id for story in owner_records.valid(feat.number)
+                                       + [row for row in owner_records.waiting(feat.number)
+                                          if row.id in adjustments and row.sections.get("결정", "").strip()]]
+                             for feat in layout.features}
+        directive_features, story_features = integration_plan.named_features(
+            [row for row in directions if row["id"] in adjustments], {feat.number: feat.id for feat in layout.features},
+            [fid for fid in all_features if fid in writable])
         decision_blobs = {fid: {} for fid in all_features}  # Included in the feature graph basis.
 
         files, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base_commit)
@@ -1644,7 +1664,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]):
                     return False
             if prior["basis"] != spec_scope.basis_digest(
-                feature_basis=spec_graph.feature_basis(graph, fid), decisions=decision_blobs[fid],
+                feature_basis=spec_graph.feature_basis(graph, fid, adjustments), decisions=decision_blobs[fid],
                 source_commit=source.get("commit", ""), evidence=evidence[fid],
             ):
                 return False
@@ -1776,6 +1796,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     dispatchable, answered_questions=answered_questions, layout=layout,
                 )
                 rework["directions"] = feature
+                if named := {item: fids for item, fids in directive_features.items() if item in rework["directives"]}:
+                    rework["directive_features"] = named
+                if story_features:
+                    rework["story_features"] = story_features
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
                     cycles, carried_findings, opened=opened,
                 ) if not item.get("feature") or item["feature"] in all_features]
@@ -1828,6 +1852,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "pins": pins,
             "answered": answered,
             "adjustments": adjustments,
+            **({"directive_features": directive_features} if directive_features else {}),
             "new_adjustments": new_adjustments,
             "changed_features": [fid for fid in all_features if fid in changed],
             "detail_scope": detail_scope,
@@ -1952,7 +1977,7 @@ async def merge_passed_features_activity(
             await abort_merge(wt)
             _fail_fast(ValueError("Could not merge the exact shared candidate: " + ", ".join(result["conflicted_files"])))
     def pass_basis(graph, fid):
-        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid),
+        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid, params.adjustments),
                                       decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
                                       evidence=params.evidence.get(fid, []))
 

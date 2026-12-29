@@ -313,7 +313,7 @@ def _merge_inputs(segment, *_):
         order = [*allocation["order"], *(fid for fid in features if fid not in plan["managed_assignments"])]
     return cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
-        shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"],
+        shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"], adjustments=plan["adjustments"],
         prior_bases=plan.get("prior_bases", {}),
         source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
         slice_writes=plan.get("slice_writes", []),
@@ -395,7 +395,8 @@ def _adjustment_status(plan, features, merged):
         applied = bool(reports) and all(
             verdict in ("applied", "not_needed") and fid in merged and features[fid]["detail_ran"]
             for fid, verdict in reports.items()
-        )
+        ) and all(set(named) <= reports.keys() for item, named in plan.get("directive_features", {}).items()
+                  if item.startswith(f"{did}/"))
         if plan["scope"]:
             applied = applied and set(plan["verify_scope"]) <= merged
             if set(plan["detail_scope"]) != set(plan["all_features"]):
