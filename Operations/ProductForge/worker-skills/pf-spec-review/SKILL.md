@@ -39,7 +39,12 @@ on missing or conflicting evidence; report an evidence request or owner question
 Readability notes on newly added or edited owner-facing text and `ctx/graph-notes.md` entries (such as a REQ over 30 KB or a single-use `기준`) are advisory: report them only as non-blocking notes, never as failing findings, and never for untouched text.
 
 `pass` requires no remaining high or medium findings; low (including
-readability) never causes failure by itself. For actionable findings give the
+readability) never causes failure by itself. Never fail a feature, raise a high
+or medium finding, or set `needs_human` solely because a link points to another
+feature's `<n>-<이름>.md` document instead of its `기준` file when that `기준`
+file is not visible under `ctx/references/` in this turn; record the pending
+`기준` path only as a non-blocking note or `evidence_requests` so the integrated
+review can request the exact link after both features are merged. For actionable findings give the
 REQ/AC, evidence locations (a list of `path:line` strings), expected behavior
 and, when possible, replacement wording. Optional `kind`: `unresolved`, `regression`,
 `preexisting_high` or `gate`. Use `needs_human` for blocking questions.

@@ -11,7 +11,11 @@ Follow `pf-spec-graph`. Edit only your feature under `work/`. Use the staged con
 When `ctx/task.json` is present, change only its assigned work and use the
 read-only `ctx/references/` files. Follow the direction's owner answer where it
 settles an open choice, then the rule, verified predecessor text, base text, and
-goal. Match references exactly (empty, omitted and null are distinct).
+goal. Match references exactly (empty, omitted and null are distinct). If a
+direction or finding needs another feature's `기준` that is not visible under
+`ctx/references/`, link that feature's `<n>-<이름>.md` document instead of
+guessing a path, duplicating the rule or setting `needs_human`, and list the
+missing `기준` in `evidence_requests`.
 
 ## `find_fix` (one call; unscoped runs only)
 

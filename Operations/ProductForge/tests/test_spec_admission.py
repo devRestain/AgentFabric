@@ -737,3 +737,132 @@ async def test_work_start_refuses_pin_moved_since_admission(spec_project):
     _commit(e.spec_checkout)
     with pytest.raises(ApplicationError, match="current project branch head"):
         await actions.work_integration_head({"target": loaded["target"], "target_base": loaded["target_base"]})
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_two_new_features_needing_each_others_criteria_converge(
+    spec_project, temporal_env, monkeypatch,
+):
+    e = spec_project
+    shutil.rmtree(e.spec_checkout / PROJECT / "spec", ignore_errors=True)
+    write_spec(e.spec_checkout / PROJECT, spec_tree({
+        "f1": (1, 10, ""),
+        "f2": (11, 20, ""),
+    }))
+    _direction(e.spec_checkout, 2, "outline_approve", "confirmed")
+    e.head = _commit(e.spec_checkout)
+    draft = _draft(e, "spec_cycle")
+    draft.update(admission.spec_criteria(draft, PROJECT, root=e.root))
+    work_id, _ = _admit(e, draft, work_id=f"pf.{PROJECT}.b9")
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
+    dirs = {"f1": ("1-f1", 1, 1), "f2": ("2-f2", 2, 11)}
+    peers = {"f1": ("f2", "2-f2", "기준-2-01-규칙.md"), "f2": ("f1", "1-f1", "기준-1-01-규칙.md")}
+
+    from productforge.models import SpecFeatureInput
+
+    @activity.defn(name="stub_feature_step")
+    async def mutual_step(params: SpecFeatureInput) -> dict:
+        wt = Path(params.worktree)
+        fid = params.feature
+        fdir, fnum, req_n = dirs[fid]
+        peer_id, peer_dir, peer_rule = peers[fid]
+        base = wt / PROJECT / "spec/기능" / fdir
+        rule_dir = base / "기준"
+        rule_dir.mkdir(parents=True, exist_ok=True)
+        own_rule = rule_dir / f"기준-{fnum}-01-규칙.md"
+        own_rule.write_text(f"---\ntags: [층/기준]\n---\n# 기준-{fnum}-01: 규칙\n\n공통 규칙.\n", encoding="utf-8")
+        peer_target = (f"../{peer_dir}/{peer_dir}.md" if params.cycle == 1
+                       else f"../{peer_dir}/기준/{peer_rule}")
+        if params.cycle == 2:
+            assert (wt / PROJECT / "spec/기능" / peer_dir / "기준" / peer_rule).is_file()
+        req = base / f"REQ-{req_n}-기능.md"
+        req.write_text(
+            f"---\ntags: [층/요구사항]\n---\n# REQ-{req_n}: 기능\n\n"
+            f"근거: 개요 1장\n\n"
+            f"[상대 규칙]({peer_target})과 [내 규칙](기준/기준-{fnum}-01-규칙.md)을 따른다.\n\n"
+            f"- AC-{req_n}-1: 규칙을 지킨다.\n  - Verify: 동작 확인\n",
+            encoding="utf-8",
+        )
+        feat_doc = base / f"{fdir}.md"
+        text = feat_doc.read_text(encoding="utf-8")
+        link_line = f"- [REQ-{req_n}](REQ-{req_n}-기능.md)\n"
+        if link_line not in text:
+            feat_doc.write_text(text.rstrip() + f"\n\n## 요구사항\n\n{link_line}", encoding="utf-8")
+        git(wt, "add", "--", f"{PROJECT}/spec/기능/{fdir}/")
+        git(wt, "commit", "-m", f"spec({PROJECT}): {fid} c{params.cycle}")
+        commit = git(wt, "rev-parse", "HEAD")
+        proposals = ([f"{peer_id}의 기준 파일이 병합되면 정확한 기준 링크로 바꿉니다."] if params.cycle == 1 else [])
+        return {
+            "feature": fid, "branch": params.branch, "workflow_id": activity.info().workflow_id,
+            "result": "pass", "reviews": 1, "findings": [], "commit": commit, "verified_commit": commit,
+            "detail_ran": True, "review_modes": ["full"], "adjustments": {}, "evidence_requests": [],
+            "outline_proposals": proposals, "questions": [], "findings_status": [],
+        }
+
+    @activity.defn(name="notify")
+    async def notice(params: NotifyInput) -> dict:
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+    @activity.defn(name="v2_integrated_review")
+    async def review(params: IntegratedReviewActivityInput) -> dict:
+        if params.final_review:
+            from stub_spec_review import final_pass
+
+            return final_pass(params.digest, base_commit=params.base_commit)
+        if params.cycle == 1:
+            spec_root = e.spec_checkout / PROJECT / "spec/기능"
+            assert (spec_root / "1-f1/기준/기준-1-01-규칙.md").is_file()
+            assert (spec_root / "2-f2/기준/기준-2-01-규칙.md").is_file()
+            rulings = [{"id": row["id"], "direction": 1, "reason": ""} for row in params.inbox]
+            return {
+                "digest": params.digest, "verdict": "fail", "pins": params.pins, "summary": "정확한 기준 링크로 교체 필요",
+                "findings": [{"feature": "", "requirement": "none", "level": "detail", "severity": "medium",
+                              "text": "기능 문서 링크를 병합된 기준 링크로 교체한다."}],
+                "directions": [{
+                    "rule": "두 기능의 임시 기능 문서 링크를 병합된 상대 기준 파일 링크로 교체한다.",
+                    "check": "두 REQ가 상대 기준 파일을 직접 링크한다.",
+                    "authority": {"kind": "shared", "path": "spec/개요.md", "heading": "1. f1"},
+                    "changes": [
+                        {"feature": "f1", "path": "spec/기능/1-f1/REQ-1-기능.md", "requirement": "REQ-1", "action": "기준-2-01 링크로 교체"},
+                        {"feature": "f2", "path": "spec/기능/2-f2/REQ-11-기능.md", "requirement": "REQ-11", "action": "기준-1-01 링크로 교체"},
+                    ],
+                    "references": [], "resolves": [1], "needs_owner": False, "question": "", "decided": "",
+                }],
+                "previous": [], "inbox_rulings": rulings,
+            }
+        return {
+            "digest": params.digest, "verdict": "pass", "pins": params.pins, "summary": "교차 기준 링크 확인 완료",
+            "findings": [], "directions": [],
+            "previous": [{"id": "I-1-1", "status": "resolved", "note": "두 기준 링크 모두 교체됨"}],
+        }
+
+    @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
+    async def compose(params: ComposeSpecCycleInput) -> dict:
+        assert params.cycle == 2
+        return {"plan": {"assignments": [
+            {"feature": "f1", "goal": "기준-2-01 링크로 교체", "directions": ["I-1-1"], "adjustments": []},
+            {"feature": "f2", "goal": "기준-1-01 링크로 교체", "directions": ["I-1-1"], "adjustments": []},
+        ], "deferred": [], "summary": "병합된 상대 기준 링크를 반영합니다."}, "errors": []}
+
+    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, compose,
+                  mutual_step, actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
+                  actions.write_work_state, actions.write_work_usage]
+    request = _Work(work_id, 1)
+    queue = "spec-cycle-mutual-criteria"
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+                      activities=registered, plugins=[LangGraphPlugin(graphs={})]):
+        result = await temporal_env.client.execute_workflow(WorkRunWorkflow.run, request.input,
+                                                             id=request.workflow_id, task_queue=queue)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    cycles = specs.parse_cycles(e.spec_checkout / PROJECT)
+    assert [c["cycle"] for c in cycles] == [1, 2]
+    assert cycles[0]["merged"] == ["f1", "f2"] and cycles[-1]["decision"] == "converged"
+    req1 = (e.spec_checkout / PROJECT / "spec/기능/1-f1/REQ-1-기능.md").read_text(encoding="utf-8")
+    req2 = (e.spec_checkout / PROJECT / "spec/기능/2-f2/REQ-11-기능.md").read_text(encoding="utf-8")
+    assert "../2-f2/기준/기준-2-01-규칙.md" in req1
+    assert "../1-f1/기준/기준-1-01-규칙.md" in req2

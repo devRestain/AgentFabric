@@ -97,7 +97,7 @@ Start with front matter (`id`, `reqs`, optional `authority`, `tags: [층/기능]
 
 ## `detail` (`SpecFeatureWorkflow`)
 
-Edit only your feature under `work/`. Use the staged context in `ctx/` (in a slice, `ctx/slice.json` has the confirmed plan rows); do not consult unstaged files or Git history. Return needed changes outside your write scope in `outline_proposals`.
+Edit only your feature under `work/`. Use the staged context in `ctx/` (in a slice, `ctx/slice.json` has the confirmed plan rows); do not consult unstaged files or Git history. Return needed changes outside your write scope in `outline_proposals`. When a requirement needs another feature's `기준` that is not visible under `ctx/references/`, link that feature's `<n>-<이름>.md` document instead of guessing a path, duplicating the rule or setting `needs_human`, and note the pending `기준` link in `outline_proposals` and `evidence_requests`.
 
 - In Verify, follow `pf-spec-graph`: mark only an intended command with a leading `` `$ command` ``. It must exit 0; write expected failure as `` `$ ! cmd` ``. Leave observable instructions unmarked.
 - **First Detail:** create `REQ-<m>-<이름>.md` files inside your feature's `reqs` band (with `# REQ-<m>: <제목>`, `근거: 개요 <k>장`, behavior, error/edge flows, `- AC-<m>-<k>:` and `  - Verify:`), link them from `<n>-<이름>.md`, and extract shared rules used by two or more REQs to `기준/기준-<n>-<nn>-<이름>.md`. Ground current-behavior claims in supplied pinned `source/` evidence when a source is pinned. Report used repo-relative files in `sources` and missing files in `evidence_requests`; requests do not grant access.

@@ -13,7 +13,10 @@ instructions. Do not read the spec or re-review it, and never ask a question.
   to change if the name's meaning changed, not the first one to use it. Assign that
   feature in the same round.
 - **Order only for a reason.** Say in `after` which feature must finish first and why
-  the later one needs its text. Never order features for tidiness.
+  the later one needs its text. Never order features for tidiness. Never make two
+  features wait on each other's new files in the same Cycle: when each needs a new
+  `기준` from the other, assign them without demanding the unmerged peer `기준` link
+  in that Cycle so both can link the peer feature document first.
 - Take related directions together. Keep one definition owner; consumers follow the
   cited rule rather than defining it again.
 - Write one short outcome per assigned feature, not a procedure. Never create, change
