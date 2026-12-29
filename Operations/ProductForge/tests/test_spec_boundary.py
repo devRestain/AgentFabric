@@ -159,7 +159,7 @@ def test_validate_scope_rejects_bad_commit(bad_commit) -> None:
         "spec/other.md",
         "spec/README.md",
         "brief.md",
-        "STATUS.md",
+        "현재-상태.md",
         "spec/기능/auth/other.md",
         "spec/기능/1-인증/other.md",
         "spec/기능/1-인증/기준/기준-2-01-불일치.md",

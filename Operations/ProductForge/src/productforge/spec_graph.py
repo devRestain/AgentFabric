@@ -912,7 +912,7 @@ def _analyse(
         req_chapters,
         chapters,
         {sid: story for sid, story in known_stories.items()
-         if story.valid or story.status == "반영-기다림"},
+         if story.valid or (story.status == "반영-기다림" and story.sections.get("결정", "").strip())},
     )
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)

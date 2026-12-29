@@ -37,6 +37,8 @@ Follow the Director SOUL, `SPEC.md` §§3–4 and `spec-git`. Use `PY`, `PW` and
    "$PY" -m productforge.records "$P" approval "$APPROVAL" "$WHAT" "$WORDS_FILE"
    ```
 
+   Use `결정` for product choices, not instructions to edit the spec; put
+   those instructions in `할 일`.
    If a new story changes an earlier one, name it in the situation and run
    `records "$P" replace "$OLD" "$DECISION" [--part "$PART"]` to annotate it.
    To replace a choice under `대신 정한 것`, put `I-<c>-<n> 대신 <replacement>` in a task.

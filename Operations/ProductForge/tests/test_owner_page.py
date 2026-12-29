@@ -79,12 +79,12 @@ def test_owner_page_accepts_valid_page_and_checks_table_links(monkeypatch):
 
 def test_record_ids_are_definitions_not_mentions():
     spec = ["# REQ-1: 하나\n- AC-1-1: F-16과 REQ-7\n# 기준-1-02: 규칙\n| X-3 | a |\n".encode()]
-    assert specs.record_ids(["directions/D-4.md", "cycles/C-5.md"], spec, [b'{"id": "I-5-1"}']) == {
+    assert specs.record_ids(["결정/결정-004-이야기.md", "cycles/C-5.md"], spec, [b'{"id": "I-5-1"}']) == {
         "REQ-1",
         "AC-1-1",
         "기준-1-02",
         "X-3",
-        "D-4",
+        "결정-004",
         "C-5",
         "I-5-1",
     }
@@ -126,12 +126,12 @@ async def test_cycle_requires_exact_approved_page(tmp_path):
     page = "demo/spec/개요.md"
     put(repo, page, (repo / page).read_text(encoding="utf-8").replace("# 데모", "# 다른 제목"))
     commit(repo, page)
-    result = await prepare_spec_cycle_activity(PrepareCycleInput(str(repo), "demo", 1, "D-2"))
+    result = await prepare_spec_cycle_activity(PrepareCycleInput(str(repo), "demo", 1, "승인-2"))
     assert "지금의 Outline을 소유자에게 보여 주고 승인을 받으세요" in result["outline_approval_required"]
     assert "base_commit" not in result
-    direction(repo, "D-3", "outline_approve", "confirmed")
-    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-3"), root=tmp_path)
-    assert plan["base_commit"] and plan["pins"]["outline_approval"] == "D-3"
+    direction(repo, "승인-3", "outline_approve", "confirmed")
+    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "승인-3"), root=tmp_path)
+    assert plan["base_commit"] and plan["pins"]["outline_approval"] == "승인-3"
 
 
 def test_real_mermaid_checker_accepts_sample_style_and_locates_syntax_errors():

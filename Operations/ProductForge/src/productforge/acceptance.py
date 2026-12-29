@@ -438,12 +438,13 @@ def requirement_material(files: list[tuple[str, bytes]], req_ids: list[str], *,
                     if graph.nodes[dep].kind == "story":
                         include(dep, "", key, scope=scope, named=False)
             elif node.kind == "story":
-                lines, end, fields, _ = specs._decision_frontmatter(f"{key}.md", node.text.encode())
-                if "decision" in fields:
-                    start = next(i for i, line in enumerate(lines) if line.startswith("decision:"))
-                    stop = next(i for i in range(start + 1, end + 1) if lines[i] and not lines[i][0].isspace())
-                    add(key, f"### {key}\n\n" + "\n".join(lines[start:stop]), source, named=named)
-                    add(f"{key}:record", "\n".join(lines[:start] + lines[stop:]), key, named=False)
+                story = graph.story_basis[key]
+                decision = story.sections.get("결정", "")
+                if decision:
+                    add(key, f"### {key}: {story.title}\n\n{decision.strip()}", source, named=named)
+                    context = "".join(f"## {heading}\n{text}" for heading, text in story.sections.items()
+                                      if heading not in {"결정", "바뀐 것"})
+                    add(f"{key}:record", context, key, named=False)
                 else:
                     add(key, f"### {key}\n\n{node.text}", source, named=named)
 

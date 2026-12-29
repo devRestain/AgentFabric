@@ -14,7 +14,7 @@ from spec_tree import TERMS_DIGEST
 from test_spec_v2_workflows import git, project
 
 REF = "pi:gpt-6.2-sol:high"
-ITEM = "D-5/D2"
+ITEM = "결정-005/D2"
 
 
 @pytest.fixture

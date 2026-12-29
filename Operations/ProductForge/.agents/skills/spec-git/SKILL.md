@@ -225,8 +225,9 @@ exact candidate under `SPEC.md` §§6–7. Do not reinterpret a failed or absent
 For a slice Cycle, repeat step 3's cumulative scope check on this exact head, using
 `inputs.slice.specs_commit` as the original Work pin.
 Generate and publish the ready PR body with `productforge.status pr-body` before
-marking ready. It must use the same clean, pushed commit; do not replace missing
-review evidence with prose.
+marking ready. It uses the same clean, pushed commit and expands the owner
+view to show exact Outline edits, full team choices and the final review.
+Do not replace missing review evidence with prose.
 
 For a withdrawal-only restoration, require a successful scoped abandonment Outline and
 verify the exact pushed restoration diff and the withdrawal evidence in `SPEC.md` §7. Ask

@@ -375,7 +375,7 @@ def test_shared_rules_external_rows_delegation_and_adrs():
     files = mapped(
         {
             "REQ-100-Search.md": req_doc("REQ-100", "Search",
-                                         "[a](../../외부-규칙.md#x-1) [b](../../외부-규칙.md#x-2) ADR-1\n"),
+                                         "[a](../../외부-규칙.md#x-1) [b](../../외부-규칙.md#x-2) 결정-001\n"),
             "REQ-101-Filter.md": req_doc("REQ-101", "Filter",
                                          "[rule](기준/기준-1-01-Rule.md)\n"),
         },
@@ -384,12 +384,10 @@ def test_shared_rules_external_rows_delegation_and_adrs():
         },
         external=ext,
     )
-    story_files = {
-        "ADR-1.md": (
-            b"---\nstatus: accepted\ndecision: |\n  A decision.\n  More text.\n"
-            b"consequences: Longer wait.\n---\nOwner record.\n"
-        )
-    }
+    from productforge import records
+
+    story_files = dict([records.render_story("결정-001", "결정", status="유효", situation="Longer wait.",
+                                              decision="A decision.\nMore text.", words=["Owner record."])])
     contracts = {"guide/a": b"Pinned A.", "guide/b": b"Pinned B."}
     material = requirement_material(files, ["REQ-100", "REQ-101"], story_files=story_files, contracts=contracts)
 
@@ -403,7 +401,7 @@ def test_shared_rules_external_rows_delegation_and_adrs():
 
 
 @pytest.mark.parametrize("citation", [
-    "ADR-9",
+    "결정-009",
     "[rule](기준/기준-1-09-missing.md)",
     "[row](../../외부-규칙.md#x-2)",
     "[api](../2-save/REQ-201-missing.md)",
@@ -415,7 +413,7 @@ def test_unresolved_rule_is_refused(citation):
         "| X-1 | guide/a | Norm A | [user](기능/1-search/REQ-100-Search.md) |\n"
     )
     files = mapped({"REQ-100-Search.md": req_doc("REQ-100", "Search", f"{citation}\n")}, external=ext)
-    with pytest.raises(ValueError, match="broken link|Unknown ADR"):
+    with pytest.raises(ValueError, match="broken link|Unknown story"):
         requirement_sections(files, ["REQ-100"], contracts={"guide/a": b"A"})
 
 

@@ -342,20 +342,20 @@ def prepare(example, case):
             encoding="utf-8",
         )
     if case == "single":
-        acceptance += "\n[Rule](기준/기준-1-01-limit.md) ADR-1 [detail](기준/기준-1-02-bounds.md)\n"
+        acceptance += "\n[Rule](기준/기준-1-01-limit.md) 결정-001 [detail](기준/기준-1-02-bounds.md)\n"
         rules_dir = spec.parent / "기준"
         rules_dir.mkdir(exist_ok=True)
         (rules_dir / "기준-1-01-limit.md").write_text(
-            "---\ntags: [층/기준]\n---\n# 기준-1-01: Limit\n\nExactly seventeen. ADR-1\n",
+            "---\ntags: [층/기준]\n---\n# 기준-1-01: Limit\n\nExactly seventeen. 결정-001\n",
             encoding="utf-8",
         )
         (rules_dir / "기준-1-02-bounds.md").write_text(
             "---\ntags: [층/기준]\n---\n# 기준-1-02: Bounds\n\nUse inclusive bounds. [limit](기준-1-01-limit.md)\n",
             encoding="utf-8",
         )
-        decisions = example.specs / PROJECT / "decisions"
-        decisions.mkdir(exist_ok=True)
-        (decisions / "ADR-1.md").write_text("---\nstatus: accepted\ndecision: Owner chose this limit.\n---\nOwner record.\n")
+        from record_tree import story
+
+        story(example.specs / PROJECT, 1, situation="Owner record.", decision="Owner chose this limit.", features=[1])
     spec.write_text(f"---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n{acceptance}", encoding="utf-8")
     reviewed(example.specs / PROJECT)
     git(example.specs, "add", "--", PROJECT)
@@ -1134,12 +1134,13 @@ async def test_director_commands(case, number, temporal_env, example, fake_hc_cl
         assert unrelated_path.is_dir()
         assert git(example.checkout, "branch", "--list", unrelated)
     if case == "needs_spec":
-        from productforge.specs import write_question
+        from productforge.records import record_question
 
-        assert summary["question_map"] == [{"question_index": 1, "q_ids": []}]
-        write_question(specs_checkout / PROJECT, dict(QUESTION, raised_by="build_implement"), 4)
+        assert summary["question_map"] == [{"question_index": 1, "story_ids": []}]
+        sid = record_question(specs_checkout / PROJECT, QUESTION["text"], QUESTION["requirement"], "build_implement",
+                              blocking=QUESTION["blocking"])
         summary = json.loads(await command("collect"))
-        assert summary["question_map"] == [{"question_index": 1, "q_ids": ["Q-4"]}]
+        assert summary["question_map"] == [{"question_index": 1, "story_ids": [sid]}]
     assert result_file.read_bytes() == canonical(expected)
     assert summary["outcome"] == expected["outcome"]
     assert summary["questions"] == ([dict(QUESTION, raised_by="build_implement")] if case == "needs_spec" else [])

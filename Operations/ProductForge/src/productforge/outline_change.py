@@ -8,6 +8,7 @@ import re
 import sys
 
 from productforge import admission, config, records, spec_admission, spec_layout, specs, terms
+from productforge.git_ops import _parse_porcelain_z
 from productforge.source_pin import _git, _text
 
 _ENDED = {"completed", "failed", "blocked", "cancelled"}
@@ -70,8 +71,8 @@ def prepare(project_dir: Path, sid: str, *, root: Path | None = None):
     repo, project = project_dir.parent, config.validate_project_id(project_dir.name)
     if works := open_works(project, root):
         raise ValueError(f"끝나지 않은 작업이 있어 개요를 바꿀 수 없습니다: {', '.join(works)}")
-    if _git(repo, "status", "--porcelain=v1", "-z", check=True).stdout:
-        raise ValueError("먼저 결정 이야기를 커밋하고 작업 폴더를 정리하세요.")
+    if changed := _parse_porcelain_z(_git(repo, "status", "--porcelain=v1", "-z", check=True).stdout):
+        raise ValueError("먼저 결정 이야기를 커밋하고 작업 폴더를 정리하세요: " + ", ".join(sorted(changed)))
     tip = _text(_git(repo, "rev-parse", "HEAD", check=True).stdout)
     tree = spec_admission._ProjectTree(repo, project, tip)
     data = records.Records.from_tree(tree)

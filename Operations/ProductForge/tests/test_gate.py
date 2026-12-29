@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from productforge.gate import check_v2, spec_digest
+import record_tree as fixtures
 from spec_tree import req_doc, spec_tree, write_spec
 from test_specs import (
     SAVE_REQ_200_PATH,
@@ -44,16 +45,11 @@ class GateGrammarTests(unittest.TestCase):
         path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
         return path
 
-    def question(self, *, blocking="true", status="open", answer="null", name="Q-1.md"):
-        return self.write(f"questions/{name}", f"""---
-blocking: {blocking}
-requirement: REQ-1
-raised_by: issue_finder
-status: {status}
-answer: {answer}
----
-Where should documents be saved?
-""")
+    def question(self, *, blocking="true", status="open", answer="null", n=1):
+        if status == "answered":
+            return fixtures.story(self.project, n, question="Where should documents be saved?", words=[answer],
+                                   decision="Use a local path.", features=[1])
+        return fixtures.open_question(self.project, n, text="Where should documents be saved?", blocking=blocking == "true")
 
     def run_gate(self, *, high=0, integrated="current"):
         if integrated == "current":
@@ -113,8 +109,8 @@ Where should documents be saved?
     def test_digest_ignores_questions_decisions_and_status(self):
         before = spec_digest(self.project)
         self.question()
-        self.write("decisions/ADR-1.md", "a decision")
-        self.write("STATUS.md", "derived")
+        fixtures.story(self.project, 2, decision="제품 결정.")
+        self.write("현재-상태.md", "derived")
         self.assertEqual(before, spec_digest(self.project))
 
     def test_digest_preserves_line_endings_while_parser_accepts_crlf(self):
@@ -127,7 +123,7 @@ Where should documents be saved?
 
     def test_open_blocking_question(self):
         self.question()
-        self.assert_failure("open blocking question")
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
 
     def test_open_nonblocking_question(self):
         self.question(blocking="false")
@@ -135,7 +131,7 @@ Where should documents be saved?
 
     def test_answered_blocking_and_nonblocking_questions(self):
         self.question(status="answered", answer='"Use the project directory."')
-        self.question(status="answered", blocking="false", answer="Use local files.", name="Q-2.md")
+        self.question(status="answered", blocking="false", answer="Use local files.", n=2)
         self.assertTrue(self.run_gate()["ready"])
 
     def test_single_quoted_answer_with_escaped_quote(self):
@@ -143,23 +139,18 @@ Where should documents be saved?
         self.assertTrue(self.run_gate()["ready"])
 
     def test_duplicate_question_fields_are_ambiguous(self):
-        path = self.question(blocking="false")
-        path.write_text(path.read_text().replace("blocking: false", "blocking: true\nblocking: false"))
-        self.assert_failure("duplicate front matter field blocking")
+        path = self.question()
+        path.write_text(path.read_text().replace("blocking: true", "blocking: true\nblocking: true"))
+        self.assert_failure("잘못된 앞머리 항목: blocking")
 
     def test_malformed_question_metadata_fails_closed(self):
         for old, new, expected in [
-            ("blocking: true", "blocking: yes", "blocking must"),
-            ("status: open", "status: closed", "status must"),
-            ("answer: null", "answer: already answered", "answer must be null"),
-            ("requirement: REQ-1", "requirement: REQ-0", "requirement must"),
-            ("raised_by: issue_finder", "raised_by: ''", "raised_by must"),
-            ("raised_by: issue_finder\n", "", "missing front matter fields"),
-            ("raised_by: issue_finder", "raised_by: issue_finder\nextra: x", "unknown front matter field"),
-            ("answer: null", "answer: |\n  hidden", "flat 'key: value'"),
-            ("---\nblocking", "blocking", "missing front matter opening"),
-            ("\n---\nWhere", "\nWhere", "missing front matter closing"),
-            ("Where should documents be saved?", "", "missing question text"),
+            ("blocking: true", "blocking: yes", "막는 질문"),
+            ("status: 답-기다림", "status: closed", "결정 상태"),
+            ("features: [1]", "features: [0]", "기능은"),
+            ("status: 답-기다림", "status: 답-기다림\nextra: x", "잘못된 앞머리"),
+            ("---\nstatus", "status", "앞머리를"),
+            ("Where should documents be saved?", "", "질문을 적고"),
         ]:
             with self.subTest(expected=expected):
                 path = self.question()
@@ -167,18 +158,20 @@ Where should documents be saved?
                 self.assert_failure(expected)
 
     def test_answered_question_requires_answer(self):
-        for answer in ("null", '""', "' '", "|", '"unterminated', "'bad'quote'"):
+        path = self.question(status="answered", answer="Public only.")
+        valid = path.read_text()
+        for answer in ("", ">\n", "unquoted\n"):
             with self.subTest(answer=answer):
-                self.question(status="answered", answer=answer)
-                self.assert_failure("questions/Q-1.md")
+                path.write_text(valid.replace("> Public only.\n", answer))
+                self.assert_failure("결정-001")
 
     def test_unexpected_question_filename_is_rejected(self):
-        self.question(name="hidden.md")
-        self.assert_failure("expected filename Q-<n>.md")
+        self.write("결정/hidden.md", "x")
+        self.assert_failure("파일 이름")
 
     def test_invalid_utf8_question_is_rejected(self):
-        self.write("questions/Q-1.md", b"\xff")
-        self.assert_failure("questions/Q-1.md")
+        self.write("결정/결정-001-시험-이야기-1.md", b"\xff")
+        self.assert_failure("결정-001")
 
     def test_requirement_without_ac(self):
         self.write(VALID_REQ_PATH, req_doc("REQ-1", "Save work", "근거: 개요 1장\n"))
@@ -273,8 +266,8 @@ Where should documents be saved?
                 link.unlink()
 
     def test_broken_questions_symlink_is_rejected(self):
-        (self.project / "questions").symlink_to("missing")
-        self.assert_failure("questions/")
+        (self.project / "결정").symlink_to("missing")
+        self.assert_failure("결정/")
 
     def test_high_issues(self):
         self.assert_failure("3 open high-severity", high=3)
@@ -309,7 +302,7 @@ Where should documents be saved?
         fdoc = self.project / "spec/기능/1-behavior/1-behavior.md"
         fdoc.write_text(fdoc.read_text(encoding="utf-8") + "- [REQ-2: List work](REQ-2-List-work.md)\n", encoding="utf-8")
         result = self.run_gate(high=2, integrated={"verdict": "fail", "digest": "stale"})
-        for expected in ("open blocking question", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
+        for expected in ("답을 기다려 작업을 시작할 수 없습니다", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
             self.assertTrue(any(expected in failure for failure in result["failures"]), result)
         self.assertEqual(len(result["failures"]), 6)
 
@@ -348,16 +341,16 @@ class GateV2Tests(unittest.TestCase):
 
     def test_open_blocking_and_malformed_questions(self):
         question(self.project)
-        self.assert_failure("open blocking question")
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
         question(self.project, blocking="false")
         self.assertTrue(self.run_gate()["ready"])
-        question(self.project, status="closed")
-        self.assert_failure("status must be")
+        malformed = question(self.project)
+        malformed.write_text(malformed.read_text().replace("답-기다림", "closed"))
+        self.assert_failure("결정 상태")
 
     def test_question_without_a_requirement(self):
-        path = question(self.project)
-        path.write_text(path.read_text().replace("requirement: REQ-100", "requirement: none"))
-        self.assert_failure("open blocking question (none)")
+        fixtures.open_question(self.project, features=())
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
 
     def test_feature_without_a_requirement_is_rejected_by_gate(self):
         (self.project / f"spec/{SAVE_REQ_200_PATH}").unlink()

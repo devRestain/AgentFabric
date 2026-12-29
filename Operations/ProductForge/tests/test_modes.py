@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from productforge import modes, specs
+from productforge import modes, records, specs
+import record_tree as fixtures
 from productforge.gate import spec_digest
 from test_spec_v2_workflows import commit, git, project as git_project
 from test_specs import STAMP, cycle_record, decision, direction as write_direction, make_project, question, write, write_cycle
@@ -34,7 +35,7 @@ def direction(project, n, kind, status=None, **kwargs):
             git(repo, "config", "user.name", "Test Author")
             git(repo, "config", "user.email", "test@example.invalid")
             git(repo, "config", "commit.gpgsign", "false")
-        commit(repo, "demo/spec", f"demo/directions/D-{n}.md")
+        commit(repo, "demo/spec", path.relative_to(repo).as_posix())
     return path
 
 
@@ -58,8 +59,8 @@ def assert_mode(project, mode, action, pr=None):
 def test_intake_without_outline(tmp_path, pr):
     result = assert_mode(tmp_path / "demo", "INTAKE", "intake_or_outline", pr)
     assert result["cycle"] is None and result["outline_approval"] is None
-    write(tmp_path / "demo", "brief.md", "https://example.invalid/1\n")
-    write(tmp_path / "demo", "STATUS.md", "READY")
+    fixtures.story(tmp_path / "demo", 0, situation="https://example.invalid/1")
+    write(tmp_path / "demo", records.STATUS_PATH, "READY")
     assert_mode(tmp_path / "demo", "INTAKE", "intake_or_outline", pr)
 
 
@@ -85,24 +86,12 @@ def test_unapproved_outline_is_reviewed(project, pr):
     assert_mode(project, "OUTLINE_REVIEW", "outline_review", pr)
 
 
-@pytest.mark.parametrize(("status", "action"), [("draft", "outline_review"), ("confirmed", "outline_round")])
 @pytest.mark.parametrize("pr", [NONE, OPEN, MERGED])
-def test_unapplied_revision_after_approval(project, status, action, pr):
+def test_unapplied_reopening_overrides_approval(project, pr):
     approved(project)
-    direction(project, 2, "outline_revise", status)
-    if status == "draft":
-        modes_by_pr = [("CYCLE", "cycle"), ("PENDING", "wait_for_approval"), ("APPROVED", "wait_for_build_request")]
-        mode, next_action = modes_by_pr[[NONE, OPEN, MERGED].index(pr)]
-        assert assert_mode(project, mode, next_action, pr)["outline_approval"] == "D-1"
-    else:
-        result = assert_mode(project, "OUTLINE_REVIEW", action, pr)
-        assert result["pending_directions"] == ["D-2"] and result["outline_approval"] is None
-
-
-def test_newest_pending_revision_decides_action(project):
-    direction(project, 1, "outline_revise", "confirmed")
-    direction(project, 2, "outline_revise", "draft")
-    assert_mode(project, "OUTLINE_REVIEW", "outline_review")
+    direction(project, 2, "outline_revise", "confirmed")
+    result = assert_mode(project, "OUTLINE_REVIEW", "outline_round", pr)
+    assert result["pending_directions"] == ["결정-002"] and result["outline_approval"] is None
 
 
 def test_applied_revision_needs_new_approval(project):
@@ -111,34 +100,27 @@ def test_applied_revision_needs_new_approval(project):
     result = assert_mode(project, "OUTLINE_REVIEW", "outline_review")
     assert result["pending_directions"] == []
     direction(project, 3, "outline_approve")
-    assert assert_mode(project, "CYCLE", "cycle")["outline_approval"] == "D-3"
-
-
-def test_revision_before_approval_is_superseded(project):
-    direction(project, 1, "outline_revise", "draft")
-    approved(project, 2)
-    assert assert_mode(project, "CYCLE", "cycle")["pending_directions"] == []
+    assert assert_mode(project, "CYCLE", "cycle")["outline_approval"] == "승인-3"
 
 
 def test_outline_stop_until_new_approval(project):
     approved(project)
     write_cycle(project, 1, decision="stop", stop_reason="outline")
     result = assert_mode(project, "OUTLINE_REVIEW", "outline_review", DRAFT)
-    assert result["cycle"] == 1 and result["outline_approval"] == "D-1"
+    assert result["cycle"] == 1 and result["outline_approval"] == "승인-1"
     direction(project, 2, "outline_approve")
     assert_mode(project, "CYCLE", "cycle", DRAFT)
 
 
 def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatch):
-    repo = git_project(tmp_path, ["search"], approval="D-1")
+    repo = git_project(tmp_path, ["search"], approval="승인-1")
     project = repo / "demo"
     digest = spec_digest(project)
     record = cycle_record(1, decision="stop", stop_reason="outline", digest=digest)
-    record["integrated"]["pins"] = {"outline_approval": "D-1", "outline_commit": git(repo, "rev-parse", "HEAD"),
-                                   "outline_digest": digest, "brief": "", "directions": {}, "decisions": {}}
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
     write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     question(project, 1)
-    monkeypatch.setattr(modes, "open_directions", lambda _cycles: {"I-1-1": {"outline": True, "question_id": "Q-1"}})
+    monkeypatch.setattr(modes, "open_directions", lambda _cycles: {"I-1-1": {"outline": True, "question_id": "결정-001"}})
     assert_mode(project, "INTERVIEW", "interview")
     question(project, 1, status="answered", answer="그대로 둡니다.")
     write(project, "spec/기능/1-search/기준/기준-1-01-순서.md",
@@ -185,9 +167,10 @@ def test_converged_current_digest_is_ready(project, pr):
     write_cycle(project, 1, decision="converged", digest=digest)
     assert_mode(project, "CYCLE", "cycle", pr)
     record = dict(cycle_record(1, decision="converged", digest=digest), final=final_pass(digest))
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
     write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     assert_mode(project, "READY", "mark_ready", pr)
-    write(project, "STATUS.md", "records outside spec/ keep the digest\n")
+    write(project, records.STATUS_PATH, "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "spec/기능/1-검색/기준/기준-1-02-순서.md",
           "---\ntags: [층/기준]\n---\n# 기준-1-02: 바뀜\n")
@@ -195,22 +178,17 @@ def test_converged_current_digest_is_ready(project, pr):
     assert "명세가 바뀌었습니다" in result["reasons"][0]
 
 
-@pytest.mark.parametrize("status", ["status: accepted", "status: |\n  accepted"], ids=["scalar", "block"])
-def test_adr_accepted_after_convergence_needs_another_final_review(project, status):
+def test_valid_story_after_convergence_needs_another_final_review(project):
     approved(project)
     from stub_spec_review import final_pass
 
     digest = spec_digest(project)
-    write(project, "cycles/C-1.md", specs.render_cycle_record(
-        dict(cycle_record(1, decision="converged", digest=digest), final=final_pass(digest)), date=STAMP))
-    question(project, 1, status="answered", answer="로컬")
-    adr = decision(project, 1)
-    accepted = adr.read_text()
-    adr.write_text(accepted.replace("status: accepted", "status: proposed"))
+    record = dict(cycle_record(1, decision="converged", digest=digest), final=final_pass(digest))
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
+    write(project, "cycles/C-1.md", specs.render_cycle_record(record, date=STAMP))
     assert_mode(project, "READY", "mark_ready")
-    adr.write_text(accepted.replace("status: accepted", status))
-    assert specs.parse_decisions(project)[0]["status"] == "accepted"
-    assert "결정 기록이 바뀌었습니다" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
+    fixtures.story(project, 1, decision="로컬에 저장합니다.")
+    assert "결정 이야기" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
 
 def test_latest_cycle_wins_numerically(project):
@@ -220,6 +198,7 @@ def test_latest_cycle_wins_numerically(project):
 
     digest = spec_digest(project)
     record = dict(cycle_record(10, decision="converged", digest=digest), final=final_pass(digest))
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
     write(project, "cycles/C-10.md", specs.render_cycle_record(record, date=STAMP))
     assert assert_mode(project, "READY", "mark_ready")["cycle"] == 10
 
@@ -233,7 +212,7 @@ def test_halted_until_adjusted(project, reason, pr):
     direction(project, 2, "adjust", "applied")
     assert_mode(project, "HALTED", "report_halt", pr)
     direction(project, 3, "adjust")
-    assert assert_mode(project, "CYCLE", "cycle", pr)["queued_adjustments"] == ["D-3"]
+    assert assert_mode(project, "CYCLE", "cycle", pr)["queued_adjustments"] == ["결정-003"]
 
 
 def test_halted_invalid_integration_directions_explain_owner_confirmed_retry(project):
@@ -289,7 +268,7 @@ def test_merged_is_approved_never_build(project):
 @pytest.mark.parametrize("pr", [NONE, DRAFT, OPEN, MERGED])
 def test_blocking_question_precedes_everything_but_park(project, pr):
     direction(project, 1, "outline_revise", "confirmed")
-    question(project)
+    question(project, 2)
     assert_mode(project, "INTERVIEW", "interview", pr)
     direction(project, 2, "park", date=T2)
     assert_mode(project, "PARKED", "resume_or_switch", pr)
@@ -340,8 +319,7 @@ def test_invalid_pr_states_rejected(tmp_path, pr):
         modes.derive_mode(tmp_path, "demo", spec_pr=pr)
 
 
-@pytest.mark.parametrize("name", ["directions/D-1.md", "cycles/C-1.md", "questions/Q-1.md",
-                                  "directions/extra.md"])
+@pytest.mark.parametrize("name", ["결정/결정-001-시험-이야기-1.md", "cycles/C-1.md", records.APPROVALS, "결정/extra.md"])
 def test_malformed_record_is_never_skipped(project, name):
     direction(project, 2, "park")
     write(project, name, "broken")
@@ -363,27 +341,13 @@ def test_invalid_project_and_links(tmp_path):
         modes.derive_mode(tmp_path, "real")
 
 
-def test_cli_returns_live_decisions_without_the_conversation(project, tmp_path, capsys):
-    question(project, 1, status="answered", answer="로컬")
-    question(project, 2, status="answered", answer="둘 다")
-    decision(project, 1)
-    write(project, "decisions/ADR-2.md",
-          '---\nstatus: accepted\ncontext: "탐색"\ndecision: "읽기는 Obsidian, 결정은 \\"Herdr\\"에서 합니다."\n'
-          'consequences: "없음"\nsource_question: ../questions/Q-2.md\n---\n\n## 제외한 선택지\n- 웹 화면\n')
+def test_cli_lists_waiting_stories_without_history(project, tmp_path, capsys):
+    fixtures.story(project, 1, decision="로컬에 저장합니다.")
+    waiting = fixtures.open_question(project, 2)
     assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out)["decisions"] == [
-        {"id": "ADR-1", "source_question": "Q-1", "decision": "로컬에 저장합니다."},
-        {"id": "ADR-2", "source_question": "Q-2",
-         "decision": '읽기는 Obsidian, 결정은 "Herdr"에서 합니다.'}]
-    old = project / "decisions/ADR-1.md"
-    accepted = old.read_text()
-    for status in ("superseded", "proposed"):
-        old.write_text(accepted.replace("status: accepted", f"status: {status}"))
-        assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
-        assert [item["id"] for item in json.loads(capsys.readouterr().out)["decisions"]] == ["ADR-2"]
-    old.write_text(accepted.replace("decision: 로컬에 저장합니다.", 'decision: |\n  "로컬"'))
-    assert modes.main(["demo", "--specs-root", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out)["decisions"][0]["decision"] == '"로컬"'
+    result = json.loads(capsys.readouterr().out)
+    assert result["mode"] == "INTERVIEW"
+    assert result["stories"] == [{"id": "결정-002", "title": "시험 이야기 2", "path": waiting.relative_to(project).as_posix()}]
 
 
 @pytest.mark.parametrize("pr", [NONE, DRAFT, OPEN, MERGED])
@@ -404,7 +368,7 @@ def test_cli_reads_pr_and_never_writes(project, tmp_path, capsys):
     assert modes.main(["demo", "--specs-root", str(tmp_path), "--pr-json", str(pr_file)]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["mode"] == "APPROVED" and output["next_action"] == "wait_for_build_request"
-    assert output["outline_approval"] == "D-1"
+    assert output["outline_approval"] == "승인-1"
     assert before == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     pr_file.write_text("{")
     assert modes.main(["demo", "--specs-root", str(tmp_path), "--pr-json", str(pr_file)]) == 1

@@ -17,6 +17,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+import record_tree as fixtures
 import pytest
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.worker import Worker
@@ -118,7 +119,7 @@ class Behavior:
                 dest.write_text(content, encoding="utf-8")
             result = {"summary": SUMMARY, "needs_human": False, "questions": []}
             if node == "detail":
-                directives = re.findall(r"D-\d+/D\d+", (cwd / "ctx" / "directions.md").read_text(encoding="utf-8")
+                directives = re.findall(r"결정-\d+/D\d+", (cwd / "ctx" / "directions.md").read_text(encoding="utf-8")
                                         if (cwd / "ctx" / "directions.md").exists() else "")
                 result.update(outline_proposals=[], adjustments=[
                     {"directive": item, "status": "applied", "reason": "반영했습니다"} for item in dict.fromkeys(directives)])
@@ -318,7 +319,7 @@ async def test_full_cycle_carries_rejected_feature_question_without_opening_owne
     assert second["inputs"]["carried_from"] == "C-1" and not second["inputs"]["answered"]
     assert any(row["feature"] == "billing" and ruling["reason"] in row["text"] for row in second["inputs"]["findings"])
     assert rig.sends("find_fix") == {"search", "billing"} == rig.sends("feature_review")
-    assert "inbox" not in second and not specs.parse_questions(rig.repo / "demo")
+    assert "inbox" not in second and not fixtures.records.Records.from_dir(rig.repo / "demo").blocking()
     assert second["merged"] == ["search", "billing"]
     assert second["features"]["billing"]["basis"].startswith("sha256:")
 
@@ -376,18 +377,18 @@ async def test_fact_edit_reverifies_its_owner_and_linked_features_only(make_rig)
 async def test_failed_draft_is_not_merged_and_partial_adjust_stays_queued(make_rig):
     features = ["auth", "search", "billing"]
     rig = make_rig(features)
-    direction(rig.repo, "D-3", "adjust", "queued")
+    direction(rig.repo, "결정-003", "adjust", "queued")
     rig.behavior.reviews["billing"] = [fail()]
     main = git(rig.repo, "rev-parse", "HEAD")
     async with rig.harness.worker():
-        result = await rig.harness.cycle(1, adjustments=["D-3"], review_budget=2)
+        result = await rig.harness.cycle(1, adjustments=["결정-003"], review_budget=2)
     assert result["merged"] == ["auth", "search"]
     assert result["features"]["billing"]["result"] == "budget_exhausted"
     assert "보강" not in (rig.repo / feature_req(rig.repo, "billing")).read_text()
     assert git(rig.repo, "rev-parse", result["features"]["billing"]["branch"]) != main
-    assert result["adjustments_status"]["D-3"]["status"] == "queued"
-    assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
-    assert specs.parse_directions(rig.repo / "demo")[-1]["status"] == "queued"
+    assert result["adjustments_status"]["결정-003"]["status"] == "queued"
+    assert result["adjustments_status"]["결정-003"]["features"]["auth"] == "applied"
+    assert fixtures.records.Records.from_dir(rig.repo / "demo").work_items()[-1]["status"] == "queued"
     assert not result["gate"]["ready"] and result["decision"] != "converged"
 
 
@@ -451,7 +452,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
                 "\n\n## 헷갈리기 쉬운 말", "\n| 인증 토큰 규칙 | 만료 토큰은 거부합니다. | | | |\n\n## 헷갈리기 쉬운 말", 1),
         )
         commit(rig.repo, shared)
-        direction(rig.repo, "D-4", "outline_approve", "confirmed")
+        direction(rig.repo, "결정-004", "outline_approve", "confirmed")
         base = git(rig.repo, "rev-parse", "HEAD")
 
         rig.reset()
@@ -474,7 +475,7 @@ async def test_scoped_cycle_reuses_old_approval_passes_after_shared_rule_edit_an
             ],
             "verify": {"auth": "공유 용어 변경 반영 확인"},
         }
-        second = await rig.harness.cycle(2, outline_approval="D-4", scope=scope, source=source)
+        second = await rig.harness.cycle(2, outline_approval="승인-4", scope=scope, source=source)
 
     assert set(second["features"]) == {"auth"}
     assert rig.sends("feature_review") == {"auth"}

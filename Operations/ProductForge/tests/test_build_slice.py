@@ -101,7 +101,7 @@ def slice_case(tmp_path):
     snapshot = {"repo": "devRestain/AgentFabric", "branch": "main", "commit": base,
                 "features": {"search": {"authority": "target", "locator": LOCATOR},
                              "neighbor": {"authority": "target", "locator": {"path": NEIGHBOR}}}}
-    plan = {"slice_id": "D-1", "source": {"repo": snapshot["repo"], "component_root": COMPONENT, "commit": base,
+    plan = {"slice_id": "결정-001", "source": {"repo": snapshot["repo"], "component_root": COMPONENT, "commit": base,
                                            "read_roots": []},
             "edited_features": ["search"], "verify_only_features": ["neighbor"], "transfers": {"search": "specs"},
             "target_paths": [DOC, TRACE, CODE], "change": [], "preserve": [], "exclude": []}
@@ -256,18 +256,18 @@ async def test_mechanical_node_and_exact_head(slice_case, monkeypatch):
 def test_receipt_binds_slice_to_original_base_and_full_ac_verify(slice_case):
     _, _, target, context = slice_case
     handoff = context["slice"]
-    binding = {"scope_ref": "D-1", "plan": handoff["plan"], "specs_commit": context["pin"].removeprefix("Specs@"),
+    binding = {"scope_ref": "결정-001", "plan": handoff["plan"], "specs_commit": context["pin"].removeprefix("Specs@"),
                "criteria": {cid.upper(): row for cid, row in context["criteria"].items()}}
-    resolution = {"method_inputs": {"scope_ref": "D-1", "slice": binding}, "target": target, "project": "demo",
+    resolution = {"method_inputs": {"scope_ref": "결정-001", "slice": binding}, "target": target, "project": "demo",
                   "specs_repo": handoff["specs_repo"], "authority_snapshot": handoff["authority_snapshot"],
                   "specs_approval": handoff["specs_approval"], "input_pins": {
                       "specs": {"ref": context["pin"]}, "target": {"commit": handoff["base_commit"]}}}
-    spec = {"constraints": '{"scope_ref":"D-1","change_level":"detail"}', "acceptance_criteria": [
+    spec = {"constraints": '{"scope_ref":"결정-001","change_level":"detail"}', "acceptance_criteria": [
         {"criterion_id": "ac-10-1", "description": acceptance.description(context["criteria"]["ac-10-1"])}]}
     actual = work_activities._spec_context(resolution, spec, ["ac-10-1"])
     assert actual["slice"] == handoff
     assert actual["criteria"] == context["criteria"]
-    resolution["method_inputs"]["scope_ref"] = "D-2"
+    resolution["method_inputs"]["scope_ref"] = "결정-002"
     with pytest.raises(ValueError, match="matching resolved scope_ref"):
         work_activities._spec_context(resolution, spec, ["ac-10-1"])
 

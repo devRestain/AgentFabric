@@ -247,6 +247,9 @@ and transfers for continued targets follow §7.
   contains choices and recommendation if any; `## 소유자의 말` quotes each
   message unchanged; `## 결정` explains the result without repeating it;
   `## 할 일` numbers each action as `- 1: …`; `## 바뀐 것` is program-written.
+  Reserve `## 결정` for a product choice, which still explains the product if its
+  tasks are `반영됨`. Put specification-only instructions in the situation and
+  tasks; once `반영됨`, these stories do not appear in feature decision lists.
   Answering an open question may rename it once. Never rewrite recorded owner
   text. Mutable state and generated changes are outside the authored digest.
   Partial replacement names the newer story in the earlier story's generated
@@ -327,11 +330,13 @@ and transfers for continued targets follow §7.
   investigations State. A story adopting a conclusion cites its source and
   note digest; a note by itself changes no decision.
 - The feature lists and `현재-상태.md` are generated (`records features` and
-  `status render`). The owner view shows where work stands, what waits for
-  an answer or action, what happens next, Outline sentence changes since
-  approval, still-effective choices made on the owner's behalf (`대신 정한 것`),
-  and decision titles by feature. The PR body adds the final review table.
-  Cycle and finding tables belong to their Cycle records, not the summary.
+  `status render`). Each feature lists its valid decisions. The owner view fits
+  about one screen of plain Markdown: current stage, next action, waiting items,
+  short Outline excerpts and the first sentence of still-effective team choices
+  (`대신 정한 것`), with their Cycle. Both changes and choices start at the most
+  recent whole-Outline approval, not a sentence approval. The PR body shows
+  the exact full texts and adds the final review table. Cycle history belongs
+  to the Cycle records, not the summary.
   Generated views do not themselves grant approval or readiness.
 
 ## 5. Graphs and workflows
@@ -1154,14 +1159,14 @@ Status-only (linking PRs), no controls; unknown outcomes reconcile.
   `source-maps/<project>/<fid>.json`. The reconstructable source snapshot is
   `Tmp/worktrees/pf-source/<project>-<sha12>/`; reuse only a clean detached worktree at the pinned
   commit in the same repository.
-- All resume context lives in `Vaults/Specs` records (`결정/결정-000-처음-요청.md`, `directions/`, `cycles/`,
-  `questions/`, `decisions/`, generated `현재-상태.md`) and ProductForge State — never only in
+- All resume context lives in `Vaults/Specs` records (`결정/`, `cycles/`, generated
+  `현재-상태.md`) and ProductForge State — never only in
   conversation or Temporal history. Effects (panes, Git ops, PRs, notices/threads) carry stable
   IDs and reconcile before retry. On Worker restart, Temporal replays Workflow history; pane
   recovery follows the Activity reconciliation limits in §8. Temporal restart uses PostgreSQL.
 - **Safe boundary:** let running work reach a boundary before entering `INTERVIEW`. Park only
   with no workflow of the project running; otherwise propose waiting or ask for an explicit owner
-  stop. Park and resume require confirmed direction records. See `productforge-mode` §4 for the
+  stop. Park and resume require exact approval rows. See `productforge-mode` §4 for the
   record procedure. Projects are independent: each has its own blacksmith session and furnace.
 - **S-D20 rollout hold:** readers can land first; slice authoring, admission and publication wait
   for both the ProductForge release and the separate owner-reviewed SpecHub `_contract` merge.

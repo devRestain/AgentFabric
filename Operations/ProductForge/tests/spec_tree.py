@@ -35,7 +35,7 @@ def feature_doc_path(number: int, name: str) -> str:
     return spec_layout.feature_doc_path(number, name)
 
 
-def req_doc(req_id: str, title: str, body: str, *, ground: str = "Outline 1장") -> str:
+def req_doc(req_id: str, title: str, body: str, *, ground: str = "개요 1장") -> str:
     lines = [f"---\ntags: [{spec_layout.TAGS['req']}]\n---\n# {req_id}: {title}\n"]
     if not re.search(r"(?m)^근거:", body):
         lines.append(f"\n근거: {ground}\n")

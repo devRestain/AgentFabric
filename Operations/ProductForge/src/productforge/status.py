@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 import re
 import sys
+from urllib.parse import urlsplit
 
 from productforge import integration_plan, modes, records, slice_plan, spec_admission, spec_graph, spec_layout, specs
 from productforge.config import repo_root, validate_project_id
@@ -28,22 +31,24 @@ _STATE = {"INTAKE": "처음 요청", "INTERVIEW": "답을 기다리는 중", "OU
           "APPROVED": "명세 병합됨", "BUILD": "구현 준비", "PARKED": "보류", "HALTED": "멈춤"}
 
 
-def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset()) -> dict[str, str]:
+def decided_directions(cycles: list[dict], directions=(), *, merged=frozenset(), since: str = "") -> dict[str, str]:
     """Choices still in effect: judged resolved, not replaced by an adjust, outside the merged cycles."""
-    candidates: dict[str, str] = {}
+    candidates: dict[str, tuple[str, str]] = {}
     resolved: dict[str, str] = {}
     for cycle in cycles:
         review = cycle["integrated"]
         for row in review.get("previous", []):
             did = row["id"]
             if row["status"] == "resolved" and did in candidates and cycle["cycle"] not in merged:
-                resolved[did] = candidates[did]
+                choice, date = candidates[did]
+                if _after(date, since):
+                    resolved[did] = choice
             elif row["status"] == "obsolete":
                 resolved.pop(did, None)
         for packet in (review, cycle.get("final", {})):
             for row in packet.get("directions", []):
                 if choice := row.get("decided"):
-                    candidates[row["id"]] = choice
+                    candidates[row["id"]] = (choice, cycle.get("date", ""))
     replaced = integration_plan.replaced_choices(integration_plan.carried_out_adjustments(cycles, directions))
     return {did: choice for did, choice in resolved.items() if did not in replaced}
 
@@ -56,55 +61,135 @@ def _link(story: records.Story, prefix: str = "") -> str:
     return f"[{story.title}]({prefix}{story.path})"
 
 
-def _summary(data: records.Records, layout, cycles, mode, *, merged=frozenset(), prefix="") -> list[str]:
-    lines = [f"- 현재: {_STATE[mode['mode']]}", f"- 다음: {_ACTIONS.get(mode['next_action'], mode['next_action'])}"]
+def _after(date: str, anchor: str) -> bool:
+    return not anchor or bool(date and datetime.fromisoformat(date) > datetime.fromisoformat(anchor))
+
+
+def _difference(old: str, new: str) -> tuple[str, str]:
+    before, after = old.split(), new.split()
+    changes = [part for part in SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if part[0] != "equal"]
+    if not changes:
+        return "공백 또는 줄바꿈", "공백 또는 줄바꿈 변경"
+
+    def excerpt(words, start, end):
+        first, last = max(0, start - 2), min(len(words), end + 2)
+        if not words:
+            return "없음"
+        middle = words[first:last]
+        if len(middle) > 12:
+            middle = [*middle[:7], "…", *middle[-4:]]
+        text = " ".join(middle)
+        if len(text) > 85:
+            text = text[:57] + "…" + text[-25:]
+        return ("… " if first else "") + text + (" …" if last < len(words) else "")
+
+    _, i, _, k, _ = changes[0]
+    _, _, j, _, end = changes[-1]
+    return excerpt(before, i, j), excerpt(after, k, end)
+
+
+def _first_sentence(text: str) -> str:
+    return re.split(r"(?<=[.!?。])\s+", specs._inline(text), maxsplit=1)[0]
+
+
+def _outline_changes(data: records.Records, tree, cutoff):
+    commit = (records.approval_commit(tree.repo, tree.project, tree.pin, cutoff)
+              if cutoff and not cutoff.old and tree else None)
+    for story in data.stories.values():
+        if not (pairs := story.changed_sentences()):
+            continue
+        if cutoff:
+            if commit:
+                applied = records.story_commit(tree, story, applied=True)
+                if not applied or applied == commit or _git(tree.repo, "merge-base", "--is-ancestor", commit, applied).returncode:
+                    continue
+            elif not _after(story.change_date, cutoff.date):
+                continue
+        yield story, pairs
+
+
+def _summary(data: records.Records, tree, cycles, mode, *, full=False, prefix="") -> list[str]:
+    lines = [f"- 지금: {_STATE[mode['mode']]}", f"- 다음: {_ACTIONS.get(mode['next_action'], mode['next_action'])}"]
     if approval := mode.get("outline_approval"):
         lines.append(f"- 개요 승인: {approval}")
-    if waiting := data.waiting():
-        lines.extend(["", "## 답이나 반영을 기다리는 것", ""])
-        lines.extend(f"- {_link(story, prefix)} — {story.status.replace('-', ' ')}" + (" (작업을 멈춤)" if story.blocking else "")
-                     for story in waiting)
-    changes = [(story, pairs) for story in data.valid() if (pairs := story.changed_sentences())]
-    if changes:
-        lines.extend(["", "## 승인 뒤 바뀐 개요 문장", "", "<details>",
-                      f"<summary>{sum(len(pairs) for _, pairs in changes)}곳</summary>", ""])
-        for story, pairs in changes:
-            lines.append(f"- {_link(story, prefix)}")
-            for old, new in pairs:
-                fence = "`" * (1 + max(map(len, re.findall(r"`+", old + new)), default=0))
-                shown = [f"{fence} {value.replace(chr(10), ' ↵ ')} {fence}" if value else "없음" for value in (old, new)]
-                lines.append(f"  - 이전: {shown[0]} → 이후: {shown[1]}")
-        lines.extend(["", "</details>"])
-    choices = decided_directions(cycles, data.work_items(), merged=merged)
-    if choices:
-        lines.extend(["", records.TEAM_DECISIONS, "", "<details>", f"<summary>{len(choices)}건</summary>", "",
-                      *(f"- {did}: {specs._inline(choice)}" for did, choice in choices.items()), "", "</details>"])
-    if layout:
-        whole = [_link(story, prefix) for story in data.valid() if not story.features]
-        lines.extend(["", records.VALID_DECISIONS, "", "<details>", "<summary>기능별로 보기</summary>", ""])
-        if whole:
-            lines.append(f"- 전체: {', '.join(whole)}")
-        for feature in layout.features:
-            specific = [_link(story, prefix) for story in data.valid(feature.number) if story.features]
-            lines.append(f"- {feature.number}. {feature.title}: {', '.join(specific) if specific else '없음'}")
-        lines.extend(["", "</details>"])
+    if cycles:
+        lines.append(f"- 최근 기록: C-{cycles[-1]['cycle']}")
+    cutoff = next((row for row in reversed(data.approvals) if row.kind == "개요 전체"), None)
+    changes = list(_outline_changes(data, tree, cutoff))
+    choices = decided_directions(cycles, data.work_items(), since=cutoff.date if cutoff else "")
+    waiting = [f"- {_link(story, prefix)} — {story.status.replace('-', ' ')}" + (" (작업을 멈춤)" if story.blocking else "")
+               for story in sorted(data.waiting(), key=lambda story: (not story.blocking, story.number))]
+    if not mode.get("outline_approval") and mode["mode"] == "OUTLINE_REVIEW":
+        waiting.insert(0, "- 개요 전체 승인")
+    edits = []
+    for story, pairs in changes:
+        for old, new in pairs:
+            if full:
+                fence = "`" * max(3, 1 + max(map(len, re.findall(r"`+", old + new)), default=0))
+                edits.append(f"### {_link(story, prefix)}\n\n이전\n{fence}text\n{old}\n{fence}\n\n이후\n{fence}text\n{new}\n{fence}")
+            else:
+                before, after = _difference(old, new)
+                edits.append(f"- {_link(story, prefix)}: {before} → {after}")
+    decisions = [f"- C-{did.split('-')[1]} ({did}): {text if full else _first_sentence(text)}"
+                 for did, text in choices.items()]
+    for title, entries, limit in (("## 기다리는 일", waiting, 8), ("## 바뀐 개요 문장", edits, 7),
+                                   (records.TEAM_DECISIONS, decisions, 8)):
+        shown = entries if full else entries[:limit]
+        if not full and len(entries) > limit:
+            shown = [*shown, f"- 외 {len(entries) - limit}건 (해당 기록이나 PR 본문 참조)"]
+        lines.extend(["", title, "", *(shown or ["- 없음"])])
     return lines
+
+
+def _authority_events(data, project_dir, observed):
+    latest = {}
+    for row in data.work_items():
+        if row["status"] in {"confirmed", "applied"} and "slice_plan" in row:
+            for fid in row["slice_plan"]["transfers"].keys() | set(row.get("abandoned", ())):
+                latest[fid] = row
+    if not latest:
+        return []
+    layout = spec_layout.parse(dict(specs._snapshot(project_dir)))
+    events = []
+    for feature in layout.features:
+        fid = feature.id
+        if not (row := latest.get(fid)) or not (approval := observed.get("specs_approvals", {}).get(row["id"])):
+            continue
+        active = observed.get("features", {}).get(fid, {}).get("authority")
+        if not active:
+            continue
+        if fid in row.get("abandoned", ()) and active == feature.authority:
+            events.append(f"{feature.title}: 권위 이전 철회 ({row['id']})")
+        elif active != feature.authority == row["slice_plan"]["transfers"].get(fid):
+            pending = "승격" if feature.authority == "specs" else "강등"
+            events.append(f"{feature.title}: {pending} 대기 ({approval['merged_at']})")
+    return events
 
 
 def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict | None = None,
            authority_snapshot: dict | None = None, root: Path | None = None) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("source_commit must be an exact Specs SHA")
+    if pr is not None and not isinstance(pr, dict):
+        raise ValueError("PR facts must be an object")
+    if pr is not None and "url" in pr:
+        url = pr["url"]
+        if (not isinstance(url, str) or any(char.isspace() for char in url)
+                or (parsed := urlsplit(url)).scheme not in {"http", "https"} or not parsed.netloc):
+            raise ValueError("PR link must be an HTTP(S) URL")
     data = records.Records.from_dir(project_dir)
     cycles = specs.parse_cycles(project_dir)
-    mode = modes.derive_mode(project_dir.parent, project_dir.name, spec_pr={k: v for k, v in pr.items() if k != "url"} if pr else None, root=root)
-    try:
-        layout = spec_layout.from_project_dir(project_dir)
-    except (ValueError, OSError):
-        layout = None
-    lines = ["# 현재 상태", "", *_summary(data, layout, cycles, mode)]
+    mode = modes.derive_mode(project_dir.parent, project_dir.name,
+                             spec_pr={k: v for k, v in pr.items() if k != "url"} if pr is not None else None, root=root)
+    head = _git(project_dir.parent, "rev-parse", "HEAD")
+    tree = spec_admission._ProjectTree(project_dir.parent, project_dir.name, _text(head.stdout), missing_ok=True) if not head.returncode else None
+    lines = ["# 현재 상태", "", *_summary(data, tree, cycles, mode)]
     if pr and pr.get("url"):
-        lines.extend(["", f"명세 검토: {pr['url']}"])
+        lines.append(f"- 명세 검토: {pr['url']}")
     if authority_snapshot:
-        lines.extend(["", "대상 권위는 관찰한 기본 브랜치 기준입니다."])
+        events = _authority_events(data, project_dir, authority_snapshot)
+        if events:
+            lines.append("- 대상 권위: " + "; ".join(events[:2]) + (f" 외 {len(events) - 2}건" if len(events) > 2 else ""))
     lines.extend(["", f"명세 커밋: `{source_commit}` · {specs._utc(observed_at)}"])
     return "\n".join(lines) + "\n"
 
@@ -114,7 +199,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     data = records.Records.from_tree(tree)
     cycles = spec_admission.project_cycles(tree)
     files = dict(spec_admission.project_spec_files(tree))
-    layout = spec_layout.parse(files)
+    spec_layout.parse(files)
     try:
         approval = spec_admission.require_approved_outline(tree)
     except spec_admission.OutlineApprovalRequired:
@@ -132,15 +217,14 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
             gap = spec_admission.review_gap(tree, matching, _digest(list(files.items())))
         except ValueError as error:
             gap = str(error)
+        if not gap and data.queued():
+            gap = "반영을 기다리는 결정이 있습니다."
     mode = {"mode": "READY" if not gap else "CYCLE" if approval else "OUTLINE_REVIEW",
             "next_action": "mark_ready" if not gap else "cycle" if approval else "outline_review",
             "outline_approval": approval["id"] if approval else None}
-    main_ref = _git(repo, "rev-parse", "--verify", "refs/heads/main")
-    main = spec_admission._ProjectTree(repo, project, "refs/heads/main", missing_ok=True) if not main_ref.returncode else None
-    merged = {n for n, _, _ in main.records("cycles", "C")} if main else set()
     title = specs._title(files[spec_layout.OUTLINE_PATH].decode().splitlines()) or project
     lines = [f"# {title}", "", f"명세 커밋: `Specs@{head}`", "",
-             *_summary(data, layout, cycles, mode, merged=merged, prefix=f"{project}/")]
+             *_summary(data, tree, cycles, mode, full=True, prefix=f"{project}/")]
     if matching and (final := matching.get("final")) and final["items"]:
         labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
         names = {f"page:{row.key}": row.name for row in spec_graph.page_items(files)}

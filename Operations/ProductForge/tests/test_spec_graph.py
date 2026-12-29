@@ -31,15 +31,11 @@ LOAN_RULE = "기능/1-대여/기준/기준-1-01-반납-예정일.md"
 NOTICE_DOC = "기능/2-알림/2-알림.md"
 NOTICE_REQ = "기능/2-알림/REQ-11-반납-알림.md"
 PIN = "gateway/retry"
-ADR = {
-    "decisions/ADR-2.md": md("""
-        ---
-        status: accepted
-        decision: 전송은 아침까지 미룬다.
-        ---
-        # ADR-2: 발송 시점
-    """)
-}
+from productforge import records
+
+STORIES = dict([records.render_story("결정-002", "발송 시점", status="유효", situation="발송 조건을 정합니다.",
+                                     decision="전송은 아침까지 미룬다.", features=[2])])
+
 
 
 @pytest.fixture
@@ -188,7 +184,7 @@ def test_four_level_nodes_outline_and_page_items(spec):
     (lambda s: {**s, LOAN_REQ: s[LOAN_REQ].replace(b"# REQ-1:", b"# REQ-2:")}, "does not match"),
     (lambda s: {**s, "기능/1-대여/REQ-30-다른-요구.md": s[LOAN_REQ].replace(b"# REQ-1:", b"# REQ-30:")}, "outside the band"),
     (lambda s: append(s, LOAN_REQ, "\n[범위 밖](../../../outside.md)"), "existing file or heading"),
-    (lambda s: append(s, LOAN_REQ, "\nADR-9에 따릅니다."), "Unknown ADR: ADR-9"),
+    (lambda s: append(s, LOAN_REQ, "\n결정-009에 따릅니다."), "Unknown story: 결정-009"),
 ])
 def test_rule_a_links_bands_and_adrs(spec, mutation, expected):
     assert any(p.rule == "a" and expected in p.message for p in check(mutation(spec))[0])
@@ -203,11 +199,11 @@ def test_rule_b_req_grounding_and_uncited_chapter(spec):
     assert any(p.rule == "chapter-coverage" and "1장" in p.message for p in check(missing)[0])
 
     # 근거: accepts 개요 <n>장 and accepted ADR-<n>.
-    with_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, ADR-2".encode())}
-    assert check(with_adr, story_files=ADR)[0] == []
-    # Unknown ADR on 근거: is refused.
-    bad_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, ADR-99".encode())}
-    assert any(p.rule in ("a", "b") and "ADR-99" in p.message for p in check(bad_adr, story_files=ADR)[0])
+    with_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, 결정-002".encode())}
+    assert check(with_adr, story_files=STORIES)[0] == []
+    # Unknown story on 근거: is refused.
+    bad_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: 개요 1장".encode(), "근거: 개요 1장, 결정-099".encode())}
+    assert any(p.rule in ("a", "b") and "결정-099" in p.message for p in check(bad_adr, story_files=STORIES)[0])
 
 
 def test_rule_c_duplicate_code_names_and_single_user_rule_note(spec):
@@ -283,39 +279,39 @@ def test_rule_f_external_pointer_and_target(spec):
 
 
 def test_feature_basis_tracks_cited_chapter_own_row_rules_terms_decisions_not_other_chapters(spec):
-    base_spec = append(spec, NOTICE_REQ, "\nADR-2에 따라 발송한다.\n")
-    base = build(base_spec, story_files=ADR)
+    base_spec = append(spec, NOTICE_REQ, "\n결정-002에 따라 발송한다.\n")
+    base = build(base_spec, story_files=STORIES)
     b_loan = feature_basis(base, "loan")
     b_notice = feature_basis(base, "notice")
 
     # Editing Outline chapter 1 changes ONLY loan's basis (REQ-1 cites 개요 1장), NOT notice's basis!
     ch1_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("대여를 접수합니다.".encode(), "대여를 바로 접수합니다.".encode())}
-    g_ch1 = build(ch1_edit, story_files=ADR)
+    g_ch1 = build(ch1_edit, story_files=STORIES)
     assert feature_basis(g_ch1, "loan") != b_loan
     assert feature_basis(g_ch1, "notice") == b_notice
 
     # Editing Outline chapter 2 changes ONLY notice's basis, NOT loan's!
     ch2_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("반납 전날 알립니다.".encode(), "반납 이틀 전 알립니다.".encode())}
-    g_ch2 = build(ch2_edit, story_files=ADR)
+    g_ch2 = build(ch2_edit, story_files=STORIES)
     assert feature_basis(g_ch2, "loan") == b_loan
     assert feature_basis(g_ch2, "notice") != b_notice
 
     # Editing loan's own row in ## 기능 changes ONLY loan's basis!
     row_edit = {**base_spec, "개요.md": base_spec["개요.md"].replace("예정일을 남깁니다.".encode(), "기한을 남깁니다.".encode())}
-    g_row = build(row_edit, story_files=ADR)
+    g_row = build(row_edit, story_files=STORIES)
     assert feature_basis(g_row, "loan") != b_loan
     assert feature_basis(g_row, "notice") == b_notice
 
     # Editing linked 기준-1-01 changes both loan (owner) and notice (linker).
     rule_edit = {**base_spec, LOAN_RULE: base_spec[LOAN_RULE].replace(b"14", b"21")}
-    g_rule = build(rule_edit, story_files=ADR)
+    g_rule = build(rule_edit, story_files=STORIES)
     assert feature_basis(g_rule, "loan") != b_loan
     assert feature_basis(g_rule, "notice") != b_notice
 
     # Editing external contract excerpt pinned by X-1 changes notice (user), NOT loan!
     ext_spec = with_external(base_spec)
-    ext_a = build(ext_spec, story_files=ADR, contracts={PIN: b"three"})
-    ext_b = build(ext_spec, story_files=ADR, contracts={PIN: b"four"})
+    ext_a = build(ext_spec, story_files=STORIES, contracts={PIN: b"three"})
+    ext_b = build(ext_spec, story_files=STORIES, contracts={PIN: b"four"})
     assert feature_basis(ext_a, "notice") != feature_basis(ext_b, "notice")
     assert feature_basis(ext_a, "loan") == feature_basis(ext_b, "loan")
 

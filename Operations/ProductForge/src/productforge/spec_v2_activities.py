@@ -148,7 +148,12 @@ def _format_directions_context(project_dir: Path, direction_ids: list[str], *, e
         row = rows.get(sid)
         if not row or row["kind"] != expected_kind or (expected_status and row["status"] != expected_status):
             raise ValueError(f"{sid}: 이 작업에서 반영할 결정 이야기가 아닙니다.")
-    return "\n\n".join(data.stories[sid].authored for sid in direction_ids) or "(없음)"
+    sections = []
+    for sid in direction_ids:
+        story = data.stories[sid]
+        reports = "\n".join(f"- {sid}/D{number}: {task}" for number, task in story.tasks.items())
+        sections.append(f"{story.authored}\nReport these items:\n{reports}")
+    return "\n\n".join(sections) or "(없음)"
 
 
 def _format_decisions_context(project_dir: Path) -> str:
@@ -1494,6 +1499,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, base_commit)
         owner_records = records.Records.from_tree(tree)
         directions = owner_records.work_items()
+        if slice_plan:
+            original = spec_admission._ProjectTree(wt, project, params.slice_admission_commit)
+            admitted = slices.select_plan(spec_admission.project_directions(original), params.scope_ref, stage="cycle")
+            current = slices.select_plan(directions, params.scope_ref, stage="cycle")
+            if admitted["slice_plan"] != slice_plan or current["digest"] != admitted["digest"]:
+                raise ValueError("Slice Cycle does not match its admitted story and plan")
         approval = await asyncio.to_thread(spec_admission.require_approved_outline, tree)
         if approval["id"] != params.outline_approval:
             raise spec_admission.OutlineApprovalRequired(

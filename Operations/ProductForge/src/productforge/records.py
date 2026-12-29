@@ -124,6 +124,7 @@ class Story:
     sections: Mapping[str, str]
     words: tuple[str, ...]
     tasks: Mapping[int, str]
+    newline: str = "\n"
 
     @property
     def number(self) -> int:
@@ -141,7 +142,8 @@ class Story:
 
     @property
     def valid(self) -> bool:
-        return self.id != INTAKE and self.status in {"반영됨", "유효"}
+        return self.id != INTAKE and (self.status == "유효" or
+            self.status == "반영됨" and bool(self.sections.get("결정", "").strip()))
 
     @property
     def reopens(self) -> bool:
@@ -159,6 +161,12 @@ class Story:
         if any(not old or old == new for old, new in pairs):
             raise ValueError(f"{self.id}: 바꿀 문장과 바뀐 문장이 같거나 이전 문장이 비었습니다.")
         return pairs
+
+    @property
+    def change_date(self) -> str:
+        """Original change time, only needed when the story was imported together with the table."""
+        match = re.search(r"(?m)^- 원래 반영 시각: (\S+)$", self.sections.get("바뀐 것", ""))
+        return match[1] if match else ""
 
     def changed_sentences(self) -> list[tuple[str, str]]:
         pattern = r"(?ms)^이전\n(`{3,})text\n(.*?)\n\1\n이후\n(`{3,})text\n(.*?)\n\3[ \t]*$"
@@ -183,6 +191,9 @@ def parse(path: str, raw: bytes) -> Story:
     sid = match[1]
     try:
         text = raw.decode("utf-8")
+        newline = "\r\n" if text.startswith("---\r\n") else "\n"
+        if newline != "\n":
+            text = text.replace(newline, "\n")
         meta, delimiter, body = text.removeprefix("---\n").partition("\n---\n")
         if not delimiter or not text.startswith("---\n"):
             raise ValueError("앞머리를 ---로 감싸세요.")
@@ -213,6 +224,8 @@ def parse(path: str, raw: bytes) -> Story:
         words = _words(sections.get("소유자의 말", ""))
         if status == "답-기다림" and (not sections.get("질문", "").strip() or words):
             raise ValueError("답을 기다리는 이야기는 질문을 적고 답은 비워 두세요.")
+        if status not in {"답-기다림", "바뀜"} and sections.get("질문", "").strip() and not words:
+            raise ValueError("답한 질문에는 소유자의 말을 기록하세요.")
         tasks, fence = {}, None
         for line in sections.get("할 일", "").splitlines():
             if found := re.match(r"^(`{3,}|~{3,})(.*)", line):
@@ -230,7 +243,7 @@ def parse(path: str, raw: bytes) -> Story:
         if tasks and status in {"유효", "답-기다림"}:
             raise ValueError("이 상태에는 할 일을 적지 않습니다.")
         story = Story(path, sid, title, status, tuple(map(int, features)), bool(blocking), old,
-                      replaced_by, body, sections, words, tasks)
+                      replaced_by, body, sections, words, tasks, newline)
         story.outline_edits
         return story
     except ValueError as error:
@@ -370,7 +383,7 @@ class Records:
                 if abandoned is not None and (not isinstance(abandoned, list) or set(abandoned) != plan["transfers"].keys()
                                               or plan["slice_id"] == story.id):
                     raise ValueError(f"{story.id}: 포기는 원래 슬라이스에서 되돌릴 기능을 모두 적으세요.")
-            rows.append({"id": story.id, "n": story.number, "path": story.path, "digest": story.digest,
+            rows.append({"id": story.id, "n": story.number, "path": story.path, "digest": story.digest, "old": story.old,
                          "kind": "outline_revise" if story.reopens else "adjust",
                          "status": {"반영-기다림": "confirmed" if story.reopens else "queued",
                                     "반영됨": "applied", "바뀜": "superseded"}[story.status],
@@ -392,10 +405,11 @@ class Records:
             story = self.stories.get(self.resolve(ident))
             if not story or story.status in {"답-기다림", "바뀜"} or not story.words or not story.sections.get("질문"):
                 continue
-            for number in story.features or tuple(features):
-                if fid := features.get(number):
+            placed = [features[number] for number in story.features if number in features]
+            for fid in placed or [""]:
+                if fid:
                     selected.setdefault(fid, []).append(f"{story.id} 반영")
-                    answers.append({"question": ident, "requirement": "none", "feature": fid, "adr": story.id})
+                answers.append({"question": ident, "requirement": "none", "feature": fid, "adr": story.id})
         return selected, answers
 
 
@@ -451,7 +465,7 @@ def revise_state(story: Story, status: str, *, changes: str | None = None, repla
             section = f"## 소유자의 말\n{old_words}"
             addition = quote(confirmation)
             body = body.replace(section, f"{section.rstrip(chr(10))}\n\n{addition}\n\n", 1)
-    raw = f"---\n{chr(10).join(head)}\n---\n{body}".encode()
+    raw = f"---\n{chr(10).join(head)}\n---\n{body}".replace("\n", story.newline).encode()
     parse(story.path, raw)
     return raw
 
@@ -540,8 +554,10 @@ def match_questions(data: Records, question: dict) -> list[str]:
 def record_question(project: Path, text: str, requirement: str, role: str, *, blocking: bool) -> str:
     from productforge import spec_layout
 
-    if not re.fullmatch(r"REQ-[1-9][0-9]*|none", requirement):
+    if not isinstance(requirement, str) or not re.fullmatch(r"REQ-[1-9][0-9]*|none", requirement):
         raise ValueError("질문의 근거는 REQ 번호나 none이어야 합니다.")
+    if type(blocking) is not bool or any(not isinstance(value, str) or not value.strip() for value in (text, role)):
+        raise ValueError("질문에는 내용, 작성자와 참·거짓의 막는 표시가 필요합니다.")
     features: tuple[int, ...] = ()
     if requirement != "none" and (project / "spec" / spec_layout.OUTLINE_PATH).is_file():
         number = int(requirement[4:])
@@ -610,12 +626,12 @@ def annotate_replacement(project: Path, previous: str, successor: str, *, part: 
         return story.path
     if story.replaced_by:
         raise ValueError(f"{previous}: 이미 {story.replaced_by}로 바뀌었습니다.")
-    if not part and story.status == "반영-기다림" and any(
-        data.resolve(ident) == previous and (state["status"] == "applied" or
-              set(state.get("directives", {}).values()) & {"applied", "not_needed"})
-        for cycle in parse_cycles(project) for ident, state in cycle.get("adjustments_status", {}).items()
-    ):
-        raise ValueError("Cycle에서 이미 반영한 할 일이 있습니다. 바뀐 부분만 적으세요.")
+    if not part and story.status == "반영-기다림":
+        from productforge.integration_plan import performed_items
+
+        row = next((row for row in data.work_items() if row["id"] == previous), None)
+        if row and performed_items(parse_cycles(project), row):
+            raise ValueError("Cycle에서 이미 반영한 할 일이 있습니다. 바뀐 부분만 적으세요.")
     notice = f"- {part}: 이제 {successor}에서 정합니다." if part else f"- {successor}(으)로 바뀌었습니다."
     prior = story.sections.get("바뀐 것", "").rstrip("\n")
     if notice in prior.splitlines():

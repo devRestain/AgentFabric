@@ -14,6 +14,7 @@ import pytest
 
 from productforge import admission, config, registry, work_activities
 from spec_tree import spec_tree, write_spec
+import record_tree as fixtures
 
 
 PROJECT = "example"
@@ -56,22 +57,13 @@ class FakeGh:
 
 
 def reviewed(project):
-    from productforge import gate, specs, spec_graph_inputs
+    from productforge import gate, specs
     from stub_spec_review import final_pass
     from test_specs import STAMP, cycle_record, write
 
     digest = gate.spec_digest(project)
     record = cycle_record(1, decision="converged", digest=digest, results={"example": "pass"})
-    record["integrated"]["pins"] = {"decisions": {Path(name).stem: specs.git_blob_id(raw)
-        for name, raw in spec_graph_inputs.stories(project).items() if specs.decision_status(Path(name).name, raw) == "accepted"}}
-    if (project / "brief.md").exists():
-        record["integrated"]["pins"]["brief"] = specs.git_blob_id((project / "brief.md").read_bytes())
-    # Use the ordinary minimal proof shape unless owner records need pins.
-    if not any(record["integrated"]["pins"].values()):
-        del record["integrated"]["pins"]
-    else:
-        record["integrated"]["pins"].update(outline_approval="D-1", outline_commit="a" * 40, outline_digest=digest,
-                                                directions={}, brief=record["integrated"]["pins"].get("brief", ""))
+    record["integrated"]["pins"] = fixtures.review_pins(project, digest=digest)
     write(project, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final_pass(digest)), date=STAMP))
 
 
@@ -93,10 +85,7 @@ def example(tmp_path):
     main = init(specs, "main")
     write_spec(specs / PROJECT, spec_tree({"example": (
         1, 99, "# REQ-1: A feature\n- AC-1-1: Keep 한글.\n  - Verify: `never-run-this` then inspect.\n")}))
-    (specs / PROJECT / "directions").mkdir()
-    (specs / PROJECT / "directions/D-1.md").write_text(
-        "---\nkind: outline_approve\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-11T00:00:00Z\n---\n"
-        "## User words\n승인합니다.\n\n## Directives\n", encoding="utf-8")
+    fixtures.approval(specs / PROJECT, 1, date="2026-12-11T00:00:00Z")
     reviewed(specs / PROJECT)
     git(specs, "add", "--", PROJECT)
     tree = git(specs, "write-tree")
@@ -173,7 +162,7 @@ def test_admit_and_verify_pinned_record(example):
     assert (saved / "workspec.json").read_bytes() == canonical(spec)
 
 
-@pytest.mark.parametrize("later,error", [("brief", "프로젝트 브리프"), ("question", "차단 질문")])
+@pytest.mark.parametrize("later,error", [("story", "결정 이야기"), ("question", "답을 기다리는 결정")])
 def test_unsliced_build_rechecks_owner_records(example, later, error):
     from test_specs import question, write
 
@@ -191,8 +180,8 @@ def test_unsliced_build_rechecks_owner_records(example, later, error):
         return head, merge
 
     assert admit(e)["work_id"]
-    if later == "brief":
-        write(project, "brief.md", "# Revised brief\n\nhttps://example.invalid/brief\n")
+    if later == "story":
+        fixtures.story(project, 1, decision="이후 새 제품 결정을 기록했습니다.")
     else:
         question(project)
     owner_merge(e.merge)

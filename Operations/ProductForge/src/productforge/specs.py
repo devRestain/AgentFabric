@@ -478,13 +478,31 @@ def _outline_failures(files: list[tuple[str, bytes]]) -> list[str]:
 
 def outline_check(project_dir: Path) -> list[str]:
     """Return mechanical outline failures of <project>/spec/; an empty list passes."""
+    from productforge import spec_graph_inputs
+
     try:
         files = _snapshot(project_dir)
-        from productforge import spec_graph_inputs
-        problems, _ = spec_graph_inputs.inputs(dict(files), spec_graph_inputs.stories(project_dir), project_dir.name).check()
     except (OSError, ValueError) as error:
         return [str(error)]
-    return [*_outline_failures(files), *(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a")]
+    failures = _outline_failures(files)
+    try:
+        stories = spec_graph_inputs.stories(project_dir)
+        records.Records(stories)
+    except (OSError, ValueError) as error:
+        failures.append(str(error))
+        stories = {}
+        records_invalid = True
+    else:
+        records_invalid = False
+    try:
+        problems, _ = spec_graph_inputs.inputs(dict(files), stories, project_dir.name).check()
+    except (OSError, ValueError) as error:
+        failures.append(str(error))
+    else:
+        failures.extend(spec_graph_inputs.location(problem) for problem in problems if problem.rule == "a" and not (
+            records_invalid and (problem.message.startswith("Unknown story:") or f"{records.DIRECTORY}/" in problem.message)
+        ))
+    return failures
 
 
 # --- Outline --------------------------------------------------------------------
@@ -1225,7 +1243,7 @@ def check_project(project_dir: Path, *, records_only: bool = False) -> list[str]
     spec = project_dir / "spec"
     if not records_only and (spec.is_symlink() or (spec / OUTLINE_PATH).exists() or (spec / OUTLINE_PATH).is_symlink()):
         errors.extend(outline_check(project_dir))
-    return errors
+    return list(dict.fromkeys(errors))
 
 
 def main(argv: list[str] | None = None) -> int:

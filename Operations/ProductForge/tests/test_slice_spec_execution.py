@@ -5,6 +5,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import record_tree as fixtures
 
 from productforge import integrated_review, source_pin, spec_v2_activities as activities
 from productforge.gate import spec_digest
@@ -40,22 +41,25 @@ def source(tmp_path):
 
 
 def _plan(src, **updates):
-    return {"slice_id": "D-1", "source": {"repo": "owner/agentfabric", "commit": src["commit"],
+    return {"slice_id": "결정-001", "source": {"repo": "owner/agentfabric", "commit": src["commit"],
             "component_root": "Operations/Demo", "read_roots": []}, "edited_features": ["search"],
-            "verify_only_features": [], "transfers": {}, "change": [], "preserve": [], "exclude": [],
+            "verify_only_features": [], "transfers": {}, "change": [{"feature": "search", "description": "Change search"}], "preserve": [], "exclude": [],
             "spec_scope": {"mode": "focused", "edits": [], "verify": {}}, "spec_adds": [],
-            "target_paths": [], **updates}
+            "target_paths": ["Operations/Demo/case.py"], **updates}
 
 
 @pytest.mark.parametrize("investigate", [False, True])
 async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_adds(tmp_path, source, monkeypatch, investigate):
-    wt = _init_v2_specs_repo(tmp_path / "specs")
-    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")  # nothing written or approved yet
+    wt = _init_v2_specs_repo(tmp_path / "specs", approved=False)
+    _git(wt, "rm", "-r", "demo/spec")  # nothing written or approved yet
     _git(wt, "commit", "-m", "empty project seed")
     base = _git(wt, "rev-parse", "HEAD")
     files = snapshot(make_project(tmp_path / "draft-fixture"))
     adds = [f"spec/{path}" for path in files]
-    plan = _plan(source, spec_adds=adds)
+    plan = _plan(source, spec_adds=adds, edited_features=["search", "save-note"],
+                 change=[{"feature": fid, "description": "Write approved spec"} for fid in ("search", "save-note")])
+    fixtures.story(wt / "demo", 1, status="반영-기다림", tasks=[fixtures.records.REOPEN], plan=plan)
+    base = _commit(wt, "demo/결정")
     scope = {**plan["spec_scope"], "base_commit": base}
     calls = []
 
@@ -82,7 +86,7 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
                 "questions": [], "directives_applied": [], "proposals": []}
 
     monkeypatch.setattr(activities, "run_interactive_node", pane)
-    params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["D-1"], scope=scope,
+    params = OutlineActivityInput("slice-outline", "demo", str(wt), directions=["결정-001"], scope=scope,
                                   slice_plan=plan, source=source, executor_ref="pinned", admitted_commit=base)
     written = await activities.run_outline(params, root=tmp_path)
     assert (wt / "demo/spec/개요.md").is_file() and bool(written["investigations"]) == investigate
@@ -100,8 +104,8 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     assert committed["committed"] and set(committed["files"]) == {f"demo/{path}" for path in adds}
 
     # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
-    (wt / "demo/STATUS.md").write_text("check failed\n")
-    pin = _commit(wt, "demo/STATUS.md")
+    (wt / "demo/현재-상태.md").write_text("check failed\n")
+    pin = _commit(wt, "demo/현재-상태.md")
     (wt / "demo/spec/용어.md").write_text(files["용어.md"].decode() + "\n- 검색: 다시 찾는 일.\n")
     again = dict(node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin, slice_plan=plan)
     assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/용어.md"]
@@ -115,8 +119,8 @@ async def test_slice_skeletons_use_plan_authority_and_preservation(tmp_path, sou
     from productforge import spec_layout
     from spec_tree import owner_page, TERMS
 
-    wt = _init_v2_specs_repo(tmp_path / "specs")
-    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")
+    wt = _init_v2_specs_repo(tmp_path / "specs", approved=False)
+    _git(wt, "rm", "-r", "demo/spec")
     pin = _commit(wt, "demo")
     draft = wt / "demo/spec"
     draft.mkdir()
@@ -150,16 +154,22 @@ async def test_first_cycle_limits_writes_and_readiness_to_admitted_features(tmp_
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
+    fixtures.story(wt / "demo", 1, status="반영됨", tasks=[fixtures.records.REOPEN], plan=plan)
     direction(wt / "demo", 4, "outline_approve")
-    base = _commit(wt, "demo/directions/D-4.md")
-    params = PrepareCycleInput(str(wt), "demo", 1, "D-4", scope_ref="D-1", slice_plan=plan, source=source,
+    base = _commit(wt, "demo/결정")
+    params = PrepareCycleInput(str(wt), "demo", 1, "승인-4", scope_ref="결정-001", slice_plan=plan, source=source,
                                slice_admission_commit=base, mode="full")
     prepared = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert prepared["all_features"] == ["search", "save-note"]
     assert prepared["verify_scope"] == prepared["required_feature_passes"] == ["search"]
     assert prepared["detail_scope"] == ["search"] and not prepared["review_baselines"]
-    assert prepared["slice"]["direction_id"] == "D-1" and prepared["evidence"]["save-note"] == [fname]
+    assert prepared["slice"]["direction_id"] == "결정-001" and prepared["evidence"]["save-note"] == [fname]
     plan["spec_scope"]["verify"] = {"save-note": "preserve behavior"}
+    with pytest.raises(ValueError, match="admitted story and plan"):
+        await activities.prepare_spec_cycle(params, root=tmp_path)
+    fixtures.story(wt / "demo", 5, status="반영-기다림", tasks=[fixtures.records.REOPEN], plan=plan)
+    base = _commit(wt, "demo/결정")
+    params.scope_ref, params.slice_admission_commit = "결정-005", base
     explicit = await activities.prepare_spec_cycle(params, root=tmp_path)
     assert explicit["required_feature_passes"] == ["search", "save-note"] and explicit["detail_scope"] == ["search"]
     segment = SimpleNamespace(run=SimpleNamespace(admitted={"project": "demo", "context": {"method_inputs": {
@@ -205,10 +215,11 @@ async def test_integration_review_requires_preservation_on_exact_evidence(tmp_pa
     plan = _plan(source, verify_only_features=["save-note"], preserve=[{
         "feature": "save-note", "invariant": "keeps saving", "evidence": {"path": fname, "line": 1},
     }])
+    fixtures.story(wt / "demo", 1, status="반영됨", tasks=[fixtures.records.REOPEN], plan=plan)
     direction(wt / "demo", 4, "outline_approve")
-    base = _commit(wt, "demo/directions/D-4.md")
-    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "D-4", mode="full",
-                         scope_ref="D-1", slice_plan=plan, source=source, slice_admission_commit=base), root=tmp_path)
+    base = _commit(wt, "demo/결정")
+    prepared = await activities.prepare_spec_cycle(PrepareCycleInput(str(wt), "demo", 1, "승인-4", mode="full",
+                         scope_ref="결정-001", slice_plan=plan, source=source, slice_admission_commit=base), root=tmp_path)
     digest = spec_digest(wt / "demo")
 
     async def pane(*, node, prompt, **kwargs):

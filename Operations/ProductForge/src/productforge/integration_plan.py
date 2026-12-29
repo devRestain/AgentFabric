@@ -274,30 +274,41 @@ def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
 
 
 def applied_replacements(cycles: Iterable[dict], adjustments: Iterable[dict]) -> set[str]:
-    """Directions replaced by an adjust that a Cycle really applied; a D superseded before that also ends as `applied`."""
-    applied = {did for record in cycles for did, row in record.get("adjustments_status", {}).items() if row["status"] == "applied"}
-    return replaced_choices(row for row in adjustments if row["id"] in applied)
+    cycles = list(cycles)
+    return replaced_choices({**row, "directives": [text for text in row["directives"]
+                                                   if text.partition(": ")[0] in done]}
+                            for row in adjustments if (done := performed_items(cycles, row)))
+
+
+def performed_items(cycles: Iterable[dict], row: dict) -> set[str]:
+    """Replay completed items, treating a legacy merged adjustment without item evidence conservatively."""
+    keys = {text.partition(": ")[0] for text in row["directives"]}
+    ids = {row["id"], *row.get("old", ())}
+    done = set()
+    for cycle in cycles:
+        if "adjustments_status" not in cycle and ids.intersection(cycle.get("inputs", {}).get("adjustments", ())):
+            return keys
+        for ident in ids:
+            state = cycle.get("adjustments_status", {}).get(ident, {})
+            if "directives" in state:
+                done.update(key for key, result in state["directives"].items() if result in DIRECTIVE_DONE)
+            elif state.get("status") == "applied" or any(
+                result == "applied" and fid in cycle.get("merged", ()) for fid, result in state.get("features", {}).items()
+            ):
+                return keys
+    return done & keys
 
 
 def carried_out_adjustments(cycles: Iterable[dict], directions: Iterable[dict]) -> list[dict]:
-    """Applied adjusts; one closed by its replacement keeps only the directives a Cycle completed before that."""
-    cycles, applied = list(cycles), [row for row in directions if row["status"] == "applied"]
-    superseded, progress = {row.get("replaces") for row in applied}, directive_progress(cycles)
-
-    def ran_whole(did: str, record: dict) -> bool:
-        """Read a record without per-directive evidence; scoped, sliced and bootstrap Cycles write only features."""
-        if "adjustments_status" not in record:
-            return did in record.get("inputs", {}).get("adjustments", ())  # An older record cannot tell.
-        state = record["adjustments_status"].get(did, {"directives": {}})
-        return "directives" not in state and any(
-            value == "applied" and fid in record["merged"] for fid, value in state["features"].items())
-
+    cycles = list(cycles)
     result = []
-    for row in applied:
-        if row["id"] in superseded and not any(ran_whole(row["id"], record) for record in cycles):
-            row = {**row, "directives": [text for text in row["directives"]
-                                         if progress.get(f"{row['id']}/{text.partition(': ')[0]}") in DIRECTIVE_DONE]}
-        result.append(row)
+    for row in directions:
+        if row["kind"] != "adjust":
+            continue
+        if row["status"] == "applied":
+            result.append(row)
+        elif carried := performed_items(cycles, row):
+            result.append({**row, "directives": [text for text in row["directives"] if text.partition(": ")[0] in carried]})
     return result
 
 

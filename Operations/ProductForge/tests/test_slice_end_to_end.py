@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+import record_tree as fixtures
 import pytest
 from temporalio import activity
 
@@ -96,13 +97,16 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
     git(e.root, "commit", "-qm", "Pin existing target documentation")
     tip = git(e.root, "rev-parse", "HEAD")
     git(target_wt, "reset", "--keep", tip)
+    # Start before the generic BUILD fixture's approved Outline, not by deleting
+    # the spec underneath that approval. The first slice must author its terms.
+    git(e.specs, "restore", "--", PROJECT)
+    git(e.specs, "reset", "--keep", e.main)
     contract = _slice_contract(e)
     gh = ProviderFacts(tip, contract)
     checkout = e.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
     git(e.specs, "worktree", "add", "-b", PROJECT, str(checkout), contract)
-    git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
-    _put(checkout, "brief.md", "# 이어서 개발\n\n기존 동작을 보존합니다. https://example.invalid/issue/54\n")
+    fixtures.story(checkout / PROJECT, 0, situation="기존 동작을 보존합니다. https://example.invalid/issue/54")
     _commit(checkout)
     assert not (checkout / PROJECT / "spec").exists()
     queue = "slice-e2e"
@@ -198,18 +202,18 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
                     _put(cwd, f"spec/{name}", text)
                     changed.append(f"{PROJECT}/spec/{name}")
             return {"summary": "정리했습니다.", "files": changed, "needs_human": False, "questions": [],
-                    "directives_applied": [{"directive": f"D-{direction_number}/D1", "applied": True, "note": "반영"}],
+                    "directives_applied": [{"directive": f"{fixtures.sid(direction_number)}/D1", "applied": True, "note": "반영"}],
                     "proposals": []}
 
         monkeypatch.setattr(activities, "run_interactive_node", pane)
-        result = await execute("spec_outline", round=outline_number, scope_ref=f"D-{direction_number}")
+        result = await execute("spec_outline", round=outline_number, scope_ref=fixtures.sid(direction_number))
         assert result["status"] == "outlined" and specs.outline_check(checkout / PROJECT) == []
         assert any(node.startswith("slice_investigation") for node in calls) == investigate
-        assert specs.parse_directions(checkout / PROJECT)[-1]["status"] == "applied"
+        assert fixtures.records.Records.from_dir(checkout / PROJECT).work_items()[-1]["status"] == "applied"
 
     def plan_for(direction, files, intent=None):
         plan = _plan(gh.tip, first=True)
-        plan["slice_id"] = f"D-{direction}"
+        plan["slice_id"] = fixtures.sid(direction)
         plan["target_paths"].append(TRACE)
         plan["transfers"] = {"search": intent} if intent else {}
         plan["change"][0]["requirements"] = ["REQ-100"]
@@ -283,7 +287,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
             return {**packet, "previous": [{"id": id, "status": "resolved", "note": "반영했습니다."} for id in data["open_directions"]]}
 
         monkeypatch.setattr(integrated_review, "run_interactive_node", review)
-        result = await execute("spec_cycle", cycle=first_cycle, scope_ref=f"D-{number}")
+        result = await execute("spec_cycle", cycle=first_cycle, scope_ref=fixtures.sid(number))
         assert result["decision"] == "converged"
         records = specs.parse_cycles(checkout / PROJECT)
         record = records[-1]
@@ -300,7 +304,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         assert record["inputs"]["slice"]["evidence"]["save-note"].keys() == {LOCATOR["path"]}
         pin, facts = approve_specs()
         history.append(pin)
-        return plan, pin, facts, req, f"D-{number}"
+        return plan, pin, facts, req, fixtures.sid(number)
 
     async def build(round_result, *, authority, activate=True, stale=False):
         plan, pin, facts, restored_req, ref = round_result
@@ -344,7 +348,7 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
               "base": {"ref": "main", "repo": {"full_name": REPO}}}
         gh.targets[n] = pr
         tree = admission.spec_admission._ProjectTree(e.specs, PROJECT, pin)
-        later = dict(plan, slice_id=f"D-{next_direction}")
+        later = dict(plan, slice_id=fixtures.sid(next_direction))
         actual = admission._authority_snapshot(e.root, gh.tip, e.specs, tree, PROJECT, plan, gh)
         assert actual == snapshot
         if plan["transfers"]:
@@ -383,16 +387,14 @@ async def test_slice_lifecycle(example, temporal_env, monkeypatch, fake_hc_cls):
         files, _ = files_for_outline("target", next_direction)
         plan = plan_for(next_direction, files, "target")
         plan["slice_id"] = abandoned[0]["slice_id"]
-        _direction_plan(checkout, next_direction, plan)
-        path = checkout / PROJECT / f"directions/D-{next_direction}.md"
-        path.write_text(path.read_text() + _json_section("Slice abandonment", ["search"]))
+        _direction_plan(checkout, next_direction, plan, abandonment=["search"])
         _commit(checkout)
         await outline(plan, next_direction, files)
         approve_specs()
         observed = admission.observe_slice_status(e.root, e.specs, PROJECT, gh.specs_main, gh)
         rendered = status.render(checkout / PROJECT, source_commit=gh.specs_main,
                                  observed_at="2026-12-12T12:00:00Z", authority_snapshot=observed)
-        assert f"권위 이전 철회 (D-{next_direction})" in rendered
+        assert f"권위 이전 철회 ({fixtures.sid(next_direction)})" in rendered
         next_direction += 1
         await spec_round("target")  # next admission accepts the verified withdrawal
 
@@ -504,12 +506,12 @@ async def test_slice_cap_counts_three_edits_or_transfers_not_preservation(spec_p
     plan["transfers"] = {"search": "specs", "index": "specs", "retrieve": "specs"}
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
-    row = admission.admit(_draft(e, mode="scoped", scope_ref="D-3"), PROJECT, root=e.root, gh=gh)
+    row = admission.admit(_draft(e, mode="scoped", scope_ref="결정-003"), PROJECT, root=e.root, gh=gh)
     shown = admission.show(row["work_id"], root=e.root)
     assert shown["receipt"]["resolution"]["method_inputs"]["slice"]["cap"] == 3
-    plan["slice_id"] = "D-4"
+    plan["slice_id"] = "결정-004"
     plan["transfers"]["publish"] = "specs"
     _direction_plan(e.spec_checkout, 4, plan)
     e.head = _commit(e.spec_checkout)
     with pytest.raises(ValueError, match="4 edited/transferring features; cap is 3"):
-        admission.admit(_draft(e, mode="scoped", scope_ref="D-4"), PROJECT, root=e.root, gh=gh)
+        admission.admit(_draft(e, mode="scoped", scope_ref="결정-004"), PROJECT, root=e.root, gh=gh)

@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import record_tree as fixtures
 import pytest
 import pytest_asyncio
 from operationkit import core
@@ -117,7 +118,7 @@ class FakeProviders:
         plan = re.search(r"^## Scoped Edit Plan[^\n]*\n```json\n(.*?)\n```", prompt, re.M | re.S)
         files = ([f"demo/{edit['path']}" for edit in json.loads(plan[1])["edits"]] if plan else
                  [str(path.relative_to(cwd)) for path in (cwd / prefix).rglob("*.md")])
-        directives = re.findall(r"^- (D-\d+/D\d+):", prompt, re.MULTILINE)
+        directives = re.findall(r"^- (결정-\d+/D\d+):", prompt, re.MULTILINE)
         return {
             "summary": "개요를 정리했습니다.",
             "files": [prefix + "기능/ghost.md"] if self.outline_bad_file and turn == 1 else files,
@@ -204,7 +205,7 @@ class ParentHarness:
         return await self.execute("spec_outline", number,
                                   {"round": number, "mode": "scoped" if kwargs.get("scope") else "full", **kwargs}, 2)
 
-    async def cycle(self, number: int = 1, approval: str = "D-2") -> dict:
+    async def cycle(self, number: int = 1, approval: str = "승인-2") -> dict:
         return await self.execute("spec_cycle", number, {"cycle": number, "mode": "full", "outline_approval": approval}, 3)
 
     def records(self, kind: str) -> list[dict]:
@@ -251,9 +252,8 @@ async def harness(temporal_env, tmp_path, monkeypatch, fake_hc_cls, request, cap
     git(repo, "config", "user.name", "Test Author")
     git(repo, "config", "user.email", "test@example.invalid")
     git(repo, "config", "commit.gpgsign", "false")
-    put(repo, "demo/brief.md", "# 목표\n\n## 사용자 원문\n로그인이 필요해요.\n\n## 합의된 요약\n로그인\n\n"
-        "## 범위 밖\n결제\n\n## 열린 질문\n없음\n\n## 대화 재개 지점\n개요 전\n")
-    commit(repo, "demo/brief.md")
+    intake = fixtures.story(repo / "demo", 0, situation="결제는 범위 밖입니다.", words=["로그인이 필요해요."])
+    commit(repo, intake.relative_to(repo).as_posix())
     git(repo, "worktree", "add", "-b", "demo", str(checkout))
     caplog.set_level(logging.WARNING, logger="productforge.notice_templates")
     yield ParentHarness(temporal_env, checkout, request.node.name, providers, root=tmp_path, primary=repo)
@@ -277,9 +277,9 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
             "REQ-100", "인증", f"[로그인](../../용어.md{anchor})\n", ground="개요 1장",
         ))
     harness.providers.outline_hook = fix_graph
-    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-001", "outline_revise", "confirmed")
     async with harness.worker():
-        result = await harness.outline(directions=["D-1"])
+        result = await harness.outline(directions=["결정-001"])
     assert result["status"] == "outlined"
     assert specs.outline_check(harness.project) == []
     assert result["outcome"] == "complete" and result["segments"] == 2
@@ -295,7 +295,7 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
     assert {row["effect_id"] for row in harness.records("ExecutionReceipt")} == {
         row["effect_id"] for row in harness.records("ExecutionIntent")}
     assert harness.mode() == "OUTLINE_REVIEW"
-    assert "`OUTLINE_REVIEW`" in (harness.project / "STATUS.md").read_text()
+    assert "개요 확인 중" in (harness.project / "현재-상태.md").read_text()
     calls = harness.providers.calls
     assert [c["node"] for c in calls] == ["outline", "outline-fix"]
     assert [(n.node, n.phase, n.status) for n, _ in harness.notices] == [
@@ -316,8 +316,8 @@ async def test_new_outline_prompts_for_the_spec_tree_and_fixes_mechanical_failur
                       "기능 | 하는 일 | 위치", "외부-규칙.md",
                       "기능/<n>-<이름>/<n>-<이름>.md", "기준/기준-<n>-<nn>-<이름>.md", "`용어.md`"):
             assert token in prompt, token
-    assert "D-1/D1: 사용자 지시 반영" in calls[0]["prompt"]
-    assert specs.parse_directions(harness.project)[0]["status"] == "applied"
+    assert "결정-001/D1: 개요 다시 조정" in calls[0]["prompt"]
+    assert fixtures.records.Records.from_dir(harness.project).work_items()[0]["status"] == "applied"
     history = await harness.env.client.get_workflow_handle(f"{harness.queue}-outline-1").fetch_history()
     scheduled = [event.activity_task_scheduled_event_attributes for event in history.events
                  if event.HasField("activity_task_scheduled_event_attributes")]
@@ -334,7 +334,7 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
     before = owner_page({"auth": "auth"})
-    direction(harness.repo, "D-3", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-003", "outline_revise", "confirmed")
     head = git(harness.repo, "rev-parse", "HEAD")
     # The failed outline is valid as an edit to line 1, but its new links are broken.
     missing = [f"absent-spec-file-with-long-name-{n:02}.md" for n in range(16)]
@@ -363,18 +363,18 @@ async def test_exact_scoped_correction_survives_bounded_remaining_work_summary(h
 
 @pytest.mark.parametrize("explicit", [False, True])
 async def test_outline_directions_default_to_applied_unless_explicitly_declined(harness, explicit):
-    direction(harness.repo, "D-1", "outline_revise", "confirmed")
-    direction(harness.repo, "D-2", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-001", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-002", "outline_revise", "confirmed")
     harness.providers.omit_directive_report = not explicit
-    harness.providers.declined_directives = {"D-1/D1"}
+    harness.providers.declined_directives = {"결정-001/D1"}
     async with harness.worker():
         result = await harness.outline()
     assert (result["status"], result["outcome"], result["segments"]) == (
         "outlined", "return_to_director" if explicit else "complete", 1,
     )
     assert result["failures"] == []
-    assert result["unapplied_directions"] == (["D-1"] if explicit else [])
-    assert [row["status"] for row in specs.parse_directions(harness.project)] == [
+    assert result["unapplied_directions"] == (["결정-001"] if explicit else [])
+    assert [row["status"] for row in fixtures.records.Records.from_dir(harness.project).work_items()] == [
         "confirmed" if explicit else "applied", "applied",
     ]
     [evaluated] = harness.records("RunEvaluation")
@@ -384,7 +384,7 @@ async def test_outline_directions_default_to_applied_unless_explicitly_declined(
 
 @pytest.mark.parametrize("blocking", [False, True])
 async def test_only_blocking_outline_question_stops_round(harness, blocking):
-    direction(harness.repo, "D-1", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-001", "outline_revise", "confirmed")
     harness.providers.outline_question = blocking
     harness.providers.nonblocking_question = not blocking
     async with harness.worker():
@@ -392,9 +392,9 @@ async def test_only_blocking_outline_question_stops_round(harness, blocking):
     assert (result["status"], result["outcome"], result["segments"]) == (
         ("needs_human", "return_to_director", 1) if blocking else ("outlined", "complete", 1)
     )
-    assert result["question_ids"] == ["Q-1"] and result["questions"][0]["blocking"] is blocking
-    assert specs.parse_questions(harness.project)[0]["blocking"] is blocking
-    assert specs.parse_directions(harness.project)[0]["status"] == ("confirmed" if blocking else "applied")
+    assert result["question_ids"] == ["결정-002"] and result["questions"][0]["blocking"] is blocking
+    assert fixtures.read_story(harness.project, 2).blocking is blocking
+    assert fixtures.records.Records.from_dir(harness.project).work_items()[0]["status"] == ("confirmed" if blocking else "applied")
     assert harness.records("RemainingWork") == []
     assert any(n.node == "outline_check" for n, _ in harness.notices) is not blocking
     assert all(n.node != "workflow" for n, _ in harness.notices)
@@ -406,16 +406,16 @@ async def test_outline_prompt_preserves_existing_ac_verify_and_shows_evidence_re
     root.mkdir()
     harness.repo = project(root, ["auth"])
     harness.project = harness.repo / "demo"
-    legacy_cycle(harness.repo, 1, "D-2", features={"auth": {
+    legacy_cycle(harness.repo, 1, "승인-2", features={"auth": {
         "result": "budget_exhausted", "reviews": 5, "findings": [], "branch": "wt/demo/auth-c1",
         "commit": "", "workflow_id": "pf-demo-c1-f-auth", "evidence_requests": ["src/handler.py"],
     }})
     # A later cycle under the same approval must not hide the earlier request.
-    legacy_cycle(harness.repo, 2, "D-2", features={"auth": {
+    legacy_cycle(harness.repo, 2, "승인-2", features={"auth": {
         "result": "budget_exhausted", "reviews": 5, "findings": [], "branch": "wt/demo/auth-c2",
         "commit": "", "workflow_id": "pf-demo-c2-f-auth",
     }})
-    direction(harness.repo, "D-3", "outline_revise", "confirmed")
+    direction(harness.repo, "결정-003", "outline_revise", "confirmed")
     feature = harness.project / "spec/기능/1-auth/REQ-100-기본-요구.md"
     before = feature.read_bytes()
     async with harness.worker():
@@ -431,7 +431,7 @@ async def test_outline_source_pin_creates_snapshot_and_populates_evidence_map(ha
     put(harness.repo, "target/handler.py", "def run():\n    return True\n")
     sha = commit(harness.repo, "target/handler.py")
     source = {"repo": str(harness.repo), "commit": sha, "paths": ["target"]}
-    harness.providers.sources = {"auth": ["target/handler.py", "demo/brief.md", "../untrusted"], "ghost": ["target/handler.py"]}
+    harness.providers.sources = {"auth": ["target/handler.py", "demo/결정/결정-000-처음-요청.md", "../untrusted"], "ghost": ["target/handler.py"]}
     await activities.run_outline(OutlineActivityInput(harness.queue, "demo", str(harness.repo), source=source,
                                                            admitted_commit=sha))
     prompt = harness.providers.calls[0]["prompt"]
@@ -453,15 +453,12 @@ async def test_outline_blocking_question_and_owner_adr_reach_next_outline(harnes
     harness.providers.outline_question = True
     async with harness.worker():
         first = await harness.outline()
-        assert first["question_ids"] == ["Q-1"] and harness.mode() == "INTERVIEW"
-        question = harness.project / "questions/Q-1.md"
-        question.write_text(question.read_text().replace("status: open", "status: answered").replace("answer: null", "answer: 사용자입니다"))
-        put(harness.repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 답변\ndecision: 읽는 사람은 사용자 한 명입니다.\n"
-            "consequences: 반영\nsource_question: questions/Q-1.md\n---\n# ADR-1: 사용자\n")
-        commit(harness.repo, "demo/questions/Q-1.md", "demo/decisions/ADR-1.md")
+        assert first["question_ids"] == ["결정-001"] and harness.mode() == "INTERVIEW"
+        answered = fixtures.answer_question(harness.project, 1, words=["사용자입니다"], decision="읽는 사람은 사용자 한 명입니다.")
+        commit(harness.repo, answered.relative_to(harness.repo).as_posix())
         harness.providers.outline_question = False
         assert (await harness.outline(2))["status"] == "outlined"
-    assert "Owner answer: 사용자입니다\nDecision: 읽는 사람은 사용자 한 명입니다." in harness.providers.calls[-1]["prompt"]
+    assert "> 사용자입니다\n\n## 결정\n읽는 사람은 사용자 한 명입니다." in harness.providers.calls[-1]["prompt"]
 
 
 async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_ready(harness):
@@ -472,13 +469,13 @@ async def test_parent_integrated_review_binds_pins_and_contracts_and_drives_read
         feature = harness.repo / name
         feature.write_text(feature.read_text() + "\n- AC-100-1: 성공합니다.\n  - Verify: 테스트\n")
         commit(harness.repo, name)
-        direction(harness.repo, "D-2", "outline_approve", "confirmed")
+        direction(harness.repo, "결정-002", "outline_approve", "confirmed")
         harness.providers.wrong_digest_echo = True
         assert harness.mode() == "CYCLE"
         result = await harness.cycle()
     assert result["gate"] == {"ready": True, "failures": []}
     assert result["decision"] == "converged" and harness.mode() == "READY"
-    assert "`READY`" in (harness.project / "STATUS.md").read_text()
+    assert "검토 요청 가능" in (harness.project / "현재-상태.md").read_text()
     recorded = specs.parse_cycles(harness.project)[0]
     assert result["integrated"] == recorded["integrated"]
     assert recorded["digest"] == gate.spec_digest(harness.project)
@@ -500,7 +497,7 @@ async def test_integrated_provider_checks_exact_input_and_echoes_pins(harness, t
     put(repo, "src/handler.py", "def run():\n    return True\n")
     sha = commit(repo, "src/handler.py")
     source = {"repo": str(repo), "commit": sha, "paths": ["src"]}
-    prep = await activities.prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-2", source=source), root=root)
+    prep = await activities.prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "승인-2", source=source), root=root)
     params = IntegratedReviewActivityInput(
         "wf-pinned-review", "demo", str(repo), 1, gate.spec_digest(repo / "demo"), sha,
         pins=prep["pins"], source=prep["source"],
@@ -517,7 +514,7 @@ async def test_integrated_provider_checks_exact_input_and_echoes_pins(harness, t
     assert result["pins"] == params.pins and result["digest"] == params.digest
     assert "digest mismatch" in harness.providers.corrections[0]
 
-    put(repo, "demo/brief.md", "# 바뀐 목표\n")
+    fixtures.story(repo / "demo", 1, decision="검토중 바뀐 결정")
     with pytest.raises(ValueError, match="uncommitted changes"):
         await activities.run_integrated_review(params, root=root)
     assert len(harness.providers.calls) == 1
@@ -532,7 +529,7 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
     graph = spec_graph.build(dict(specs._snapshot(harness.project)))
     basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
                                    decisions={}, source_commit="", evidence=[])
-    legacy_cycle(harness.repo, 1, "D-2", merged=["auth"], features={"auth": {
+    legacy_cycle(harness.repo, 1, "승인-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1",
         "commit": head, "verified_commit": head, "basis": basis, "workflow_id": "pf-demo-1-f-auth",
     }})
@@ -542,6 +539,6 @@ async def test_integrated_outline_finding_stops_cycle_with_no_feature_work(harne
     assert result["detail"]["skipped"] and not harness.child.inputs
     assert (result["decision"], result["stop_reason"]) == ("stop", "outline")
     assert harness.mode() == "INTERVIEW"
-    assert "세션 규칙" in (harness.project / "STATUS.md").read_text()
+    assert "세션 규칙" in (harness.project / "현재-상태.md").read_text()
     assert any("상세 작성 생략" in text for _, text in harness.notices)
     assert [call["role"] for call in harness.providers.calls] == ["spec_macro_review"]

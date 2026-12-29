@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import record_tree as fixtures
 
 from productforge import spec_v2_activities as v2act
 from productforge.config import results_dir
@@ -60,7 +61,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def _init_v2_specs_repo(
-    repo: Path, project: str = "demo", features: list[str] | None = None
+    repo: Path, project: str = "demo", features: list[str] | None = None, *, approved=True
 ) -> Path:
     features = features or ["auth", "search"]
     repo.mkdir(parents=True, exist_ok=True)
@@ -69,28 +70,17 @@ def _init_v2_specs_repo(
     _git(repo, "config", "user.email", "test@example.invalid")
 
     proj = repo / project
-    (proj / "directions").mkdir(parents=True)
-    (proj / "brief.md").write_text("# 개요\n사용자 친화적인 데모 앱입니다.\n", encoding="utf-8")
+    fixtures.story(proj, 0, situation="사용자 친화적인 데모 앱입니다.")
 
     write_spec(proj, spec_tree({
         fid: (lo, lo + 99, f"# REQ-{lo}: {fid} 기본 동작\n- AC-{lo}-1: 정상 동작한다.\n  - Verify: `true`\n")
         for lo, fid in zip(range(100, 100 * len(features) + 1, 100), features)
     }, title=project))
-    (proj / "directions" / "D-1.md").write_text(
-        "---\nkind: outline_revise\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:00:00Z\n---\n"
-        "## User words\n검색 기능을 추가해 주세요.\n\n## Directives\n- D1: 검색 기능을 기능 지도에 추가한다.\n",
-        encoding="utf-8",
-    )
-    (proj / "directions" / "D-2.md").write_text(
-        "---\nkind: outline_approve\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:01:00Z\n---\n"
-        "## User words\n개요 좋습니다.\n\n## Directives\n",
-        encoding="utf-8",
-    )
-    (proj / "directions" / "D-3.md").write_text(
-        "---\nkind: adjust\nstatus: queued\nrecorded_by: blacksmith\ndate: 2026-12-04T00:02:00Z\n---\n"
-        "## User words\n빈 검색어는 빈 목록을 반환해 주세요.\n\n## Directives\n- D1: 빈 검색어 입력 시 빈 목록을 반환한다.\n",
-        encoding="utf-8",
-    )
+    fixtures.story(proj, 1, status="반영됨", words=["검색 기능을 추가해 주세요."], tasks=[fixtures.records.REOPEN])
+    if approved:
+        fixtures.approval(proj, 2, date="2026-12-04T00:01:00Z", words="개요 좋습니다.")
+    fixtures.story(proj, 3, status="반영-기다림", words=["빈 검색어는 빈 목록을 반환해 주세요."],
+                    tasks=["빈 검색어 입력 시 빈 목록을 반환한다."])
 
     _git(repo, "add", "--", project)
     _git(repo, "commit", "-m", "init v2 specs")
@@ -102,7 +92,10 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:
     root = tmp_path / "repo"
-    wt = _init_v2_specs_repo(tmp_path / "specs-wt")
+    wt = _init_v2_specs_repo(tmp_path / "specs-wt", approved=False)
+    story = fixtures.story(wt / "demo", 1, status="반영-기다림", words=["검색 기능을 추가해 주세요."], tasks=[fixtures.records.REOPEN])
+    _git(wt, "add", "--", str(story.relative_to(wt)))
+    _git(wt, "commit", "-m", "Reopen Outline")
 
     # 1. outline -> spec_draft_full
     outline_res_dir = results_dir("wf-outline-1", root=root)
@@ -115,7 +108,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
                     "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/2-search/REQ-200-search-기본-동작.md"],
                     "needs_human": False,
                     "questions": [],
-                    "directives_applied": [{"directive": "D-1/D1", "applied": True, "note": "반영 완료"}],
+                    "directives_applied": [{"directive": "결정-001/D1", "applied": True, "note": "반영 완료"}],
                     "proposals": [],
                 }
             ),
@@ -131,7 +124,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
             worktree=str(wt),
             round=1,
             attempt=1,
-            directions=["D-1"],
+            directions=["결정-001"],
             admitted_commit=base,
         ),
         hc=hc_outline,
@@ -142,8 +135,8 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
     outline_prompt = (
         root / "States" / "Operations" / "productforge" / "runs" / "wf-outline-1" / "prompts" / "outline_r1.md"
     ).read_text(encoding="utf-8")
-    assert "- D-1/D1: 검색 기능을 기능 지도에 추가한다." in outline_prompt
-    assert "D-1/D1: D1:" not in outline_prompt
+    assert "- 결정-001/D1: 개요 다시 조정" in outline_prompt
+    assert "결정-001/D1: D1:" not in outline_prompt
     base_sha = await head_commit(wt)
     detail_res_dir = results_dir("wf-cycle-1", root=root)
 
@@ -231,14 +224,14 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     assert wt_retry["created"] is False and wt_retry["reconciled"] is True
 
     # commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
-    (specs_repo / "demo" / "STATUS.md").write_text("# 상태\n", encoding="utf-8")
+    (specs_repo / "demo" / "현재-상태.md").write_text("# 상태\n", encoding="utf-8")
     (specs_repo / "demo" / "spec" / "용어.md").write_text("# dirty\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="outside demo/spec/"):
         await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
     _git(specs_repo, "checkout", "--", "demo/spec/용어.md")
 
     rec_ok = await commit_v2_record_changes(specs_repo, "demo", label="cycle-records", round_num=1)
-    assert rec_ok["committed"] is True and rec_ok["files"] == ["demo/STATUS.md"]
+    assert rec_ok["committed"] is True and rec_ok["files"] == ["demo/현재-상태.md"]
 
     # 5. write_spec_questions_activity deduplicates on retry.
     q = {"requirement": "REQ-100", "text": "세션 만료 시간은?", "blocking": True, "raised_by": "spec_issue_finder"}
@@ -248,21 +241,18 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     second_q = await write_spec_questions_activity(
         WriteQuestionsInput(worktree=str(specs_repo), project="demo", questions=[q])
     )
-    assert first_q == {"question_ids": ["Q-1"], "has_blocking": True}
-    assert second_q == {"question_ids": ["Q-1"], "has_blocking": True}
-    assert list((specs_repo / "demo" / "questions").glob("Q-*.md")) == [specs_repo / "demo" / "questions" / "Q-1.md"]
+    assert first_q == {"question_ids": ["결정-004"], "has_blocking": True}
+    assert second_q == {"question_ids": ["결정-004"], "has_blocking": True}
+    waiting = fixtures.records.Records.from_dir(specs_repo / "demo").blocking()
+    assert [(story.id, story.words) for story in waiting] == [("결정-004", ())]
 
 
 @pytest.mark.asyncio
 async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: Path) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
     # Reopen Outline (D-4) and add a 3rd feature to 개요.md without creating its file.
-    (repo / "demo/directions/D-4.md").write_text(
-        "---\nkind: outline_revise\nstatus: confirmed\nrecorded_by: blacksmith\ndate: 2026-12-04T00:05:00Z\n---\n"
-        "## User words\n알림 기능 추가.\n\n## Directives\n- D1: 알림 기능을 추가한다.\n",
-        encoding="utf-8",
-    )
-    _git(repo, "add", "--", "demo/directions/D-4.md")
+    path = fixtures.story(repo / "demo", 4, status="반영-기다림", words=["재조정합니다."], tasks=[fixtures.records.REOPEN])
+    _git(repo, "add", "--", str(path.relative_to(repo)))
     _git(repo, "commit", "-m", "reopen outline")
     outline_path = repo / "demo/spec/개요.md"
     outline_text = outline_path.read_text(encoding="utf-8").replace(

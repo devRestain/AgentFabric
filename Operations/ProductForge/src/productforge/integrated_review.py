@@ -100,7 +100,7 @@ def _validate_review_directions(
         if resolved_layout is not None:
             return resolved_layout.feature_of_path(path)
         parts = path.removeprefix("spec/").split("/")
-        return parts[1] if len(parts) >= 3 and parts[0] == "features" else None
+        return parts[1] if len(parts) >= 3 and parts[0] == spec_layout.FEATURES_DIR else None
 
     def cite(row: dict, where: str) -> None:
         path, heading = row["path"], row["heading"]
