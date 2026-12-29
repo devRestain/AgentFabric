@@ -246,6 +246,11 @@ def test_classify_trust_dialog_variants() -> None:
         " ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel",
     ) == ["down", "enter"]
     assert classify_trust_dialog(
+        st_perm,
+        " Trust this repository?\n /tmp/x\n Files here can run code without asking. Learn more\n"
+        " ❯ No, exit\n   Yes, I trust this repository\n enter to confirm · esc to cancel",
+    ) == ["down", "enter"]
+    assert classify_trust_dialog(
         PaneStatus(app="antigravity", state="blocked", kind="permission", msg=""),
         "Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit",
     ) == ["enter"]
