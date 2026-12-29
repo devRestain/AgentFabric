@@ -65,6 +65,26 @@ async def test_shared_commit_survives_lost_response_and_merges_exact_candidate_f
 
 
 @pytest.mark.asyncio
+async def test_merge_invalidates_a_reused_pass_if_shared_terms_change_its_basis(tmp_path, monkeypatch):
+    from productforge import spec_graph, spec_graph_inputs, spec_scope
+
+    repo = project(tmp_path, ["auth"])
+    path = "demo/spec/용어.md"
+    params = inputs(repo, "spec/용어.md")
+    files, adrs = spec_graph_inputs.committed(repo, "demo", params.base_commit)
+    graph = spec_graph_inputs.inputs(files, adrs, "demo").build()
+    basis = spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, "auth"),
+                                    decisions={}, source_commit="", evidence=[])
+    pane(monkeypatch, lambda cwd: put(cwd, path, (cwd / path).read_text().replace("| 기능 |", "| 기능 |", 1)
+                                    .replace("| 기능 |", "| 기능 | 새 뜻 ", 1)))
+    candidate = (await spec_shared.run_shared_repair(params, root=tmp_path))["commit"]
+    result = await merge_passed_features_activity(MergePassedFeaturesInput(
+        str(repo), "demo", 1, base_commit=params.base_commit, shared_commit=candidate, prior_bases={"auth": basis},
+    ))
+    assert result["stale_passes"] == ["auth"]
+
+
+@pytest.mark.asyncio
 async def test_merge_refuses_moved_parent_before_integrating_shared_commit(tmp_path, monkeypatch):
     repo = project(tmp_path, ["auth"])
     path = "demo/spec/용어.md"

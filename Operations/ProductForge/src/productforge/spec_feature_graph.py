@@ -64,23 +64,22 @@ class OutlineCheckInput:
     contract_references: ContractReferences | None = None
     scope_ref: str = ""
     base_commit: str = ""  # the Work's start; words added since then are checked against the terms
+    draft: bool = False
 
 
 @dataclass
 class CommitV2SpecInput:
-    """Activity input for committing revision 2 spec edits (`outline` or `detail`)."""
+    """Activity input for committing Outline edits."""
 
     worktree: str
     project: str
-    mode: str  # "outline" | "detail"
     node: str
     round: int
-    base_commit: str = ""
-    previous_cycle_commit: str = ""
     scope: dict[str, Any] = field(default_factory=dict)
     spec_adds: list[str] = field(default_factory=list)
     admitted_commit: str = ""
     discard: bool = False
+    slice_plan: dict | None = None
 
 
 @dataclass
@@ -94,6 +93,7 @@ class CommitFeatureSpecInput:
     cycle: int
     round: int = 0  # review round of a `fix`; 0 = none
     workspace: str = ""  # the node's working folder (its `work/` directory is inspected)
+    terms_commit: str = ""
     discard: bool = False  # check scope, but copy and commit nothing
     scope: dict[str, Any] = field(default_factory=dict)  # optional focused/micro plan for cumulative edit check
 
@@ -140,6 +140,7 @@ class CommitV2RecordsInput:
     label: str
     round: int
     expected_parent: str = field(default="", metadata={"omit_empty": True})
+    keep_draft: bool = False
 
 
 class ComposeFeatureSummary(TypedDict):
@@ -242,6 +243,7 @@ class MergePassedFeaturesInput:
     cycle: int
     candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
+    prior_bases: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     decisions: dict[str, dict[str, str]] = field(default_factory=dict)
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
@@ -288,6 +290,7 @@ class IntegratedReviewActivityInput:
     base_contract_commit: str = field(default="", metadata={"omit_empty": True})
     final_review: bool = field(default=False, metadata={"omit_empty": True})
     full_read: bool = field(default=False, metadata={"omit_empty": True})
+    terms_commit: str = field(default="", metadata={"omit_empty": True})
     decided: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
 
 
@@ -618,6 +621,7 @@ async def _commit_feature_after_writer(
             cycle=int(state["cycle"]),
             round=round_num,
             workspace=str(state.get("workspace", "")),
+            terms_commit=state.get("terms_commit", ""),
             discard=discard,
             scope=dict(state.get("scope") or {}),
         ),

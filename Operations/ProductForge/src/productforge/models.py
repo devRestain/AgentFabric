@@ -166,6 +166,7 @@ class SpecFeatureInput:
     defines: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     defined_elsewhere: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     feature_dir: str = field(default="", metadata={"omit_empty": True})
+    terms_commit: str = field(default="", metadata={"omit_empty": True})
 
 
 class SpecFeatureState(TypedDict):
@@ -178,6 +179,7 @@ class SpecFeatureState(TypedDict):
     worktree: str
     branch: str
     base_commit: str
+    terms_commit: str
     review_budget: int
     issue_cap: int
     reviews: int

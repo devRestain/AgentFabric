@@ -416,7 +416,7 @@ async def load_context(
     for content in tree.values():
         content.decode("utf-8")
     before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
-    terms = await asyncio.to_thread(project_terms.read, wt, project, base)
+    terms = await asyncio.to_thread(project_terms.read, wt, project, state.get("terms_commit") or base)
     prefix = feat.prefix
     view = await asyncio.to_thread(spec_graph_inputs.feature_view, before, wt, project, base, fid, tree,
                                    state.get("references", ()))
@@ -435,8 +435,6 @@ async def load_context(
                 *(f"spec/{prefix}기준/: Define {name!r} as `코드 이름:` in a 기준 file. This task assigns its definition to this feature."
                   for name in state.get("defines", ()) if name not in graph.defined_names),
                 *(failure for failure in changes if failure.startswith(f"spec/{prefix}"))]
-    failures.extend(project_terms.added_failures(before, {
-        **before, **{prefix + name: content for name, content in tree.items()}}))
     structure = [{"severity": "high", "requirement": "none", "kind": "gate",
                   "text": _STRUCTURE_PREFIX + failure.replace(f"spec/{prefix}", "work/")} for failure in failures]
 
@@ -455,11 +453,11 @@ async def load_context(
                             wanted_spec.add(lnode.path)
         staged_tree = {name: raw for name, raw in tree.items()
                        if name == doc_rel or f"{prefix}{name}" in wanted_spec}
-        deps = spec_graph.feature_dependencies(graph, fid, for_basis=False, req_ids=target_reqs)
+        deps = spec_graph.feature_dependencies(graph, fid, req_ids=target_reqs)
         source_paths = sorted(wanted_spec)
     else:
         staged_tree = dict(tree)
-        deps = spec_graph.feature_dependencies(graph, fid, for_basis=False)
+        deps = spec_graph.feature_dependencies(graph, fid)
         source_paths = None
 
     graph_files = {"outline.md": spec_graph.outline(graph)}
@@ -2151,6 +2149,7 @@ async def commit_feature_spec_changes(
     workspace: str | Path,
     discard: bool = False,
     scope: Mapping[str, Any] | None = None,
+    terms_commit: str = "",
 ) -> dict[str, Any]:
     """Verify `work/`, make the feature directory of the feature worktree match it and commit."""
     validate_project_id(project)
@@ -2209,6 +2208,13 @@ async def commit_feature_spec_changes(
     if discard or not changed:
         return {**unchanged, "changed": changed, "discarded": discard and changed}
 
+    pinned = await asyncio.to_thread(project_terms.read, wt, project, terms_commit or head_before)
+    prefix = feat.directory + "/"
+    failures = project_terms.added_failures({prefix + p: raw for p, raw in committed_before.items()},
+                                          {prefix + p: raw for p, raw in files.items()}, pinned=pinned)
+    if failures:
+        return _scope_violation_commit_result(head_before, "\n".join(failures), [])
+
     await asyncio.to_thread(_apply_feature_tree, wt / directory, files)
     # `-A` stages deletions too; the status check above limits what the directory can contribute.
     code, out, err = await _run_git(wt, "add", "-A", "--", directory)
@@ -2243,6 +2249,7 @@ async def commit_feature_spec_activity(params: CommitFeatureSpecInput) -> dict[s
             workspace=params.workspace,
             discard=params.discard,
             scope=params.scope,
+            terms_commit=params.terms_commit,
         )
     except ValueError as exc:
         _fail_fast(exc)

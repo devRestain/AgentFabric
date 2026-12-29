@@ -5,6 +5,7 @@ import pytest
 from productforge import specs, status
 from productforge.gate import spec_digest
 from spec_tree import owner_page
+from test_modes import approved as commit_approval
 from test_spec_v2_workflows import commit, git, project as init_git_project
 from test_specs import (
     STAMP, cycle_record, decision, direction, extended_cycle_record, make_project, question, write, write_cycle,
@@ -18,7 +19,7 @@ SECTIONS = ["현재 단계", "Outline 승인", "기능 목록", "사이클 결�
 
 def full_project(root):
     project = make_project(root)
-    direction(project, 1, "outline_approve")
+    commit_approval(project)
     write_cycle(project, 1)
     record = cycle_record(2, results={"save-note": "conflict"})
     record["detail"]["changed_features"] = ["save-note"]
@@ -66,7 +67,7 @@ def test_full_summary_is_korean_and_complete(tmp_path):
 
 def test_status_replays_open_directions_and_shows_latest_goals_deferrals_and_budget(tmp_path):
     project = make_project(tmp_path)
-    direction(project, 1, "outline_approve")
+    commit_approval(project)
     digest = spec_digest(project)
     feature = "search"
     path = "spec/features/1-검색/REQ-100-제목으로-찾기.md"
@@ -267,7 +268,7 @@ def test_merged_detail_pass_and_queued_adjustment_progress(tmp_path):
 ])
 def test_pr_states(tmp_path, pr, label, mode):
     project = make_project(tmp_path)
-    direction(project, 1, "outline_approve")
+    commit_approval(project)
     text = render(project, pr=pr)
     assert label in section(text, "명세 PR") and f"(`{mode}`)" in text
 

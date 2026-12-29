@@ -11,13 +11,13 @@ import json
 from pathlib import Path
 import sys
 
-from productforge import registry, spec_graph_inputs, spec_layout, spec_scope
+from productforge import registry, spec_admission, spec_graph_inputs, spec_layout, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
 from productforge.integration_plan import USAGE_LIMITED, open_directions
 from productforge.source_pin import _git
 from productforge.specs import (
-    _ordinary_text, _utc, current_outline_approval, final_review_gap, git_blob_id, last_outline_approval, parse_cycles,
+    _ordinary_text, _utc, final_review_gap, git_blob_id, parse_cycles,
     parse_decisions, parse_directions, parse_questions, queued_adjustments,
 )
 
@@ -66,13 +66,21 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if spec.is_symlink() or outline.is_symlink() or (spec.is_dir() and any(p.is_symlink() for p in spec.rglob("*"))):
         raise ValueError("spec/ must not contain symbolic links")
 
-    last_approval = last_outline_approval(directions)
-    approved_n = last_approval["n"] if last_approval else 0
-    # A revision recorded after the approval means the current outline is not approved.
-    approval = current_outline_approval(directions)
+    pin = _git(specs_root, "rev-parse", "--verify", "HEAD") if project_dir.exists() else None
+    approval = None
+    if pin and not pin.returncode:
+        tree = spec_admission._ProjectTree(specs_root, project, pin.stdout.decode().strip(), missing_ok=True)
+        try:
+            approval = spec_admission.require_approved_outline(tree)
+        except spec_admission.OutlineApprovalRequired:
+            pass
+    approved_n = approval["n"] if approval else 0
+    if approval and (not outline.is_file() or outline.read_bytes() != approval["outline"]):
+        approval = None
     from productforge.slice_plan import pending_outlines
 
-    pending = [item for item in pending_outlines(directions) if item["n"] > approved_n]
+    pending = [item for item in pending_outlines(directions)
+               if item["n"] > approved_n and (not approval or item["status"] == "confirmed")]
     queued = queued_adjustments(directions)
     latest = cycles[-1] if cycles else None
     under = latest if latest and approval and latest["outline_approval"] == approval["id"] else None
@@ -97,7 +105,7 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if blocking:
         return result("INTERVIEW", "interview", "Unanswered blocking questions: " + ", ".join(blocking))
 
-    if not pending and not queued:
+    if not pending and not queued and (approval or not outline.exists()):
         if pr["state"] == "open" and not pr["draft"]:
             return result("PENDING", "wait_for_approval", "Spec PR is ready for review and not merged")
         if pr["state"] == "merged":
@@ -128,11 +136,8 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
     if outline_stop and not under["detail"]["outline_proposals"]:
         # The owner answered without a page revision, so the approved page stays and the Cycle can go on.
         asked = {row.get("question_id") for row in open_directions(cycles).values() if row["outline"]}
-        approved_at = under["integrated"].get("pins", {}).get("outline_commit")
-        if approved_at and asked and asked <= {item["id"] for item in questions if item["status"] == "answered"}:
-            blob = _git(specs_root, "cat-file", "blob", f"{approved_at}:{project}/spec/{spec_layout.OUTLINE_PATH}")
-            page_kept = blob.returncode == 0 and blob.stdout == outline.read_bytes()
-    if approval is None or (outline_stop and not page_kept):
+        page_kept = bool(asked) and asked <= {item["id"] for item in questions if item["status"] == "answered"}
+    if approval is None or (outline_stop and not page_kept) or pending:
         if outline_stop:
             reason = f"C-{under['cycle']} stopped on an outline-level finding"
         elif pending:

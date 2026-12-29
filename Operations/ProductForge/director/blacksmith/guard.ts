@@ -141,20 +141,29 @@ function bashDecision(command: string, cwd: string, frozen?: string): { reason: 
 
 const workDispatch = /productforge\.(?:work["']?\s+start|admission["']?\s+admit|build_plan["']?\s+(?:advance|authorize)|outline_change["']?\s+apply)\b/;
 
-// The launcher names the project and its Specs repository. The project branch holds the current terms.
+// Cache only a successfully parsed blob, never the permission to run without terms.
+let validTerms: { key: string; terms: string } | undefined;
 function projectTerms(): { terms?: string; missing?: string } {
-  const { PF_PROJECT: project, PF_SPECS: specs } = process.env;
+  const { PF_PROJECT: project, PF_SPECS: specs, PF_PYTHON: python } = process.env;
   if (!project || !specs) return { missing: "blacksmith: PF_PROJECT and PF_SPECS are not set; start this session with the blacksmith launcher" };
   const git = (...args: string[]) => spawnSync("git", ["-C", specs, ...args], { encoding: "utf8", timeout: 10_000 });
   const branch = `refs/heads/${project}`;
   const known = git("rev-parse", "--verify", "--quiet", branch);
-  if (known.status === 1) return {};  // The project has no branch yet, so no approved Outline either.
-  const found = git("cat-file", "blob", `${branch}:${project}/spec/용어.md`);
-  if (found.status === 0 && found.stdout.trim()) return { terms: found.stdout.trim() };
-  const approved = git("grep", "-q", "^kind: outline_approve", branch, "--", `${project}/directions`);
-  if (known.status === 0 && approved.status === 1) return {};
-  return { missing: `blacksmith: cannot read ${project}/spec/용어.md on branch ${project} in ${specs}. ` +
-    "The project has an approved Outline, so writing and starting Work are blocked until its terms can be read. Tell the owner." };
+  if (known.status === 1) { validTerms = undefined; return {}; }
+  const pin = known.stdout?.trim();
+  const blob = pin && git("rev-parse", "--verify", "--quiet", `${pin}:${project}/spec/용어.md`).stdout?.trim();
+  const key = `${specs}:${project}:${blob}`;
+  if (blob && validTerms?.key === key) return validTerms;
+  validTerms = undefined;
+  if (pin && python) {
+    const read = spawnSync(python, ["-P", "-c", "from productforge.terms import read_for_outline; import sys; print(read_for_outline(*sys.argv[1:]).text)",
+                                   specs, project, pin], { encoding: "utf8", timeout: 10_000 });
+    if (read.status === 0) {
+      const terms = read.stdout.trim();
+      return terms ? (validTerms = { key, terms }) : {};
+    }
+  }
+  return { missing: `${project}/spec/용어.md를 읽을 수 없어 편집과 작업 시작을 막았습니다. 용어 문서를 확인해 주세요.` };
 }
 
 export default function (pi: ExtensionAPI) {

@@ -33,7 +33,7 @@ Start with YAML front matter `tags: [층/outline]`. The owner reads the Outline 
 2. For each owner decision, add `### 소유자가 정하는 것: <이름>`: how the owner learns of it and what each choice leads to, including declining. For three or more choices, use a list (`- **보류:** ...`), stating any shared non-approval outcome once outside the bullets.
 3. For failures and exceptions, add `### 문제가 생기면` with one bullet per response (`- **받는 도중에 끊겼다면,** ...`). Failures that end the same way for the owner share a bullet and one plain name; failures that need different responses never do.
 
-Order 2 and 3 as needed, and omit either when empty. Give every decision, situation and scope item a distinct name. When a chapter is renumbered, update every `근거: Outline <n>장` line in REQ files.
+Order 2 and 3 as needed, and omit either when empty. Give every decision, situation and scope item a distinct name. Keep chapter numbers; the detail Cycle checks that requirements cite new chapters.
 
 **Depth.** For every sentence ask: *if this were different, would the owner want to change the product?* If not, it belongs to a feature document, however true or carefully decided it is. Keep:
 

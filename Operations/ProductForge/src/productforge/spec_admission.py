@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 
 from operationkit import core
-from productforge import gate, integration_plan, registry, slice_plan, source_pin, spec_boundary, spec_layout, spec_scope, specs
+from productforge import gate, integration_plan, registry, slice_plan, spec_boundary, spec_layout, spec_scope, specs
 from productforge.models import OPERATION_ID
-from productforge.source_pin import REGULAR_FILE_MODES, _git
+from productforge.source_pin import REGULAR_FILE_MODES, _git, _text
 
 OUTLINE = f"spec/{spec_layout.OUTLINE_PATH}"
 
@@ -218,25 +218,53 @@ class OutlineApprovalRequired(ValueError):
     """The Director must obtain a new approval before a Cycle or BUILD."""
 
 
-def approved_at(tree: _ProjectTree) -> str:
-    """Return the commit of the last Outline approval up to the tree's commit, or "" if none."""
-    last = specs.last_outline_approval(project_directions(tree))
-    return source_pin.changed_at(tree.repo, tree.pin, f"{tree.project}/directions/{last['id']}.md") if last else ""
+def approved_outline(tree: _ProjectTree, *, before: int | None = None, historical: bool = False) -> dict | None:
+    """Resolve the approval and its bytes at the first confirmation, never a later record edit."""
+    from productforge.outline_change import sentence_change
 
-
-def approved_outline(tree: _ProjectTree) -> bytes | None:
-    if not (commit := approved_at(tree)):
-        return None
-    approved = _ProjectTree(tree.repo, tree.project, commit)
-    return approved.blob(OUTLINE) if OUTLINE in approved.files else None
+    for row in reversed(project_directions(tree)):
+        if before is not None and row["n"] >= before:
+            continue
+        if row["kind"] == "outline_revise" and row["status"] in {"confirmed", "applied"} and not historical:
+            plan = row.get("slice_plan")
+            if plan is None or OUTLINE in {*plan["spec_adds"], *(e["path"] for e in plan["spec_scope"]["edits"])}:
+                return None
+        if row["kind"] not in {"outline_approve", "outline_edit"} or row["status"] != "confirmed":
+            continue
+        name = f"directions/{row['id']}.md"
+        path = f"{tree.project}/{name}"
+        commits = _text(_git(tree.repo, "log", "--full-history", "--reverse", "--topo-order", "--format=%H",
+                            tree.pin, "--", path, check=True).stdout).splitlines()
+        for commit in commits:
+            found = _git(tree.repo, "cat-file", "blob", f"{commit}:{path}")
+            if found.returncode:
+                continue
+            record = specs._parse_direction(name, row["n"], specs._decode(name, found.stdout))
+            if record["status"] == "confirmed":
+                break
+        else:
+            continue
+        if record["kind"] not in {"outline_approve", "outline_edit"}:
+            continue
+        at = _ProjectTree(tree.repo, tree.project, commit)
+        raw = at.blob(OUTLINE) if OUTLINE in at.files else None
+        if record["kind"] == "outline_edit":
+            previous = approved_outline(at, before=row["n"])
+            try:
+                if not previous or previous["outline"] is None or sentence_change(previous["outline"], record) != raw:
+                    continue
+            except ValueError:
+                continue
+        return {**record, "commit": commit, "outline": raw}
+    return None
 
 
 def require_approved_outline(tree: _ProjectTree) -> dict:
     """Return the current approval; the tree must hold exactly the Outline it approved."""
-    approval = specs.current_outline_approval(project_directions(tree))
+    approval = approved_outline(tree)
     if approval is None:
         raise OutlineApprovalRequired("승인된 Outline이 없습니다. 지금의 Outline을 소유자에게 보여 주고 승인을 받으세요.")
-    if approved_outline(tree) != tree.blob(OUTLINE):
+    if approval["outline"] is None or OUTLINE not in tree.files or approval["outline"] != tree.blob(OUTLINE):
         raise OutlineApprovalRequired(f"지금의 Outline이 {approval['id']}에서 승인된 것과 다릅니다. "
                                       "지금의 Outline을 소유자에게 보여 주고 승인을 받으세요.")
     return approval
@@ -312,7 +340,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
     if unknown and (cycle or not plan or unknown - changed):
         raise ValueError(f"unknown feature(s) at the Specs pin: {sorted(unknown)}")
     if not cycle:
-        if specs.outline_locked(directions) and (not scope or OUTLINE in {edit["path"] for edit in scope["edits"]}):
+        if (not scope or OUTLINE in {edit["path"] for edit in scope["edits"]}) and approved_outline(tree):
             raise ValueError("승인된 Outline은 바꿀 수 없습니다. 문장 몇 개만 바꾸려면 outline_change를 쓰고, "
                              "더 크게 바꾸려면 Outline을 다시 조정한다는 지시를 먼저 확정하세요.")
         pending = [row["id"] for row in slice_plan.pending_outlines(directions) if row["status"] == "confirmed"]

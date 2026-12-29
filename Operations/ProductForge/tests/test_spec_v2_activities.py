@@ -230,31 +230,7 @@ async def test_git_scope_enforcement_and_idempotent_retries(
     )
     assert wt_retry["created"] is False and wt_retry["reconciled"] is True
 
-    # 3. detail commit rejects edits to spec/Outline.md and tracks changed_features via base_commit..HEAD.
-    (specs_repo / "demo" / "spec" / "Outline.md").write_text("# changed\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="features/<n>-<이름>/"):
-        await commit_v2_spec_changes(
-            specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-        )
-    _git(specs_repo, "checkout", "--", "demo/spec/Outline.md")
-
-    (specs_repo / "demo" / "spec" / "features" / "1-auth" / "REQ-100-auth-기본-동작.md").write_text(
-        "---\ntags: [층/요구사항]\n---\n# REQ-100: 인증 상세\n\n근거: Outline 1장\n\n- AC-100-1: 토큰 확인\n  - Verify: `true`\n",
-        encoding="utf-8",
-    )
-    det_commit = await commit_v2_spec_changes(
-        specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-    )
-    assert det_commit["committed"] is True
-    assert det_commit["changed_features"] == ["auth"]
-    # Retry after commit still reports changed_features from base_commit..HEAD!
-    det_retry = await commit_v2_spec_changes(
-        specs_repo, "demo", mode="detail", node="detail", round_num=1, base_commit=base_sha
-    )
-    assert det_retry["committed"] is False
-    assert det_retry["changed_features"] == ["auth"]
-
-    # 4. commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
+    # commit_v2_record_changes refuses any dirty file inside spec/ and commits outside spec/.
     (specs_repo / "demo" / "STATUS.md").write_text("# 상태\n", encoding="utf-8")
     (specs_repo / "demo" / "spec" / "용어.md").write_text("# dirty\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="outside demo/spec/"):
@@ -278,54 +254,6 @@ async def test_git_scope_enforcement_and_idempotent_retries(
 
 
 @pytest.mark.asyncio
-async def test_detail_commit_scope_is_the_feature_directory(tmp_path: Path) -> None:
-    repo = _init_v2_specs_repo(tmp_path / "specs")
-    base = await head_commit(repo)
-    auth = repo / "demo" / "spec" / "features" / "1-auth"
-
-    async def commit_detail(number: int) -> dict[str, Any]:
-        return await commit_v2_spec_changes(
-            repo, "demo", mode="detail", node="detail", round_num=number, base_commit=base
-        )
-
-    (auth / "기준").mkdir(exist_ok=True)
-    (auth / "기준" / "기준-1-01-토큰-규칙.md").write_text(
-        "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰 규칙\n\n토큰 규칙.\n", encoding="utf-8"
-    )
-    for name in ("1-auth.md", "REQ-100-auth-기본-동작.md"):
-        path = auth / name
-        path.write_text(path.read_text(encoding="utf-8") + "\n[토큰](기준/기준-1-01-토큰-규칙.md)\n", encoding="utf-8")
-    created = await commit_detail(1)
-    assert created["committed"] is True and created["changed_features"] == ["auth"]
-    assert sorted(created["files"]) == sorted([
-        "demo/spec/features/1-auth/1-auth.md",
-        "demo/spec/features/1-auth/REQ-100-auth-기본-동작.md",
-        "demo/spec/features/1-auth/기준/기준-1-01-토큰-규칙.md",
-    ])
-    (auth / "기준" / "기준-1-01-토큰-규칙.md").rename(auth / "기준" / "기준-1-01-토큰.md")
-    renamed = await commit_detail(2)
-    assert renamed["committed"] is True
-    assert _git(repo, "status", "--porcelain") == ""
-
-    for rel in (
-        "spec/Outline.md", "spec/용어.md",
-        "spec/features/1-auth.md", "spec/features/1-auth/notes.md",
-        "spec/features/1-auth/기준/deep/x.md", "spec/features/1-auth/기준/Bad_Name.md",
-    ):
-        path = repo / "demo" / rel
-        original = path.read_bytes() if path.exists() else None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# 범위 밖\n", encoding="utf-8")
-        with pytest.raises(RuntimeError, match="features/<n>-<이름>/"):
-            await commit_detail(3)
-        if original is None:
-            path.unlink()
-        else:
-            path.write_bytes(original)
-    assert _git(repo, "status", "--porcelain") == ""
-
-
-@pytest.mark.asyncio
 async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: Path) -> None:
     repo = _init_v2_specs_repo(tmp_path / "specs")
     # Reopen Outline (D-4) and add a 3rd feature to Outline.md without creating its file.
@@ -343,7 +271,7 @@ async def test_outline_commit_creates_missing_day1_feature_skeletons(tmp_path: P
         "| [3. 알림](features/3-알림/3-알림.md) | 알림을 보냅니다. | 1장 |",
     )
     outline_path.write_text(outline_text, encoding="utf-8")
-    committed = await commit_v2_spec_changes(repo, "demo", mode="outline", node="outline", round_num=1)
+    committed = await commit_v2_spec_changes(repo, "demo", node="outline", round_num=1)
     assert committed["committed"] is True
     skeleton = repo / "demo/spec/features/3-알림/3-알림.md"
     assert skeleton.is_file()

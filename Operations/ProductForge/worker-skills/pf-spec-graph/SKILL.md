@@ -17,6 +17,10 @@ Every file under `<project>/spec/` uses NFC Hangul, ASCII letters, digits and hy
 | Requirement | `features/<n>-<이름>/REQ-<m>-<이름>.md` | `tags: [층/요구사항]`. `# REQ-<m>: <제목>` inside its feature's `reqs` band, one intent sentence, `근거: Outline <k>장` (and optional `ADR-<n>`), `- AC-<m>-<k>: <기준>`, `  - Verify: <검증 방법>`, optional `## 세부`. |
 | Rule (`기준`) | `features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md` | `tags: [층/기준]`. `# 기준-<n>-<nn>: <제목>`, short rule statement or small table, optional `코드 이름:` line claiming backticked identifiers. |
 | Terms | `용어.md` | `tags: [층/용어]`. ≤ 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` and `## 헷갈리기 쉬운 말`. |
+
+Keep the numbers, titles and file names of requirements and `기준` once written. Give a different meaning a new number; do not rename or renumber the old one.
+
+The word check matches a `쓰지 않는 말` only at the start of an 어절, with nothing or a particle after it. It skips code, fenced text and quotations. Put words with multiple meanings in `## 헷갈리기 쉬운 말`, not in the forbidden column.
 | External rule | a row of `외부-규칙.md` | `tags: [층/외부-규칙]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
 | Decision | accepted `decisions/ADR-<n>.md` | `ADR-<n>`; cite it in plain text (including on `근거:` lines). |
 

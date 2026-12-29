@@ -211,29 +211,8 @@ def _extract_feature_from_path(
     project: str, rel_path: str, *, layout: spec_layout.SpecLayout | None = None
 ) -> str | None:
     """Feature that owns a repo-relative path, else None."""
-    prefix = f"{project}/"
-    if not rel_path.startswith(prefix):
-        return None
-    spec_path = rel_path[len(prefix):]
-    if not spec_path.startswith("spec/"):
-        return None
-    if layout is not None:
-        return layout.feature_of_path(spec_path)
-    return None
-
-
-def _is_detail_edit_path(
-    project: str, rel_path: str, *, layout: spec_layout.SpecLayout | None = None
-) -> bool:
-    """Whether a Detail writer may create, edit or delete this repo-relative path."""
     prefix = f"{project}/spec/"
-    if not rel_path.startswith(prefix):
-        return False
-    rel = rel_path[len(prefix):]
-    parsed = spec_layout.classify(rel)
-    if parsed is None or parsed.feature_dir is None:
-        return False
-    return layout is None or layout.feature_of_path(f"spec/{rel}") is not None
+    return layout.feature_of_path(rel_path[len(prefix):]) if layout and rel_path.startswith(prefix) else None
 
 
 async def _layout_at(worktree: Path, project: str, commit: str) -> spec_layout.SpecLayout | None:
@@ -559,84 +538,46 @@ async def commit_v2_spec_changes(
     worktree: str | Path,
     project: str,
     *,
-    mode: str,
     node: str,
     round_num: int,
-    base_commit: str = "",
-    previous_cycle_commit: str = "",
     scope: Mapping[str, Any] | None = None,
     spec_adds: list[str] = (),
     admitted_commit: str = "",
     discard: bool = False,
+    slice_plan: dict | None = None,
 ) -> dict[str, Any]:
-    """Verify v2 writer scope and commit.
-
-    `outline`: spec/**. `detail`: the files of spec/features/<fid>/.
-    """
+    """Verify and commit an Outline draft within the admitted scope."""
     validate_project_id(project)
-    if mode not in ("outline", "detail"):
-        raise ValueError(f"Unsupported v2 spec commit mode: {mode!r}")
     wt = Path(worktree)
     if not wt.is_dir():
         raise RuntimeError(f"Specs worktree does not exist: {wt}")
-
-    code, out, err = await _run_git(wt, "rev-parse", "--show-toplevel")
-    if code != 0:
-        raise RuntimeError(f"Not a Git worktree: {wt}: {_decode(err) or _decode(out)}")
 
     code, status_raw, err = await _run_git(wt, "status", "--porcelain=v1", "-z", "-uall")
     if code != 0:
         raise RuntimeError(f"git status failed in {wt}: {_decode(err)}")
 
     changed_paths = _parse_porcelain_z(status_raw)
-    if mode == "outline" and not discard:
-        # Day-1 linkability: create missing feature skeleton documents from Outline's ## 기능 table.
-        allowed_adds = set(spec_adds) if (scope and spec_adds) else None
-        if not scope or allowed_adds:
-            created = await asyncio.to_thread(
-                spec_layout.ensure_feature_skeletons,
-                wt / project / "spec",
-                allowed_adds=allowed_adds,
-            )
-            for rel in created:
-                full_rel = f"{project}/spec/{rel}"
-                if full_rel not in changed_paths:
-                    changed_paths.append(full_rel)
     base_layout = await _layout_at(wt, project, scope["base_commit"]) if scope and scope.get("base_commit") else None
-    norm_scope = _outline_scope(scope, spec_adds, layout=base_layout) if mode == "outline" else _validate_raw_scope(scope, layout=base_layout)
-    scope_base = ""
-    if norm_scope:
+    norm_scope = _outline_scope(scope, spec_adds, layout=base_layout)
+    if not discard and (not norm_scope or spec_adds):
+        created = await asyncio.to_thread(spec_layout.ensure_feature_skeletons, wt / project,
+                                         allowed_adds=set(spec_adds) if norm_scope else None, plan=slice_plan)
+        changed_paths.extend(f"{project}/spec/{rel}" for rel in created)
+    scope_base = norm_scope.get("base_commit", "")
+    current_head = await head_commit(wt)
+    if norm_scope or admitted_commit:
         if await merge_head(wt) is not None:
             raise ValueError(f"Merge in progress in specs worktree {wt}")
-        scope_base = str(norm_scope["base_commit"])
-        if await resolve_commit(wt, scope_base) != scope_base:
-            raise ValueError(f"Scope base_commit does not exist in {wt}: {scope_base}")
-        if mode == "outline":
-            if norm_scope["mode"] != "focused" or not (norm_scope["edits"] or spec_adds):
-                raise ValueError("Scoped outline commit requires focused edits or approved additions")
-            if node == "outline":
-                allowed_subjects = {f"spec({project}): outline r{round_num}"}
-                allow_prior = not changed_paths
-            elif node == "outline-fix":
-                allowed_subjects = {
-                    f"spec({project}): outline r{round_num}",
-                    f"spec({project}): outline-fix r{round_num}",
-                }
-                allow_prior = True
-            else:
-                allowed_subjects = {f"spec({project}): {node} r{round_num}"}
-                allow_prior = not changed_paths
-        else:
-            _group_scope_edits(project, norm_scope, features_only=True, layout=base_layout)
-            allowed_subjects = {f"spec({project}): {node} c{round_num}"}
-            allow_prior = not changed_paths
-
+        allowed_subjects = {f"spec({project}): {node} r{round_num}"}
+        if node == "outline-fix":
+            allowed_subjects.add(f"spec({project}): outline r{round_num}")
         current_head = await _verify_own_attempt_ancestry(
-            wt,
-            base_commit=admitted_commit or scope_base,
-            allowed_subjects=allowed_subjects,
-            allow_prior_attempts=allow_prior,
+            wt, base_commit=admitted_commit or scope_base, allowed_subjects=allowed_subjects,
+            allow_prior_attempts=node == "outline-fix" or not changed_paths,
         )
+    if norm_scope:
+        if norm_scope["mode"] != "focused" or not (norm_scope["edits"] or spec_adds):
+            raise ValueError("Scoped outline commit requires focused edits or approved additions")
         await _validate_cumulative_scope(
             wt,
             project,
@@ -646,28 +587,22 @@ async def commit_v2_spec_changes(
             spec_adds=spec_adds,
         )
     else:
-        if mode == "outline":
-            allowed_desc = f"{project}/spec/"
-            out_of_scope = [p for p in changed_paths if not p.startswith(f"{project}/spec/")]
-        else:
-            cur_layout = await _layout_at(wt, project, await head_commit(wt))
-            allowed_desc = f"{project}/spec/features/<n>-<이름>/ (<n>-<이름>.md, REQ-<m>-<이름>.md, 기준/기준-<n>-<nn>-<이름>.md)"
-            out_of_scope = [p for p in changed_paths if not _is_detail_edit_path(project, p, layout=cur_layout)]
-        if out_of_scope:
-            raise RuntimeError(
-                f"Writer node {node} modified paths outside {allowed_desc}: {sorted(set(out_of_scope))}"
-            )
+        if out_of_scope := sorted({p for p in changed_paths if not p.startswith(f"{project}/spec/")}):
+            raise RuntimeError(f"Writer node {node} modified paths outside {project}/spec/: {out_of_scope}")
 
-    outline = f"{project}/spec/{spec_layout.OUTLINE_PATH}"
-    if outline in changed_paths and not discard:
-        tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, await head_commit(wt), missing_ok=True)
-        locked = _load_specs_module().outline_locked(await asyncio.to_thread(spec_admission.project_directions, tree))
-        written = (wt / outline).read_bytes() if (wt / outline).exists() else None
-        if locked and written != await asyncio.to_thread(spec_admission.approved_outline, tree):
-            raise ValueError("승인된 Outline은 작업에서 바꿀 수 없습니다. 바뀐 파일: spec/Outline.md")
+    def read_tree(commit):
+        return spec_admission._ProjectTree(wt, project, commit, missing_ok=True)
+
+    tree = await asyncio.to_thread(read_tree, current_head)
+    locked = await asyncio.to_thread(spec_admission.approved_outline, await asyncio.to_thread(read_tree, admitted_commit)
+                                     if admitted_commit and admitted_commit != current_head else tree)
+    before = dict(await asyncio.to_thread(spec_admission.project_spec_files, tree))
+    after = dict(_load_specs_module()._snapshot(wt / project)) if not discard else before
+    if locked and after.get(spec_layout.OUTLINE_PATH) != locked["outline"]:
+        raise ValueError("승인된 Outline은 작업에서 바꿀 수 없습니다. 바뀐 파일: spec/Outline.md")
 
     if discard:
-        if mode != "outline" or not norm_scope:
+        if not norm_scope:
             raise ValueError("Only a bounded Outline draft can be discarded")
         for relative in changed_paths:
             if await _ls_tree_entry(wt, current_head, relative) is not None:
@@ -678,19 +613,13 @@ async def commit_v2_spec_changes(
                     (wt / relative).unlink(missing_ok=True)
             if code:
                 raise ValueError(f"Could not discard provisional Outline draft: {_decode(err)}")
-        return {"committed": False, "commit": current_head, "files": [], "changed_features": []}
+        return {"committed": False, "commit": current_head, "files": []}
 
-    if mode == "outline":
-        allowed_adds = set(spec_adds or ()) if norm_scope else None
-        created_skeletons = await asyncio.to_thread(
-            spec_layout.ensure_feature_skeletons,
-            wt / project,
-            allowed_adds=allowed_adds,
-        )
-        for rel in created_skeletons:
-            full_rel = f"{project}/spec/{rel}"
-            if full_rel not in changed_paths:
-                changed_paths.append(full_rel)
+    if changed_paths:
+        failures = (project_terms.failures(after.get(spec_layout.TERMS_PATH, b""))
+                    or project_terms.added_failures(before, after))
+        if failures:
+            return {"committed": False, "commit": current_head, "files": [], "failures": failures}
 
     spec_paths = sorted(set(changed_paths))
     committed = False
@@ -710,35 +639,13 @@ async def commit_v2_spec_changes(
             if tok
         )
         if staged_files:
-            tag = f"r{round_num}" if mode == "outline" else f"c{round_num}"
-            message = f"spec({project}): {node} {tag}"
+            message = f"spec({project}): {node} r{round_num}"
             code, out, err = await _run_git(wt, "commit", "-m", message)
             if code != 0:
                 raise RuntimeError(f"git commit failed in {wt}: {_decode(err) or _decode(out)}")
             committed = True
 
-    commit_sha = await head_commit(wt)
-    effective_base = base_commit or scope_base
-    if effective_base:
-        changed_features = await _diff_changed_features(wt, project, effective_base, commit_sha)
-    else:
-        commit_layout = await _layout_at(wt, project, commit_sha)
-        changed_features = sorted(
-            {
-                fid
-                for path in staged_files
-                if (fid := _extract_feature_from_path(project, path, layout=commit_layout)) is not None
-            }
-        )
-    if previous_cycle_commit and previous_cycle_commit != effective_base:
-        unrecorded_changes = await _diff_changed_features(wt, project, previous_cycle_commit, commit_sha)
-        changed_features = sorted(set(changed_features) | set(unrecorded_changes))
-    return {
-        "committed": committed,
-        "commit": commit_sha,
-        "files": staged_files,
-        "changed_features": changed_features,
-    }
+    return {"committed": committed, "commit": await head_commit(wt), "files": staged_files}
 
 
 def _is_allowed_record_path(project: str, rel_path: str) -> bool:
@@ -878,18 +785,6 @@ def _last_evidence_requests(project_dir: Path) -> str:
         "These are requests, not access grants. Use only the pinned source paths, if supplied.\n"
         f"{json.dumps(requests, indent=2, ensure_ascii=False)}\n"
     )
-
-
-async def _spec_names_at(worktree: Path, project: str, commit: str) -> list[str]:
-    """spec/-relative paths committed at `commit`."""
-    prefix = f"{project}/spec/"
-    code, raw, err = await _run_git(worktree, "ls-tree", "-r", "-z", "--name-only", commit, "--", prefix)
-    if code:
-        raise RuntimeError(f"git ls-tree {commit} failed in {worktree}: {_decode(err)}")
-    return [
-        token.decode("utf-8", errors="surrogateescape").removeprefix(prefix)
-        for token in raw.split(b"\x00") if token
-    ]
 
 
 # --- Provider node implementations ---
@@ -1131,7 +1026,7 @@ async def run_outline(
         if await merge_head(worktree) is not None:
             raise ValueError(f"Merge in progress in specs worktree {worktree}")
         changed_paths = []
-        if slice_plan and marker.exists():
+        if params.attempt > 1 or slice_plan and marker.exists():
             code, raw, err = await _run_git(worktree, "status", "--porcelain=v1", "-z", "-uall")
             if code:
                 raise ValueError(f"Slice Outline scope status failed: {_decode(err)}")
@@ -1156,10 +1051,8 @@ async def run_outline(
             spec_adds=spec_adds,
         )
 
-    approved = await asyncio.to_thread(spec_admission.approved_outline, spec_admission._ProjectTree(
-        worktree, project, params.admitted_commit, missing_ok=True))
-    terms = await asyncio.to_thread(project_terms.read_for_outline, worktree, project, params.admitted_commit,
-                                    approved=approved is not None)
+    terms = await asyncio.to_thread(project_terms.read_for_outline, worktree, project,
+                                    params.admitted_commit or await head_commit(worktree))
     if slice_plan:
         source = await asyncio.to_thread(source_pin.slice_source, slice_plan, params.source)
         snapshot = None
@@ -1311,7 +1204,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     specs = _load_specs_module()
     worktree = Path(params.worktree)
     try:
-        if params.commit:
+        if params.commit and not params.draft:
             files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, params.commit)
         else:
             files = dict(specs._snapshot(worktree / project))
@@ -1334,7 +1227,7 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
                         if p.rule in {"a", "b", "c", "f"} or p.rule == "d" and not p.path.startswith(f"{spec_layout.FEATURES_DIR}/"))
         page = files.get(spec_layout.OUTLINE_PATH)
         tree = await asyncio.to_thread(spec_admission._ProjectTree, worktree, project, params.commit) if params.commit else None
-        if tree and params.scope_ref and not failures:
+        if tree and params.scope_ref and not params.draft and not failures:
             from productforge import slice_plan
 
             directions = await asyncio.to_thread(spec_admission.project_directions, tree)
@@ -1345,7 +1238,8 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
                     await asyncio.to_thread(spec_admission.require_promotion_locators, tree, row["slice_plan"])
             except ValueError as error:
                 failures.append(str(error))
-        if tree and page is not None and page != await asyncio.to_thread(spec_admission.approved_outline, tree):
+        approval = await asyncio.to_thread(spec_admission.approved_outline, tree) if tree else None
+        if tree and page is not None and (not approval or page != approval["outline"]):
             try:
                 records = [name for name in tree.files if name.startswith(("directions/", "decisions/", "questions/", "cycles/"))]
                 known = specs.record_ids(records, files.values(), [raw for _, _, raw in tree.records("cycles", "C")])
@@ -1365,20 +1259,18 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
 
 @activity.defn(name="v2_commit_spec")
 async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
-    """Commit outline or detail spec changes with scope enforcement."""
+    """Commit Outline spec changes with scope enforcement."""
     try:
         return await commit_v2_spec_changes(
             params.worktree,
             params.project,
-            mode=params.mode,
             node=params.node,
             round_num=params.round,
-            base_commit=params.base_commit,
-            previous_cycle_commit=params.previous_cycle_commit,
-            scope=getattr(params, "scope", None),
+            scope=params.scope,
             spec_adds=params.spec_adds,
             admitted_commit=params.admitted_commit,
             discard=params.discard,
+            slice_plan=params.slice_plan,
         )
     except ValueError as exc:
         _fail_fast(exc)
@@ -1439,6 +1331,12 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, 
         entry = wt / record
         if entry.resolve() != entry or not entry.is_file():
             _fail_fast(ValueError("Managed Cycle record is missing or not a regular file"))
+    if params.keep_draft:
+        project = validate_project_id(params.project)
+        code, _, err = await _run_git(Path(params.worktree), "stash", "push", "--include-untracked",
+                                      "-m", f"{project}: unmergeable Outline draft r{params.round}", "--", f"{project}/spec/")
+        if code:
+            _fail_fast(ValueError(f"Outline 초안을 따로 보관하지 못했습니다: {_decode(err)}"))
     return await commit_v2_record_changes(
         params.worktree,
         params.project,
@@ -1653,7 +1551,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if approval["id"] != params.outline_approval:
             raise spec_admission.OutlineApprovalRequired(
                 f"이 사이클은 {params.outline_approval}의 승인으로 시작했지만 지금의 승인은 {approval['id']}입니다. 사이클을 다시 제안하세요.")
-        outline_commit = await asyncio.to_thread(spec_admission.approved_at, tree)
+        outline_commit = approval["commit"]
 
         queued = {d["id"] for d in specs.queued_adjustments(directions)}
         adjustments = list(dict.fromkeys(params.adjustments))
@@ -1735,10 +1633,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         if params.contract_references and not slice_plan and spec_layout.EXTERNAL_PATH not in files:
             graph_repairs[f"spec/{spec_layout.EXTERNAL_PATH}"] = ["Add a document for the admitted external contracts."]
         for problem in problems:
+            if problem.rule == "chapter-coverage":
+                continue  # New chapters gain their first citations in Detail, before readiness.
             text = spec_graph_inputs.location(problem)
             fid = spec_graph_inputs.feature_owner(graph, problem)
             path = f"spec/{problem.path}"
-            if fid in all_features and (problem.path != spec_layout.OUTLINE_PATH or problem.rule == "b"):
+            if fid in all_features and problem.path != spec_layout.OUTLINE_PATH:
                 graph_findings.append({"feature": fid, "level": "detail", "severity": "high", "requirement": "none",
                                        "kind": "gate", "text": text})
             elif integration_plan.shared_path(path):
@@ -1760,6 +1660,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
         current_findings = [*history["carried_findings"], *graph_findings]
         evidence: dict[str, list[str]] = {}
         valid_passed: list[str] = []
+        prior_bases = {}
         review_baselines: dict[str, str] = {}
         bands_history: dict[str, dict[str, tuple[int, int]] | None] = {}
         cycles_by_number = {rec["cycle"]: rec for rec in cycles}
@@ -1805,10 +1706,13 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                         or previous_slice.get("source") != slice_plan["source"]
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]):
                     return False
-            return prior["basis"] == spec_scope.basis_digest(
+            if prior["basis"] != spec_scope.basis_digest(
                 feature_basis=spec_graph.feature_basis(graph, fid), decisions=decision_blobs[fid],
                 source_commit=source.get("commit", ""), evidence=evidence[fid],
-            )
+            ):
+                return False
+            prior_bases[fid] = prior["basis"]
+            return True
 
         slice_context, manifests = {}, {}
         if slice_plan:
@@ -2001,6 +1905,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "detail_reasons": detail_reasons,
             "verify_scope": verify_scope,
             "valid_passed_features": valid_passed,
+            "prior_bases": {fid: prior_bases[fid] for fid in valid_passed},
             "review_baselines": review_baselines,
             "feature_decisions": feature_decisions,
             "decision_blobs": decision_blobs,
@@ -2117,6 +2022,11 @@ async def merge_passed_features_activity(
         if not result["merged"]:
             await abort_merge(wt)
             _fail_fast(ValueError("Could not merge the exact shared candidate: " + ", ".join(result["conflicted_files"])))
+    def pass_basis(graph, fid):
+        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid),
+                                      decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
+                                      evidence=params.evidence.get(fid, []))
+
     base_files, adrs = ({}, {})
     base_layout = None
     if candidate and params.candidates:
@@ -2160,11 +2070,7 @@ async def merge_passed_features_activity(
             view = await asyncio.to_thread(spec_graph_inputs.feature_view, base_files, wt, project, candidate,
                                            fid, {name.removeprefix(prefix): raw for name, raw in files}, cand.get("references", ()))
             graph = (await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project, params.contract_references)).build()
-            basis = spec_scope.basis_digest(
-                feature_basis=spec_graph.feature_basis(graph, fid),
-                decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
-                evidence=params.evidence.get(fid, []),
-            )
+            basis = pass_basis(graph, fid)
         # Never merge by branch name, even if its ref moves after the check above.
         res = await merge_task_branch(wt, verified, message=subject(fid))
         if res["merged"]:
@@ -2175,7 +2081,13 @@ async def merge_passed_features_activity(
             await abort_merge(wt)
             conflicts[fid] = conflicted_files
 
-    return {"merged": merged, "conflicts": conflicts, "bases": bases, "commit": await head_commit(wt)}
+    head = await head_commit(wt)
+    stale = []
+    if expected := {**params.prior_bases, **{fid: basis for fid, basis in bases.items() if basis}}:
+        files, decisions = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, head)
+        graph = (await asyncio.to_thread(spec_graph_inputs.inputs, files, decisions, project, params.contract_references)).build()
+        stale = sorted(fid for fid, basis in expected.items() if basis != pass_basis(graph, fid))
+    return {"merged": merged, "conflicts": conflicts, "bases": bases, "commit": head, "stale_passes": stale}
 
 
 @activity.defn(name="v2_write_questions")

@@ -72,6 +72,7 @@ class SpecFeatureWorkflow:
             "worktree": params.worktree,
             "branch": params.branch,
             "base_commit": params.base_commit,
+            "terms_commit": params.terms_commit,
             "review_budget": review_budget,
             "issue_cap": issue_cap,
             "reviews": 0,

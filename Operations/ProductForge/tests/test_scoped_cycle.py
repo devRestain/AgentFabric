@@ -298,7 +298,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
 
     # Attempt 1 commit succeeds under scope.
     c1 = await commit_v2_spec_changes(
-        wt, "demo", mode="outline", node="outline", round_num=1, scope=scope
+        wt, "demo", node="outline", round_num=1, scope=scope
     )
     assert c1["committed"] is True
 
@@ -334,7 +334,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
         root=root,
     )
     c2 = await commit_v2_spec_changes(
-        wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
+        wt, "demo", node="outline-fix", round_num=1, scope=scope
     )
     assert c2["committed"] is True
 
@@ -342,7 +342,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     os.chmod(wt / "demo" / "spec" / "용어.md", 0o755)
     with pytest.raises(ValueError, match="mode"):
         await commit_v2_spec_changes(
-            wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
+            wt, "demo", node="outline-fix", round_num=1, scope=scope
         )
     os.chmod(wt / "demo" / "spec" / "용어.md", 0o644)
 
@@ -352,7 +352,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     (wt / "demo" / "spec" / "용어.md").write_text("".join(lines), encoding="utf-8")
     with pytest.raises(ValueError, match="before allowed span"):
         await commit_v2_spec_changes(
-            wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
+            wt, "demo", node="outline-fix", round_num=1, scope=scope
         )
     _git(wt, "checkout", "--", "demo/spec/용어.md")
 
@@ -363,7 +363,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     os.symlink(target_outside, wt / "demo" / "spec" / "용어.md")
     with pytest.raises(ValueError, match="symlink"):
         await commit_v2_spec_changes(
-            wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
+            wt, "demo", node="outline-fix", round_num=1, scope=scope
         )
     _git(wt, "checkout", "--", "demo/spec/용어.md")
 
@@ -409,7 +409,7 @@ async def test_scoped_outline_prompt_cumulative_commit_and_corrective_retry(
     _git(wt, "commit", "-m", "sneaky outside commit")
     with pytest.raises(ValueError, match="Unexpected Git HEAD commit"):
         await commit_v2_spec_changes(
-            wt, "demo", mode="outline", node="outline-fix", round_num=1, scope=scope
+            wt, "demo", node="outline-fix", round_num=1, scope=scope
         )
 
 
@@ -908,14 +908,13 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     assert prep["valid_passed_features"] == ["search"]
     assert prep["review_baselines"] == verified
 
-    # The commit check allows the planned span of the planned document only.
+    # Record the edit that the integration review receives.
     lines = overview.read_text(encoding="utf-8").splitlines(keepends=True)
     lines[summary_line - 1] = "로그인을 쉽게 설명합니다.\n"
     overview.write_text("".join(lines), encoding="utf-8")
-    done = await commit_v2_spec_changes(
-        repo, "demo", mode="detail", node="detail", round_num=2, base_commit=pinned, scope=scope
-    )
-    assert done["committed"] is True and done["changed_features"] == ["auth"]
+    _git(repo, "add", "--", str(overview))
+    _git(repo, "commit", "-m", "edit overview")
+    head = await head_commit(repo)
 
     # An overview edit cannot be placed in one REQ, so the review keeps all of the feature's REQs.
     digest = spec_digest(repo / "demo")
@@ -930,7 +929,7 @@ async def test_scoped_cycle_targets_documents_of_a_feature_directory(
     await run_integrated_review(
         _with_scope(
             IntegratedReviewActivityInput(
-                "wf-feature-dir-int", "demo", str(repo), 2, digest, done["commit"], merged=["auth"]
+                "wf-feature-dir-int", "demo", str(repo), 2, digest, head, merged=["auth"]
             ),
             scope,
         ),

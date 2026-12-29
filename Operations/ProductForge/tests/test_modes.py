@@ -6,8 +6,8 @@ import pytest
 
 from productforge import modes, specs
 from productforge.gate import spec_digest
-from test_spec_v2_workflows import git, project as git_project
-from test_specs import STAMP, cycle_record, decision, direction, make_project, question, write, write_cycle
+from test_spec_v2_workflows import commit, git, project as git_project
+from test_specs import STAMP, cycle_record, decision, direction as write_direction, make_project, question, write, write_cycle
 
 
 T1 = "2026-12-04T01:00:00Z"
@@ -23,6 +23,19 @@ MERGED = {"state": "merged", "draft": False, "approved": True}
 @pytest.fixture
 def project(tmp_path):
     return make_project(tmp_path)
+
+
+def direction(project, n, kind, status=None, **kwargs):
+    path = write_direction(project, n, kind, status, **kwargs)
+    if kind in {"outline_approve", "outline_revise"} and status != "draft":
+        repo = project.parent
+        if not (repo / ".git").exists():
+            git(repo, "init", "-b", "demo")
+            git(repo, "config", "user.name", "Test Author")
+            git(repo, "config", "user.email", "test@example.invalid")
+            git(repo, "config", "commit.gpgsign", "false")
+        commit(repo, "demo/spec", f"demo/directions/D-{n}.md")
+    return path
 
 
 def approved(project, n=1):
@@ -77,8 +90,13 @@ def test_unapproved_outline_is_reviewed(project, pr):
 def test_unapplied_revision_after_approval(project, status, action, pr):
     approved(project)
     direction(project, 2, "outline_revise", status)
-    result = assert_mode(project, "OUTLINE_REVIEW", action, pr)
-    assert result["pending_directions"] == ["D-2"] and result["outline_approval"] is None
+    if status == "draft":
+        modes_by_pr = [("CYCLE", "cycle"), ("PENDING", "wait_for_approval"), ("APPROVED", "wait_for_build_request")]
+        mode, next_action = modes_by_pr[[NONE, OPEN, MERGED].index(pr)]
+        assert assert_mode(project, mode, next_action, pr)["outline_approval"] == "D-1"
+    else:
+        result = assert_mode(project, "OUTLINE_REVIEW", action, pr)
+        assert result["pending_directions"] == ["D-2"] and result["outline_approval"] is None
 
 
 def test_newest_pending_revision_decides_action(project):

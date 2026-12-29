@@ -249,7 +249,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
             task["review_only"] = True
     return cycle_payload(SpecFeatureInput(
         project=segment.run.admitted["project"], feature=fid, cycle=segment.data["cycle"],
-        worktree=wt["worktree"], branch=wt["branch"], base_commit=_candidate(segment),
+        worktree=wt["worktree"], branch=wt["branch"], base_commit=_candidate(segment), terms_commit=plan["base_commit"],
         carried_findings=own,
         review_budget=1 if scope.get("mode") == "micro" else inputs.get("review_budget", 5),
         issue_cap=inputs.get("issue_cap", 10), run_detail=run_detail,
@@ -314,6 +314,7 @@ def _merge_inputs(segment, *_):
     return cycle_payload(MergePassedFeaturesInput(
         **_checkout(segment.run), cycle=segment.data["cycle"], base_commit=plan["base_commit"],
         shared_commit=segment.data.get("shared_commit", ""), decisions=plan["decision_blobs"],
+        prior_bases=plan.get("prior_bases", {}),
         source_commit=plan["source"].get("commit", ""), evidence=plan["evidence"],
         slice_writes=plan.get("slice_writes", []),
         contract_references=segment.run.admitted["context"]["method_inputs"].get("contract_references"),
@@ -327,8 +328,14 @@ async def _merge_settled(segment, _nid, _eid, result, success):
     _require_success("merge", success)
     segment.run.head = result["commit"]
     features = segment.data["features"]
+    stale = set(result.get("stale_passes", ()))
     for fid, basis in result["bases"].items():
-        features[fid]["basis"] = basis
+        if fid in stale:
+            features[fid]["result"] = "budget_exhausted"
+            features[fid]["findings"].append({"severity": "high", "requirement": fid,
+                                              "text": "병합 뒤 검증 근거가 바뀌어 다시 확인해야 합니다."})
+        else:
+            features[fid]["basis"] = basis
     for fid, paths in result["conflicts"].items():
         row = features[fid]
         row["result"] = "conflict"
@@ -707,7 +714,8 @@ class CycleMethod:
              "raised_by": q.get("raised_by") or "productforge"} for out in outputs.values() for q in out["questions"]
         ])
         written = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=questions), "questions") if questions else {}
-        effective = {fid: features[fid]["result"] if fid in features else ("pass" if fid in plan["valid_passed_features"] else "not_run")
+        reused = set(plan["valid_passed_features"]) - set(merge.get("stale_passes", ()))
+        effective = {fid: features[fid]["result"] if fid in features else ("pass" if fid in reused else "not_run")
                      for fid in plan["all_features"]}
         proposals = [] if inbox_mode else list(dict.fromkeys(p for out in outputs.values() for p in out["outline_proposals"]))
         outline = not inbox_mode and (bool(proposals) or any(row["result"] == "outline_proposal" for row in features.values()))
@@ -736,7 +744,7 @@ class CycleMethod:
         executor = run.definition["evaluator_executor_id"]
         inputs = run.admitted["context"]["method_inputs"]
         review_inputs = dict(**project, workflow_id=workflow.info().workflow_id, cycle=cycle, commit=snapshot["commit"],
-                             digest=snapshot["digest"], pins=plan["pins"], role_bindings=_cycle_role_bindings(run),
+                             digest=snapshot["digest"], pins=plan["pins"], terms_commit=plan["base_commit"], role_bindings=_cycle_role_bindings(run),
                              executor_ref=run.definition["executor_refs"][executor])
 
         async def call_reviewer(params, suffix):

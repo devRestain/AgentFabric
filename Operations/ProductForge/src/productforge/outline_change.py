@@ -9,8 +9,9 @@ import os
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 
-from productforge import config, spec_admission, spec_layout, specs, terms
+from productforge import admission, config, spec_admission, spec_layout, specs, terms
 from productforge.git_ops import _parse_porcelain_z
 from productforge.source_pin import _git, _text
 
@@ -53,8 +54,26 @@ def replace(text: str, pairs: list[tuple[str, str]]) -> str:
     return text
 
 
-def prepare(project_dir: Path, did: str, *, root: Path | None = None) -> tuple[dict, bytes, str]:
-    """Return the draft change, resulting Outline bytes and short digest, or say why it cannot be applied now."""
+def sentence_change(raw: bytes, row: dict) -> bytes:
+    old = raw.decode("utf-8")
+    new = replace(old, row["outline_edits"])
+    def headings(text):
+        return [line.strip() for _, line in specs._markdown(text.splitlines())[0]
+                if re.match(r" {0,3}#{1,6}(?:\s|$)", line)]
+    if headings(old) != headings(new):
+        raise ValueError("문장 수정으로는 제목을 바꿀 수 없습니다. Outline을 다시 조정하세요.")
+    def features(text):
+        return [(row.number, row.title, row.link, row.summary, row.location)
+                for row in spec_layout.parse_outline_features(text)]
+    if features(old) != features(new):
+        raise ValueError("문장 수정으로는 기능 목록을 바꿀 수 없습니다. Outline을 다시 조정하세요.")
+    return new.encode("utf-8")
+
+
+def prepare(project_dir: Path, did: str, *, root: Path | None = None) -> tuple[dict, bytes, str, bytes, str]:
+    """Read the draft once and prepare the exact Outline and confirmation it can produce."""
+    if not re.fullmatch(r"D-[1-9][0-9]*", did):
+        raise ValueError("D-<번호>를 적어 주세요.")
     repo, project = project_dir.parent, config.validate_project_id(project_dir.name)
     if works := open_works(project, root):
         raise ValueError(f"끝나지 않은 작업이 있어 Outline을 바꿀 수 없습니다: {', '.join(works)}")
@@ -62,8 +81,12 @@ def prepare(project_dir: Path, did: str, *, root: Path | None = None) -> tuple[d
     changed = _parse_porcelain_z(_git(repo, "status", "--porcelain=v1", "-z", "-uall", check=True).stdout)
     if others := sorted(set(changed) - {record}):
         raise ValueError(f"커밋하지 않은 다른 변경이 있습니다: {', '.join(others)}")
-    row = next((row for row in specs.parse_directions(project_dir) if row["id"] == did), None)
-    if row is None or row["kind"] != "outline_edit" or row["status"] != "draft":
+    path = repo / record
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError(f"{did} 기록 파일이 없습니다.")
+    record_bytes = path.read_bytes()
+    row = specs._parse_direction(path.name, int(did[2:]), specs._decode(record, record_bytes))
+    if row["kind"] != "outline_edit" or row["status"] != "draft":
         raise ValueError(f"{did}는 아직 반영하지 않은 outline_edit 기록이 아닙니다.")
     tree = spec_admission._ProjectTree(repo, project, _text(_git(repo, "rev-parse", "HEAD", check=True).stdout))
     approval = spec_admission.require_approved_outline(tree)
@@ -71,22 +94,14 @@ def prepare(project_dir: Path, did: str, *, root: Path | None = None) -> tuple[d
         raise ValueError(f"{did}는 마지막 승인 {approval['id']}보다 먼저 쓴 기록입니다. 새 번호로 다시 써 주세요.")
 
     before = dict(spec_admission.project_spec_files(tree))
-    record_bytes = (project_dir / "directions" / f"{did}.md").read_bytes()
-    digest = confirm_digest(record_bytes, before[spec_layout.OUTLINE_PATH])
-    # Bytes, not text files: line endings outside the pairs stay as they are.
-    old = before[spec_layout.OUTLINE_PATH].decode("utf-8")
-    after = {**before, spec_layout.OUTLINE_PATH: replace(old, row["outline_edits"]).encode("utf-8")}
-    try:
-        same_features = _features(before) == _features(after)
-    except ValueError:
-        same_features = False
-    if not same_features:
-        raise ValueError("문장 수정으로는 기능 목록을 바꿀 수 없습니다. Outline을 다시 조정하세요.")
+    raw = approval["outline"]
+    digest = confirm_digest(record_bytes, raw)
+    after = {**before, spec_layout.OUTLINE_PATH: sentence_change(raw, row)}
     known = {_message(text) for text in _failures(tree, before)}
     failures = [text for text in _failures(tree, after) if _message(text) not in known]
     if failures := failures + terms.added_failures(before, after):
         raise ValueError("바꾼 Outline에 고칠 것이 있습니다: " + "; ".join(failures))
-    return row, after[spec_layout.OUTLINE_PATH], digest
+    return row, after[spec_layout.OUTLINE_PATH], digest, record_bytes, tree.pin
 
 
 def _failures(tree: spec_admission._ProjectTree, files: dict[str, bytes]) -> list[str]:
@@ -102,18 +117,12 @@ def _message(failure: str) -> str:
     return re.sub(r"^(spec/[^:]*):\d+:", r"\1:", failure)  # Line numbers move with the change.
 
 
-def _features(files: dict[str, bytes]) -> list[tuple[int, str, str, str, str]]:
-    """Numbers, names, links, summaries and locations from the Outline feature table."""
-    rows = spec_layout.parse_outline_features(files[spec_layout.OUTLINE_PATH].decode("utf-8"))
-    return [(row.number, row.title, row.link, row.summary, row.location) for row in rows]
-
-
 def show(project_dir: Path, did: str, *, root: Path | None = None) -> str:
-    row, _, digest = prepare(project_dir, did, root=root)
+    row, _, digest, _, _ = prepare(project_dir, did, root=root)
     lines = [f"Outline 문장 수정 {did}", f"확인 값: {digest}"]
     for n, (old, new) in enumerate(row["outline_edits"], 1):
         lines += ["", f"{n}. 이전", old, "", f"{n}. 이후", new or "(지움)"]
-    lines += ["", f"이대로 바꾸려면 {did}라고 번호를 적어 답해 주세요. 답하시면 바뀐 Outline이 승인됩니다."]
+    lines += ["", f"이대로 바꾸려면 ‘{did} 승인’이라고만 답해 주세요. 답하시면 바뀐 Outline이 승인됩니다."]
     return "\n".join(lines)
 
 
@@ -127,31 +136,44 @@ def apply(
     now: datetime | None = None,
 ) -> str:
     """Commit the record with the owner's answer and the changed Outline together."""
-    if not re.search(rf"(?<!\d){did.removeprefix('D-')}(?!\d)", answer):
-        raise ValueError(f"소유자의 답에 {did}의 번호가 없습니다. 이 변경을 번호로 확인받으세요.")
-    _, outline, actual_digest = prepare(project_dir, did, root=root)
+    if answer.strip() not in {f"{did} 승인", f"{did} 승인."}:
+        raise ValueError(f"‘{did} 승인’이라고만 답해야 반영합니다.")
+    with admission.admission_lock(root):
+        return _apply(project_dir, did, answer, digest, root, now)
+
+
+def _apply(project_dir, did, answer, digest, root, now) -> str:
+    row, outline, actual_digest, raw, base = prepare(project_dir, did, root=root)
     if digest != actual_digest:
         raise ValueError(
             f"확인 값이 맞지 않습니다(전달값: {digest!r}, 현재: {actual_digest}). "
             "show로 보여 준 뒤 기록이나 Outline이 바뀌었습니다. show를 다시 실행해 확인받으세요."
         )
     path = project_dir / "directions" / f"{did}.md"
-    text = specs._ordinary_text(path)
+    text = specs._decode(path.name, raw).replace("\r\n", "\n")
     date = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     head, body = text.split("\n---\n", 1)
     head = re.sub(r"(?m)^status:.*$", "status: confirmed", re.sub(r"(?m)^date:.*$", f"date: {date}", head))
     # The last Directives heading ends the owner's words, as in the record parser.
     body, marker, rest = body.rpartition("\n## Directives")
     text = f"{head}\n---\n{body.rstrip()}\n\n{answer.strip()}\n{marker}{rest}"
-    specs._parse_direction(path.name, int(did.removeprefix("D-")), text)
-
+    specs._parse_direction(path.name, row["n"], text)
     repo, project = project_dir.parent, project_dir.name
-    path.write_text(text, encoding="utf-8")
-    (project_dir / "spec" / spec_layout.OUTLINE_PATH).write_bytes(outline)
     paths = [f"{project}/directions/{did}.md", f"{project}/spec/{spec_layout.OUTLINE_PATH}"]
-    _git(repo, "add", "--", *paths, check=True)
-    _git(repo, "commit", "-q", "-m", f"spec({project}): Outline 문장 수정 {did}", "--", *paths, check=True)
-    return _text(_git(repo, "rev-parse", "HEAD", check=True).stdout)
+    with TemporaryDirectory() as temp:
+        index = Path(temp) / "index"
+        git = lambda *args, **kw: _text(_git(repo, *args, check=True, index=index, **kw).stdout)
+        git("read-tree", base)
+        for rel, data in zip(paths, (text.encode("utf-8"), outline)):
+            oid = git("hash-object", "-w", "--stdin", data=data)
+            git("update-index", "--add", "--cacheinfo", f"100644,{oid},{rel}")
+        tip = git("commit-tree", git("write-tree"), "-p", base, "-m", f"spec({project}): Outline 문장 수정 {did}")
+    _git(repo, "update-ref", "HEAD", tip, base, check=True)
+    try:
+        _git(repo, "restore", f"--source={tip}", "--staged", "--worktree", "--", *paths, check=True)
+    except ValueError as error:
+        raise RuntimeError(f"커밋 {tip}은 반영됐지만 작업 폴더를 갱신하지 못했습니다: {error}") from error
+    return tip
 
 
 def main(argv: list[str] | None = None) -> int:

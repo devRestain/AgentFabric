@@ -153,7 +153,8 @@ else:
     assert manual.read_text() == "test manual\n"
     expected_skills = [part for name in names for part in ("--skill", str(skills / name / "SKILL.md"))]
     assert shlex.split(run[11]) == [
-        "exec", "env", "TZ=Asia/Seoul", "PF_PROJECT=demo", f"PF_SPECS={root / 'Vaults/Specs'}", "pi", "--agent-dir", str(agent),
+        "exec", "env", "TZ=Asia/Seoul", "PF_PROJECT=demo", f"PF_SPECS={root / 'Vaults/Specs'}",
+        f"PF_PYTHON={root / 'Runtimes/productforge/.venv/bin/python'}", "pi", "--agent-dir", str(agent),
         "--session-dir", str(root / "States/Operations/productforge/blacksmith/sessions/demo"), "-c",
         "--no-context-files", "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-skills",
         *expected_skills, "--skill", str(window), "-e", str(director / "guard.ts"), "--append-system-prompt", str(director / "SOUL.md"),
@@ -286,6 +287,9 @@ def test_guard_adds_the_current_terms_and_freezes_without_them(tmp_path: Path) -
     node = shutil.which("node")
     if not node or int(subprocess.check_output([node, "--version"], text=True).strip().split(".")[0][1:]) < 23:
         pytest.skip("blacksmith guard not tested: put Node 23+ on PATH")
+    import sys
+    from spec_tree import TERMS
+
     specs = tmp_path / "Specs"
     demo = specs / "demo"
 
@@ -304,7 +308,9 @@ def test_guard_adds_the_current_terms_and_freezes_without_them(tmp_path: Path) -
         """One turn: the prompt it gets, then the reasons that refuse a write, a commit, a dispatch and a read."""
         out = subprocess.run([node, "--input-type=module", "-", (bs.repo_root() / bs.SOURCE_DIR / "guard.ts").as_uri()],
                              cwd=tmp_path, check=True, text=True, capture_output=True,
-                             env={**os.environ, "PF_PROJECT": "demo", "PF_SPECS": str(specs), **env}, input=r"""
+                             env={**os.environ, "PF_PROJECT": "demo", "PF_SPECS": str(specs),
+                                  "PF_PYTHON": sys.executable,
+                                  "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), **env}, input=r"""
 const { default: guard } = await import(process.argv[2]);
 const hooks = {};
 guard({ on(event, callback) { hooks[event] = callback; } });
@@ -322,16 +328,19 @@ console.log(JSON.stringify([started?.systemPrompt, await call("write", { path: "
     git("commit", "--allow-empty", "-m", "start")
     assert turn() == [None] * 6  # no project branch yet
     git("checkout", "-b", "demo")
-    commit("directions/D-1.md", "---\nkind: outline_revise\n---\n")
+    metadata = "recorded_by: blacksmith\ndate: 2026-12-06T00:00:00Z\n---\n## User words\n확인\n\n## Directives\n- D1: 확인\n"
+    commit("directions/D-1.md", "---\nkind: outline_revise\nstatus: draft\n" + metadata)
     assert turn() == [None] * 6  # nothing is approved yet
-    commit("directions/D-2.md", "---\nkind: outline_approve\n---\n")
+    commit("directions/D-2.md", "---\nkind: outline_approve\nstatus: confirmed\n" + metadata)
     prompt, *refused, read = turn()
     assert prompt.startswith("BASE") and "용어.md" in prompt and read is None
     assert len(refused) == 4 and all("용어.md" in reason for reason in refused)
-    commit("spec/용어.md", "# 용어\n첫 번째\n")
+    commit("spec/용어.md", "# 용어\n깨진 표\n")
+    assert "용어.md" in turn()[1]
+    commit("spec/용어.md", TERMS + "\n첫 번째\n")
     prompt, *rest = turn()
-    assert prompt.startswith("BASE") and prompt.endswith("# 용어\n첫 번째") and rest == [None] * 5
-    commit("spec/용어.md", "# 용어\n두 번째\n")
+    assert prompt.startswith("BASE") and prompt.endswith("첫 번째") and rest == [None] * 5
+    commit("spec/용어.md", TERMS + "\n두 번째\n")
     assert turn()[0].endswith("두 번째")  # read again every turn, from the project branch
     git("checkout", "main")
     assert turn()[0].endswith("두 번째")

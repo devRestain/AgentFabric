@@ -719,7 +719,7 @@ def test_page_is_compared_with_the_last_approved_page(spec_project, capsys):
     _direction_plan(checkout, 5, plan)
     assert unchanged(page) == 0  # a new plan with the same Outline
     assert unchanged(page.replace("문서를 찾습니다.", "문서를 빠르게 찾습니다.")) == 1  # even a word needs approval
-    assert "ask the owner" in capsys.readouterr().err
+    assert "소유자에게 보여 주고 승인을 받으세요" in capsys.readouterr().err
 
 
 @pytest.mark.asyncio

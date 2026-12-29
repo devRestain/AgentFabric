@@ -55,10 +55,9 @@ _CHAPTER_HEADING_RE = re.compile(rf"\A## ({NUMBER})\.\s+(\S.*?)\s*\Z")
 _FEATURE_MENTION_RE = re.compile(rf"(?<![0-9가-힣A-Za-z_-])기능\s+({NUMBER})(?![0-9])")
 _FEATURE_LINK_RE = re.compile(rf"\A\[({NUMBER})\.\s+([^\]]+)\]\(([^()\s]+)\)\Z")
 _H1_RE = re.compile(r"\A# (\S.*?)\s*\Z")
-_FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _LEGACY_TOP = {"index": OUTLINE_PATH, "ontology": TERMS_PATH, "external": EXTERNAL_PATH}
 _LEGACY_FEATURE_RE = re.compile(rf"\Aspec/{FEATURES_DIR}/({FEATURE_ID_PATTERN})(?:\.md|/.+)\Z")
-_LEGACY_FACT_ID_RE = re.compile(rf"\A({FEATURE_ID_PATTERN})/F-({NUMBER})\Z")
+_LEGACY_LOCAL_FACT = re.compile(rf"(?<![\w/-])F-({NUMBER})(?![0-9])")
 
 
 @dataclass(frozen=True)
@@ -138,11 +137,6 @@ class SpecLayout:
             raise ValueError(f"unknown feature id {fid!r}")
         return self.by_id[fid]
 
-    def feature_by_number(self, number: int) -> FeatureLayout:
-        if number not in self.by_number:
-            raise ValueError(f"unknown feature number {number}")
-        return self.by_number[number]
-
     def feature_of_path(self, path: str) -> str | None:
         rel = strip_spec_prefix(path) if path.startswith("spec/") else path
         if not rel or not rel.startswith(f"{FEATURES_DIR}/"):
@@ -165,22 +159,11 @@ class SpecLayout:
     def req_files(self, fid: str) -> tuple[str, ...]:
         return self.feature(fid).req_files
 
-    def rule_files(self, fid: str) -> tuple[str, ...]:
-        return self.feature(fid).rule_files
-
-    def feature_files(self, fid: str) -> tuple[str, ...]:
-        return self.feature(fid).all_files
-
     def req_path(self, req_id: str) -> str | None:
         return self.req_paths.get(req_id)
 
     def rule_path(self, rule_id: str) -> str | None:
         return self.rule_paths.get(rule_id)
-
-    def is_allowed_feature_relpath(self, fid: str, rel: str) -> bool:
-        feat = self.feature(fid)
-        parsed = classify(f"{feat.directory}/{rel}")
-        return parsed is not None and parsed.feature_number == feat.number
 
     def untouched_target_features(self) -> set[str]:
         return {f.id for f in self.features if f.authority == "target" and not f.req_files}
@@ -304,29 +287,7 @@ def req_file_path(feature_dir: str, req_number: int, title: str) -> str:
     return f"{feature_dir}/REQ-{req_number}-{slugify(title)}.md"
 
 
-def rule_file_path(feature_dir: str, feature_number: int, rule_number: int, title: str) -> str:
-    if type(feature_number) is not int or feature_number < 1 or type(rule_number) is not int or rule_number < 1:
-        raise ValueError(f"invalid 기준 numbers: {feature_number!r}, {rule_number!r}")
-    return f"{feature_dir}/{RULES_SUBDIR}/기준-{feature_number}-{rule_number:02d}-{slugify(title)}.md"
-
-
 # --- Front matter and Markdown helpers ------------------------------------------
-
-
-def _visible_lines(lines: list[str]) -> list[tuple[int, str]]:
-    visible: list[tuple[int, str]] = []
-    fence: str | None = None
-    for number, line in enumerate(lines, 1):
-        marker = _FENCE_RE.match(line)
-        if fence is not None:
-            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
-                fence = None
-            continue
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
-            continue
-        visible.append((number, line))
-    return visible
 
 
 def _cells(line: str, source: str) -> list[str]:
@@ -446,15 +407,16 @@ def h1_title(text: str) -> str | None:
 
 def _body_lines_with_numbers(text: str) -> tuple[list[tuple[int, str]], int]:
     """Return visible (1-based file line, text) after front matter, or from line 1 if no front matter."""
+    from productforge.specs import _markdown
+
     raw = text.replace("\r\n", "\n")
     if raw.startswith("---\n"):
         try:
             _, body, start = split_front_matter(OUTLINE_PATH, raw)
-            visible = [(start + n - 1, line) for n, line in _visible_lines(body.split("\n"))]
-            return visible, start
+            return [(start + n - 1, line) for n, line in _markdown(body.split("\n"))[0]], start
         except ValueError:
             pass
-    return _visible_lines(raw.split("\n")), 1
+    return _markdown(raw.split("\n"))[0], 1
 
 
 def parse_outline_features(text: str) -> list[OutlineFeatureRow]:
@@ -688,15 +650,6 @@ def from_project_dir(project_dir: Path) -> SpecLayout:
     return parse(_files(project_dir / "spec"))
 
 
-def from_tree(tree) -> SpecLayout:
-    files = {
-        path.removeprefix("spec/"): tree.blob(path)
-        for path in sorted(tree.files)
-        if path.startswith("spec/")
-    }
-    return parse(files)
-
-
 def is_sliced(files: Mapping[str, bytes] | Iterable[tuple[str, bytes]]) -> bool:
     try:
         return parse(files).sliced
@@ -839,14 +792,13 @@ def _next_free_band(used: list[tuple[int, int]], *, step: int = 100) -> tuple[in
 def ensure_feature_skeletons(
     project_dir: Path,
     *,
-    sliced: bool = False,
-    touched: set[str] | None = None,
+    plan: dict | None = None,
     allowed_adds: set[str] | None = None,
 ) -> list[str]:
     """Create missing feature documents linked by Outline.md; return spec/-relative created paths."""
     spec_dir = Path(project_dir) / "spec"
     outline_file = spec_dir / OUTLINE_PATH
-    if not outline_file.is_file():
+    if outline_file.resolve() != outline_file or not outline_file.is_file():
         return []
     try:
         rows = parse_outline_features(outline_file.read_text(encoding="utf-8"))
@@ -854,7 +806,9 @@ def ensure_feature_skeletons(
         return []
     used_ids: set[str] = set()
     used_bands: list[tuple[int, int]] = []
-    any_authority = sliced
+    planned = ({*plan["edited_features"], *plan["transfers"], *plan["verify_only_features"]} if plan else set())
+    touched = ({*plan["edited_features"], *plan["transfers"]} if plan else set())
+    any_authority = plan is not None
     for row in rows:
         doc = spec_dir / row.link
         if doc.is_file():
@@ -872,11 +826,13 @@ def ensure_feature_skeletons(
     created: list[str] = []
     for row in rows:
         doc = spec_dir / row.link
-        if doc.exists():
+        if doc.exists() or doc.resolve() != doc:
             continue
         if allowed_adds is not None and f"spec/{row.link}" not in allowed_adds:
             continue
-        fid = f"feature-{row.number}"
+        parsed = classify(row.link)
+        slug = parsed.feature_slug if parsed else None
+        fid = slug if slug in planned else f"feature-{row.number}"
         suffix = 1
         while fid in used_ids:
             suffix += 1
@@ -884,8 +840,8 @@ def ensure_feature_skeletons(
         used_ids.add(fid)
         band = _next_free_band(used_bands)
         used_bands.append(band)
-        authority = "target" if any_authority else None
-        untouched = any_authority and (touched is not None and fid not in touched)
+        authority = (plan or {}).get("transfers", {}).get(fid, "target") if any_authority else None
+        untouched = any_authority and fid not in touched
         doc.parent.mkdir(parents=True, exist_ok=True)
         doc.write_text(
             skeleton_feature_doc(row, fid=fid, band=band, authority=authority, untouched=untouched),
@@ -905,19 +861,19 @@ def is_outline_path_or_legacy(path: str) -> bool:
                                    and rel.endswith(".md"))
 
 
+def path_feature(path: str, layout: SpecLayout | None = None, feature_dirs: Mapping[str, str] | None = None) -> str | None:
+    if layout is not None and (fid := layout.feature_of_path(path)):
+        return fid
+    parsed = classify(strip_spec_prefix(path) or "")
+    if parsed and parsed.feature_dir:
+        return next((fid for fid, directory in (feature_dirs or {}).items() if directory == parsed.feature_dir), None)
+    return legacy_feature_id(path)
+
+
 def legacy_feature_id(path: str) -> str | None:
     """Read the feature ID embedded in a historical cycle path."""
     match = _LEGACY_FEATURE_RE.fullmatch(path)
     return match[1] if match else None
-
-
-def map_legacy_id(layout: SpecLayout, node_id: str) -> str:
-    """Map an old node ID (`release-review/F-5`) through feature ID and number (`기준-4-05`)."""
-    if match := _LEGACY_FACT_ID_RE.fullmatch(node_id):
-        feat = layout.by_id.get(match[1])
-        if feat is not None:
-            return f"기준-{feat.number}-{int(match[2]):02d}"
-    return node_id
 
 
 def map_legacy_path(
@@ -987,9 +943,12 @@ def map_legacy_direction(
     changes = []
     for chg in direction["changes"]:  # type: ignore[index]
         row = dict(chg)
-        if row.get("path", "").startswith("spec/"):
-            row["path"] = map_legacy_path(
-                layout, str(row["path"]), requirement=str(row.get("requirement", "")), files=files,
-            )
-        changes.append(row)
+        path = str(row.get("path", ""))
+        if path == f"spec/features/{legacy_feature_id(path)}/facts.md":
+            numbers = dict.fromkeys(_LEGACY_LOCAL_FACT.findall(row["action"]))
+            targets = [map_legacy_path(layout, path, heading=f"F-{n}", files=files) for n in numbers]
+            changes.extend({**row, "path": target, "requirement": "none"} for target in dict.fromkeys(
+                targets or [map_legacy_path(layout, path, files=files)]))
+        else:
+            changes.append({**row, "path": map_legacy_path(layout, path, requirement=str(row.get("requirement", "")), files=files)})
     return {**direction, "authority": auth, "references": refs, "changes": changes}

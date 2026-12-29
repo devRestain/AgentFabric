@@ -88,8 +88,20 @@ def test_legacy_cycle_id_and_path_mapping():
     raw = {k: v.encode("utf-8") for k, v in docs.items()}
     layout = spec_layout.parse(raw)
 
-    assert spec_layout.map_legacy_id(layout, "release-review/F-5") == "기준-2-05"
-    assert spec_layout.map_legacy_id(layout, "unknown/F-1") == "unknown/F-1"
+    other = "features/2-검토와-공개/기준/기준-2-06-재검토.md"
+    raw[other] = rule_doc("기준-2-06", "재검토", "다시 검토한다.").encode()
+    layout = spec_layout.parse(raw)
+    facts = "spec/features/release-review/facts.md"
+    row = {"path": facts, "feature": "release-review", "requirement": "REQ-61"}
+    changes = spec_layout.map_legacy_direction(layout, {"authority": {}, "references": [], "changes": [
+        {**row, "action": "F-5와 F-6을 고친다. mailbox-intake/F-15에 링크한다."},
+        {**row, "action": "다음 빈 번호로 기준을 추가한다."},
+    ]}, files=raw)["changes"]
+    assert [item["path"] for item in changes] == [
+        "spec/features/2-검토와-공개/기준/기준-2-05-승인-상태.md", f"spec/{other}",
+        "spec/features/2-검토와-공개/2-검토와-공개.md",
+    ]
+    assert all(item["requirement"] == "none" for item in changes)
     # Legacy feature path with F-5 heading maps to the exact 기준 file.
     legacy_feat_path = "spec/features/release-review/legacy.md"
     assert spec_layout.map_legacy_path(layout, legacy_feat_path, heading="F-5", files=raw) == (

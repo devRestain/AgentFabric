@@ -92,23 +92,44 @@ async def test_fresh_outline_optionally_brokers_once_then_commits_only_approved_
     extra = wt / "demo/spec/extra.md"
     extra.write_text("outside the scope")
     with pytest.raises(ValueError, match="outside scope"):
-        await activities.commit_v2_spec_changes(wt, "demo", mode="outline", node="outline", round_num=1,
-                                                scope=scope, spec_adds=adds)
+        await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+                                                scope=scope, spec_adds=adds, slice_plan=plan)
     extra.unlink()
-    committed = await activities.commit_v2_spec_changes(wt, "demo", mode="outline", node="outline", round_num=1,
-                                                       scope=scope, spec_adds=adds)
+    committed = await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+                                                       scope=scope, spec_adds=adds, slice_plan=plan)
     assert committed["committed"] and set(committed["files"]) == {f"demo/{path}" for path in adds}
 
     # A later Work may continue that draft: records can follow the plan's commit, other spec changes cannot.
     (wt / "demo/STATUS.md").write_text("check failed\n")
     pin = _commit(wt, "demo/STATUS.md")
     (wt / "demo/spec/용어.md").write_text(files["용어.md"].decode() + "\n- 검색: 다시 찾는 일.\n")
-    again = dict(mode="outline", node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin)
+    again = dict(node="outline", round_num=2, scope=scope, spec_adds=adds, admitted_commit=pin, slice_plan=plan)
     assert (await activities.commit_v2_spec_changes(wt, "demo", **again))["files"] == ["demo/spec/용어.md"]
     extra.write_text("outside the scope")
     pin = _commit(wt, "demo/spec/extra.md")
     with pytest.raises(ValueError, match="outside scope"):
         await activities.commit_v2_spec_changes(wt, "demo", **{**again, "admitted_commit": pin})
+
+
+async def test_slice_skeletons_use_plan_authority_and_preservation(tmp_path, source):
+    from productforge import spec_layout
+    from spec_tree import owner_page, TERMS
+
+    wt = _init_v2_specs_repo(tmp_path / "specs")
+    _git(wt, "rm", "-r", "demo/spec", "demo/directions/D-2.md")
+    pin = _commit(wt, "demo")
+    draft = wt / "demo/spec"
+    draft.mkdir()
+    (draft / "Outline.md").write_text(owner_page({"search": "search", "preserve": "preserve"}))
+    (draft / "용어.md").write_text(TERMS)
+    adds = ["spec/Outline.md", "spec/용어.md", "spec/features/1-search/1-search.md", "spec/features/2-preserve/2-preserve.md"]
+    plan = _plan(source, spec_adds=adds, verify_only_features=["preserve"], transfers={"search": "specs"})
+    result = await activities.commit_v2_spec_changes(wt, "demo", node="outline", round_num=1,
+        scope={**plan["spec_scope"], "base_commit": pin}, spec_adds=adds, slice_plan=plan)
+    assert set(result["files"]) == {f"demo/{path}" for path in adds}
+    layout = spec_layout.from_project_dir(wt / "demo")
+    assert layout.sliced and layout.feature("search").authority == "specs"
+    assert "기존 동작을 그대로" in (draft / layout.feature_doc("preserve")).read_text()
 
 
 async def test_bounded_pin_rejects_widened_path_links_and_stale_source(source):

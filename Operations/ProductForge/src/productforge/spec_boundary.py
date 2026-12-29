@@ -65,17 +65,11 @@ def _parse_spec_path(
         if parsed is not None:
             if parsed.feature_dir is None:
                 return value, None
-            if layout is not None:
-                fid = layout.feature_of_path(value)
-                if fid is None:
-                    raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
+            if layout is None and not feature_dirs:
+                return value, parsed.feature_dir
+            if fid := spec_layout.path_feature(value, layout, feature_dirs):
                 return value, fid
-            if feature_dirs:
-                for fid, directory in feature_dirs.items():
-                    if parsed.feature_dir == directory:
-                        return value, fid
-                raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
-            return value, parsed.feature_dir
+            raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
     raise ValueError(
         "edit.path must be spec/Outline.md, spec/용어.md, spec/외부-규칙.md, "
         "spec/features/<n>-<이름>/<n>-<이름>.md, spec/features/<n>-<이름>/REQ-<m>-<이름>.md "

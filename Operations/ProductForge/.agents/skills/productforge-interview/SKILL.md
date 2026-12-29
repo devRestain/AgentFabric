@@ -85,7 +85,7 @@ finished, list the new Q and ADR IDs and agree on one route:
 | No outline yet | Carry it into the brief (§3) |
 | Nothing in the spec changes | None |
 | The merged spec changes | `productforge-mode` §3 |
-| Something the owner sees in the Outline changes | One `outline_revise` that cites the ADRs (§4) |
+| Something the owner sees in the Outline changes | Choose sentence change or reopening in §4; cite the ADRs |
 | Only detail changes | One `adjust` that cites the ADRs (§4) |
 
 Record the direction first, then answer the holding Q in the same commit with the
@@ -142,12 +142,13 @@ its I-ID and the owner's replacement. In the new `adjust`, write the directive a
 `I-<cycle>-<n> 대신 <replacement>` and name the behavior and locations it affects. An I-ID
 without `대신` is only a mention and leaves the choice in effect.
 Do not use the D-only `replaces` field or rewrite the Cycle record. If the requested choice
-changes the Outline, use an Outline sentence change (below) or an `outline_revise` instead.
+changes the Outline, follow the choice below.
 
-### Change sentences of an approved Outline
+### Choose a sentence change or reopen the Outline
 
-No model writes the Outline after its approval (`SPEC.md` §4). For a few sentences that leave the feature
-list alone, while no Work of the project is open:
+For a few sentences that leave all headings and the feature list alone, use the procedure below while no
+Work of the project is open. For changes to the feature list, headings, chapters or product flow, confirm an
+`outline_revise` instead and tell the owner the whole Outline will need approval again (`SPEC.md` §4).
 
 1. Open a fresh `reason` investigation window. It first reads the whole Outline, then the owner's words, and
    returns every sentence that must change together, each as exact old and new text. Do not propose the
@@ -179,15 +180,13 @@ list alone, while no Work of the project is open:
 
 3. Run `"$PY" -m productforge.outline_change show "$PW/$PROJECT" D-<n>` and give the owner its whole output
    unchanged (including the printed `확인 값: <digest>`). Do not summarize the text.
-4. Wait for an answer to that change by its number. Another "go on", or approval of something else said
-   before or after, is not approval. If the owner wants other words, edit the draft and show it again.
+4. Wait for `D-<n> 승인` (a final period is allowed), with no other words. Treat any other answer as
+   conversation, not approval. If the owner wants different text, revise the draft and show it again.
 5. Run `"$PY" -m productforge.outline_change apply "$PW/$PROJECT" D-<n> --digest <digest> --answer "<the owner's exact answer>"`.
    It verifies the record and Outline match the shown digest, commits both together, and that is the approval;
    do not also record an `outline_approve`.
 
-If the command refuses, follow its reason; never edit the Outline by hand. When the feature list, a whole
-chapter or the flow of the product changes, reopen the Outline with an `outline_revise` instead, and say that
-the whole Outline then needs a new approval.
+If the command refuses, follow its reason; never edit the approved Outline by hand.
 
 ### Slice plans
 

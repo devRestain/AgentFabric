@@ -200,7 +200,7 @@ def test_rule_b_req_grounding_and_uncited_chapter(spec):
     missing = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: Outline 1장\n".encode(), b"")}
     b_probs = [p for p in check(missing)[0] if p.rule == "b"]
     assert any(p.node == "REQ-1" for p in b_probs)
-    assert any(p.node == "Outline.md" and "1장" in p.message for p in b_probs)
+    assert any(p.rule == "chapter-coverage" and "1장" in p.message for p in check(missing)[0])
 
     # 근거: accepts Outline <n>장 and accepted ADR-<n>.
     with_adr = {**spec, LOAN_REQ: spec[LOAN_REQ].replace("근거: Outline 1장".encode(), "근거: Outline 1장, ADR-2".encode())}
@@ -349,11 +349,15 @@ def test_bundle_and_stage_feature_dependency_compact_foreign_req(spec):
         "\n[필요한 부분](../1-대여/REQ-1-대여-접수.md#필요한-부분)을 따른다.\n",
     )
     graph = build(linked)
-    deps = feature_dependencies(graph, "notice", for_basis=False)
+    deps = feature_dependencies(graph, "notice")
     req1_node = next(n for n in deps if n.id == "REQ-1")
     _, staged = stage_feature_dependency(graph, "notice", req1_node)
     assert "핵심 내용." in staged
     assert "관련 없는 긴 부분" not in staged
+    basis = feature_basis(graph, "notice")
+    assert feature_basis(build(append(linked, LOAN_REQ, "관계없는 추가\n")), "notice") == basis
+    changed = {**linked, LOAN_REQ: linked[LOAN_REQ].replace("핵심 내용".encode(), "달라진 내용".encode())}
+    assert feature_basis(build(changed), "notice") != basis
 
     base = build(spec)
     head = build({**spec, LOAN_RULE: spec[LOAN_RULE].replace(b"14", b"15")})

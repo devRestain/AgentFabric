@@ -58,8 +58,7 @@ def _feature_map(checkout, n):
     write_spec(checkout / PROJECT, spec_tree({
         f"f{i}": (i, i, f"# REQ-{i}: Demo\nEvidence.\n") for i in range(1, n + 1)
     }))
-    _put(checkout, "directions/D-1.md", f"---\nkind: outline_approve\nstatus: confirmed\nrecorded_by: blacksmith\n"
-         f"date: 2026-12-12T12:00:00Z\n---\n## User words\nConfirmed by owner ({n}).\n## Directives\n")
+    _direction(checkout, specs.next_number(checkout / PROJECT, "D"), "outline_approve", "confirmed")
 
 
 def _commit(checkout):
@@ -75,10 +74,8 @@ def spec_project(example, monkeypatch):
     copy_core(example.root)
     checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
-    git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.pin)
-    shutil.rmtree(checkout / PROJECT / "spec")
-    # This fixture starts a fresh Cycle, not a BUILD from the reviewed example.
-    shutil.rmtree(checkout / PROJECT / "cycles")
+    # Use the empty parent: a fresh SPEC project may not reuse the BUILD fixture's D-1.
+    git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.main)
     write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# REQ-1: Demo\nEvidence.\n")}))
     _direction(checkout, 1, "outline_approve", "confirmed")
     _direction(checkout, 2, "adjust", "queued")

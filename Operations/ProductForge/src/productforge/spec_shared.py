@@ -39,7 +39,7 @@ def _draft_paths(worktree: Path) -> set[str]:
 
 
 def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str, bytes],
-                     allowed: set[str], subject: str) -> tuple[str, list[str]]:
+                     allowed: set[str], subject: str, terms: project_terms.Terms) -> tuple[str, list[str]]:
     """Check the worktree at pane settlement and reconcile one exact prior commit on retry."""
     commit, *parents = _git(worktree, "rev-list", "--parents", "-n", "1", "HEAD", check=True).stdout.decode().split()
     paths = _draft_paths(worktree)
@@ -57,7 +57,7 @@ def _validated_paths(worktree: Path, params: SharedRepairInput, before: dict[str
     if after.get(spec_layout.OUTLINE_PATH) != before.get(spec_layout.OUTLINE_PATH):
         raise ValueError("Outline은 사이클에서 바꿀 수 없습니다.")
     new_failures = set(specs._outline_failures(list(after.items()))) - set(specs._outline_failures(list(before.items())))
-    new_failures.update(project_terms.added_failures(before, after))
+    new_failures.update(project_terms.added_failures(before, after, pinned=terms))
     if new_failures:
         raise ValueError("\n".join(sorted(new_failures)))
     return commit, sorted(paths)
@@ -77,10 +77,10 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
     allowed = {f"{params.project}/{path}" for path in paths}
     subject = f"spec({params.project}): shared repair c{params.cycle}"
 
-    def validate(_result: dict) -> None:
-        _validated_paths(worktree, params, before, allowed, subject)
-
     terms = await asyncio.to_thread(project_terms.read, worktree, params.project, params.base_commit)
+
+    def validate(_result: dict) -> None:
+        _validated_paths(worktree, params, before, allowed, subject, terms)
     if task["head"] != params.base_commit:
         validate({})
         return {"commit": task["head"], "branch": branch, "terms": terms.digest}
@@ -106,7 +106,7 @@ async def run_shared_repair(params: SharedRepairInput, *, root: Path | None = No
         return {"errors": error.validation_error.splitlines()}
     finally:
         schemas.result_validator.reset(token)
-    commit, changed = _validated_paths(worktree, params, before, allowed, subject)
+    commit, changed = _validated_paths(worktree, params, before, allowed, subject, terms)
     if commit == params.base_commit and changed:
         await asyncio.to_thread(_git, worktree, "add", "--", *changed, check=True)
         await asyncio.to_thread(_git, worktree, "commit", "-m", subject, check=True)

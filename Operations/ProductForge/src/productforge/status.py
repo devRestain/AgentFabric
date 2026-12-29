@@ -93,11 +93,17 @@ def _approval_lines(mode: dict, directions: list[dict]) -> list[str]:
     return lines
 
 
-def _outline_edit_lines(directions: list[dict]) -> list[str]:
-    """List every confirmed Outline change after the first approval: exact sentences, or a new whole approval."""
+def _outline_edit_lines(tree) -> list[str]:
+    """List only approvals that actually approved an Outline, in record order."""
+    from productforge.spec_admission import approved_outline
+
+    approved = []
+    before = None
+    while row := approved_outline(tree, before=before, historical=True):
+        approved.append(row)
+        before = row["n"]
     lines = []
-    approved = [row for row in directions if row["status"] == "confirmed" and row["kind"] in ("outline_approve", "outline_edit")]
-    for row in approved[1:]:
+    for row in list(reversed(approved))[1:]:
         if row["kind"] == "outline_approve":
             lines.append(f"- {row['id']} ({row['date']}): Outline 전체를 다시 승인")
             continue
@@ -370,7 +376,12 @@ def render(project_dir: Path, *, source_commit: str, observed_at: str, pr: dict 
         cycle_lines.extend(["", "### 통합 방향과 배분", "", *integration])
     last_final = next((cycle for cycle in reversed(cycles) if cycle.get("final")), None)
     decided = _decided_lines(cycles, directions)
-    edited = _outline_edit_lines(directions)
+    from productforge.spec_admission import _ProjectTree
+    from productforge.source_pin import _git
+
+    edited = []
+    if source_commit and not _git(project_dir.parent, "cat-file", "-e", f"{source_commit}^{{commit}}").returncode:
+        edited = _outline_edit_lines(_ProjectTree(project_dir.parent, project_dir.name, source_commit, missing_ok=True))
     sections = [
         ("현재 단계", stage),
         ("Outline 승인", _approval_lines(mode, directions)),
@@ -398,15 +409,15 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
     """Render review evidence from one immutable Specs tree."""
     from productforge import slice_plan
     from productforge.spec_admission import (_ProjectTree, project_cycles, project_directions, project_spec_files,
-                                             require_no_blocking_questions, review_gap)
+                                             require_approved_outline, require_no_blocking_questions, review_gap)
 
     tree = _ProjectTree(repo, project, head)
     path = f"spec/{spec_layout.OUTLINE_PATH}"
-    text = specs._decode(path, tree.blob(path))
+    approval = require_approved_outline(tree)
+    text = specs._decode(path, approval["outline"])
     directions = project_directions(tree)
-    approval = specs.current_outline_approval(directions)
     cycles = project_cycles(tree)
-    if not cycles or approval is None or cycles[-1]["outline_approval"] != approval["id"]:
+    if not cycles or cycles[-1]["outline_approval"] != approval["id"]:
         raise ValueError("현재 Outline을 승인한 뒤 실행한 상세 검증 기록이 없습니다.")
     latest = cycles[-1]
     reached = None
@@ -430,7 +441,7 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
                 name = f"{item.table}: {item.name}" if item else row["id"]
                 evidence = ", ".join(row["evidence"])
                 sections.append(f"| {_cell(name)} | {labels[row['status']]} | {_cell(evidence)} | {_cell(row['note'])} |")
-    if edited := _outline_edit_lines(directions):
+    if edited := _outline_edit_lines(tree):
         sections.extend(["", "## 승인 뒤 바뀐 Outline 문장", "", *edited])
     # Choices of an earlier merged spec were already shown for its approval.
     main = _ProjectTree(repo, project, "refs/heads/main", missing_ok=True)

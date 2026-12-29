@@ -18,7 +18,7 @@ AMBIGUOUS = "헷갈리기 쉬운 말"
 NO_TERMS = "없음"
 
 _ALNUM = "0-9A-Za-z"
-_QUOTED = re.compile(rf"\"[^\"\n]*\"|“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|(?<![{_ALNUM}])'[^'\n]*'(?![{_ALNUM}])")
+_QUOTED = re.compile(rf"\"[^\"]*\"|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|(?<![{_ALNUM}])'[^']*'(?![{_ALNUM}])")
 _LINK_TARGET = re.compile(r"(?<=\])\((?:<[^<>\n]*>|[^()\n]|\([^()\n]*\))*\)|https?://[^\s)>\]]+")
 
 
@@ -148,12 +148,14 @@ def read(repo: str | Path, project: str, commit: str) -> Terms:
     return Terms(project, found.stdout.decode("utf-8"), f"sha256:{sha256(found.stdout).hexdigest()}")
 
 
-def read_for_outline(repo: str | Path, project: str, commit: str, *, approved: bool) -> Terms:
+def read_for_outline(repo: str | Path, project: str, commit: str) -> Terms:
     """An Outline Work writes the first terms itself, so before any approval it may start without them."""
+    from productforge.spec_admission import _ProjectTree, approved_outline
+
     try:
         return read(repo, project, commit)
     except TermsError:
-        if approved:
+        if approved_outline(_ProjectTree(Path(repo), project, commit, missing_ok=True), historical=True):
             raise
         return none(project)
 
@@ -168,29 +170,25 @@ def render(terms: Terms) -> str:
 
 
 def _pattern(word: str) -> re.Pattern[str]:
-    """Particles may follow a word; a letter of the same script before it makes another word."""
-    before = f"(?<![{_ALNUM}가-힣])" if re.match("[가-힣]", word) else f"(?<![{_ALNUM}])"
-    after = f"(?![{_ALNUM}])" if re.search(f"[{_ALNUM}]$", word) else ""
-    return re.compile(before + re.escape(word) + after, re.IGNORECASE)
+    """Match an 어절, with an optional particle rather than an arbitrary suffix."""
+    particle = r"은|는|이|가|을|를|의|에|에서|에게|한테|께|와|과|하고|랑|이랑|로|으로|도|만|이나|나|까지|부터|보다|처럼|대로|마다|으로서|으로써|로서|로써|에는|에서는"
+    return re.compile(rf"(?<!\w){re.escape(word)}(?=(?:{particle})?(?!\w))", re.IGNORECASE)
 
 
 def _prose(text: str) -> dict[int, str]:
     """Lines outside front matter, fences and block quotes, without code spans, link targets and quotations."""
     lines, offset = _body_with_offset(text)
-    prose = {}
-    for number, line in specs._markdown(lines)[0]:
-        if line.lstrip().startswith(">") or specs._DEFINITION.fullmatch(line):
-            continue
-        for pattern in (specs._INLINE_CODE, _LINK_TARGET, _QUOTED):
-            line = pattern.sub(" ", line)
-        prose[number + offset] = line
-    return prose
+    visible = dict(specs._markdown(lines)[0])
+    masked = "\n".join(_LINK_TARGET.sub(" ", specs._INLINE_CODE.sub(" ", line))
+                       if line and not line.startswith(("    ", "\t")) and not line.lstrip().startswith(">")
+                       and not specs._DEFINITION.fullmatch(line) else ""
+                       for line in (visible.get(i, "") for i in range(1, len(lines) + 1)))
+    return dict(enumerate(_QUOTED.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), masked).split("\n"), offset + 1))
 
 
-def _uses(prose: Mapping[int, str], numbers: range, kept: re.Pattern[str], unused: re.Pattern[str]) -> Iterator[int]:
+def _uses(prose: Mapping[int, str], numbers: range, unused: re.Pattern[str]) -> Iterator[int]:
     for number in numbers:
-        line = kept.sub(lambda match: "\0" * len(match[0]), prose.get(number, ""))
-        for _ in unused.finditer(line):
+        for _ in unused.finditer(prose.get(number, "")):
             yield number
 
 
@@ -202,25 +200,29 @@ def added_uses(words: Mapping[str, tuple[str, ...]], path: str, before: str, aft
     for word, row in words.items():
         for unused in row:
             instead.setdefault(unused, []).append(word)
-    kept = re.compile("|".join(_pattern(word).pattern for word in sorted(words, key=len, reverse=True)), re.IGNORECASE)
-    old, new = _prose(before), _prose(after)
+    preferred = re.compile("|".join(_pattern(word).pattern for word in sorted(words, key=len, reverse=True)), re.IGNORECASE)
+    def prose(text):
+        return {n: preferred.sub(lambda match: " " * len(match[0]), line) for n, line in _prose(text).items()}
+    old, new = prose(before), prose(after)
     hunks = [(range(a + 1, b + 1), range(c + 1, d + 1)) for tag, a, b, c, d in SequenceMatcher(
         None, before.splitlines(), after.splitlines(), autojunk=False).get_opcodes() if tag in ("replace", "insert")]
     found = []
     for unused, use in instead.items():
         pattern = _pattern(unused)
         for removed, added in hunks:
-            uses = list(_uses(new, added, kept, pattern))
-            for number in dict.fromkeys(uses[sum(1 for _ in _uses(old, removed, kept, pattern)):]):
+            uses = list(_uses(new, added, pattern))
+            for number in dict.fromkeys(uses[sum(1 for _ in _uses(old, removed, pattern)):]):
                 found.append((number, f"{path}:{number}: '{unused}' 대신 '{"' 또는 '".join(use)}'을(를) 쓰세요."))
     return [message for _, message in sorted(found)]
 
 
-def added_failures(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> list[str]:
-    """Check one turn's `spec/`-relative files against the terms of the tree it leaves."""
-    if spec_layout.TERMS_PATH not in after or failures(after[spec_layout.TERMS_PATH]):
+def added_failures(before: Mapping[str, bytes], after: Mapping[str, bytes], *, pinned: Terms | None = None) -> list[str]:
+    """Check the turn's new prose against pinned Cycle terms, or the Outline candidate's terms."""
+    text = pinned.text if pinned is not None else after.get(spec_layout.TERMS_PATH, b"").decode("utf-8", "replace")
+    try:
+        words = parse(text)
+    except ValueError:
         return []  # The Outline check reports missing or invalid terms.
-    words = parse(after[spec_layout.TERMS_PATH].decode("utf-8"))
     return [message for path, data in sorted(after.items())
             if path.endswith(".md") and path != spec_layout.TERMS_PATH and data != before.get(path)
             for message in added_uses(words, f"spec/{path}", before.get(path, b"").decode("utf-8", "replace"),

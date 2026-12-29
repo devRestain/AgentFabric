@@ -70,32 +70,105 @@ def test_show_then_apply_requires_digest_and_commits_record_and_outline(repo, ca
     assert outline_change.main(["show", str(repo / "demo"), "D-3"]) == 0
     shown = capsys.readouterr().out
     digest = shown_digest(shown)
-    assert all(piece in shown for piece in (OLD, NEW, "1. 이전", "2. 이후", "D-3라고 번호를", f"확인 값: {digest}"))
+    assert all(piece in shown for piece in (OLD, NEW, "1. 이전", "2. 이후", "D-3 승인’", f"확인 값: {digest}"))
     assert git(repo, "rev-parse", "HEAD") == head and (repo / OUTLINE).read_bytes() == before
 
     # Wrong digest, missing digest, and non-matching answers are refused.
-    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", "000000000000", "--answer", "D-3 좋아요"]) == 1
+    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", "000000000000", "--answer", "D-3 승인"]) == 1
     assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "계속 진행해 주세요"]) == 1
     assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "D-33 좋아요"]) == 1
     assert git(repo, "rev-parse", "HEAD") == head
 
     # Editing the record after show invalidates the shown digest.
     edit(repo, "D-3", (OLD, "사용자가 기능을 매주 씁니다."), ("처음부터 끝까지", "끝까지"))
-    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "3번 바꿔 주세요"]) == 1
+    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "D-3 승인."]) == 1
     assert git(repo, "rev-parse", "HEAD") == head
 
     # Restore shown record and apply with exact digest.
     edit(repo, "D-3", (OLD, NEW), ("처음부터 끝까지", "끝까지"))
-    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "3번 바꿔 주세요"]) == 0
+    assert outline_change.main(["apply", str(repo / "demo"), "D-3", "--digest", digest, "--answer", "D-3 승인."]) == 0
     assert git(repo, "rev-parse", "HEAD^") == head and not git(repo, "status", "--porcelain")
     assert git(repo, "diff", "--name-only", "-z", "HEAD^").strip("\0").split("\0") == ["demo/directions/D-3.md", OUTLINE]
     after = (repo / OUTLINE).read_bytes()
     assert after == before.replace(OLD.encode(), NEW.encode()).replace("처음부터 끝까지".encode(), "끝까지".encode())
     row = specs.parse_directions(repo / "demo")[-1]
-    assert row["status"] == "confirmed" and row["user_words"].endswith("하루에 한 번이면 됩니다.\n\n3번 바꿔 주세요")
-    assert specs.current_outline_approval([row])["id"] == "D-3"
+    assert row["status"] == "confirmed" and row["user_words"].endswith("하루에 한 번이면 됩니다.\n\nD-3 승인.")
     assert spec_admission.require_approved_outline(tree(repo))["id"] == "D-3"
     assert modes.derive_mode(repo, "demo")["outline_approval"] == "D-3"
+
+
+def test_refusal_with_number_is_not_approval(repo):
+    edit(repo, "D-3", (OLD, NEW))
+    before = git(repo, "status", "--porcelain"), text(repo)
+    digest = shown_digest(outline_change.show(repo / "demo", "D-3"))
+    with pytest.raises(ValueError):
+        outline_change.apply(repo / "demo", "D-3", "D-3은 바꾸지 마세요.", digest=digest)
+    assert (git(repo, "status", "--porcelain"), text(repo)) == before
+
+
+@pytest.mark.parametrize("amend_old", [True, False])
+def test_only_the_first_confirmation_can_approve_bytes(repo, amend_old):
+    put(repo, OUTLINE, text(repo).replace(OLD, NEW))
+    if amend_old:
+        path = "demo/directions/D-2.md"
+        put(repo, path, (repo / path).read_text().replace("사용자 지시", "기록 보충"))
+        commit(repo, OUTLINE, path)
+    else:
+        commit(repo, OUTLINE)
+        edit(repo, "D-3", (OLD, "다른 문장입니다."), status="confirmed", keep=True)
+    with pytest.raises(spec_admission.OutlineApprovalRequired):
+        spec_admission.require_approved_outline(tree(repo))
+    for pr in (None, {"state": "open", "draft": False, "approved": False}):
+        assert modes.derive_mode(repo, "demo", spec_pr=pr)["next_action"] == "outline_review"
+
+
+def test_draft_reopening_does_not_withdraw_approval(repo):
+    direction(repo, "D-3", "outline_revise", "draft")
+    assert spec_admission.require_approved_outline(tree(repo))["id"] == "D-2"
+    assert modes.derive_mode(repo, "demo")["next_action"] == "cycle"
+
+
+def test_failed_commit_keeps_the_draft_and_index(repo, monkeypatch):
+    edit(repo, "D-3", (OLD, NEW))
+    record = repo / "demo/directions/D-3.md"
+    digest = shown_digest(outline_change.show(repo / "demo", "D-3"))
+    before = git(repo, "status", "--porcelain"), text(repo), record.read_bytes()
+    original = outline_change._git
+
+    def fail(repo, *args, **kwargs):
+        if args[0] in {"commit", "commit-tree"}:
+            raise ValueError("commit failed")
+        return original(repo, *args, **kwargs)
+
+    monkeypatch.setattr(outline_change, "_git", fail)
+    with pytest.raises(ValueError, match="commit failed"):
+        outline_change.apply(repo / "demo", "D-3", "D-3 승인", digest=digest)
+    assert (git(repo, "status", "--porcelain"), text(repo), record.read_bytes()) == before
+
+
+def test_apply_does_not_overwrite_a_moved_head(repo, monkeypatch):
+    edit(repo, "D-3", (OLD, NEW))
+    digest = shown_digest(outline_change.show(repo / "demo", "D-3"))
+    original = outline_change._git
+
+    def move(repo, *args, **kwargs):
+        if args[0] == "update-ref":
+            git(repo, "commit", "--allow-empty", "-m", "unrelated head move")
+        return original(repo, *args, **kwargs)
+
+    monkeypatch.setattr(outline_change, "_git", move)
+    with pytest.raises(ValueError, match="update-ref"):
+        outline_change.apply(repo / "demo", "D-3", "D-3 승인", digest=digest)
+    assert git(repo, "log", "-1", "--format=%s") == "unrelated head move"
+    assert OLD in text(repo) and specs.parse_directions(repo / "demo")[-1]["status"] == "draft"
+
+
+@pytest.mark.asyncio
+async def test_clean_outline_head_is_checked(repo):
+    put(repo, OUTLINE, text(repo).replace(OLD, NEW))
+    commit(repo, OUTLINE)
+    with pytest.raises(ValueError, match="승인된 Outline은 작업에서 바꿀 수 없습니다"):
+        await commit_v2_spec_activity(CommitV2SpecInput(str(repo), "demo", "outline", 1))
 
 
 def test_apply_refuses_if_outline_changed_after_show(repo):
@@ -106,14 +179,14 @@ def test_apply_refuses_if_outline_changed_after_show(repo):
     commit(repo, OUTLINE)
     direction(repo, "D-3", "outline_approve", "confirmed")
     with pytest.raises(ValueError, match="확인 값이 맞지 않습니다"):
-        outline_change.apply(repo / "demo", "D-4", "D-4", digest=digest)
+        outline_change.apply(repo / "demo", "D-4", "D-4 승인", digest=digest)
 
 
 @pytest.mark.asyncio
 async def test_confirmed_sentence_change_starts_a_cycle_with_a_new_budget(repo, tmp_path):
     edit(repo, "D-3", (OLD, NEW), keep=True)
     digest = shown_digest(outline_change.show(repo / "demo", "D-3"))
-    outline_change.apply(repo / "demo", "D-3", "D-3 네", digest=digest)
+    outline_change.apply(repo / "demo", "D-3", "D-3 승인", digest=digest)
     plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-3"), root=tmp_path)
     assert plan["pins"]["outline_approval"] == "D-3" and "D-3" in plan["pins"]["directions"]
     assert plan["pins"]["outline_commit"] == git(repo, "rev-parse", "HEAD")
@@ -129,7 +202,8 @@ async def test_confirmed_sentence_change_starts_a_cycle_with_a_new_budget(repo, 
     ([("alpha 일을 맡습니다.", "다른 일을 맡습니다.")], "기능 목록"),
     ([("| 1장 |", "| 2장 |")], "기능 목록"),
     ([(OLD, "사용자가 피처를 씁니다.")], "피처"),
-    ([("## 한눈에 보기", "## 요약")], "고칠 것"),
+    ([("## 1. 기능을 씁니다", "## 2. 기능을 씁니다")], "제목"),
+    ([("## 한눈에 보기", "## 요약")], "제목"),
 ])
 def test_refused_changes_leave_everything_alone(repo, pairs, message):
     before = text(repo)
@@ -137,7 +211,7 @@ def test_refused_changes_leave_everything_alone(repo, pairs, message):
     head = git(repo, "rev-parse", "HEAD")
     digest = outline_change.confirm_digest((repo / "demo/directions/D-3.md").read_bytes(), (repo / OUTLINE).read_bytes())
     with pytest.raises(ValueError, match=message):
-        outline_change.apply(repo / "demo", "D-3", "D-3", digest=digest)
+        outline_change.apply(repo / "demo", "D-3", "D-3 승인", digest=digest)
     assert git(repo, "rev-parse", "HEAD") == head and text(repo) == before
 
 
@@ -197,36 +271,11 @@ def test_malformed_pairs_are_refused(body):
         specs._parse_direction("D-3.md", 3, raw)
 
 
-def rows(*items):
-    return [{"n": n, "id": f"D-{n}", "kind": kind, "status": state, **more} for n, (kind, state, more) in enumerate(items, 1)]
-
-
-def test_only_a_confirmed_reopening_unlocks_the_outline():
-    approve, change = ("outline_approve", "confirmed", {}), ("outline_edit", "confirmed", {})
-    plan = {"slice_plan": {"spec_adds": [], "spec_scope": {"edits": [{"path": "spec/용어.md"}]}}}
-    naming = {"slice_plan": {"spec_adds": [], "spec_scope": {"edits": [{"path": "spec/Outline.md"}]}}}
-    for items, locked in [
-        ([], False),
-        ([("outline_revise", "applied", {})], False),
-        ([approve], True),
-        ([approve, change], True),
-        ([approve, ("outline_revise", "draft", {})], True),
-        ([approve, ("outline_revise", "confirmed", {})], False),
-        ([approve, ("outline_revise", "applied", {})], False),
-        ([approve, ("outline_revise", "applied", {}), approve], True),
-        ([approve, ("outline_revise", "confirmed", plan)], True),
-        ([approve, ("outline_revise", "confirmed", naming)], False),
-        ([approve, ("outline_edit", "draft", {})], True),
-        ([approve, ("adjust", "queued", {})], True),
-    ]:
-        assert specs.outline_locked(rows(*items)) == locked, items
-
-
 @pytest.mark.asyncio
 async def test_outline_work_may_not_change_the_approved_outline(repo):
     async def write(content):
         put(repo, OUTLINE, content)
-        return await commit_v2_spec_activity(CommitV2SpecInput(str(repo), "demo", "outline", "outline", 1))
+        return await commit_v2_spec_activity(CommitV2SpecInput(str(repo), "demo", "outline", 1))
 
     approved = text(repo)
     with pytest.raises(ValueError, match="승인된 Outline은 작업에서 바꿀 수 없습니다"):
@@ -266,6 +315,27 @@ def test_admission_locks_outline_work_and_cycle_needs_the_approved_bytes(repo):
 
 
 @pytest.mark.asyncio
+async def test_outline_does_not_commit_a_forbidden_word(repo):
+    direction(repo, "D-3", "outline_revise", "confirmed")
+    pin = git(repo, "rev-parse", "HEAD")
+    put(repo, OUTLINE, text(repo).replace(OLD, "사용자가 피처를 씁니다."))
+    result = await commit_v2_spec_activity(CommitV2SpecInput(str(repo), "demo", "outline", 1, admitted_commit=pin))
+    assert not result["committed"] and "피처" in "\n".join(result["failures"])
+    assert git(repo, "rev-parse", "HEAD") == pin
+
+
+@pytest.mark.asyncio
+async def test_outline_allows_new_chapter_before_detail(repo, tmp_path):
+    put(repo, OUTLINE, text(repo).replace("## 이번 버전의 범위", "## 2. 새 장\n\n나중에 기능을 설명합니다.\n\n## 이번 버전의 범위"))
+    head = commit(repo, OUTLINE)
+    result = await outline_check_activity(OutlineCheckInput(str(repo), "demo", head))
+    assert not any("not cited by any requirement" in failure for failure in result["failures"])
+    direction(repo, "D-3", "outline_approve", "confirmed")
+    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-3"), root=tmp_path)
+    assert plan["verify_scope"] == ["alpha"]
+
+
+@pytest.mark.asyncio
 async def test_words_added_by_an_outline_work_are_checked(repo):
     base = git(repo, "rev-parse", "HEAD")
     fdoc = "demo/spec/features/1-alpha/1-alpha.md"
@@ -281,13 +351,15 @@ async def test_words_added_by_an_outline_work_are_checked(repo):
 def test_status_lists_every_sentence_changed_since_the_first_approval(repo):
     edit(repo, "D-3", (OLD, NEW))
     digest = shown_digest(outline_change.show(repo / "demo", "D-3"))
-    outline_change.apply(repo / "demo", "D-3", "D-3", digest=digest)
+    outline_change.apply(repo / "demo", "D-3", "D-3 승인", digest=digest)
     direction(repo, "D-4", "outline_revise", "applied")
     direction(repo, "D-5", "outline_approve", "confirmed")
-    shown = status.render(repo / "demo", source_commit="abc", observed_at="2026-12-08T00:00:00Z")
+    edit(repo, "D-6", (NEW, "다르지만 승인되지 않은 글입니다."), status="confirmed", keep=True)
+    shown = status.render(repo / "demo", source_commit=git(repo, "rev-parse", "HEAD"), observed_at="2026-12-08T00:00:00Z")
     section = shown.split("## 승인 뒤 바뀐 Outline 문장\n")[1].split("\n## ")[0]
     assert f"이전: {OLD}" in section and f"이후: {NEW}" in section
     assert section.index("- D-3 (") < section.index("- D-5 (") and "전체를 다시 승인" in section
+    assert "D-6" not in section
 
 
 @pytest.mark.asyncio
@@ -350,7 +422,7 @@ async def test_pass_reuse_follows_basis_across_outline_edit_and_reopened_approva
     # 1) Apply outline_edit changing ONLY chapter 1 (cited by alpha, not beta).
     edit(r, "D-3", ("기능 1이 하루에 한 번 돌립니다.", "기능 1이 매시간 돌립니다."))
     digest = shown_digest(outline_change.show(r / "demo", "D-3"))
-    outline_change.apply(r / "demo", "D-3", "D-3 네", digest=digest)
+    outline_change.apply(r / "demo", "D-3", "D-3 승인", digest=digest)
 
     plan = await prepare_spec_cycle(PrepareCycleInput(str(r), "demo", 2, "D-3", mode="full"), root=tmp_path)
     assert plan["valid_passed_features"] == ["beta"]

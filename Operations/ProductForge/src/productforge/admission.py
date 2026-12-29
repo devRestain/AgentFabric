@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
 import fcntl
@@ -1153,13 +1154,9 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         if ref is spec_pin or ref is target_pin or ref is default_pin else ref for ref in content["input_references"]
     ])
 
-    parent = config.work_root(base)
-    if parent.resolve() != parent:
-        raise ValueError("Work State path must not traverse symlinks")
-    parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(parent / ".admission.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with admission_lock(base):
+        if name == "spec":
+            assert_spec_head(resolution["target"], sha)
         if work_id is None:
             n = 1
             while os.path.lexists(config.work_dir(f"pf.{project}.b{n}", base)):
@@ -1183,9 +1180,21 @@ def admit(draft: dict, project: str, *, target: dict | None = None, work_id: str
         receipt = work.admission_receipt(spec, draft=draft, resolution=resolution,
                                          admitted_at=datetime.now(UTC), actor="productforge.admission")
         _publish(directory, {"draft": draft, "workspec": spec, "receipt": receipt})
+    return {"work_id": work_id, "revision": _REVISION, "spec_digest": spec["spec_digest"]}
+
+
+@contextmanager
+def admission_lock(root: Path | None = None):
+    parent = config.work_root(root)
+    if parent.resolve() != parent:
+        raise ValueError("Work State path must not traverse symlinks")
+    parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(parent / ".admission.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
     finally:
         os.close(fd)
-    return {"work_id": work_id, "revision": _REVISION, "spec_digest": spec["spec_digest"]}
 
 
 def show(work_id: str, *, root: Path | None = None, revision: int = _REVISION) -> dict:

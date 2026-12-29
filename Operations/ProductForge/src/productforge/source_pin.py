@@ -62,12 +62,16 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def _git(repo: str | Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[bytes]:
+def _git(repo: str | Path, *args: str, check: bool = False, data: bytes | None = None,
+         index: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    env = _git_env()
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
     proc = subprocess.run(
         ["git", "--literal-pathspecs", "-C", str(repo), *args],
-        stdin=subprocess.DEVNULL,
+        **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}),
         capture_output=True,
-        env=_git_env(),
+        env=env,
         timeout=GIT_TIMEOUT_SECS,
         check=False,
     )

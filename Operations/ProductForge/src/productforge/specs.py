@@ -216,7 +216,7 @@ def _markdown(lines: list[str], *, fences: list[tuple[int, int, str]] | None = N
                     fences.append((start, number, info))
                 fence = None
             continue
-        if marker:
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence, info, start = marker[1], marker[2].strip(), number
             continue
         visible.append((number, line))
@@ -253,11 +253,7 @@ def _title(lines: list[str]) -> str | None:
     return spec_layout.h1_title("\n".join(lines)) if lines else None
 
 
-def _cells(line: str, source: str) -> list[str]:
-    line = line.strip()
-    if len(line) < 2 or not line.endswith("|") or line.endswith("\\|"):
-        raise ValueError(f"{source}: table row must start and end with '|': {line}")
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[1:-1])]
+_cells = spec_layout._cells
 
 
 def _spec_file(project_dir: Path, name: str) -> str:
@@ -895,38 +891,6 @@ def queued_adjustments(directions: Iterable[dict]) -> list[dict]:
     queued = [d for d in directions if d["kind"] == "adjust" and d["status"] == "queued"]
     replaced = {d.get("replaces") for d in queued}
     return [d for d in queued if d["id"] not in replaced]
-
-
-def last_outline_approval(directions: Iterable[dict]) -> dict | None:
-    """Return the latest approval: of the whole Outline, or of one exact sentence change."""
-    return max((row for row in directions
-                if row["kind"] in ("outline_approve", "outline_edit") and row["status"] == "confirmed"),
-               key=lambda row: row["n"], default=None)
-
-
-def outline_locked(directions: Iterable[dict]) -> bool:
-    """After an approval no model writes the Outline until a confirmed outline_revise reopens it.
-
-    A slice plan reopens it only when the plan itself names the Outline.
-    """
-    def reopens(row: dict) -> bool:
-        if row["kind"] != "outline_revise" or row["status"] == "draft":
-            return False
-        plan = row.get("slice_plan")
-        return plan is None or f"spec/{OUTLINE_PATH}" in {*plan["spec_adds"], *(e["path"] for e in plan["spec_scope"]["edits"])}
-
-    records = list(directions)
-    last = last_outline_approval(records)
-    return last is not None and not any(row["n"] > last["n"] and reopens(row) for row in records)
-
-
-def current_outline_approval(directions: Iterable[dict]) -> dict | None:
-    """Return the latest confirmed approval unless a later revision supersedes it."""
-    records = list(directions)
-    latest = last_outline_approval(records)
-    if latest and not any(row["kind"] == "outline_revise" and row["n"] > latest["n"] for row in records):
-        return latest
-    return None
 
 
 def update_direction_statuses(project_dir: Path, ids: Iterable[str], status: str) -> list[str]:
@@ -1677,9 +1641,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("head must be an exact Specs commit")
             tree = spec_admission._ProjectTree(repo, project, args.head)
             if args.command == "outline-unchanged":
-                if spec_admission.approved_outline(tree) != tree.blob(f"spec/{OUTLINE_PATH}"):
-                    raise ValueError("the Outline differs from the last approved one, or none was approved: "
-                                     "ask the owner to approve it")
+                spec_admission.require_approved_outline(tree)
             else:
                 cycles = [_parse_cycle_file(n, name, raw) for n, name, raw in tree.records("cycles", "C")]
                 latest = max(cycles, key=lambda rec: rec["cycle"], default={})

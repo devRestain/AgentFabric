@@ -504,7 +504,7 @@ async def run_integrated_review(
     def feature_packet(features):
         return next((i for i, packet in enumerate(bundles) if set(features) & set(packet.features)), 0)
 
-    terms = await asyncio.to_thread(project_terms.read, worktree, project, params.commit)
+    terms = await asyncio.to_thread(project_terms.read, worktree, project, params.terms_commit or params.commit)
 
     async def review_packet(i, packet):
         name = node if len(bundles) == 1 else f"{node}-part-{i + 1}"

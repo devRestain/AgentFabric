@@ -110,7 +110,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
         "spec/외부-규칙.md: not reachable from spec/Outline.md",
     ]
 
-    # Uncited Outline chapter (2장) fails rule b; rule d in feature files is checked at readiness,
+    # Uncited chapters and rule d in feature files are checked at readiness,
     # while rule d in shared files (용어.md) is checked at outline too.
     put(repo, page, before_page.replace("## 이번 버전의 범위", "## 2. 승인\n\n기능 1이 아침에 승인합니다.\n\n## 이번 버전의 범위"))
     rule_path = "demo/spec/features/1-auth/기준/기준-1-01-승인-시간.md"
@@ -118,8 +118,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     put(repo, path, text + "\n[승인](기준/기준-1-01-승인-시간.md)합니다.\n\n`start_at`을 기록합니다.\n")
     uncovered = commit(repo, "demo/spec")
     checked = await outline(uncovered)
-    assert not checked["passed"] and len(checked["failures"]) == 1
-    assert "Outline 2장" in checked["failures"][0] and "spec/Outline.md:" in checked["failures"][0]
+    assert checked["passed"], checked["failures"]
     result = await readiness()
     assert not result["ready"]
     assert any("Link to 기준-1-01" in p for p in result["criterion_failures"]["gate-structure"])
@@ -127,7 +126,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     ontology = "demo/spec/용어.md"
     put(repo, ontology, (repo / ontology).read_text(encoding="utf-8") + "\n`start_at`은 승인 시각입니다.\n")
     shared = (await outline(commit(repo, ontology)))["failures"]
-    assert len(shared) == 2 and any("spec/용어.md:" in p and "Link to 기준-1-01" in p for p in shared)
+    assert len(shared) == 1 and "spec/용어.md:" in shared[0] and "Link to 기준-1-01" in shared[0]
 
 
 @pytest.mark.asyncio

@@ -44,17 +44,23 @@ def test_words_in_added_text(line, count):
     assert len(terms.added_uses(WORDS, "spec/a.md", "# a\n", f"# a\n{line}\n")) == count
 
 
+def test_checks_whole_words_outside_code_and_quotes():
+    words = {"기준": (), "표": ("기준표",), "실행": ("시행",)}
+    issues = terms.added_uses(words, "spec/a.md", "", '시행기는 통과\n    시행\n“인용\n시행”\n기준표는 수정\n')
+    assert issues == ["spec/a.md:5: '기준표' 대신 '표'을(를) 쓰세요."]
+
+
 def test_report_and_existing_text():
     before = "# a\n경험을 봅니다.\n끝\n"
     assert terms.added_uses(WORDS, "spec/a.md", before, before + "더 적음\n") == []
     assert terms.added_uses(WORDS, "spec/a.md", before, before.replace("봅니다", "읽습니다")) == []
-    assert terms.added_uses(WORDS, "spec/a.md", before, before.replace("끝", "채택함")) == [
+    assert terms.added_uses(WORDS, "spec/a.md", before, before.replace("끝", "채택은")) == [
         "spec/a.md:3: '채택' 대신 '받음' 또는 '적용'을(를) 쓰세요."]
     assert len(terms.added_uses(WORDS, "spec/a.md", before, before.replace("경험을 봅니다", "경험을 경험으로 봅니다"))) == 1
 
 
 def test_check_uses_the_terms_the_turn_leaves():
     before = {"용어.md": TEXT.encode(), "Outline.md": b"# a\n"}
-    after = {**before, "Outline.md": "# a\n수락함\n".encode()}
+    after = {**before, "Outline.md": "# a\n수락을\n".encode()}
     assert terms.added_failures(before, after) == ["spec/Outline.md:2: '수락' 대신 '받음'을(를) 쓰세요."]
     assert terms.added_failures(before, {**after, "용어.md": TEXT.replace("수락, ", "").encode()}) == []

@@ -578,6 +578,22 @@ async def test_copy_back_commits_exactly_the_feature_file_with_the_node_message(
 
 
 @pytest.mark.asyncio
+async def test_feature_candidate_is_checked_before_commit_with_cycle_terms(tmp_path):
+    repo = make_repo(tmp_path)
+    base = git(repo, "rev-parse", "HEAD")
+    terms = repo / PROJECT / "spec/용어.md"
+    terms.write_text(terms.read_text().replace("피처", "다른말"))
+    git(repo, "add", "--", str(terms))
+    git(repo, "commit", "-m", "shared terms change")
+    pin = git(repo, "rev-parse", "HEAD")
+    ws = workspace_with(tmp_path, FEATURE_DETAILED + "\n피처를 씁니다.\n")
+    rejected = await commit(repo, ws, terms_commit=base)
+    assert not rejected["committed"] and "피처" in rejected["violation_detail"]
+    assert git(repo, "rev-parse", "HEAD") == pin and (ws / "work" / FREQ).exists()
+    assert (await commit(repo, ws, terms_commit=pin))["committed"]
+
+
+@pytest.mark.asyncio
 async def test_targeted_req_staging_stages_only_targeted_req_and_preserves_unstaged_files(
     tmp_path: Path, fake_hc_cls: type[Any]
 ) -> None:

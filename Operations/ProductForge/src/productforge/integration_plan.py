@@ -11,6 +11,7 @@ import re
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
 from productforge import spec_layout
+from productforge.spec_layout import path_feature as _feature_path
 
 NUMBER = r"[1-9][0-9]*"
 FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
@@ -170,18 +171,6 @@ class ReworkItems(TypedDict):
 def direction_id(cycle: int, position: int) -> str:
     """Give review promotion and C validation the same id for a one-based direction position."""
     return f"I-{cycle}-{position}"
-
-
-def _feature_path(path: str, *, layout: spec_layout.SpecLayout | None = None,
-                  feature_dirs: Mapping[str, str] | None = None) -> str | None:
-    if layout is not None:
-        if fid := layout.feature_of_path(path):
-            return fid
-    parsed = spec_layout.classify(spec_layout.strip_spec_prefix(path) or "")
-    if parsed and parsed.feature_dir:
-        return next((fid for fid, directory in (feature_dirs or {}).items()
-                     if directory == parsed.feature_dir), None)
-    return spec_layout.legacy_feature_id(path)
 
 
 def affected_features(direction: Direction | AssignedDirection, findings: Sequence[dict] = ()) -> list[str]:

@@ -176,6 +176,18 @@ async def test_full_review_corrects_exact_errors_and_stages_read_only_contract(r
 
 
 @pytest.mark.asyncio
+async def test_integrated_review_reads_cycle_terms_not_merged_terms(review, fake_hc_cls):
+    _, checkout, params, good = review
+    path = "demo/spec/용어.md"
+    put(checkout, path, (checkout / path).read_text() + "\n새 판본입니다.\n")
+    params.terms_commit = params.commit
+    params.commit = commit(checkout, path)
+    params.digest = good["digest"] = gate.spec_digest(checkout / "demo")
+    _, run = _run(review, fake_hc_cls, good)
+    assert (await run)["terms"] == TERMS_DIGEST
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("last", ["invalid-directions", "invalid-json"])
 async def test_exhausted_correction_keeps_the_review_core(review, fake_hc_cls, last):
     _, _, _, good = review

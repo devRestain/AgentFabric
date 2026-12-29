@@ -886,7 +886,7 @@ def _analyse(
                 notes.append(Note("b", spec_layout.OUTLINE_PATH, spec_layout.OUTLINE_PATH, chapter.line,
                                   f"Outline {cnum}장 has no citing requirement (untouched target features only)."))
             else:
-                problems.append(Problem("b", spec_layout.OUTLINE_PATH, spec_layout.OUTLINE_PATH, chapter.line,
+                problems.append(Problem("chapter-coverage", spec_layout.OUTLINE_PATH, spec_layout.OUTLINE_PATH, chapter.line,
                                         f"Outline {cnum}장 is not cited by any requirement's 근거: line."))
 
     for token, uses in sorted(code_by_name.items()):
@@ -1085,7 +1085,6 @@ def feature_dependencies(
     graph: Graph,
     feature: str,
     *,
-    for_basis: bool = True,
     req_ids: Iterable[str] | None = None,
 ) -> list[Node]:
     """Direct dependencies outside the feature; optionally restricted to specific REQs."""
@@ -1104,11 +1103,7 @@ def feature_dependencies(
     targets.update(user for node in own for user in graph.users(node.id) if graph.nodes[user].kind == "external")
     return [
         node for node in (graph.nodes[id] for id in sorted(targets))
-        if node.feature != feature and (
-            node.kind in {"rule", "external", "adr"}
-            if for_basis
-            else node.kind in {"rule", "external", "adr", "req"}
-        )
+        if node.feature != feature and node.kind in {"rule", "external", "adr", "req"}
     ]
 
 
@@ -1184,9 +1179,10 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
                n.path for n in graph.nodes.values() if n.feature == feature
            })]
     linked = [
-        (node.id, _text(graph._content[node.id].lines).encode("utf-8"),
+        (node.id, (stage_feature_dependency(graph, feature, node)[1].partition("\n\n")[2] if node.kind == "req"
+                   else _text(graph._content[node.id].lines)).encode("utf-8"),
          graph._content[node.id].pinned or b"", graph._content[node.id].delegation)
-        for node in feature_dependencies(graph, feature, for_basis=True)
+        for node in feature_dependencies(graph, feature)
     ]
     terms_bytes = terms.used_rows(graph._files.get(spec_layout.TERMS_PATH, b""), (data for _, data in own))
     cited_chapters = sorted({
