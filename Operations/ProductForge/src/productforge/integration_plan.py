@@ -271,6 +271,28 @@ def applied_replacements(cycles: Iterable[dict], adjustments: Iterable[dict]) ->
     return replaced_choices(row for row in adjustments if row["id"] in applied)
 
 
+def carried_out_adjustments(cycles: Iterable[dict], directions: Iterable[dict]) -> list[dict]:
+    """Applied adjusts; one closed by its replacement keeps only the directives a Cycle completed before that."""
+    cycles, applied = list(cycles), [row for row in directions if row["status"] == "applied"]
+    superseded, progress = {row.get("replaces") for row in applied}, directive_progress(cycles)
+
+    def ran_whole(did: str, record: dict) -> bool:
+        """Read a record without per-directive evidence; scoped, sliced and bootstrap Cycles write only features."""
+        if "adjustments_status" not in record:
+            return did in record.get("inputs", {}).get("adjustments", ())  # An older record cannot tell.
+        state = record["adjustments_status"].get(did, {"directives": {}})
+        return "directives" not in state and any(
+            value == "applied" and fid in record["merged"] for fid, value in state["features"].items())
+
+    result = []
+    for row in applied:
+        if row["id"] in superseded and not any(ran_whole(row["id"], record) for record in cycles):
+            row = {**row, "directives": [text for text in row["directives"]
+                                         if progress.get(f"{row['id']}/{text.partition(': ')[0]}") in DIRECTIVE_DONE]}
+        result.append(row)
+    return result
+
+
 def pending_inbox(cycles: Iterable[dict]) -> list[InboxItem]:
     pending = {}
     for record in sorted(cycles, key=lambda row: row["cycle"]):
