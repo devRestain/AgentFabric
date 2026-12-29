@@ -5,7 +5,9 @@ from pathlib import Path
 import re
 from typing import TypedDict
 
-D_ID = re.compile(r"D-[1-9][0-9]*")
+from productforge import records
+
+D_ID = re.compile(records.STORY_ID)
 FID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -104,7 +106,7 @@ def validate_plan(value: object) -> SlicePlan:
 
     plan = _mapping(value, set(SlicePlan.__required_keys__), "SlicePlan")
     if not _matches(D_ID, plan["slice_id"]):
-        raise ValueError("slice_id must be D-<n>")
+        raise ValueError("slice_id must be a story ID (결정-<nnn>)")
     source = _mapping(plan["source"], {"repo", "component_root", "commit", "read_roots"}, "source")
     if (not _matches(REPO, source["repo"]) or not _matches(SHA, source["commit"])
             or not relative_path(source["component_root"])):
@@ -176,27 +178,18 @@ def writable_features(plan: SlicePlan) -> set[str]:
 
 
 def confirmed_at(tree, row: dict) -> str:
-    from productforge.source_pin import changed_at
-
-    path = f"{tree.project}/directions/{row['id']}.md"
-    confirmed = changed_at(tree.repo, tree.pin, path)
-    if row["status"] == "applied":
-        # Applying changes only the status. Read the preceding committed version if present.
-        confirmed = changed_at(tree.repo, f"{confirmed}^1", path) or confirmed
-    return confirmed
+    return records.story_commit(tree, records.Records.from_tree(tree).stories[row["id"]])
 
 
 def check_retained_changes(tree, row: dict) -> None:
     """Keep the feature and transfer obligations of every unshipped change in this slice."""
-    from productforge import source_pin, spec_layout
+    from productforge import spec_layout
     from productforge.spec_admission import _ProjectTree, project_spec_files
 
     plan = row["slice_plan"]
     sid = plan["slice_id"]
-    added = source_pin._text(source_pin._git(
-        tree.repo, "--no-replace-objects", "log", "-1", "--format=%H", "--diff-filter=A", tree.pin,
-        "--", f"{tree.project}/directions/{sid}.md", check=True,
-    ).stdout)
+    initial = records.Records.from_tree(tree).stories.get(sid)
+    added = records.story_commit(tree, initial) if initial else ""
     if not added:
         raise ValueError(f"Cannot find the initial plan of slice {sid}")
     baseline = _ProjectTree(tree.repo, tree.project, f"{added}^1", missing_ok=True)
@@ -309,24 +302,28 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     basis = latest["inputs"]["slice"]
     pin = basis["specs_commit"]
     run = [rec for rec in cycles if rec["workflow_id"] == latest["workflow_id"]]
-    direction_path = f"directions/{basis['direction_id']}.md"
     base = _ProjectTree(tree.repo, tree.project, pin)
+    owner_records = records.Records.from_tree(tree)
+    old_records = records.Records.from_tree(base)
+    old_plan = old_records.stories.get(basis["direction_id"])
+    new_plan = owner_records.stories.get(basis["direction_id"])
     if (not run or min(run, key=lambda rec: rec["cycle"])["base_commit"] != pin or any(
             any(rec["inputs"].get("slice", {}).get(key) != basis[key]
                 for key in ("specs_commit", "direction_id", "plan_blob", "slice_id", "source")) for rec in run)
-            or base.files.get(direction_path, (None, None))[1] != basis["plan_blob"]
-            or tree.files.get(direction_path) != base.files.get(direction_path)
+            or not old_plan or not new_plan or old_plan.digest != basis["plan_blob"] or new_plan.digest != old_plan.digest
             or _git(tree.repo, "--no-replace-objects", "merge-base", "--is-ancestor", pin, head).returncode):
         raise ValueError("Slice Cycle records do not match the original admitted Specs pin")
-    allowed = {"STATUS.md", *(f"cycles/C-{rec['cycle']}.md" for rec in run),
-               *(f"questions/{qid}.md" for rec in run for qid in rec["questions"])}
+    allowed = {records.STATUS_PATH, *(f"cycles/C-{rec['cycle']}.md" for rec in run),
+               *(owner_records.stories[qid].path for rec in run for qid in rec["questions"] if qid in owner_records.stories)}
     applied = {did for rec in run for did, status in rec.get("adjustments_status", {}).items()
                if status["status"] == "applied"}
-    allowed.update(f"directions/{did}.md" for row in project_directions(base) if row["id"] in applied
-                   for did in (row["id"], row.get("replaces")) if did)
+    allowed.update(row["path"] for row in project_directions(base) if row["id"] in applied)
     writes = writable_features(plan)
     recorded = changed_at(tree.repo, head, f"{tree.project}/cycles/C-{latest['cycle']}.md")
-    reviewed, current = (root.spec_entries() for root in (_ProjectTree(tree.repo, tree.project, recorded), tree))
+    def authored(root):
+        return {f"spec/{name}": records.authored_spec(name, raw) for name, raw in project_spec_files(root)}
+
+    reviewed, current, admitted = (authored(root) for root in (_ProjectTree(tree.repo, tree.project, recorded), tree, base))
     if reviewed != current:
         raise ValueError(f"The specification changed after C-{latest['cycle']}; run a new Cycle")
     base_layout = spec_layout.parse(dict(project_spec_files(base)))
@@ -336,6 +333,8 @@ def check_cycle_diff(tree, head: str, latest: dict, cycles: list[dict], plan: Sl
     unexpected = []
     for path in filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0")):
         rel = path.removeprefix(prefix)
+        if rel in reviewed and reviewed[rel] == admitted.get(rel):
+            continue  # Only its generated decision list changed.
         if not path.startswith(prefix) or not (rel in allowed or cycle_path(rel, writes, layout=cur_layout)):
             unexpected.append(path)
     if unexpected:
@@ -363,7 +362,7 @@ def load_plan(repo: Path, project: str, pin: str, *, scope_ref: str) -> SlicePla
 
 
 def pending_outlines(directions: list[dict]) -> list[dict]:
-    """Return the unapplied outline_revise records that still need an Outline Work.
+    """Return the unapplied reopening stories (`개요 다시 조정`) that still need an Outline Work.
 
     A later plan of the same slice replaces an earlier one. After the slice's first Outline, a plan
     without Outline changes only sets the Cycle and BUILD scope.

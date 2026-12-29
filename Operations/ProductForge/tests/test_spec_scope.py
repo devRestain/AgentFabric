@@ -2,6 +2,7 @@
 
 import pytest
 
+import record_tree as fixtures
 from productforge import spec_scope, specs
 from test_specs import BASE, cycle_record, decision, make_project, question, replace
 
@@ -16,8 +17,8 @@ def integrated_finding(feature, *, level="detail"):
 
 
 def test_carry_and_passes_cross_approval_because_reuse_follows_basis():
-    first = cycle_record(1, approval="D-4", digest=DIGEST)
-    second = cycle_record(2, approval="D-6", digest=DIGEST,
+    first = cycle_record(1, approval="승인-4", digest=DIGEST)
+    second = cycle_record(2, approval="승인-6", digest=DIGEST,
                           results={"search": "pass", "save-note": "needs_human", "deleted": "needs_human"})
     feature_finding = second["features"]["save-note"]["findings"][0]
     feature_finding["evidence"] = ["src/save.py:10"]
@@ -26,7 +27,7 @@ def test_carry_and_passes_cross_approval_because_reuse_follows_basis():
     second["integrated"]["findings"] = [detail, integrated_finding("search", level="outline"),
                                         integrated_finding("old-export"), global_detail]
     second["questions"] = ["Q-5", "Q-6"]
-    assert spec_scope.summarize_prior_cycles(FEATURES, [second, first], outline_approval="D-9", current_cycle=3) == {
+    assert spec_scope.summarize_prior_cycles(FEATURES, [second, first], outline_approval="승인-9", current_cycle=3) == {
         "prior_pass_records": {"search": {"cycle": 2, "basis": "", "final_commit": "", "verified_commit": ""}},
         "carried_from": "C-2",
         "carried_findings": [{**feature_finding, "feature": "save-note", "level": "detail"}, detail, global_detail],
@@ -44,23 +45,23 @@ def test_halted_detail_not_carried_but_still_invalidates_pass_and_costs_budget()
     halted["questions"] = ["Q-3"]
     not_prior = cycle_record(3, digest=DIGEST)
     summary = spec_scope.summarize_prior_cycles(FEATURES, [halted, first, not_prior],
-                                                outline_approval="D-1", current_cycle=3)
+                                                outline_approval="승인-1", current_cycle=3)
     assert summary == {
         "prior_pass_records": {"search": {"cycle": 1, "basis": BASIS, "verified_commit": "b" * 40,
                                           "final_commit": "c" * 40}},
         "carried_from": "C-1", "carried_findings": [integrated_finding("export")], "excluded_findings": 0,
         "detail_done_before": True, "carry_source_questions": [],
     }
-    only_halted = spec_scope.summarize_prior_cycles(FEATURES, [halted], outline_approval="D-1", current_cycle=3)
+    only_halted = spec_scope.summarize_prior_cycles(FEATURES, [halted], outline_approval="승인-1", current_cycle=3)
     assert only_halted["detail_done_before"] is False
     assert only_halted["carried_from"] == ""
-    assert spec_scope.cycle_budget_history([halted, first], outline_approval="D-1", adjustments=[]) == (2, [])
+    assert spec_scope.cycle_budget_history([halted, first], outline_approval="승인-1", adjustments=[]) == (2, [])
 
 
 def test_skipped_detail_can_be_a_carry_source_but_does_not_count_as_completed_detail():
     cycle = cycle_record(1, digest=DIGEST, results={"search": "pass"})
     cycle["detail"].update(skipped=True, scope=[], changed_features=[])
-    summary = spec_scope.summarize_prior_cycles(FEATURES, [cycle], outline_approval="D-1", current_cycle=2)
+    summary = spec_scope.summarize_prior_cycles(FEATURES, [cycle], outline_approval="승인-1", current_cycle=2)
     assert not summary["detail_done_before"]
     assert summary["carried_from"] == "C-1"
     assert summary["prior_pass_records"] == {
@@ -76,37 +77,22 @@ def test_budget_resets_at_convergence_or_first_attempt_of_new_adjustment():
     third["inputs"]["adjustments"] = ["D-3"]
     history = [third, first, second]
     budget = spec_scope.cycle_budget_history
-    assert budget([first], outline_approval="D-1", adjustments=[]) == (0, [])
-    assert budget(history, outline_approval="D-1", adjustments=["D-2"]) == (1, [])
-    assert budget(history, outline_approval="D-1", adjustments=["D-2", "D-4"]) == (0, ["D-4"])
-    assert budget(history, outline_approval="D-5", adjustments=["D-2"]) == (0, ["D-2"])
+    assert budget([first], outline_approval="승인-1", adjustments=[]) == (0, [])
+    assert budget(history, outline_approval="승인-1", adjustments=["D-2"]) == (1, [])
+    assert budget(history, outline_approval="승인-1", adjustments=["D-2", "D-4"]) == (0, ["D-4"])
+    assert budget(history, outline_approval="승인-5", adjustments=["D-2"]) == (0, ["D-2"])
 
 
-def test_answered_questions_and_accepted_adrs_are_mapped_or_recorded_only(tmp_path):
+def test_answered_stories_are_mapped_or_recorded_only(tmp_path):
     project = make_project(tmp_path)
-    question(project, 1, status="answered", answer="로컬")
-    question(project, 2)
-    decision(project, 3, "../questions/Q-2.md")
-    replace(project, "questions/Q-2.md", "REQ-100", "REQ-299")
-    for number, requirement in ((3, "none"), (4, "REQ-300")):
-        question(project, number, status="answered", answer="로컬")
-        replace(project, f"questions/Q-{number}.md", "REQ-100", requirement)
-    question(project, 5)
-    decision(project, 4, "../questions/Q-5.md")
-    replace(project, "decisions/ADR-4.md", "accepted", "proposed")
-    question(project, 6, status="answered", answer="다른 사이클 답변")
-
-    bands = {f.id: list(f.band) for f in specs.parse_index(project).features}
-    reasons, records = spec_scope.map_answered_questions(["Q-1", "Q-2", "Q-3", "Q-4", "Q-5"],
-                                                          specs.parse_questions(project),
-                                                          specs.parse_decisions(project), bands)
-    assert reasons == {"search": ["Q-1 답변 반영"], "save-note": ["ADR-3 반영"]}
-    assert records == [
-        {"question": "Q-1", "requirement": "REQ-100", "feature": "search", "adr": ""},
-        {"question": "Q-2", "requirement": "REQ-299", "feature": "save-note", "adr": "ADR-3"},
-        {"question": "Q-3", "requirement": "none", "feature": "", "adr": ""},
-        {"question": "Q-4", "requirement": "REQ-300", "feature": "", "adr": ""},
-    ]
+    for n, features in ((1, [1]), (2, [2]), (3, []), (4, [3]), (6, [1])):
+        fixtures.story(project, n, question="어느 쪽인가요?", words=["로컬"], decision="로컬에서 합니다.", features=features)
+    fixtures.open_question(project, 5)
+    data = fixtures.records.Records.from_dir(project)
+    reasons, trace = data.answers([fixtures.sid(n) for n in range(1, 6)], {1: "search", 2: "save-note"})
+    assert reasons == {"search": ["결정-001 반영"], "save-note": ["결정-002 반영"]}
+    assert [(row["question"], row["feature"]) for row in trace] == [
+        ("결정-001", "search"), ("결정-002", "save-note"), ("결정-003", ""), ("결정-004", "")]
     assert detail_scope(answered_map=reasons) == (["search", "save-note"], reasons)
 
 
@@ -128,20 +114,11 @@ def test_detail_scope():
 
 
 BASIS_INPUT = {"feature_basis": "기능\r\n".encode(),
-               "decisions": {"ADR-2": "blob-2", "ADR-1": "blob-1"},
                "source_commit": BASE, "evidence": ["src/a.py", "src/b.py"]}
-
-
-def test_basis_is_stable_across_adr_mapping_order():
-    digest = spec_scope.basis_digest(**BASIS_INPUT)
-    assert digest.startswith("sha256:") and len(digest) == 71
-    assert digest == spec_scope.basis_digest(**{**BASIS_INPUT, "decisions": {"ADR-1": "blob-1", "ADR-2": "blob-2"}})
 
 
 @pytest.mark.parametrize(("key", "value"), [
     ("feature_basis", "기능\n".encode()),
-    ("decisions", {"ADR-2": "blob-2", "ADR-1": "new-blob"}),
-    ("decisions", {"ADR-3": "blob-2", "ADR-1": "blob-1"}),
     ("source_commit", "b" * 40), ("evidence", ["src/a.py"]),
     ("evidence", ["src/a.py", "src/b.py", "src/c.py"]), ("evidence", ["src/a.py", "src/c.py"]),
 ])
@@ -175,10 +152,10 @@ def test_pass_digest_tracks_own_files_but_not_unlinked_other_feature_prose(tmp_p
 
     before = digest()
     # Unlinked change in another feature's REQ does not invalidate search's basis.
-    save_req = project / "spec/features/2-메모-저장/REQ-200-저장.md"
+    save_req = project / "spec/기능/2-메모-저장/REQ-200-저장.md"
     save_req.write_text(save_req.read_text(encoding="utf-8") + "\n추가 메모\n", encoding="utf-8")
     assert digest() == before
-    rule = project / "spec/features/1-검색/기준/기준-1-01-한도.md"
+    rule = project / "spec/기능/1-검색/기준/기준-1-01-한도.md"
     original = rule.read_bytes()
     rule.write_text(rule.read_text(encoding="utf-8") + "\n변경됨\n", encoding="utf-8")
     assert digest() != before

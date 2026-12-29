@@ -29,7 +29,7 @@ def test_work_context_handles_inline_code_reference_labels_and_inline_link_colli
             "  - Verify: 한도보다 많은 글을 넣고 결과 수와 순서를 확인한다.\n\n"
             "[`limits`]: 기준/기준-1-01-한도.md\n"
             "[비율]: 기준/기준-1-03-비율.md\n",
-            ground="Outline 1장",
+            ground="개요 1장",
         ),
     )
     write(
@@ -43,13 +43,13 @@ def test_work_context_handles_inline_code_reference_labels_and_inline_link_colli
             "[`limits`]: 기준/기준-1-01-한도.md\n"
             "[비율]: 기준/기준-1-03-비율.md\n"
             "[result limit]: 기준/기준-1-04-결과.md\n",
-            ground="Outline 1장",
+            ground="개요 1장",
         ),
     )
     write(project, f"spec/{SEARCH_RULE_1_PATH}", rule_doc("기준-1-01", "한도", "최대 결과 수는 25개다."))
     write(project, f"spec/{SEARCH_RULE_2_PATH}", rule_doc("기준-1-02", "순서", "최신순으로 정렬한다."))
-    write(project, "spec/features/1-검색/기준/기준-1-03-비율.md", rule_doc("기준-1-03", "비율", "분당 10회다."))
-    write(project, "spec/features/1-검색/기준/기준-1-04-결과.md", rule_doc("기준-1-04", "결과", "결과 상한이다."))
+    write(project, "spec/기능/1-검색/기준/기준-1-03-비율.md", rule_doc("기준-1-03", "비율", "분당 10회다."))
+    write(project, "spec/기능/1-검색/기준/기준-1-04-결과.md", rule_doc("기준-1-04", "결과", "결과 상한이다."))
     write(
         project,
         f"spec/{SAVE_REQ_200_PATH}",
@@ -57,7 +57,7 @@ def test_work_context_handles_inline_code_reference_labels_and_inline_link_colli
             "REQ-200",
             "저장",
             "- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모가 보인다.\n",
-            ground="Outline 2장",
+            ground="개요 2장",
         ),
     )
     assert specs.outline_check(project) == []

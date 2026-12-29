@@ -13,7 +13,9 @@ instructions. Do not read the spec or re-review it, and never ask a question.
   to change if the name's meaning changed, not the first one to use it. Assign that
   feature in the same round.
 - **Order only for a reason.** Say in `after` which feature must finish first and why
-  the later one needs its text. Never order features for tidiness.
+  the later one needs its text. Never order features for tidiness. When two
+  features each need a new `기준` of the other, assign both without an order: each links
+  the other's feature document until the `기준` is merged.
 - Take related directions together. Keep one definition owner; consumers follow the
   cited rule rather than defining it again.
 - Write one short outcome per assigned feature, not a procedure. Never create, change

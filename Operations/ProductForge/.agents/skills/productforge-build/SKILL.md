@@ -212,14 +212,11 @@ For `return_to_director` or `failed`, preserve partial work and report the
 blocker, verified gaps or unknown effects. For planned Work use §2 to
 observe the stop. Do not retry unknown effects or start a replacement without reconciliation. For returned questions, prepare the
 project checkout via `spec-git` §1 and use the `question_map` from `work collect`.
-It maps each 1-based question index to matching Q IDs in that checkout. Reuse a
-confirmed match; reconcile an unavailable or ambiguous mapping before writing.
-For a question with no match, allocate a Q ID via `productforge-interview` §1
-and write the open Q in the [SPEC.md §4 format](../../../SPEC.md#record-formats-and-generated-status)
-with the returned requirement, originator, blocking flag and exact text. Run
-`work collect` again to observe and report the mapping; do not write a separate
-mapping file. Use `spec-git` step 2 to commit the records, then re-derive mode
-and hand off any blocking questions to `productforge-interview` §5.
+It maps each one-based question index to matching `story_ids`. Reuse a confirmed
+match and reconcile ambiguity before writing. For an unmatched question pass the
+returned JSON object unchanged to `"$PY" -m productforge.records "$PW/$PROJECT"
+question "$QUESTION_JSON"`. Collect again to verify the mapping, commit by
+`spec-git` step 2, re-derive mode and take blocking stories to the interview.
 
 Once an implementation PR is observed, use the existing PR-link notice:
 

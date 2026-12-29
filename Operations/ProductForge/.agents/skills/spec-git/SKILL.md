@@ -23,7 +23,9 @@ PW="$WORKTREES/$PROJECT"
 Resolve these paths from that root; do not introduce a configurable root
 override. Every Git invocation starts with `git -C "$SPECS"`. An additional
 `-C "$PW"` or `-C "$TW"` selects the absolute linked checkout for commands
-that change or inspect its index, HEAD or files. All revision-bearing `log`,
+that change or inspect its index, HEAD or files. Names are Korean: add
+`-c core.quotepath=false` right after `git` to every command that prints file
+names, or read them back with `-z`. All revision-bearing `log`,
 `diff` and `show` commands end revisions with `--`. Run `gh` from `$SPECS`,
 always with the explicitly verified `--repo "$REPO"` (`OWNER/REPOSITORY`).
 
@@ -99,26 +101,29 @@ git -C "$SPECS" -C "$PW" merge --ff-only main \
   || git -C "$SPECS" -C "$PW" merge --no-edit main
 ```
 
-On conflict, keep the checkout as is, list `diff --name-only --diff-filter=U --`,
+On conflict, keep the checkout as is, list
+`git -c core.quotepath=false -C "$SPECS" -C "$PW" diff --name-only --diff-filter=U --`
 and report it to the owner for resolution through an authorized path; do not
 edit spec text or open an ad hoc writer pane. Repeated old conflicts suggest a
 squash/rebase merge; report them.
 
 ## 2. Commit blacksmith records
 
-At the workflow boundary, validate the records written by the calling skill.
-Inspect changed and staged paths before committing, substituting the exact
-record paths for the example below. Any other changed path stops the commit.
-Use the record-only check here so malformed Outline drafts do not block owner records.
-An `outline_edit` record is confirmed and committed only by `productforge.outline_change apply`, together with
-`spec/Outline.md` (`productforge-interview` §4). Do not commit that pair here; regenerate STATUS after it.
-Regenerate STATUS from the resulting commit, with the observed PR facts:
+At the workflow boundary, validate records written by `productforge.records`.
+Use the record-only check so a malformed Outline draft does not stop recording
+owner words. `records approval` and `outline_change apply` commit their own
+approval changes. For a story, stage only the exact created or changed paths
+(including the old name if answered); inspect all staged paths before commit.
+If the Outline parses, regenerate feature lists with `records features` and
+review and commit only those generated sections (a Cycle refreshes them in its
+own record commit). Then regenerate the owner
+view from the resulting commit, with the observed PR facts:
 
 ```sh
 "$PY" -m productforge.specs check "$PW/$PROJECT" --records-only
-git -C "$SPECS" -C "$PW" status --short
-git -C "$SPECS" -C "$PW" add -- "$PROJECT/directions/D-4.md"
-git -C "$SPECS" -C "$PW" diff --cached --stat
+git -c core.quotepath=false -C "$SPECS" -C "$PW" status --short
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/$STORY_PATH"
+git -c core.quotepath=false -C "$SPECS" -C "$PW" diff --cached --stat
 git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   -m "- what changed and why"
 "$PY" -m productforge.status render --specs "$PW" --project "$PROJECT" \
@@ -126,8 +131,8 @@ git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): <subject>" \
   --observed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --pr-state "$PR_STATE" --pr-draft "$PR_DRAFT" --pr-approved "$PR_APPROVED" \
   [--pr-url "$PR_URL"] --write
-git -C "$SPECS" -C "$PW" add -- "$PROJECT/STATUS.md"
-git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate STATUS" \
+git -C "$SPECS" -C "$PW" add -- "$PROJECT/현재-상태.md"
+git -C "$SPECS" -C "$PW" commit -m "docs($PROJECT): regenerate 현재-상태" \
   -m "- update after owner records"
 test -z "$(git -C "$SPECS" -C "$PW" status --porcelain)"
 ```
@@ -184,10 +189,9 @@ gh pr create --draft --repo "$REPO" --base main --head "$PROJECT" \
 gh pr edit --repo "$REPO" <number> --body-file <absolute-body-file>
 ```
 
-The body file (real newlines) states the problem and resulting behavior, REQ
-scope, `Specs@<sha>`, the latest outline round or cycle outcome, gate state,
-checks run and omitted, and: "Draft until converged. The owner's merge is the
-approval. Merge with Create a merge commit; never squash or rebase."
+Generate the draft body from the exact checked project head with
+`productforge.status pr-body "$PROJECT" --local "$PW"`. A generated draft does
+not imply convergence or owner approval.
 Reconcile uncertain creation with `gh pr list` before retrying.
 
 Once the draft PR is observed at the pushed head (created or updated), send its
@@ -225,8 +229,9 @@ exact candidate under `SPEC.md` §§6–7. Do not reinterpret a failed or absent
 For a slice Cycle, repeat step 3's cumulative scope check on this exact head, using
 `inputs.slice.specs_commit` as the original Work pin.
 Generate and publish the ready PR body with `productforge.status pr-body` before
-marking ready. It must use the same clean, pushed commit; do not replace missing
-review evidence with prose.
+marking ready. It uses the same clean, pushed commit and expands the owner
+view to show exact Outline edits, full team choices and the final review.
+Do not replace missing review evidence with prose.
 
 For a withdrawal-only restoration, require a successful scoped abandonment Outline and
 verify the exact pushed restoration diff and the withdrawal evidence in `SPEC.md` §7. Ask
@@ -329,7 +334,7 @@ after confirming it is not held elsewhere. A project with unmerged commits is
 reported, never reset or merged into main. A merge commit has two parents
 (report squash/rebase merges). Do not push a sync-only project branch or open
 an empty PR; the next change publishes it. Return the observed pin to the
-calling skill; BUILD admission is governed by `SPEC.md` §3. For sliced STATUS on the clean,
+calling skill; BUILD admission is governed by `SPEC.md` §3. For sliced `현재-상태.md` on the clean,
 exact project head, use `productforge.status render --observe-authority` with the usual
 arguments. It observes the target default branch and exact approved directions; a missing
 or stale fact stops any authority claim. If not observing, leave authority unknown. Find the
@@ -356,7 +361,7 @@ checkout. Check each task is clean and in scope, then integrate:
 
 ```sh
 test -z "$(git -C "$SPECS" -C "$TW" status --porcelain)"
-git -C "$SPECS" diff --name-only "_contract...$T" --
+git -c core.quotepath=false -C "$SPECS" diff --name-only "_contract...$T" --
 git -C "$SPECS" -C "$PW" merge --no-ff --no-edit "$T"
 git -C "$SPECS" -C "$PW" diff --check main --
 ```
@@ -388,7 +393,7 @@ or unknown workflow; keep its branch. Unmerged work, live workers and unknown
 effects stay available. Do not prune other runs' worktrees or recursively
 delete the shared worktree directory. Report project, commit, digest, PR state
 or missing configuration, checks, kept branches/worktrees and actual effects.
-Never claim approval or readiness from STATUS alone.
+Never claim approval or readiness from `현재-상태.md` alone.
 
 ## Never
 

@@ -44,8 +44,8 @@ def plan(assignments=(), deferred=()):
 def direction(*fids, authority=None, n=1):
     auth = authority or fids[0]
     return {"id": direction_id(7, n), "resolves": [1], "rule": "규칙", "check": "확인", "references": [],
-            "authority": {"kind": "feature", "path": f"spec/features/1-{auth}/1-{auth}.md", "heading": "규칙"},
-            "changes": [{"feature": fid, "path": f"spec/features/1-{fid}/1-{fid}.md", "requirement": "REQ-1", "action": "정리"}
+            "authority": {"kind": "feature", "path": f"spec/기능/1-{auth}/1-{auth}.md", "heading": "규칙"},
+            "changes": [{"feature": fid, "path": f"spec/기능/1-{fid}/1-{fid}.md", "requirement": "REQ-1", "action": "정리"}
                         for fid in fids], "needs_owner": False, "question": "", "status": "unresolved", "note": "",
             "outline": False}
 
@@ -170,7 +170,7 @@ def test_hints_and_authority_break_cycles_without_widening_blockers():
     dirs = {row["id"]: row for row in (ab, bc)}
     checked = plan([assignment(a, directions=[ab["id"]]), assignment(b, directions=list(dirs)),
                     assignment(c, directions=[bc["id"]])])
-    feature_dirs = {fid: f"features/1-{fid}" for fid in (a, b, c)}
+    feature_dirs = {fid: f"기능/1-{fid}" for fid in (a, b, c)}
     assert [s.feature for s in derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs)] == [b, a, c]
     checked["assignments"][2]["after"] = [a]
     checked["assignments"][1]["after"] = [a]
@@ -186,7 +186,7 @@ def test_mutual_authority_orders_distinct_directions():
     first, second = direction(a, authority=b), direction(b, authority=a, n=2)
     checked = plan([assignment(a, directions=[first["id"]]), assignment(b, directions=[second["id"]])])
     steps = derive_chains(checked, {d["id"]: d for d in (first, second)}, [a, b],
-                          feature_dirs={fid: f"features/1-{fid}" for fid in (a, b)})
+                          feature_dirs={fid: f"기능/1-{fid}" for fid in (a, b)})
     assert [step.feature for step in steps] == [a, b]
     assert steps[0].references == [{"kind": "spec", "path": second["changes"][0]["path"]}]
     assert steps[1].predecessors == [a] and steps[1].references[-1]["feature"] == a
@@ -288,7 +288,7 @@ def test_open_directions_survive_approval_and_close_on_feedback_or_removed_path(
     opened = open_directions(history)
     assert list(opened) == [second["id"]] and opened[second["id"]]["status"] == "partial"
     closure = obsolete_directions(opened, [first["authority"]["path"]])
-    assert closure == [{"id": second["id"], "status": "obsolete", "note": "경로 삭제: spec/features/1-bravo/1-bravo.md"}]
+    assert closure == [{"id": second["id"], "status": "obsolete", "note": "경로 삭제: spec/기능/1-bravo/1-bravo.md"}]
     assert open_directions([*history, {"cycle": 9, "integrated": {"verdict": "fail", "previous": closure}}]) == {}
 
 
@@ -359,7 +359,7 @@ def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_d
     fid = item["feature"]
     c7 = next_record(basis, 7)
     c7["inputs"]["plan"] = record_plan(plan(deferred=[fid]), [], {fid: [item]})
-    path = f"spec/features/1-{fid}/REQ-1-규칙.md"
+    path = f"spec/기능/1-{fid}/REQ-1-규칙.md"
     c7["integrated"]["directions"] = [{"id": "I-7-1", "resolves": [1], "rule": "인계 계약을 따릅니다.",
                                        "authority": {"kind": "feature", "path": path, "heading": ""}, "references": [],
                                        "changes": [{"feature": fid, "path": path, "requirement": "none", "action": "맞춥니다."}],
@@ -372,7 +372,7 @@ def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_d
 def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan):
     checked, req, features = valid_plan
     steps = derive_chains(checked, req["directions"], features,
-                          feature_dirs={fid: f"features/1-{fid}" for fid in features})
+                          feature_dirs={fid: f"기능/1-{fid}" for fid in features})
     row = next_record(cycle(6), 7)
     row["inputs"]["plan"] = record_plan(checked, steps, req["own_items"])
     stored = round_trip(row)["inputs"]["plan"]
@@ -380,7 +380,7 @@ def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan
     assert stored["predecessors"] == {"alpha": [], "bravo": ["alpha"]}
     assert stored["references"]["bravo"] == [
         {"kind": "feature", "feature": "alpha"},
-        {"kind": "spec", "feature": "alpha", "path": "spec/features/1-alpha/1-alpha.md"},
+        {"kind": "spec", "feature": "alpha", "path": "spec/기능/1-alpha/1-alpha.md"},
     ]
     row["inputs"]["plan"]["order"].reverse()
     with pytest.raises(ValueError, match="invalid predecessors"):
@@ -394,7 +394,7 @@ def test_split_d_finishes_and_reference_evidence_round_trips():
                                            "directives": {"D1": "applied", "D2": "deferred"}}}
     second["adjustments_status"] = {"D-12": {"status": "applied", "features": {}, "directives": {"D2": "not_needed"}}}
     fid = "mailbox-intake"
-    ref = {"path": "spec/features/2-intake-resilience/2-intake-resilience.md", "commit": "a" * 40, "blob": "b" * 40}
+    ref = {"path": "spec/기능/2-intake-resilience/2-intake-resilience.md", "commit": "a" * 40, "blob": "b" * 40}
     second["features"][fid].update(result="prerequisite_failed", references=[ref])
     first, second = round_trip(first), round_trip(second)
     assert second["features"][fid]["references"] == [ref]

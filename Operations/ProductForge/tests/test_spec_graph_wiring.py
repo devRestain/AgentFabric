@@ -2,6 +2,7 @@
 import json
 
 import pytest
+import record_tree as fixtures
 
 from productforge import config, gate, spec_feature_nodes, spec_references, specs
 from productforge.spec_feature_graph import (
@@ -38,14 +39,14 @@ def pin_repository(tmp_path):
 
 
 def add_external(repo):
-    path = "demo/spec/Outline.md"
+    path = "demo/spec/개요.md"
     put(repo, path, (repo / path).read_text(encoding="utf-8") + "- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n")
     put(
         repo,
         "demo/spec/외부-규칙.md",
         "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
-        "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](features/1-auth/REQ-100-기본-요구.md) |\n"
-        "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](features/1-auth/REQ-100-기본-요구.md) |\n"
+        "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
+        "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
         "위임: gateway — 나머지 규칙을 따릅니다.\n위임: handbook — 나머지 규칙을 따릅니다.\n",
     )
     return commit(repo, "demo/spec")
@@ -58,13 +59,12 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     repo = project(tmp_path, ["auth", "search"])
     monkeypatch.setattr(specs, "owner_page_failures", lambda *_, **__: [])  # The page form has its own tests.
     good = add_external(repo)
-    path = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
+    path = "demo/spec/기능/1-auth/REQ-100-기본-요구.md"
     text = (repo / path).read_text(encoding="utf-8")
-    put(repo, path, text + "\nADR-1에 따릅니다.\n")
-    adr = "demo/decisions/ADR-1.md"
-    put(repo, adr, "---\nstatus: accepted\ncontext: ADR-9을 대체합니다.\n---\n# ADR-1: 결정\n"
-        "[질문](../questions/Q-1.md)\n```md\n")
-    accepted = commit(repo, path, adr)
+    put(repo, path, text + "\n결정-001에 따릅니다.\n")
+    story = fixtures.story(repo / "demo", 1, words=["이 규칙을 적용합니다."], decision="이 규칙을 적용한다.", features=[1])
+    story_path = story.relative_to(repo).as_posix()
+    accepted = commit(repo, path, story_path)
 
     async def outline(head, pin=pin):
         return await outline_check_activity(OutlineCheckInput(str(repo), "demo", head, pin))
@@ -76,17 +76,18 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
             expected_commit=git(repo, "rev-parse", "HEAD"), contract_references=pin,
         ))
 
-    direction(repo, "D-3", "outline_approve", "confirmed")  # the Outline gained its external link
+    direction(repo, "결정-003", "outline_approve", "confirmed")  # the Outline gained its external link
     assert (await outline(good))["passed"] and (await outline(accepted))["passed"]
     assert (await readiness())["ready"]
-    put(repo, adr, "# ADR-1: not a decision record\n")
-    bare = commit(repo, adr)
+    git(repo, "rm", "--", story_path)
+    bare = commit(repo, "demo/결정")
     unknown = await outline(bare)
     assert not unknown["passed"] and len(unknown["failures"]) == 1
-    assert "Unknown ADR: ADR-1" in unknown["failures"][0]
-    put(repo, adr, "---\nstatus: superseded\n---\n# ADR-1: 결정\n")
-    superseded = commit(repo, adr)
-    assert (await outline(accepted))["passed"]  # reads the ADR at the checked commit, not the current checkout
+    assert "Unknown story: 결정-001" in unknown["failures"][0]
+    fixtures.story(repo / "demo", 1, status="바뀜", decision="이 규칙을 적용한다.", features=[1], replaced_by="결정-002")
+    fixtures.story(repo / "demo", 2, decision="새 규칙을 적용한다.", features=[1])
+    superseded = commit(repo, "demo/결정")
+    assert (await outline(accepted))["passed"]  # reads the story at the checked commit
     assert (await outline(superseded))["passed"]
     assert (await readiness())["ready"]
     put(repo, path, text)
@@ -101,19 +102,19 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     assert not result["ready"] and result["criterion_failures"]["gate-structure"] == check["failures"]
 
     put(repo, external, original)
-    page = "demo/spec/Outline.md"
+    page = "demo/spec/개요.md"
     before_page = (repo / page).read_text(encoding="utf-8")
     put(repo, page, before_page.replace("- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n", ""))
     unreachable = commit(repo, page, external)
     assert (await outline(unreachable))["failures"] == [
-        "spec/Outline.md: must link to 외부-규칙.md",
-        "spec/외부-규칙.md: not reachable from spec/Outline.md",
+        "spec/개요.md: must link to 외부-규칙.md",
+        "spec/외부-규칙.md: not reachable from spec/개요.md",
     ]
 
     # Uncited chapters and rule d in feature files are checked at readiness,
     # while rule d in shared files (용어.md) is checked at outline too.
     put(repo, page, before_page.replace("## 이번 버전의 범위", "## 2. 승인\n\n기능 1이 아침에 승인합니다.\n\n## 이번 버전의 범위"))
-    rule_path = "demo/spec/features/1-auth/기준/기준-1-01-승인-시간.md"
+    rule_path = "demo/spec/기능/1-auth/기준/기준-1-01-승인-시간.md"
     put(repo, rule_path, rule_doc("기준-1-01", "승인 시간", "아침에 승인합니다.", code_names=("start_at",)))
     put(repo, path, text + "\n[승인](기준/기준-1-01-승인-시간.md)합니다.\n\n`start_at`을 기록합니다.\n")
     uncovered = commit(repo, "demo/spec")
@@ -122,7 +123,7 @@ async def test_outline_and_readiness_check_the_pinned_graph(tmp_path, monkeypatc
     result = await readiness()
     assert not result["ready"]
     assert any("Link to 기준-1-01" in p for p in result["criterion_failures"]["gate-structure"])
-    assert any("Outline 2장" in p for p in result["criterion_failures"]["gate-structure"])
+    assert any("Outline 2장 is not cited" in p for p in result["criterion_failures"]["gate-structure"])
     ontology = "demo/spec/용어.md"
     put(repo, ontology, (repo / ontology).read_text(encoding="utf-8") + "\n`start_at`은 승인 시각입니다.\n")
     shared = (await outline(commit(repo, ontology)))["failures"]
@@ -135,7 +136,7 @@ async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, mo
     monkeypatch.setattr(config, "repo_root", lambda: root)
     repo = project(tmp_path, ["auth", "search"], approval="")
     add_external(repo)
-    direction(repo, "D-2", "outline_approve", "confirmed")
+    direction(repo, "결정-002", "outline_approve", "confirmed")
     base = git(repo, "rev-parse", "HEAD")
     candidates = [{"feature": fid, "branch": f"fixture/{fid}", "verified_commit": base} for fid in ("auth", "search")]
     for row in candidates:
@@ -144,13 +145,13 @@ async def test_changed_contract_pin_reopens_only_users_of_changed_x(tmp_path, mo
         str(repo), "demo", 1, candidates, base_commit=base, contract_references=pin,
     ))
     assert merged["merged"] == ["auth", "search"]
-    legacy_cycle(repo, 1, "D-2", merged=merged["merged"], features={row["feature"]: {
+    legacy_cycle(repo, 1, "승인-2", merged=merged["merged"], features={row["feature"]: {
         "result": "pass", "reviews": 1, "findings": [], "branch": row["branch"], "commit": base,
         "verified_commit": base, "workflow_id": f"pf-demo-1-f-{row['feature']}", "basis": merged["bases"][row["feature"]],
     } for row in candidates})
 
     async def reuse(references):
-        return await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2", contract_references=references),
+        return await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "승인-2", contract_references=references),
                                         root=root)
 
     assert (await reuse(pin))["valid_passed_features"] == ["auth", "search"]
@@ -180,7 +181,7 @@ async def test_prepare_routes_shared_graph_problems_but_does_not_repair_the_owne
     root, pin = pin_repository(tmp_path)
     repo = project(tmp_path, ["auth"], approval="")
     if page_problem:
-        names = ["Outline.md"]
+        names = ["개요.md"]
     else:
         add_external(repo)
         names = ["용어.md", "외부-규칙.md"]
@@ -188,11 +189,11 @@ async def test_prepare_routes_shared_graph_problems_but_does_not_repair_the_owne
         path = f"demo/spec/{name}"
         put(repo, path, (repo / path).read_text(encoding="utf-8") + "\n[깨진 연결](missing.md)\n")
     commit(repo, "demo/spec")
-    direction(repo, "D-2", "outline_approve", "confirmed")
-    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "D-2", mode="full", contract_references=pin),
+    direction(repo, "결정-002", "outline_approve", "confirmed")
+    plan = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 1, "승인-2", mode="full", contract_references=pin),
                                     root=root)
     if page_problem:
-        assert plan["owner_graph_failures"][0].startswith("spec/Outline.md:") and "graph_repairs" not in plan
+        assert plan["owner_graph_failures"][0].startswith("spec/개요.md:") and "graph_repairs" not in plan
     else:
         assert set(plan["graph_repairs"]) == {f"spec/{name}" for name in names}
         assert not plan["shared_directions"]

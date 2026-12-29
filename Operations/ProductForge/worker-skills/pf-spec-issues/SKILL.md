@@ -18,7 +18,7 @@ goal. Match references exactly (empty, omitted and null are distinct).
 - Does not run in scoped (`focused` / `micro`) or review-only runs. In a managed
   task it runs only without a prior passing baseline and addresses only assigned work.
 - Check behavior or error-flow gaps, ambiguity, and unverifiable or malformed AC/Verify. Check carried findings
-  against current text first; do not reopen resolved items or settled ADRs.
+  against current text first; do not reopen resolved items or valid stories.
 - Report all highs, then mediums by impact to fill the `issue_cap` (10;
   default; owner may change). Never drop a high even above the cap. Do not
   report low or style-only issues. Return an empty list if none qualify.

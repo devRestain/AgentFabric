@@ -96,7 +96,7 @@ def _terms(resolution: dict) -> project_terms.Terms:
 def _requirement_packet(resolution: dict, criteria: Iterable[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """One recipient's inline sections and reference files. Build them in its Activity: Temporal bounds payloads and history."""
     repo, project, sha, files = _pinned_spec(resolution)
-    adrs = spec_graph_inputs.committed_adrs(repo, project, sha)
+    story_files = spec_graph_inputs.committed_stories(repo, project, sha)
     contracts = {}
     if pointers := spec_graph.external_pointers(dict(files)):
         target = resolution["target"]
@@ -108,7 +108,7 @@ def _requirement_packet(resolution: dict, criteria: Iterable[dict]) -> tuple[dic
             commit = cycles[-1]["inputs"].get("contract_commit", "") if cycles else ""
         contracts = spec_references.cited_excerpts(source, project, commit, pointers)
     reqs = list(dict.fromkeys(row["req"] for row in criteria))
-    return select_requirements(requirement_material(files, reqs, adrs=adrs, contracts=contracts), reqs)
+    return select_requirements(requirement_material(files, reqs, story_files=story_files, contracts=contracts), reqs)
 
 
 def _spec_context(resolution: dict, spec: dict, criteria: list[str]) -> dict:

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from productforge import executors as ex
+from productforge import executors as ex, records
 from productforge import spec_feature_graph as graph, spec_feature_nodes as nodes, spec_v2_workflows, specs
 from productforge.models import SpecFeatureInput, SpecFeatureState
 from productforge.spec_v2_activities import feature_reference_tree_activity
@@ -20,23 +20,23 @@ from spec_tree import TERMS, feature_doc, req_doc, rule_doc, write_spec
 
 PROJECT = "demo"
 FID = "search"
-FDIR = "features/2-검색"
+FDIR = "기능/2-검색"
 FDOC = "2-검색.md"
 FREQ = "REQ-200-검색-기본.md"
 FREQ_201 = "REQ-201-정렬.md"
 FRULE = "기준/기준-2-01-한도.md"
 HEAD_SUMMARY = "작업을 마쳤습니다."
 
-FEATURE_SKELETON = req_doc("REQ-200", "검색 기본", "검색은 결과 목록을 돌려준다.\n", ground="Outline 2장")
+FEATURE_SKELETON = req_doc("REQ-200", "검색 기본", "검색은 결과 목록을 돌려준다.\n", ground="개요 2장")
 FEATURE_DETAILED = req_doc(
     "REQ-200",
     "검색 기본",
     "- AC-200-1: 결과를 돌려준다.\n  - Verify: `true`\n\n- [한도](기준/기준-2-01-한도.md)\n",
-    ground="Outline 2장",
+    ground="개요 2장",
 )
 FEATURE_GAP = FEATURE_DETAILED.replace("  - Verify: `true`\n", "")
 OUTLINE_DOC = (
-    "---\ntags: [층/outline]\n---\n"
+    "---\ntags: [층/개요]\n---\n"
     "# 데모\n\n"
     "비공개 개요.\n\n"
     "예를 들어 사용자가 제목을 적으면 결과를 보여 줍니다.\n\n"
@@ -45,8 +45,8 @@ OUTLINE_DOC = (
     "## 기능\n\n"
     "| 기능 | 하는 일 | 위치 |\n"
     "| --- | --- | --- |\n"
-    "| [1. 인증](features/1-인증/1-인증.md) | 인증을 맡습니다. | 1장 |\n"
-    "| [2. 검색](features/2-검색/2-검색.md) | 검색을 맡습니다. | 2장 |\n\n"
+    "| [1. 인증](기능/1-인증/1-인증.md) | 인증을 맡습니다. | 1장 |\n"
+    "| [2. 검색](기능/2-검색/2-검색.md) | 검색을 맡습니다. | 2장 |\n\n"
     "## 1. 인증\n\n"
     "기능 1이 사용자를 확인합니다.\n\n"
     "## 2. 검색\n\n"
@@ -59,13 +59,13 @@ OUTLINE_DOC = (
     "- [용어](용어.md): 말 뜻.\n"
 )
 DOCS = {
-    "Outline.md": OUTLINE_DOC,
+    "개요.md": OUTLINE_DOC,
     "용어.md": TERMS,
-    "features/1-인증/1-인증.md": feature_doc(
+    "기능/1-인증/1-인증.md": feature_doc(
         1, "인증", fid="auth", band=(100, 199), summary="인증 비밀 개요.",
         req_links=[("REQ-100: 인증", "REQ-100-인증.md")],
     ),
-    "features/1-인증/REQ-100-인증.md": req_doc("REQ-100", "인증", "인증 비밀 본문.\n- AC-100-1: 인증한다.\n  - Verify: `true`\n", ground="Outline 1장"),
+    "기능/1-인증/REQ-100-인증.md": req_doc("REQ-100", "인증", "인증 비밀 본문.\n- AC-100-1: 인증한다.\n  - Verify: `true`\n", ground="개요 1장"),
     f"{FDIR}/{FDOC}": feature_doc(
         2, "검색", fid="search", band=(200, 299), summary="검색 개요.",
         req_links=[("REQ-200: 검색 기본", FREQ)],
@@ -90,26 +90,12 @@ def make_repo(tmp_path: Path, *, search_text: str = FEATURE_DETAILED, extra_docs
     project = repo / PROJECT
     docs = {**DOCS, f"{FDIR}/{FREQ}": search_text, **(extra_docs or {})}
     write_spec(project, docs)
-    (project / "directions").mkdir()
-    (project / "questions").mkdir()
-    (project / "decisions").mkdir()
-    (project / "brief.md").write_text("# 개요\n비공개 요약\n", encoding="utf-8")
-    (project / "directions" / "D-3.md").write_text(
-        "---\nkind: adjust\nstatus: queued\nrecorded_by: blacksmith\ndate: 2026-12-04T00:02:00Z\n---\n"
-        "## User words\n빈 검색어는 빈 목록을 돌려주세요.\n\n## Directives\n"
-        "- D1: 빈 검색어 입력 시 빈 목록을 돌려준다.\n- D2: 결과는 최대 20개다.\n",
-        encoding="utf-8",
-    )
-    (project / "questions" / "Q-1.md").write_text(
-        "---\nblocking: true\nrequirement: REQ-210\nraised_by: spec_issue_review\nstatus: answered\n"
-        "answer: 로컬 저장소만 쓴다\n---\n저장 위치는 어디인가?\n",
-        encoding="utf-8",
-    )
-    (project / "decisions" / "ADR-1.md").write_text(
-        "---\nstatus: accepted\ncontext: 저장 위치\ndecision: 로컬\nconsequences: 없음\n"
-        "source_question: ../questions/Q-1.md\n---\n# ADR-1: 로컬 저장\n",
-        encoding="utf-8",
-    )
+    records.write_story(project, "결정-000", "처음 요청", status="유효", situation="비공개 요약")
+    records.write_story(project, "결정-001", "로컬 저장", status="유효", situation="저장 위치", question="저장 위치는 어디인가?",
+                        words=["로컬 저장소만 쓴다"], decision="로컬", features=[2])
+    records.write_story(project, "결정-002", "빈 검색어는 빈 목록을 돌려준다", status="반영-기다림",
+                        situation="검색의 빈 입력을 정했다.", words=["빈 검색어는 빈 목록을 돌려주세요."],
+                        tasks="- 1: 빈 검색어 입력 시 빈 목록을 돌려준다.\n- 2: 결과는 최대 20개다.", features=[2])
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "init")
     if search_text == FEATURE_DETAILED and not extra_docs:
@@ -138,7 +124,7 @@ def make_state(repo: Path, **changes: Any) -> SpecFeatureState:
         "adjustments": [],
         "decisions": [],
         "review_baseline": "",
-        "outline_approval": "D-2",
+        "outline_approval": "승인-1",
         "source": {},
         "evidence": [],
         "workspace": "",
@@ -227,20 +213,20 @@ def test_issue_cap_never_drops_a_high_and_fills_with_mediums_only() -> None:
 
 
 def test_adjustment_status_aggregates_per_direction_and_missing_reports_are_not_applied() -> None:
-    directives = {"D-3": ["D-3/D1", "D-3/D2"], "D-4": ["D-4/D1"]}
+    directives = {"결정-002": ["결정-002/D1", "결정-002/D2"], "결정-004": ["결정-004/D1"]}
     reported = [
-        {"directive": "D-3/D1", "status": "applied", "reason": "반영"},
-        {"directive": "D-3/D2", "status": "not_needed", "reason": "해당 없음"},
-        {"directive": "D-4/D1", "status": "not_needed", "reason": "이미 있음"},
+        {"directive": "결정-002/D1", "status": "applied", "reason": "반영"},
+        {"directive": "결정-002/D2", "status": "not_needed", "reason": "해당 없음"},
+        {"directive": "결정-004/D1", "status": "not_needed", "reason": "이미 있음"},
     ]
     statuses, entries = nodes.aggregate_adjustments(directives, reported)
-    assert statuses == {"D-3": "applied", "D-4": "not_needed"}
+    assert statuses == {"결정-002": "applied", "결정-004": "not_needed"}
     assert [e["reason"] for e in entries] == ["반영", "해당 없음", "이미 있음"]
     statuses, entries = nodes.aggregate_adjustments(directives, reported[:1])
-    assert statuses == {"D-3": "not_applied", "D-4": "not_applied"}
+    assert statuses == {"결정-002": "not_applied", "결정-004": "not_applied"}
     assert entries[1]["status"] == "not_applied" and entries[1]["reason"]
-    mixed = [{"directive": "D-3/D1", "status": "not_applied", "reason": "충돌"}, *reported[1:]]
-    assert nodes.aggregate_adjustments(directives, mixed)[0]["D-3"] == "not_applied"
+    mixed = [{"directive": "결정-002/D1", "status": "not_applied", "reason": "충돌"}, *reported[1:]]
+    assert nodes.aggregate_adjustments(directives, mixed)[0]["결정-002"] == "not_applied"
 
 
 # --- workspace + detail --------------------------------------------------------------------
@@ -253,11 +239,11 @@ async def test_first_detail_runs_in_its_own_working_folder(
     repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True, detail_reasons=["첫 상세 작성"],
-                       adjustments=["D-3"], decisions=["ADR-1"])
+                       adjustments=["결정-002"], decisions=["결정-001"])
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                      on_send=writer(root, state, "detail", 1, detail_result(
-                         adjustments=[{"directive": "D-3/D1", "status": "applied", "reason": "AC에 반영"},
-                                      {"directive": "D-3/D2", "status": "not_needed", "reason": "이 기능 범위가 아님"}],
+                         adjustments=[{"directive": "결정-002/D1", "status": "applied", "reason": "AC에 반영"},
+                                      {"directive": "결정-002/D2", "status": "not_needed", "reason": "이 기능 범위가 아님"}],
                          findings_status=[], outline_proposals=["공유 용어 추가"]), FEATURE_DETAILED))
     out = await nodes.run_feature_detail(state, hc=hc, root=root)
 
@@ -283,14 +269,14 @@ async def test_first_detail_runs_in_its_own_working_folder(
 
     prompt = prompt_of(root, state, "detail", 1)
     assert nodes.IMPROVEMENT_OPENING not in prompt and "first Detail" in prompt
-    assert "D-3/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt and "ADR-1" in prompt
+    assert "결정-002/D1: 빈 검색어 입력 시 빈 목록을 돌려준다." in prompt and "결정-001" in prompt
     assert "로컬 저장소만 쓴다" in prompt and "Target source" not in prompt
     assert "인증 비밀" not in prompt and "비공개 요약" not in prompt
     assert str(repo) not in prompt
 
     assert out["workspace"] == str(ws.root) and out["detail_ran"] is True
-    assert out["adjustment_status"] == {"D-3": "applied"}
-    assert out["adjustment_reasons"]["D-3/D2"] == "이 기능 범위가 아님"
+    assert out["adjustment_status"] == {"결정-002": "applied"}
+    assert out["adjustment_reasons"]["결정-002/D2"] == "이 기능 범위가 아님"
     assert out["outline_proposals"] == ["공유 용어 추가"] and out["needs_human"] is False
 
 
@@ -305,17 +291,17 @@ async def test_improvement_detail_prompt_lists_reasons_findings_adrs_and_seconda
         {"feature": "auth", "severity": "high", "requirement": "REQ-100", "text": "다른 기능 지적"},
         {"feature": "", "severity": "medium", "requirement": "none", "text": "기능 없는 지적"},
     ]
-    state = make_state(repo, run_detail=True, detail_reasons=["이전 지적 반영", "ADR-1 반영", "AC/Verify 보완"],
-                       carried_findings=carried, decisions=["ADR-1"])
+    state = make_state(repo, run_detail=True, detail_reasons=["이전 지적 반영", "결정-001 반영", "AC/Verify 보완"],
+                       carried_findings=carried, decisions=["결정-001"])
     hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                      on_send=writer(root, state, "detail", 1, detail_result(
                          findings_status=[{"requirement": "REQ-200", "status": "applied", "note": "반영함"}]), FEATURE_DETAILED))
     out = await nodes.run_feature_detail(state, hc=hc, root=root)
     prompt = prompt_of(root, state, "detail", 1)
     assert prompt.count(nodes.IMPROVEMENT_OPENING) == 1
-    assert "- 이전 지적 반영" in prompt and "- ADR-1 반영" in prompt
+    assert "- 이전 지적 반영" in prompt and "- 결정-001 반영" in prompt
     assert "빈 검색어 처리 누락" in prompt and "기능 없는 지적" in prompt and "다른 기능 지적" not in prompt
-    assert "ADR-1 (answers Q-1, REQ-210)" in prompt
+    assert "결정-001: 로컬 저장" in prompt
     assert "Secondary work: AC/Verify gaps" in prompt
     assert "Do NOT re-inspect" in prompt
     assert out["findings_status"] == [
@@ -606,7 +592,7 @@ async def test_targeted_req_staging_stages_only_targeted_req_and_preserves_unsta
         f"{FDIR}/{FREQ_201}": req_doc(
             "REQ-201", "정렬",
             "- AC-201-1: [정렬 기준](기준/기준-2-02-정렬-기준.md)대로 정렬한다.\n  - Verify: `true`\n",
-            ground="Outline 2장",
+            ground="개요 2장",
         ),
         f"{FDIR}/기준/기준-2-02-정렬-기준.md": rule_doc("기준-2-02", "정렬 기준", "최신순으로 정렬한다."),
     }
@@ -651,10 +637,10 @@ async def test_discard_checks_scope_but_copies_nothing(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_copy_back_refuses_a_dirty_feature_worktree_and_recovers_from_a_crashed_copy(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
-    (repo / PROJECT / "brief.md").write_text("바뀜", encoding="utf-8")
+    (repo / PROJECT / "결정/결정-000-처음-요청.md").write_text("바뀜", encoding="utf-8")
     with pytest.raises(RuntimeError, match="unexpected changes"):
         await commit(repo, workspace_with(tmp_path, FEATURE_DETAILED + "\n수정\n"))
-    git(repo, "checkout", "--", f"{PROJECT}/brief.md")
+    git(repo, "checkout", "--", f"{PROJECT}/결정/결정-000-처음-요청.md")
     (repo / PROJECT / "spec" / FDIR / FREQ).write_text(FEATURE_DETAILED + "\n수정\n", encoding="utf-8")
     res = await commit(repo, workspace_with(tmp_path / "w", FEATURE_DETAILED + "\n수정\n"))
     assert res["committed"] and git(repo, "status", "--porcelain") == ""
@@ -768,48 +754,52 @@ async def test_changed_review_inputs_or_a_missing_pin_discard_the_old_result_and
 
 
 @pytest.mark.asyncio
-async def test_isolated_nodes_receive_the_accepted_adr_text_never_a_pointer_to_a_missing_file(
+async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_missing_file(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     project = repo / PROJECT
-    (project / "questions" / "Q-2.md").write_text(
-        "---\nblocking: true\nrequirement: REQ-220\nraised_by: spec_issue_review\nstatus: open\n"
-        "answer: null\n---\n검색 결과 정렬 기준은?\n", encoding="utf-8")
-    (project / "decisions" / "ADR-2.md").write_text(
-        "---\nstatus: accepted\ncontext: 정렬 기준 불명확\ndecision: 최신순으로 정렬한다\n"
-        "consequences: 인기순은 제공하지 않는다\nsource_question: ../questions/Q-2.md\n---\n# ADR-2: 정렬\n",
-        encoding="utf-8")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-m", "adr")
+    records.write_story(project, "결정-003", "최신순으로 보여 준다", status="유효", situation="정렬 기준 불명확",
+                        question="검색 결과 정렬 기준은?", words=["최신순으로 보여 주세요."],
+                        decision="최신순으로 정렬한다. 인기순은 제공하지 않는다.", features=[2])
+    git(repo, "add", "--", f"{PROJECT}/결정/결정-003-최신순으로-보여-준다.md")
+    git(repo, "commit", "-m", "record sorting choice")
 
-    text = nodes.format_decisions_context(project, ["ADR-1", "ADR-2"], (200, 299))
-    for expected in ("ADR-1 (answers Q-1, REQ-210)", "Owner answer: 로컬 저장소만 쓴다", "Decision context: 저장 위치",
-                     "Decision: 로컬", "Consequences: 없음",
-                     "ADR-2 (answers Q-2, REQ-220)", "Question: 검색 결과 정렬 기준은?",
-                     "Decision context: 정렬 기준 불명확", "Decision: 최신순으로 정렬한다",
-                     "Consequences: 인기순은 제공하지 않는다"):
+    text = nodes.format_decisions_context(project, ["결정-001", "결정-003"])
+    for expected in ("결정-001: 로컬 저장", "> 로컬 저장소만 쓴다", "저장 위치", "최신순으로 정렬한다",
+                     "검색 결과 정렬 기준은?", "정렬 기준 불명확", "인기순은 제공하지 않는다"):
         assert expected in text, expected
-    assert "see the decision record" not in text and "decisions/ADR" not in text
-    assert text.count("Owner answer:") == 1
+    assert "비공개 요약" not in text and "not a task" not in text
 
-    for node, run in (("detail", nodes.run_feature_detail), ("find_fix", nodes.run_feature_find_fix),
-                      ("feature_review", nodes.run_feature_review)):
-        extra = {"run_detail": True} if node == "detail" else {}
-        extra["issues"] = [issue(1, "medium", "fixed")] if node == "feature_review" else []
-        state = make_state(repo, workflow_id=f"wf-adr-{node}", decisions=["ADR-2"], **extra)
-        result = {"detail": detail_result(), "find_fix": {"summary": HEAD_SUMMARY, "issues": [], "needs_human": False,
-                                                             "questions": []},
-                  "feature_review": review_result()}[node]
+    for n, title in ((4, "맡은 결정"), (5, "참고할 결정")):
+        records.write_story(project, f"결정-00{n}", title, status="반영-기다림", situation="아직 반영하지 않음",
+                            words=["반영해 주세요."], tasks="- 1: 문구를 고친다.\n- 2: 이름을 고친다.", features=[2])
+    seen = set()
+    for node, run, result in (
+        ("detail", nodes.run_feature_detail, detail_result(adjustments=[
+            {"directive": "결정-004/D1", "status": "applied", "reason": "고침"}])),
+        ("find_fix", nodes.run_feature_find_fix, FIND_RESULT),
+        ("feature_review", nodes.run_feature_review, review_result()),
+        ("fix", nodes.run_feature_fix, FIX_RESULT),
+    ):
+        extra: dict[str, Any] = {"run_detail": True} if node == "detail" else {}
+        if node == "fix":
+            extra = {"reviews": 1, "findings": [{"severity": "medium", "requirement": "REQ-200", "text": "지적"}]}
+        state = make_state(repo, workflow_id=f"wf-story-{node}", goal="문구 정리", directives=["결정-004/D1"],
+                           decisions=["결정-003", "결정-004", "결정-005"], adjustments=["결정-004"], **extra)
         hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
                          on_send=writer(root, state, node, 1, result, None))
         await run(state, hc=hc, root=root)
         ws = nodes.node_workspace(state["workflow_id"], node, 1, root=root)
         ctx_text = (ws.root / "ctx" / "decisions.md").read_text(encoding="utf-8")
-        assert "Decision: 최신순으로 정렬한다" in ctx_text and "Consequences: 인기순은 제공하지 않는다" in ctx_text
-        assert "최신순으로 정렬한다" in prompt_of(root, state, node, 1)
+        assert "최신순으로 정렬한다" in ctx_text and "인기순은 제공하지 않는다" in ctx_text
+        assert "[결정-004: this feature's work in this Cycle is 결정-004/D1." in ctx_text
+        assert "[결정-005: information, not a task." in ctx_text and "결정-005: 참고할 결정" in ctx_text
+        assert ctx_text.strip() in prompt_of(root, state, node, 1)
         assert not (ws.root / "decisions").exists()
+        seen.add(ctx_text)
+    assert len(seen) == 1  # every turn reads the same stories
 
 
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------
@@ -820,7 +810,7 @@ FEATURE_CRLF = (
     "---\r\n"
     "# REQ-200: 검색 기본\r\n"
     "\r\n"
-    "근거: Outline 2장\r\n"
+    "근거: 개요 2장\r\n"
     "- AC-200-1: 결과를 돌려준다.\r\n"
     "  - Verify: `true`\r\n"
     "\r\n"
@@ -852,7 +842,7 @@ async def test_scoped_detail_prompts_only_approved_relevant_issues_and_preserves
         "base_commit": base,
         "edits": [
             {"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "승인된 검색 검증 보완"},
-            {"path": "spec/features/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "다른 기능 비노출 이슈"},
+            {"path": "spec/기능/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "다른 기능 비노출 이슈"},
         ],
         "verify": {FID: "검색 수정 검증", "auth": "인증 비노출 사유"},
     }
@@ -948,7 +938,7 @@ async def test_scoped_find_fix_and_disallowed_fix_are_refused(
         "base_commit": base,
         "edits": [
             {"path": f"spec/{FDIR}/{FREQ}", "start": 7, "end": 8, "issue": "승인된 수정"},
-            {"path": "spec/features/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "타 기능 수정"},
+            {"path": "spec/기능/1-인증/REQ-100-인증.md", "start": 1, "end": 2, "issue": "타 기능 수정"},
         ],
         "verify": {FID: "확인"},
     }
@@ -1156,7 +1146,7 @@ GRAPH_SKILL = "Follow the bound `pf-spec-graph` skill."
 @pytest.mark.asyncio
 async def test_a_name_another_feature_will_define_does_not_fail_this_feature(tmp_path):
     repo = make_repo(tmp_path)
-    paths = [repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md", repo / PROJECT / f"spec/{FDIR}/{FREQ}"]
+    paths = [repo / PROJECT / "spec/기능/1-인증/REQ-100-인증.md", repo / PROJECT / f"spec/{FDIR}/{FREQ}"]
     for path in paths:
         path.write_text(path.read_text() + "\n`next_day`와 `own_name`을 읽는다.\n")
     git(repo, "add", *map(str, paths))
@@ -1182,11 +1172,11 @@ async def test_a_name_another_feature_will_define_does_not_fail_this_feature(tmp
 async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(tmp_path, fake_hc_cls, monkeypatch):
     repo = make_repo(tmp_path)
     base = git(repo, "rev-parse", "HEAD")
-    path = "spec/features/1-인증/기준/기준-1-01-형식.md"
+    path = "spec/기능/1-인증/기준/기준-1-01-형식.md"
     rel = repo / PROJECT / path
     rel.parent.mkdir(parents=True, exist_ok=True)
     rel.write_text(rule_doc("기준-1-01", "형식", "empty != null"), encoding="utf-8")
-    auth_req = repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md"
+    auth_req = repo / PROJECT / "spec/기능/1-인증/REQ-100-인증.md"
     auth_req.write_text(auth_req.read_text() + "\n- [형식](기준/기준-1-01-형식.md)\n")
     git(repo, "add", str(rel), str(auth_req))
     git(repo, "commit", "-m", "verified predecessor")
@@ -1215,7 +1205,7 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
     direction = {"id": "I-1-1", "authority": {"kind": "feature", "path": path, "heading": "기준-1-01: 형식"},
                  "references": [{"path": "rule", "heading": ""}], "rule": "빈 목록을 쓴다.",
                  "changes": [], "resolves": [1], "check": "빈 값 표기를 비교한다.", "needs_owner": False, "question": ""}
-    state = make_state(repo, base_commit=base, goal="빈 값 정합성", directives=["D-3/D1"], adjustments=["D-3"],
+    state = make_state(repo, base_commit=base, goal="빈 값 정합성", directives=["결정-002/D1"], adjustments=["결정-002"],
                        directions=[direction], contract_references=external,
                        references=[*pins, {"path": "Core/rule.json", "commit": external["commit"], "blob": "2" * 40}])
     ctx = await nodes.load_context({**state, "references": []})
@@ -1239,7 +1229,7 @@ async def test_managed_nodes_stage_only_task_and_exact_read_only_reference_pins(
         assert staged.read_bytes() == rel.read_bytes()
         assert not (workspace / f"ctx/references/spec/{FDIR}").exists()
         directives = (workspace / "ctx/directions.md").read_text()
-        assert "D-3/D1" in directives and "D-3/D2" not in directives and "User words" not in directives
+        assert "결정-002/D1" in directives and "결정-002/D2" not in directives and "User words" not in directives
         assert "empty, omitted and null" in prompt_of(root, state, node, 1)
     assert len(contract_calls) == 3
     assert "at least `medium`" in prompt_of(root, state, "feature_review", 1)
@@ -1305,7 +1295,7 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
 ) -> None:
     repo = make_repo(tmp_path)
     path = repo / PROJECT / f"spec/{FDIR}/{FREQ}"
-    path.write_text(FEATURE_DETAILED + "\nADR-1을 따르며 [인증](../1-인증/REQ-100-인증.md)을 참조한다.\n")
+    path.write_text(FEATURE_DETAILED + "\n결정-001을 따르며 [인증](../1-인증/REQ-100-인증.md)을 참조한다.\n")
     git(repo, "commit", "-am", "Link ADR and peer REQ")
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True)
@@ -1315,8 +1305,8 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert read_tree(ws.work_dir) == {**TREE, FREQ: path.read_text()}
     linked = read_tree(ws.root / "ctx/nodes")
-    assert set(linked) == {"ADR-1.md", "REQ-100.md"}
-    assert "decision: 로컬" in linked["ADR-1.md"]
+    assert set(linked) == {"결정-001.md", "REQ-100.md"}
+    assert "## 결정\n로컬" in linked["결정-001.md"]
     assert "# REQ-100: 인증" in linked["REQ-100.md"]
     assert all((ws.root / "ctx/nodes" / name).stat().st_mode & 0o777 == 0o444 for name in linked)
     feature = json.loads((ws.root / "ctx" / "feature.json").read_text(encoding="utf-8"))
@@ -1325,7 +1315,7 @@ async def test_workspace_holds_the_feature_tree_and_only_linked_graph_nodes(
     prompt = prompt_of(root, state, "detail", 1)
     for expected in (GRAPH_SKILL, f"`work/{FDOC}` is an outline skeleton",
                      f"Never delete or rename `work/{FDOC}`",
-                     f"{ws.root}/work/{FRULE}", f"{ws.root}/ctx/nodes/ADR-1.md"):
+                     f"{ws.root}/work/{FRULE}", f"{ws.root}/ctx/nodes/결정-001.md"):
         assert expected in prompt, expected
 
 
@@ -1343,9 +1333,9 @@ async def test_graph_skill_is_the_authoring_reference_for_each_node(
     repo = make_repo(tmp_path)
     root = tmp_path / "root"
     for node, run, result, extra, app in runs:
-        state = make_state(repo, workflow_id=f"wf-{node}", adjustments=["D-3"],
+        state = make_state(repo, workflow_id=f"wf-{node}", adjustments=["결정-002"],
                            node_log=[{"node": "detail", "adjustments": [
-                               {"directive": "D-3/D1", "status": "applied", "reason": "r"},
+                               {"directive": "결정-002/D1", "status": "applied", "reason": "r"},
                            ]}], **extra)
         hc = fake_hc_cls(boot_status={"app": app, "state": "idle"},
                          on_send=responder(root, state, node, result))
@@ -1468,7 +1458,7 @@ async def test_copy_back_recovers_an_interrupted_copy_and_refuses_foreign_change
     files = {FDOC: TREE[FDOC], FREQ: TREE[FREQ] + "\n수정\n",
              "기준/기준-2-01-형식.md": rule_doc("기준-2-01", "형식", "목록.")}
     ws = tree_workspace(tmp_path, files)
-    other = repo / PROJECT / "spec/features/1-인증/1-인증.md"
+    other = repo / PROJECT / "spec/기능/1-인증/1-인증.md"
     other.write_text("침범", encoding="utf-8")
     with pytest.raises(RuntimeError, match="unexpected changes"):
         await commit(repo, ws)
@@ -1601,7 +1591,7 @@ async def test_unlinked_rule_file_blocks_a_pass_and_reaches_the_next_writers(
                      on_send=responder(root, state, "find_fix", FIND_RESULT))
     await nodes.run_feature_find_fix(state, hc=hc, root=root)
     prompt = prompt_of(root, state, "find_fix", 1)
-    expected = f"Structure check: work/{extra_rule}: not reachable from spec/Outline.md"
+    expected = f"Structure check: work/{extra_rule}: not reachable from spec/개요.md"
     assert "## Structure check failures" in prompt and expected in prompt
     assert "report each as a `high` issue" in prompt
     ws = nodes.node_workspace(state["workflow_id"], "find_fix", 1, root=root)
@@ -1629,7 +1619,7 @@ async def test_renamed_linked_rule_file_reports_only_the_feature_nodes(
     tmp_path: Path, fake_hc_cls: type[Any], launches: list[dict[str, Any]]
 ) -> None:
     repo = make_repo(tmp_path)
-    auth_req = repo / PROJECT / "spec/features/1-인증/REQ-100-인증.md"
+    auth_req = repo / PROJECT / "spec/기능/1-인증/REQ-100-인증.md"
     auth_req.write_text(auth_req.read_text() + f"\n[한도](../2-검색/{FRULE})\n", encoding="utf-8")
     git(repo, "commit", "-am", "other feature link")
     base = git(repo, "rev-parse", "HEAD")

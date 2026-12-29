@@ -477,7 +477,7 @@ async def test_launch_removes_stale_finished_pane_accepts_trust_and_sends_one_co
 
 @pytest.mark.asyncio
 async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
-    tmp_path: Path, fake_hc_cls: type[Any]
+    tmp_path: Path, fake_hc_cls: type[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     wf_id = "wf-still-bad"
     pane = make_pane_name(wf_id, "find_fix", 1)
@@ -505,6 +505,8 @@ async def test_still_invalid_after_one_corrective_prompt_fails_and_cleans_up(
             hc=fake_hc,
             trust_settle_delay=0.0,
         )
+    reasons = [record.args[1] for record in caplog.records if record.getMessage().startswith("Validation failed after")]
+    assert len(reasons) == 2 and all(reasons)  # the first turn and the correction
     # Exactly 1 primary + 1 corrective send, no endless loop; pane cleaned up for fresh retry.
     assert len(fake_hc.sent) == 2
     assert fake_hc.killed == [pane]

@@ -146,8 +146,8 @@ class SpecFeatureInput:
     run_detail: bool = False  # run the Detail node before find_fix
     detail_reasons: list[str] = field(default_factory=list)  # short Korean reasons for this Detail
     first_detail: bool = False  # write-everything Detail instead of improvement mode
-    adjustments: list[str] = field(default_factory=list)  # queued `adjust` D-ids
-    decisions: list[str] = field(default_factory=list)  # mapped ADR/Q ids for this feature
+    adjustments: list[str] = field(default_factory=list)  # waiting stories with an item for this feature
+    decisions: list[str] = field(default_factory=list)  # every story its turns read (`Records.for_feature`)
     review_baseline: str = ""  # last valid verified commit of this feature, or ""
     outline_approval: str = ""
     source: dict[str, Any] = field(default_factory=dict)  # validated {repo, commit, paths} or {}

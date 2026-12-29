@@ -611,14 +611,14 @@ def impact(root: Path, plan: dict, new_pin: str) -> dict:
                   changed=sorted(cid for cid in shared if before[cid] != after[cid]), linked_rules_changed=[])
     def rules(pin, files, rows):
         commit = pin[6:]
-        adrs = spec_graph_inputs.committed_adrs(specs, project, commit)
+        story_files = spec_graph_inputs.committed_stories(specs, project, commit)
         pointers = spec_graph.external_pointers(dict(files))
         excerpts = {}
         if pointers:
             cycle = spec_admission.project_cycles(spec_admission._ProjectTree(specs, project, commit))[-1]
             excerpts = spec_references.cited_excerpts(root, project, cycle["inputs"]["contract_commit"], pointers)
         reqs = {row["req"] for row in rows.values()}
-        material = acceptance.requirement_material(files, sorted(reqs), adrs=adrs, contracts=excerpts)
+        material = acceptance.requirement_material(files, sorted(reqs), story_files=story_files, contracts=excerpts)
         def basis(req):
             texts = material["texts"]
             statement = "\n".join(line for line in texts[req].splitlines() if not (

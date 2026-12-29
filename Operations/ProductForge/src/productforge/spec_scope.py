@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
 import json
-import re
 
 from productforge.integration_plan import USAGE_LIMITED, rejected_inbox, review_packet
 
@@ -141,39 +139,6 @@ def pending_answer_ids(cycles: Sequence[dict]) -> list[str]:
     return [qid for qid in raised if qid not in applied]
 
 
-def map_answered_questions(question_ids: Iterable[str], questions: Iterable[dict], decisions: Iterable[dict],
-                           bands: Mapping[str, Sequence[int]]) -> tuple[dict[str, list[str]], list[dict]]:
-    """Map answered carry-source questions via {feature_id: (low, high)} REQ bands.
-
-    The second result records every accepted answer, with an empty feature when
-    it cannot be mapped and an empty ADR when it has only a question answer.
-    """
-    by_question = {item["id"]: item for item in questions}
-    accepted = defaultdict(list)
-    for item in decisions:
-        if item["status"] == "accepted":
-            accepted[item["source_question"]].append(item["id"])
-
-    mapped: dict[str, list[str]] = {}
-    answers = []
-    for qid in dict.fromkeys(question_ids):
-        question = by_question.get(qid)
-        adrs = accepted[qid]
-        if question is None or (question["status"] != "answered" and not adrs):
-            continue
-        requirement = question["requirement"]
-        match = re.fullmatch(r"REQ-([1-9][0-9]*)", requirement)
-        fid = ""
-        if match:
-            number = int(match[1])
-            fid = next((key for key, (low, high) in bands.items() if low <= number <= high), "")
-        for adr in adrs or [""]:
-            if fid:
-                mapped.setdefault(fid, []).append(f"{adr} 반영" if adr else f"{qid} 답변 반영")
-            answers.append({"question": qid, "requirement": requirement, "feature": fid, "adr": adr})
-    return mapped, answers
-
-
 def compute_detail_scope(*, all_features: Iterable[str], detail_done_before: bool,
                          carried_findings: Iterable[dict], answered_map: Mapping[str, Sequence[str]],
                          ac_gap_features: Iterable[str], has_adjustments: bool) -> tuple[list[str], dict[str, list[str]]]:
@@ -198,10 +163,9 @@ def compute_detail_scope(*, all_features: Iterable[str], detail_done_before: boo
     return list(reasons), reasons
 
 
-def basis_digest(*, feature_basis: bytes, decisions: Mapping[str, str], source_commit: str,
-                 evidence: Iterable[str]) -> str:
-    """Hash the exact feature graph basis, mapped decisions, source and evidence membership."""
-    inputs = [sorted(decisions.items()), source_commit, sorted(set(evidence))]
+def basis_digest(*, feature_basis: bytes, source_commit: str, evidence: Iterable[str]) -> str:
+    """Hash the exact feature graph basis, source and evidence membership."""
+    inputs = [source_commit, sorted(set(evidence))]
     digest = sha256(b"spec-pass-graph-v1\0")
     digest.update(len(feature_basis).to_bytes(8, "big"))
     digest.update(feature_basis)

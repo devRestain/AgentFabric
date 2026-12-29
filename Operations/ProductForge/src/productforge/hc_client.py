@@ -1038,6 +1038,8 @@ async def run_interactive_node(
                 trust_settle_delay=trust_settle_delay,
             )
             data, err = load_and_validate_result(node, result_p, **validate_kwargs)
+            if data is None:
+                logger.warning("Validation failed after corrective turn on pane=%s: %s", pane, err)
 
     if data is None:
         await reject_limit(info, check_result=True)

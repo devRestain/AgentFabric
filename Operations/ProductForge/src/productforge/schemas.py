@@ -15,6 +15,7 @@ from productforge.integration_plan import (
     DEFERRAL_CAUSES,
     ADJUST_DIRECTIVE_ID, DIRECTION_ID, FEATURE_ID, NUMBER, PREVIOUS_STATUSES, direction_id,
 )
+from productforge import records
 from productforge.slice_plan import relative_path
 
 _HASH_ONLY_RE = re.compile(r"\A(?:sha256:)?[0-9a-fA-F]{64}\Z")
@@ -274,7 +275,7 @@ NODE_SCHEMAS["detail"] = {
                 "required": ["directive", "status", "reason"],
                 "additionalProperties": False,
                 "properties": {
-                    "directive": {"type": "string", "pattern": r"^D-[1-9][0-9]*/D[1-9][0-9]*$"},
+                    "directive": {"type": "string", "pattern": rf"^{records.STORY_ID}/D[1-9][0-9]*$"},
                     "status": {"type": "string", "enum": ["applied", "not_needed", "not_applied"]},
                     "reason": {"type": "string", "pattern": r"\S"},
                 },
@@ -442,7 +443,7 @@ _REVIEW_DIRECTION = _closed_object({
 })
 _REVIEW_DIRECTION["required"].remove("decided")
 _RECORDED_DIRECTION = _closed_object({**_REVIEW_DIRECTION["properties"], "id": _IID,
-                                      "question_id": _token(rf"Q-{NUMBER}")})
+                                      "question_id": _token(rf"(?:Q-{NUMBER}|{records.STORY_ID})")})
 _RECORDED_DIRECTION["required"] = [*_REVIEW_DIRECTION["required"], "id"]
 _PREVIOUS = _closed_object({"id": _IID, "status": {"enum": list(PREVIOUS_STATUSES)}, "note": {"type": "string"}})
 NODE_SCHEMAS["scoped_integrated_review"] = _SCOPED_INTEGRATED_REVIEW
@@ -480,7 +481,7 @@ def validate_plan_shape(plan: object) -> None:
     _validate_summary(plan["summary"])
 
 
-def _check_direction_fields(directions: list[dict], finding_count: int) -> None:
+def _check_direction_fields(directions: list[dict], finding_count: int, *, historical: bool = False) -> None:
     for offset, row in enumerate(directions, 1):
         where = f"directions[{offset}]"
         if any(n > finding_count for n in row["resolves"]):
@@ -498,7 +499,7 @@ def _check_direction_fields(directions: list[dict], finding_count: int) -> None:
         else:
             from productforge import spec_layout
 
-            is_feature = spec_layout.is_feature_path_prefix(path)
+            is_feature = spec_layout.is_feature_path_prefix(path) or historical and path.startswith("spec/features/")
             valid_authority = relative_path(path) and is_feature == (authority["kind"] == "feature")
         if not valid_authority:
             raise ValueError(f"{where}: authority kind does not match its path")
@@ -511,7 +512,7 @@ def validate_recorded_review(integrated: dict, cycle: int, *, direction_offset: 
     if "directions" in integrated:
         rows = integrated["directions"]
         _validate_shape({"type": "array", "items": _RECORDED_DIRECTION}, rows)
-        _check_direction_fields(rows, len(integrated["findings"]))
+        _check_direction_fields(rows, len(integrated["findings"]), historical=True)
         if [row["id"] for row in rows] != [direction_id(cycle, n + direction_offset) for n in range(1, len(rows) + 1)]:
             raise ValueError(f"directions: ids must use I-{cycle}-<n> in one-based list order")
     if "previous" in integrated:

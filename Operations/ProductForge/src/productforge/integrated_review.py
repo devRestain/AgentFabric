@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from operationkit.canonical import canonical
-from productforge import gate, schemas, source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
+from productforge import gate, records, spec_admission, schemas, source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
 from productforge import terms as project_terms
 from productforge.config import final_run_id, operation_root, repo_root, validate_project_id
 from productforge.config import results_dir as state_results_dir
@@ -28,65 +28,36 @@ PARALLEL_PACKETS = 4
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(\S.*?)\s*$")
 
 
-def _pinned_intent_paths(pins: dict) -> dict[str, str]:
-    if not pins:
-        return {}
-    return {
-        "brief.md": pins["brief"],
-        **{f"directions/{did}.md": blob for did, blob in pins["directions"].items()},
-        **{f"decisions/{aid}.md": blob for aid, blob in pins["decisions"].items()},
-    }
+def _pinned_stories(worktree: Path, params: IntegratedReviewActivityInput) -> records.Records:
+    data = records.Records.from_tree(spec_admission._ProjectTree(worktree, params.project, params.commit))
+    if not params.pins:
+        return data
+    if data.review_stories() != params.pins.get("stories"):
+        raise ValueError("The decision stories no longer match the review pin")
+    for sid, expected in params.pins.get("tasks", {}).items():
+        if sid not in data.stories or data.stories[sid].digest != expected:
+            raise ValueError(f"{sid}: task text no longer matches the review pin")
+    return data
 
 
 async def _direction_review_files(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> dict[str, bytes]:
-    from productforge.spec_v2_activities import _git_blob
-
     snapshot = gate._files(worktree / project / "spec")
     if gate._digest(snapshot) != params.digest:
         raise ValueError("Integration spec digest no longer matches the review digest")
-    files = {f"spec/{name}": data for name, data in snapshot}
-    for path, blob in _pinned_intent_paths(params.pins).items():
-        if path == "brief.md" and not blob:  # intake is optional
-            continue
-        data = await _git_blob(worktree, params.commit, f"{project}/{path}")
-        if data is None:
-            raise ValueError(f"{path}: pinned intent file is missing")
-        files[path] = data
-    return files
+    data = await asyncio.to_thread(_pinned_stories, worktree, params)
+    chosen = set(params.pins.get("stories", {})) | set(params.pins.get("tasks", {}))
+    return {**{f"spec/{name}": text for name, text in snapshot},
+            **{data.stories[sid].path: data.stories[sid].authored.encode() for sid in chosen}}
 
 
 async def _review_answers(worktree: Path, params: IntegratedReviewActivityInput, files: dict[str, bytes]) -> dict:
-    """Expose only answered Q records from the pinned tree and their accepted pinned ADRs."""
-    from productforge.spec_v2_activities import _git_blob, _require_clean, _run_git
-
-    prefix = f"{params.project}/questions/"
-    code, entries, _ = await _run_git(worktree, "ls-tree", "-r", "-z", "--name-only", params.commit, "--", prefix)
-    if code:
-        raise ValueError(f"Could not read question paths at the review commit {params.commit}")
-    questions = {}
+    data = await asyncio.to_thread(_pinned_stories, worktree, params)
     answers = {}
-    for entry in entries.decode("utf-8").split("\0"):
-        name = entry.removeprefix(prefix)
-        if not (match := re.fullmatch(r"Q-([1-9][0-9]*)\.md", name)):
-            continue
-        data = await _git_blob(worktree, params.commit, f"{prefix}{name}")
-        if data is None:
-            raise ValueError(f"Missing pinned question: {name}")
-        question = specs._parse_question(name, int(match[1]), data)
-        qpath = f"questions/{name}"
-        questions[question["id"]] = (qpath, data)
-        if question["status"] == "answered":
-            answers[question["id"]] = {"path": qpath, "accepted_decisions": []}
-    for aid in params.pins.get("decisions", {}):
-        path = f"decisions/{aid}.md"
-        decision = specs._parse_decision(worktree / params.project, int(aid.removeprefix("ADR-")), f"{aid}.md", files[path])
-        qid = decision["source_question"]
-        if decision["status"] == "accepted" and qid in questions:
-            row = answers.setdefault(qid, {"path": questions[qid][0], "accepted_decisions": []})
-            row["accepted_decisions"].append(path)
-    if answers:
-        await _require_clean(worktree, *(f"{params.project}/{row['path']}" for row in answers.values()))
-        files.update(questions[qid] for qid in answers)
+    for row in params.directions.values():
+        ident = row.get("question_id", "")
+        if (story := data.stories.get(data.resolve(ident))) and story.words and story.status != "답-기다림":
+            files[story.path] = story.authored.encode()
+            answers[ident] = {"path": story.path}
     return answers
 
 
@@ -129,7 +100,7 @@ def _validate_review_directions(
         if resolved_layout is not None:
             return resolved_layout.feature_of_path(path)
         parts = path.removeprefix("spec/").split("/")
-        return parts[1] if len(parts) >= 3 and parts[0] == "features" else None
+        return parts[1] if len(parts) >= 3 and parts[0] == spec_layout.FEATURES_DIR else None
 
     def cite(row: dict, where: str) -> None:
         path, heading = row["path"], row["heading"]
@@ -155,7 +126,7 @@ def _validate_review_directions(
         if enforce_rulings:
             page_change = any(change["path"] == f"spec/{spec_layout.OUTLINE_PATH}" for change in row["changes"])
             if row["needs_owner"] != page_change:
-                errors.append(f"{where}: ask the owner only for a change to spec/Outline.md; name that path")
+                errors.append(f"{where}: ask the owner only for a change to spec/개요.md; name that path")
             if row["needs_owner"] and not _KEEP_OUTLINE.search(row["question"]):
                 errors.append(f"{where}.question: number the choices and start them with "
                               "'1. Outline을 그대로 둡니다: <이 기능을 Outline에 맞추는 방법>'")
@@ -237,7 +208,7 @@ def _selected_requirements_for_scope(
 
 async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:
     """Check the review file view and recorded intent pins before launch and adoption."""
-    from productforge.spec_v2_activities import _blob_id, _fail_fast, _require_clean
+    from productforge.spec_v2_activities import _fail_fast, _require_clean
 
     try:
         if await head_commit(worktree) != params.commit:
@@ -245,11 +216,8 @@ async def _assert_review_snapshot(worktree: Path, project: str, params: Integrat
         actual_digest = gate.spec_digest(worktree / project)
         if actual_digest != params.digest:
             raise ValueError("Integration spec digest no longer matches the review digest")
-        paths = {f"{project}/{path}": blob for path, blob in _pinned_intent_paths(params.pins).items()}
-        await _require_clean(worktree, f"{project}/spec", *paths)
-        for path, expected in paths.items():
-            if await _blob_id(worktree, params.commit, path) != expected:
-                raise ValueError(f"{path}: intent blob no longer matches the review pin")
+        await _require_clean(worktree, f"{project}/spec", f"{project}/{records.DIRECTORY}")
+        await asyncio.to_thread(_pinned_stories, worktree, params)
     except ValueError as exc:
         _fail_fast(exc)
 
@@ -381,7 +349,8 @@ def _join_packets(parts):
             if key in part:
                 joined.setdefault(key, []).extend(part[key])
     if any(row.get("stop_reason") == "invalid_directions" for row in parts):
-        joined.update(directions=[], stop_reason="invalid_directions")
+        joined.update(directions=[], stop_reason="invalid_directions",
+                      rejection="; ".join(row["rejection"] for row in parts if "rejection" in row))
         joined.pop("previous", None)
         joined.pop("inbox_rulings", None)
     return joined
@@ -453,8 +422,8 @@ async def run_integrated_review(
     features = {feat.id for feat in review_layout.features}
     answers = await _review_answers(worktree, params, files) if loop and params.directions else {}
     spec = {path.removeprefix("spec/"): raw for path, raw in files.items() if path.startswith("spec/")}
-    adrs = {path: raw for path, raw in files.items() if path.startswith("decisions/")}
-    head = (await asyncio.to_thread(spec_graph_inputs.inputs, spec, adrs, project,
+    story_files = spec_graph_inputs.committed_stories(worktree, project, params.commit)
+    head = (await asyncio.to_thread(spec_graph_inputs.inputs, spec, story_files, project,
                                     params.contract_references, root=root)).build()
     base = None
     base_contracts = None
@@ -496,7 +465,7 @@ async def run_integrated_review(
         slice_plan, manifest, pins = sliced["plan"], sliced["manifest"], sliced["pins"]
         source = await asyncio.to_thread(source_pin.slice_source, slice_plan, params.source)
         if (scope or not await is_ancestor(worktree, pins["specs_commit"], params.commit)
-                or pins["plan_blob"] != params.pins["directions"].get(pins["direction_id"])):
+                or pins["plan_blob"] != params.pins["tasks"].get(pins["direction_id"])):
             raise ValueError("Slice integration review is not bound to the approved plan")
     elif not final:
         source, source_snapshot = await _pinned_source(params.source, project=project, root=root)
@@ -658,7 +627,8 @@ async def run_integrated_review(
                     core = review_core(json.loads(result_path.read_bytes()))
                 except (OSError, ValueError, TypeError, RecursionError):
                     core = review_core(json.loads(core_path.read_bytes()))
-                result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions"}
+                result = {**core, "directions": [], "verdict": "fail", "stop_reason": "invalid_directions",
+                          "rejection": " ".join(error.validation_error.split())[:1000]}
         finally:
             schemas.result_validator.reset(hook)
         if loop and (result["directions"] or any(row["status"] in ("partial", "unresolved") for row in result.get("previous", ()))

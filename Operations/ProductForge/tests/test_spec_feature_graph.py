@@ -58,7 +58,7 @@ FEATURE_SCOPED = (
     "---\n"
     "# REQ-200: 검색 기본\n"
     "\n"
-    "근거: Outline 2장\n"
+    "근거: 개요 2장\n"
     "\n"
     "- AC-200-1: 결과를 돌려준다.\n"
     "  - Verify: `true`\n"
@@ -392,6 +392,17 @@ async def test_managed_detail_with_a_proposal_still_gets_its_review(temporal_env
 
 
 @pytest.mark.asyncio
+async def test_first_detail_with_a_proposal_still_gets_its_review(temporal_env, tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
+    script = Script(repo, reviews=[PASS])
+    script.detail = {"proposals": ["기능 2의 요구사항에서 이 기준을 연결해 주세요."]}
+    result, _ = await run_child(temporal_env, repo, script, run_detail=True, first_detail=True)
+    assert script.calls[-1][0] == "review" and result["result"] == "pass"
+    assert result["verified_commit"] == git(repo, "rev-parse", "HEAD")
+    assert result["outline_proposals"] == ["기능 2의 요구사항에서 이 기준을 연결해 주세요."]
+
+
+@pytest.mark.asyncio
 async def test_a_usage_limit_in_a_feature_is_retried_after_the_named_reset(temporal_env, tmp_path: Path) -> None:
     repo = make_repo(tmp_path, search_text=FEATURE_SKELETON)
     script = Script(repo, reviews=[PASS])
@@ -513,7 +524,7 @@ async def test_focused_scoped_fix_validates_cumulative_edits_against_scope_base_
         "---\n"
         "# REQ-200: 검색 기본\n"
         "\n"
-        "근거: Outline 2장\n"
+        "근거: 개요 2장\n"
         "\n"
         "- AC-200-1: 결과를 돌려준다.\n"
         "  - Verify: `pytest -k search`\n"
@@ -648,9 +659,9 @@ def test_feature_scope_edits_directory_allowlist() -> None:
         {"path": f"spec/{FDIR}/{FREQ}", "start": 4, "end": 5, "issue": "req"},
         {"path": f"spec/{FDIR}/{FRULE}", "start": 2, "end": 3, "issue": "rule"},
         {"path": f"{PROJECT}/spec/{FDIR}/기준/기준-2-02-새규칙.md", "start": 1, "end": 1, "issue": "new"},
-        {"path": "spec/features/1-인증/1-인증.md", "start": 1, "end": 1, "issue": "sibling"},
-        {"path": "spec/features/other.md", "start": 1, "end": 1, "issue": "flat"},
-        {"path": "spec/features/3-기타/REQ-300-기타.md", "start": 1, "end": 1, "issue": "other"},
+        {"path": "spec/기능/1-인증/1-인증.md", "start": 1, "end": 1, "issue": "sibling"},
+        {"path": "spec/기능/other.md", "start": 1, "end": 1, "issue": "flat"},
+        {"path": "spec/기능/3-기타/REQ-300-기타.md", "start": 1, "end": 1, "issue": "other"},
         {"path": f"other/spec/{FDIR}/{FDOC}", "start": 1, "end": 1, "issue": "wrong proj"},
         {"path": "spec/용어.md", "start": 1, "end": 1, "issue": "shared"},
         {"path": f"spec/{FDIR}/", "start": 1, "end": 1, "issue": "dir only"},

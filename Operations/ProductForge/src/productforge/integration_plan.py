@@ -10,13 +10,13 @@ import json
 import re
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
-from productforge import spec_layout
+from productforge import records, spec_layout
 from productforge.spec_layout import path_feature as _feature_path
 
 NUMBER = r"[1-9][0-9]*"
 FEATURE_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 DIRECTION_ID = rf"I-{NUMBER}-{NUMBER}"
-ADJUST_DIRECTIVE_ID = rf"D-{NUMBER}/D{NUMBER}"
+ADJUST_DIRECTIVE_ID = rf"(?:D-{NUMBER}|{records.STORY_ID})/D{NUMBER}"
 PREVIOUS_STATUSES = ("resolved", "partial", "unresolved", "obsolete")
 DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
@@ -164,8 +164,10 @@ SharedNames = Mapping[str, Mapping[str, NameUse]]  # undefined identifier -> usi
 
 class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
-    directives: dict[str, str]  # full D-<n>/D<k> id -> restated text
+    directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
+    directive_features: NotRequired[dict[str, list[str]]]  # features that an item names itself
+    story_features: NotRequired[dict[str, list[str]]]  # whom a story concerns; not an assignment
 
 
 def direction_id(cycle: int, position: int) -> str:
@@ -274,30 +276,41 @@ def replaced_choices(adjustments: Iterable[dict]) -> set[str]:
 
 
 def applied_replacements(cycles: Iterable[dict], adjustments: Iterable[dict]) -> set[str]:
-    """Directions replaced by an adjust that a Cycle really applied; a D superseded before that also ends as `applied`."""
-    applied = {did for record in cycles for did, row in record.get("adjustments_status", {}).items() if row["status"] == "applied"}
-    return replaced_choices(row for row in adjustments if row["id"] in applied)
+    cycles = list(cycles)
+    return replaced_choices({**row, "directives": [text for text in row["directives"]
+                                                   if text.partition(": ")[0] in done]}
+                            for row in adjustments if (done := performed_items(cycles, row)))
+
+
+def performed_items(cycles: Iterable[dict], row: dict) -> set[str]:
+    """Replay completed items, treating a legacy merged adjustment without item evidence conservatively."""
+    keys = {text.partition(": ")[0] for text in row["directives"]}
+    ids = {row["id"], *row.get("old", ())}
+    done = set()
+    for cycle in cycles:
+        if "adjustments_status" not in cycle and ids.intersection(cycle.get("inputs", {}).get("adjustments", ())):
+            return keys
+        for ident in ids:
+            state = cycle.get("adjustments_status", {}).get(ident, {})
+            if "directives" in state:
+                done.update(key for key, result in state["directives"].items() if result in DIRECTIVE_DONE)
+            elif state.get("status") == "applied" or any(
+                result == "applied" and fid in cycle.get("merged", ()) for fid, result in state.get("features", {}).items()
+            ):
+                return keys
+    return done & keys
 
 
 def carried_out_adjustments(cycles: Iterable[dict], directions: Iterable[dict]) -> list[dict]:
-    """Applied adjusts; one closed by its replacement keeps only the directives a Cycle completed before that."""
-    cycles, applied = list(cycles), [row for row in directions if row["status"] == "applied"]
-    superseded, progress = {row.get("replaces") for row in applied}, directive_progress(cycles)
-
-    def ran_whole(did: str, record: dict) -> bool:
-        """Read a record without per-directive evidence; scoped, sliced and bootstrap Cycles write only features."""
-        if "adjustments_status" not in record:
-            return did in record.get("inputs", {}).get("adjustments", ())  # An older record cannot tell.
-        state = record["adjustments_status"].get(did, {"directives": {}})
-        return "directives" not in state and any(
-            value == "applied" and fid in record["merged"] for fid, value in state["features"].items())
-
+    cycles = list(cycles)
     result = []
-    for row in applied:
-        if row["id"] in superseded and not any(ran_whole(row["id"], record) for record in cycles):
-            row = {**row, "directives": [text for text in row["directives"]
-                                         if progress.get(f"{row['id']}/{text.partition(': ')[0]}") in DIRECTIVE_DONE]}
-        result.append(row)
+    for row in directions:
+        if row["kind"] != "adjust":
+            continue
+        if row["status"] == "applied":
+            result.append(row)
+        elif carried := performed_items(cycles, row):
+            result.append({**row, "directives": [text for text in row["directives"] if text.partition(": ")[0] in carried]})
     return result
 
 
@@ -367,20 +380,6 @@ def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[st
     return [item for n, item in enumerate(findings, 1) if n not in covered]
 
 
-def attach_direction_answers(directions: dict[str, OpenDirection], questions: Sequence[dict],
-                             decisions: Sequence[dict]) -> None:
-    """Project answered Qs and the latest accepted ADR per Q from the pinned records."""
-    by_question = {q["id"]: q for q in questions}
-    accepted = {row["source_question"]: row for row in decisions if row["status"] == "accepted"}
-    for direction in directions.values():
-        qid = direction.get("question_id", "")
-        question = by_question.get(qid)
-        adr = accepted.get(qid)
-        if question and (question["status"] == "answered" or adr):
-            direction["answer"] = {"question_id": qid, "question": question["text"], "answer": question["answer"] or "",
-                                   "adr": adr["id"] if adr else "", "decision": adr["decision"] if adr else ""}
-
-
 def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:
     """Replay C-record D statuses for prepare/finalize; completed directives stay completed."""
     progress: dict[str, str] = {}
@@ -394,7 +393,7 @@ def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:
 
 
 def open_adjust_directives(directions: Iterable[dict], cycles: Iterable[dict]) -> dict[str, str]:
-    """Select unfinished directives from queued owner D records for prepare and the Manager."""
+    """Select unfinished directives from queued work-item stories for prepare and the Manager."""
     progress = directive_progress(cycles)
     result = {}
     for record in directions:
@@ -404,6 +403,28 @@ def open_adjust_directives(directions: Iterable[dict], cycles: Iterable[dict]) -
                 item = f"{record['id']}/{key}"
                 if progress.get(item) not in DIRECTIVE_DONE:
                     result[item] = text
+    return result
+
+
+def named_features(directions: Iterable[dict], features: Mapping[int, str], every: Iterable[str]) -> tuple[dict, dict]:
+    """Resolve the features that adjustment items and their stories name, by Outline number."""
+    items, stories = {}, {}
+    for row in directions:
+        if concerned := [features[n] for n in row["features"] if n in features]:
+            stories[row["id"]] = concerned
+        for key, numbers in row["directive_features"].items():
+            if unknown := [n for n in numbers if n not in features]:
+                raise ValueError(f"{row['id']} 할 일 {key[1:]}: 개요에 없는 기능 번호입니다: {', '.join(map(str, unknown))}")
+            items[f"{row['id']}/{key}"] = [features[n] for n in numbers] or list(every)
+    return items, stories
+
+
+def delivered_stories(cycles: Iterable[dict], owner_records: records.Records) -> dict[str, set[str]]:
+    """The stories that recorded Cycles carried, each with the features that were given an item of it."""
+    result: dict[str, set[str]] = defaultdict(set)
+    for cycle in cycles:
+        for did, state in cycle.get("adjustments_status", {}).items():
+            result[owner_records.resolve(did)].update(state["features"])
     return result
 
 
@@ -554,6 +575,9 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
             errors.append(f"{did}: assign to exactly these affected features: {', '.join(sorted(expected)) or '(none)'}")
     for item in sorted(directives.keys() - taken.keys() - deferred):
         errors.append(f"{item}: must assign the directive or defer it")
+    for item, named in rework.get("directive_features", {}).items():
+        if item in taken and taken[item] != set(named):
+            errors.append(f"{item}: assign to exactly the features it names, or defer it: {', '.join(named)}")
     for fid in sorted(own.keys() - assigned - deferred):
         errors.append(f"{fid}: must assign the feature or defer its own items")
     return errors

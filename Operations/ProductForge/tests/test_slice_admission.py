@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import shutil
 
+import record_tree as fixtures
 import pytest
 
 from productforge import admission, config, gate, modes, slice_plan, source_pin, spec_admission, spec_layout, spec_references, specs, status, work_activities
@@ -27,8 +28,6 @@ COMPONENT = "Operations/Example"
 SEARCH_DOC = f"spec/{SEARCH_DOC_PATH}"
 SAVE_DOC = f"spec/{SAVE_DOC_PATH}"
 REQS = f"spec/{SEARCH_REQ_100_PATH}"
-DECISION = ("---\nstatus: accepted\ncontext: 선택\ndecision: 저장 방식을 바꿉니다.\nconsequences: 반영\n"
-            "source_question: ../questions/Q-1.md\n---\n")
 LOCATOR = {"path": f"{COMPONENT}/SPEC.md", "section": "Search"}
 
 
@@ -36,15 +35,14 @@ def _json_section(heading, value):
     return f"\n## {heading}\n```json\n{json.dumps(value, ensure_ascii=False, indent=2)}\n```\n"
 
 
-def _direction_plan(checkout, n, plan, *, state="confirmed"):
-    _direction(checkout, n, "outline_revise", state)
-    path = checkout / PROJECT / f"directions/D-{n}.md"
-    path.write_text(path.read_text() + _json_section("Slice plan", plan))
+def _direction_plan(checkout, n, plan, *, state="confirmed", abandonment=None):
+    return fixtures.story(checkout / PROJECT, n, status="반영됨" if state == "applied" else "반영-기다림",
+                          words=["Confirmed by owner."], tasks=[fixtures.records.REOPEN], plan=plan, abandonment=abandonment)
 
 
 def _plan(commit, *, first=False):
     return {
-        "slice_id": "D-3", "source": {"repo": REPO, "component_root": COMPONENT, "commit": commit, "read_roots": []},
+        "slice_id": "결정-003", "source": {"repo": REPO, "component_root": COMPONENT, "commit": commit, "read_roots": []},
         "change": [{"feature": "search", "description": "Change search carefully, according to the owner. " * 12}],
         "preserve": [{"feature": "save-note", "invariant": "Save still writes a note.",
                       "evidence": {"path": f"{COMPONENT}/SPEC.md", "section": "Save"}, "requirements": ["REQ-100"]}],
@@ -68,9 +66,9 @@ def _write_opted(checkout, *, intent="target", neighbor=True):
     for name, body in DOCUMENTS.items():
         if name == SAVE_REQ_200_PATH:
             continue
-        if not neighbor and name.startswith("features/2-메모-저장/"):
+        if not neighbor and name.startswith("기능/2-메모-저장/"):
             continue
-        if not neighbor and name == "Outline.md":
+        if not neighbor and name == "개요.md":
             body = "\n".join(line for line in body.splitlines() if "2-메모-저장" not in line) + "\n"
             body = body.replace("\n## 2. 메모 저장\n\n기능 2가 새 메모를 보관합니다.\n", "")
         if not neighbor and name == SEARCH_REQ_100_PATH:
@@ -79,7 +77,7 @@ def _write_opted(checkout, *, intent="target", neighbor=True):
             body = body.replace("tags: [층/기능]", f"authority: {intent}\ntags: [층/기능]")
             body += _json_section("Target locator", LOCATOR)
         elif name == SEARCH_REQ_100_PATH and intent == "target":
-            body = body.replace("근거: Outline 1장\n", "근거: Outline 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
+            body = body.replace("근거: 개요 1장\n", "근거: 개요 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
         elif name == SAVE_DOC_PATH:
             body = body.replace("tags: [층/기능]", "authority: target\ntags: [층/기능]")
             body = body.replace("- [REQ-200: 저장](REQ-200-저장.md)", "기존 동작을 그대로 유지합니다.")
@@ -123,7 +121,7 @@ def test_slice_cycle_admits_and_displays_open_directions(spec_project):
     _direction_plan(e.spec_checkout, 3, _plan(tip, first=True), state="applied")
     _direction_plan(e.spec_checkout, 4, _amendment(tip))
     _direction(e.spec_checkout, 5, "outline_approve", "confirmed")
-    record = cycle_record(1, approval="D-5", digest="sha256:" + "a" * 64)
+    record = cycle_record(1, approval="승인-5", digest="sha256:" + "a" * 64)
     record["integrated"] = {"verdict": "fail", "digest": "sha256:" + "a" * 64,
         "findings": [{"severity": "high", "requirement": "REQ-1", "text": "충돌", "level": "detail", "feature": "search"}],
         "directions": [{"id": "I-1-1", "resolves": [1], "rule": "이전 규칙", "authority": {"kind": "feature", "path": REQS, "heading": ""},
@@ -134,13 +132,13 @@ def test_slice_cycle_admits_and_displays_open_directions(spec_project):
     e.head = _commit(e.spec_checkout)
     limits = dict(graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
     inputs, features, _ = spec_admission.validate_project_inputs(
-        {"mode": "full", "cycle": 2, "scope_ref": "D-4"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
+        {"mode": "full", "cycle": 2, "scope_ref": "결정-004"}, "spec_cycle", e.specs, PROJECT, e.head, **limits,
     )
-    assert inputs["scope_ref"] == "D-4" and features == ["search"]
+    assert inputs["scope_ref"] == "결정-004" and features == ["search"]
     with pytest.raises(ValueError, match="scope_ref|sliced|opted-in"):
         spec_admission.validate_project_inputs({"mode": "full", "cycle": 2}, "spec_cycle", e.specs, PROJECT, e.head, **limits)
     rendered = status.render(e.spec_checkout / PROJECT, source_commit=e.head, observed_at="2026-12-22T00:00:00Z")
-    assert "I-1-1" in rendered and "통합 방향과 배분" in rendered
+    assert "최근 기록: C-1" in rendered and "통합 방향과 배분" not in rendered
     assert specs.parse_cycles(e.spec_checkout / PROJECT)[0]["integrated"]["directions"][0]["id"] == "I-1-1"
 
 
@@ -197,7 +195,7 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
         _put(branch, "spec/외부-규칙.md",
              "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
              f"| X-1 | `rule/search` | 로컬에서 검색합니다. | [검색]({SEARCH_REQ_100_PATH}) |\n")
-        page = branch / PROJECT / "spec/Outline.md"
+        page = branch / PROJECT / "spec/개요.md"
         page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 규칙.\n")
     requirements = branch / PROJECT / REQS
     text = requirements.read_text().replace("`search title` 결과에 문서가 있습니다.", "제목으로 찾아 문서가 나오는지 확인합니다.")
@@ -212,18 +210,17 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     _direction(branch, 4, "outline_approve", "confirmed")
     cycle_base = _commit(branch)
     digest = gate.spec_digest(branch / PROJECT)
-    record = cycle_record(decision="converged", digest=digest, approval="D-4", results={"search": "pass"})
+    record = cycle_record(decision="converged", digest=digest, approval="승인-4", results={"search": "pass"})
     record["base_commit"] = record["final_commit"] = cycle_base
-    blobs = {did: git(branch, "rev-parse", f"{cycle_base}:{PROJECT}/directions/{did}.md") for did in ("D-3", "D-4")}
-    record["integrated"]["pins"] = {"outline_approval": "D-4", "outline_commit": cycle_base, "outline_digest": digest,
-                                     "brief": "", "directions": blobs, "decisions": {}}
+    pins = fixtures.review_pins(branch / PROJECT, commit=cycle_base, digest=digest, tasks=("결정-003",))
+    record["integrated"]["pins"] = pins
     evidence = source_pin.evidence_manifest({"repo": str(e.root), "commit": tip, "paths": [COMPONENT]}, [LOCATOR["path"]])
     preservation = [{"obligation": 1, "status": "supported", "path": LOCATOR["path"], "line": 9, "note": "Save"}]
     record["integrated"].update(preservation=preservation, findings=list(findings))
     record["final"] = {"base_commit": "", "changed_nodes": [], "verdict": "pass", "digest": digest,
                        "summary": "확인했습니다.", "items": [], "findings": [], "directions": [], "preservation": preservation}
-    record["inputs"]["slice"] = {"slice_id": "D-3", "direction_id": "D-3", "specs_commit": cycle_base,
-                                 "plan_blob": blobs["D-3"],
+    record["inputs"]["slice"] = {"slice_id": "결정-003", "direction_id": "결정-003", "specs_commit": cycle_base,
+                                 "plan_blob": pins["tasks"]["결정-003"],
                                  "source": plan["source"], "evidence": {"search": {}, "save-note": evidence}}
     if external:
         record["inputs"]["contract_commit"] = tip
@@ -242,7 +239,7 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     files = snapshot(branch / PROJECT)
     from productforge.acceptance import parse_acceptance
     criteria = parse_acceptance(list(files.items()))
-    e.draft.update(constraints='{"change_level":"outline","scope_ref":"D-3"}', acceptance_criteria=[
+    e.draft.update(constraints='{"change_level":"outline","scope_ref":"결정-003"}', acceptance_criteria=[
         {"criterion_id": cid.lower()} for cid in criteria
     ], input_references=[{"kind": "specs", "ref": f"Specs@{e.pin}"},
                          {"kind": "target", "repo": str(e.root), "commit": tip},
@@ -296,8 +293,8 @@ def test_publication_and_build_check_changes_from_before_the_last_cycle(example,
 
 
 @pytest.mark.parametrize("later,error", [
-    ("records", None), ("main", None), ("nonblocking", None), ("brief", "프로젝트 브리프"),
-    ("blocking", "차단 질문"), ("adr", "승인된 결정 기록"), ("spec", "specification changed after C-1"),
+    ("records", None), ("main", None), ("nonblocking", None), ("intake", None),
+    ("blocking", "답을 기다리는 결정"), ("story", "결정 이야기"), ("spec", "specification changed after C-1"),
 ])
 def test_post_cycle_changes_recheck_the_review_basis(example, capsys, later, error):
     e, _ = _merged_build(example)
@@ -312,12 +309,12 @@ def test_post_cycle_changes_recheck_the_review_basis(example, capsys, later, err
         git(checkout, "merge", "-q", "--no-edit", "other")
     elif later == "spec":
         _put(checkout, "spec/용어.md", (checkout / PROJECT / "spec/용어.md").read_text() + "\n- 검색: 바꿨습니다.\n")
-    elif later == "brief":
-        _put(checkout, "brief.md", "# 나중에 받은 말\n\nhttps://example.invalid/brief\n")
+    elif later == "intake":
+        fixtures.story(checkout / PROJECT, 0, words=["처음 요청 참고"])
     elif later in ("blocking", "nonblocking"):
         question(checkout / PROJECT, blocking="true" if later == "blocking" else "false")
-    elif later == "adr":
-        _put(checkout, "decisions/ADR-1.md", DECISION)
+    elif later == "story":
+        fixtures.story(checkout / PROJECT, 1, decision="저장 방식을 바꿉니다.")
     else:
         _direction(checkout, 5, "park", "confirmed")
         _direction(checkout, 6, "resume", "confirmed")
@@ -326,11 +323,11 @@ def test_post_cycle_changes_recheck_the_review_basis(example, capsys, later, err
     published = specs.main(["check-slice-cycle", str(checkout / PROJECT), head, "--admission-pin", pin])
     assert published == int(later == "spec"), capsys.readouterr().err
     if later == "blocking":
-        with pytest.raises(ValueError, match="차단 질문"):
-            status.render_pr_body(e.specs, PROJECT, head)
-    elif later == "brief":
-        assert modes.derive_mode(checkout, PROJECT)["mode"] == "CYCLE"
-        assert "승인 요청 조건: 미충족" in status.render_pr_body(e.specs, PROJECT, head)
+        body = status.render_pr_body(e.specs, PROJECT, head)
+        assert "답을 기다리는 결정" in body and "승인 요청 조건: 미충족" in body
+    elif later == "intake":
+        assert modes.derive_mode(checkout, PROJECT)["mode"] == "READY"
+        assert "승인 요청 조건: 충족" in status.render_pr_body(e.specs, PROJECT, head)
     e.merge = git(e.specs, "commit-tree", f"{head}^{{tree}}", "-p", e.merge, "-p", head, "-m", "Merge later head")
     git(e.specs, "update-ref", "refs/heads/main", e.merge)
     e.draft["input_references"][0]["ref"] = f"Specs@{head}"
@@ -344,13 +341,13 @@ def test_post_cycle_changes_recheck_the_review_basis(example, capsys, later, err
 
 @pytest.mark.parametrize("later,error", [("amendment", "stale"), ("withdrawal", "stale"),
                                          ("spec", "same plan and spec tree"), ("merged", "already implemented"),
-                                         ("resume", None), ("brief", "프로젝트 브리프"), ("question", "차단 질문")])
+                                         ("resume", None), ("intake", None), ("question", "답을 기다리는 결정")])
 def test_slice_build_rechecks_current_main_and_target_disposition(example, later, error):
     e, plan = _merged_build(example, intent="specs")
     checkout = e.root / "Tmp/spec-fixture"
     if later == "merged":
         e.gh.target_pr = {"number": 33, "merged": True, "state": "closed",
-                          "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/D-3@{e.pin}",
+                          "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/결정-003@{e.pin}",
                           "base": {"ref": "main", "repo": {"full_name": REPO}}}
         e.gh.target_prs = [e.gh.target_pr]
     else:
@@ -358,14 +355,11 @@ def test_slice_build_rechecks_current_main_and_target_disposition(example, later
             if later == "withdrawal":
                 plan["transfers"] = {"search": "target"}
                 _write_opted(checkout)
-            _direction_plan(checkout, 5, plan, state="applied")
-            if later == "withdrawal":
-                path = checkout / PROJECT / "directions/D-5.md"
-                path.write_text(path.read_text() + _json_section("Slice abandonment", ["search"]))
+            _direction_plan(checkout, 5, plan, state="applied", abandonment=["search"] if later == "withdrawal" else None)
         elif later == "spec":
             _put(checkout, "spec/용어.md", (checkout / PROJECT / "spec/용어.md").read_text() + "\n- 새 용어: 설명.\n")
-        elif later == "brief":
-            _put(checkout, "brief.md", "# 새 요구\n\nhttps://example.invalid/brief\n")
+        elif later == "intake":
+            fixtures.story(checkout / PROJECT, 0, words=["처음 요청 참고"])
         elif later == "question":
             question(checkout / PROJECT)
         else:
@@ -459,11 +453,11 @@ def test_spec_slice_refuses_external_plan_source(spec_project, monkeypatch):
     _commit(e.spec_checkout)
     plan = _plan(git(e.checkout, "rev-parse", "HEAD"), first=True)
     plan["source"]["repo"] = "elsewhere/External"
-    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
+    plan["spec_adds"] = ["spec/개요.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     with pytest.raises(ValueError, match="^#50 blocks external slice Admission$"):
-        admission.admit(_draft(e, mode="scoped", scope_ref="D-3"), PROJECT, root=e.root, gh=e.gh)
+        admission.admit(_draft(e, mode="scoped", scope_ref="결정-003"), PROJECT, root=e.root, gh=e.gh)
     assert not e.gh.calls
     assert not config.work_root(e.root).exists()
 
@@ -474,12 +468,12 @@ def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_
     git(e.spec_checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _commit(e.spec_checkout)
     plan = _plan(tip, first=True)
-    plan["spec_adds"] = ["spec/Outline.md", SEARCH_DOC, REQS]
+    plan["spec_adds"] = ["spec/개요.md", SEARCH_DOC, REQS]
     _direction_plan(e.spec_checkout, 3, plan)
     e.head = _commit(e.spec_checkout)
     assert len(json.dumps(plan)) > 512
     assert modes.derive_mode(e.spec_checkout, PROJECT)["next_action"] == "outline_round"
-    draft = _draft(e, mode="scoped", scope_ref="D-3")
+    draft = _draft(e, mode="scoped", scope_ref="결정-003")
     with pytest.raises(ValueError, match="S-D20.*_contract"):
         admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=e.merge))
     enabled = _slice_contract(e)
@@ -487,7 +481,7 @@ def test_scoped_outline_resolves_large_plan_without_outline_or_live_source(spec_
         admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=e.merge))
     result = admission.admit(draft, PROJECT, root=e.root, gh=SliceGh(tip, specs_main=enabled))
     res = admission.show(result["work_id"], root=e.root)["receipt"]["resolution"]["method_inputs"]
-    assert res["slice"] == {"scope_ref": "D-3", "plan": plan, "cap": 3}
+    assert res["slice"] == {"scope_ref": "결정-003", "plan": plan, "cap": 3}
     assert res["scope"] == {"mode": "focused", "base_commit": e.head, "edits": [], "verify": {}}
     assert res["source"] == {"repo": str(e.root), "commit": tip, "paths": [COMPONENT]}
 
@@ -502,15 +496,15 @@ def test_cycle_amendment_reserves_selected_feature_only(spec_project):
     _direction_plan(e.spec_checkout, 4, _amendment(tip))
     _direction(e.spec_checkout, 5, "outline_approve", "confirmed")
     e.head = _commit(e.spec_checkout)
-    data = {"mode": "full", "cycle": 1, "scope_ref": "D-4"}
+    data = {"mode": "full", "cycle": 1, "scope_ref": "결정-004"}
     reopened, features, consumed = spec_admission.validate_project_inputs(
         data, "spec_cycle", e.specs, PROJECT, e.head, graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
     assert features == reopened["required_feature_passes"] == ["search"] and consumed == 0
     assert reopened["scope"] == {}  # The old Outline span does not constrain a Cycle.
-    assert reopened["outline_approval"] == "D-5"
-    assert slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="D-4") == _amendment(tip)
+    assert reopened["outline_approval"] == "승인-5"
+    assert slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="결정-004") == _amendment(tip)
     with pytest.raises(ValueError, match="stale"):
-        slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="D-3")
+        slice_plan.load_plan(e.specs, PROJECT, e.head, scope_ref="결정-003")
     with pytest.raises(ValueError, match="without inline"):
         spec_admission.validate_project_inputs(dict(data, scope={}), "spec_cycle", e.specs, PROJECT, e.head,
                                                graph_node_limit=12, criteria_limit=8, parallel_limit=3, slice_cap=3)
@@ -542,30 +536,30 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     shutil.rmtree(checkout / PROJECT / "spec")
     _direction_plan(checkout, 3, first)
     confirmed = e.head = _commit(checkout)
-    assert outline("D-3", 1)["scope"]["base_commit"] == confirmed
+    assert outline("결정-003", 1)["scope"]["base_commit"] == confirmed
     # A failed check keeps the draft, here with a broken Outline; the same record continues it.
     _write_opted(checkout, neighbor=False)
-    _put(checkout, "spec/Outline.md", "# 아직 쓰는 중\n")
+    _put(checkout, "spec/개요.md", "# 아직 쓰는 중\n")
     e.head = _commit(checkout)
     check_records = ["check", str(checkout / PROJECT), "--records-only"]
     assert specs.main(["check", str(checkout / PROJECT)]) == 1
     assert specs.main(check_records) == 0
-    _put(checkout, "questions/Q-1.md", "# Invalid record\n")
+    _put(checkout, "결정/결정-001-시험-이야기-1.md", "# Invalid record\n")
     assert specs.main(check_records) == 1
-    (checkout / PROJECT / "questions/Q-1.md").unlink()
+    (checkout / PROJECT / "결정/결정-001-시험-이야기-1.md").unlink()
     assert next_action() == "outline_round"
-    assert outline("D-3", 2)["scope"]["base_commit"] == confirmed
+    assert outline("결정-003", 2)["scope"]["base_commit"] == confirmed
     with pytest.raises(ValueError, match="Outline changes applied"):
-        cycle("D-3")
+        cycle("결정-003")
 
     # The owner wants another page row changed: a later plan of the same slice, not a new slice.
     _write_opted(checkout, neighbor=False)
     _direction_plan(checkout, 3, first, state="applied")
-    page = {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "The owner's wording"}
+    page = {"path": "spec/개요.md", "start": 1, "end": 1, "issue": "The owner's wording"}
     change = _amendment(tip, spec_scope={"mode": "focused", "edits": [page], "verify": {}})
     _direction_plan(checkout, 4, change)
     e.head = _commit(checkout)
-    assert next_action() == "outline_round" and outline("D-4", 3)["directions"] == ["D-4"]
+    assert next_action() == "outline_round" and outline("결정-004", 3)["directions"] == ["결정-004"]
 
     # A plan without Outline changes only rescopes the Cycle.
     _direction_plan(checkout, 4, change, state="applied")
@@ -573,21 +567,21 @@ def test_a_slice_repeats_outlines_until_its_build_is_merged(spec_project):
     e.head = _commit(checkout)
     assert next_action() == "outline_review"
     with pytest.raises(ValueError, match="unapplied spec_scope.edits or spec_adds"):
-        outline("D-5", 4)
+        outline("결정-005", 4)
     _direction(checkout, 6, "outline_approve", "confirmed")
     pin = e.head = _commit(checkout)
-    assert next_action() == "cycle" and cycle("D-5")[1] == ["search"]
+    assert next_action() == "cycle" and cycle("결정-005")[1] == ["search"]
 
     _direction_plan(checkout, 7, change)
     e.head = _commit(checkout)
     gh.specs_main = git(e.specs, "commit-tree", f"{gh.specs_main}^{{tree}}", "-p", gh.specs_main, "-p", pin, "-m", "Merge")
     git(e.specs, "update-ref", "refs/heads/main", gh.specs_main)
     gh.target_pr = {"number": 33, "merged": True, "state": "closed",
-                    "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/D-3@{pin}",
+                    "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/결정-003@{pin}",
                     "base": {"ref": "main", "repo": {"full_name": REPO}}}
     gh.target_prs = [gh.target_pr]
     with pytest.raises(ValueError, match="already implemented.*start a new slice"):
-        outline("D-7", 5)
+        outline("결정-007", 5)
 
 
 @pytest.mark.parametrize("changed", ["file", "authority", "transfer"])
@@ -613,11 +607,11 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
     amendment = _amendment(tip, edited_features=edited,
                            change=[{"feature": fid, "description": "New change"} for fid in edited],
                            spec_scope={"mode": "focused", "verify": {}, "edits": [
-                               {"path": "spec/Outline.md", "start": 1, "end": 1, "issue": "Page revision"}]})
+                               {"path": "spec/개요.md", "start": 1, "end": 1, "issue": "Page revision"}]})
     _direction_plan(checkout, 4, amendment)
     e.head = _commit(checkout)
     with pytest.raises(ValueError, match="retain changed .*search"):
-        admission.admit(_draft(e, mode="scoped", scope_ref="D-4"), PROJECT, root=e.root, gh=gh)
+        admission.admit(_draft(e, mode="scoped", scope_ref="결정-004"), PROJECT, root=e.root, gh=gh)
     next_id = 5
     if changed == "transfer":
         # Confirming a disallowed direction twice cannot replace the outstanding transfer.
@@ -626,14 +620,14 @@ def test_amendment_cannot_drop_unshipped_changes(spec_project, changed):
             _direction_plan(checkout, n, changed_intent)
             e.head = _commit(checkout)
             with pytest.raises(ValueError, match="retain changed transfers.*search"):
-                admission.admit(_draft(e, mode="scoped", scope_ref=f"D-{n}"), PROJECT, root=e.root, gh=gh)
+                admission.admit(_draft(e, mode="scoped", scope_ref=fixtures.sid(n)), PROJECT, root=e.root, gh=gh)
         next_id = 7
     # A different D can drop the old obligation once the tracked feature and row are restored.
     _put(checkout, path, before)
     _commit(checkout)
     _direction_plan(checkout, next_id, amendment)
     e.head = _commit(checkout)
-    ref = f"D-{next_id}"
+    ref = fixtures.sid(next_id)
     assert admission.admit(_draft(e, mode="scoped", scope_ref=ref), PROJECT, root=e.root, gh=gh)["work_id"]
     if changed == "transfer":
         _put(checkout, REQS, (checkout / PROJECT / REQS).read_text() + "\n상세 설명을 바꿉니다.\n")
@@ -646,15 +640,15 @@ def test_other_outline_rows_may_be_reworded_or_opt_in(spec_project):
     e = spec_project
     checkout, tip = e.spec_checkout, _target(e)
     _write_opted(checkout)
-    outline_before = (checkout / PROJECT / "spec/Outline.md").read_text()
-    _put(checkout, "spec/Outline.md", outline_before)
+    outline_before = (checkout / PROJECT / "spec/개요.md").read_text()
+    _put(checkout, "spec/개요.md", outline_before)
     _commit(checkout)
     _direction_plan(checkout, 3, _plan(tip))
     _commit(checkout)
-    _put(checkout, "spec/Outline.md", outline_before.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다."))
+    _put(checkout, "spec/개요.md", outline_before.replace("메모를 저장합니다.", "메모를 안전하게 저장합니다."))
     tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
-    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
-    git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-3.md")
+    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "결정-003"))
+    git(checkout, "rm", "-q", "--", f"{PROJECT}/결정/결정-003-시험-이야기-3.md")
     _commit(checkout)
 
     # Opting a previously un-sliced project in (adding authority: target) counts as opting in, not a transfer.
@@ -665,7 +659,7 @@ def test_other_outline_rows_may_be_reworded_or_opt_in(spec_project):
     _commit(checkout)
     _write_opted(checkout)
     tree = spec_admission._ProjectTree(e.specs, PROJECT, _commit(checkout))
-    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "D-3"))
+    slice_plan.check_retained_changes(tree, slice_plan.select_plan(spec_admission.project_directions(tree), "결정-003"))
 
 
 @pytest.mark.parametrize("locator,error", [(None, "requires a Target locator"),
@@ -690,7 +684,7 @@ def test_promotion_requires_checked_locator_before_cycle(spec_project, locator, 
     _direction_plan(checkout, 3, plan, state="applied")
     _direction(checkout, 4, "outline_approve", "confirmed")
     e.head = _commit(checkout)
-    draft = _draft(e, "spec_cycle", mode="full", scope_ref="D-3")
+    draft = _draft(e, "spec_cycle", mode="full", scope_ref="결정-003")
     draft["acceptance_criteria"] = [{"criterion_id": c["criterion_id"]}
                                     for c in spec_admission.criterion_rows("spec_cycle", ["search"])]
     if error:
@@ -704,16 +698,15 @@ def test_page_is_compared_with_the_last_approved_page(spec_project, capsys):
     checkout, tip = spec_project.spec_checkout, "a" * 40
     git(checkout, "rm", "-r", "--", f"{PROJECT}/spec")
     _write_opted(checkout)
-    page = (checkout / PROJECT / "spec/Outline.md").read_text()
+    page = (checkout / PROJECT / "spec/개요.md").read_text()
 
     def unchanged(text):
-        _put(checkout, "spec/Outline.md", text)
+        _put(checkout, "spec/개요.md", text)
         return specs.main(["outline-unchanged", _commit(checkout), "--project-dir", str(checkout / PROJECT)])
 
-    git(checkout, "rm", "-q", "--", f"{PROJECT}/directions/D-1.md")
     plan = _amendment(tip)
     _direction_plan(checkout, 3, plan, state="applied")
-    assert unchanged(page) == 1  # no page was approved yet
+    assert unchanged(page) == 1  # the rewritten page was not approved
     _direction(checkout, 4, "outline_approve", "confirmed")
     _commit(checkout)
     _direction_plan(checkout, 5, plan)
@@ -731,7 +724,6 @@ async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     assert checked["passed"] is True and checked["failures"] == []
     assert specs.feature_authority(project, "search") == {"authority": "target", "locator": LOCATOR}
     assert specs.feature_authority(project, "unmapped") is None
-    assert specs.feature_requirements(project, "save-note") == []
     assert spec_layout.from_project_dir(project).untouched_target_features() == {"save-note"}
     digest = gate.spec_digest(project)
     fields = dict(integrated={"verdict": "pass", "digest": digest}, feature_results={"search": "pass"},
@@ -741,9 +733,9 @@ async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     assert not gate.check_v2(project, required_feature_passes=["search", "search"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["unknown"], **fields)["ready"]
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]
-    assert "목표 권위" in status.render(project, source_commit="pin", observed_at="2026-12-10T13:00:00Z")
+    assert "현재 상태" in status.render(project, source_commit="a" * 40, observed_at="2026-12-10T13:00:00Z")
     # Adding a stray broken REQ under an untouched target feature breaks outline & gate checks.
-    _put(tmp_path, "spec/features/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
+    _put(tmp_path, "spec/기능/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
     assert specs.outline_check(project)
     assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
 
@@ -770,7 +762,7 @@ def test_bad_plan(case):
     elif case == "duplicate":
         plan["target_paths"].append(plan["target_paths"][0])
     elif case == "write_neighbor":
-        plan["spec_adds"] = ["spec/features/2-메모-저장/기준/기준-2-01-other.md"]
+        plan["spec_adds"] = ["spec/기능/2-메모-저장/기준/기준-2-01-other.md"]
     elif case == "traversal":
         plan["target_paths"] = [f"{COMPONENT}/../Other/spec.md"]
     else:
@@ -797,7 +789,7 @@ def test_candidate_not_effective_until_owner_merge_then_next_slice(example):
     candidate = git(candidate_checkout, "rev-parse", "HEAD")
     tree = spec_admission._ProjectTree(e.specs, PROJECT, e.pin)
     assert admission._authority_snapshot(e.root, e.tip, e.specs, tree, PROJECT, plan, e.gh)["features"]["search"]["authority"] == "target"
-    next_plan = dict(plan, slice_id="D-6")
+    next_plan = dict(plan, slice_id="결정-006")
     with pytest.raises(ValueError, match="one verified target PR"):
         admission._previous_slice(e.root, e.tip, e.specs, PROJECT, tree, next_plan, e.gh)
 
@@ -805,7 +797,7 @@ def test_candidate_not_effective_until_owner_merge_then_next_slice(example):
     git(e.root, "update-ref", "refs/heads/main", merged, e.tip)
     e.gh.tip = merged
     pr = {"number": 33, "merged": True, "state": "closed", "merge_commit_sha": merged,
-          "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/D-3@{e.pin}",
+          "body": f"ProductForge-Slice: devRestain/SpecHub/{PROJECT}/결정-003@{e.pin}",
           "merged_by": {"login": "devRestain", "type": "User"},
           "base": {"ref": "main", "repo": {"full_name": REPO}}}
     e.gh.target_prs = [pr]

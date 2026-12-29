@@ -35,7 +35,7 @@ def feature_doc_path(number: int, name: str) -> str:
     return spec_layout.feature_doc_path(number, name)
 
 
-def req_doc(req_id: str, title: str, body: str, *, ground: str = "Outline 1장") -> str:
+def req_doc(req_id: str, title: str, body: str, *, ground: str = "개요 1장") -> str:
     lines = [f"---\ntags: [{spec_layout.TAGS['req']}]\n---\n# {req_id}: {title}\n"]
     if not re.search(r"(?m)^근거:", body):
         lines.append(f"\n근거: {ground}\n")
@@ -107,7 +107,7 @@ def owner_page(
     title: str = "데모",
     extra_links: str = "",
 ) -> str:
-    """An Outline.md in the four-level authoring format."""
+    """An 개요.md in the four-level authoring format."""
     if isinstance(features, Mapping):
         rows = [(idx, fid, name) for idx, (fid, name) in enumerate(features.items(), 1)]
     else:

@@ -198,7 +198,7 @@ const layouts = [
   "Tmp/worktrees/Vaults/Specs/wt/demo/F1-c2/demo",
 ];
 for (const layout of layouts) {
-  for (const path of [`${layout}/spec/Outline.md`, resolve(layout, "spec/a b.md")]) {
+  for (const path of [`${layout}/spec/개요.md`, resolve(layout, "spec/a b.md")]) {
     for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
     for (const redirect of [">>", ">&", "&>", "&>>"]) {
       const command = `echo probe ${redirect}'${path}'`;
@@ -206,7 +206,7 @@ for (const layout of layouts) {
     }
     assert.equal(await invoke("read", { path }), undefined, path);
   }
-  for (const record of ["brief.md", "directions/D-1.md", "questions/Q-1.md", "decisions/ADR-1.md", "STATUS.md"]) {
+  for (const record of ["brief.md", "directions/D-1.md", "questions/Q-1.md", "decisions/ADR-1.md", "현재-상태.md"]) {
     const path = `${layout}/${record}`;
     for (const tool of ["edit", "write"]) assert.equal(await invoke(tool, { path }), undefined, path);
     assert.equal(await bash(`echo probe > '${path}'`, mustNotPrompt), undefined, path);
@@ -217,7 +217,7 @@ for (const path of ["@Vaults/Specs/demo/../demo/spec/change.md",
   for (const tool of ["edit", "write"]) assert.equal((await invoke(tool, { path })).block, true, path);
 
 const project = layouts[1];
-const spec = `${project}/spec/Outline.md`;
+const spec = `${project}/spec/개요.md`;
 for (const command of [
   "git add -A", "git add --all", "git add -- .", "git -C project add ./",
   "git add -u", "git add --update", "git add *", "git add :/", "git add -- :/",
@@ -233,14 +233,14 @@ for (const command of [
 for (const command of [
   'printf probe > "$PW/$PROJECT/spec/x"', 'touch "${TW}/${PROJECT}/spec/x"',
   'cp note "$PW/spec/x"', 'rm -rf "$PW/spec"',
-  'cd "$PW/$PROJECT" && tee spec/Outline.md', 'git -C "$PW/$PROJECT" restore -- spec/Outline.md',
+  'cd "$PW/$PROJECT" && tee spec/개요.md', 'git -C "$PW/$PROJECT" restore -- spec/개요.md',
   `cd ${project} && echo probe | tee -a spec/extra.md`,
   `sed -i.bak 's/a/b/' ${spec}`, `perl -pi -e 's/a/b/' ${spec}`,
   `touch ${spec}`, `truncate -s 0 ${spec}`, `ln -s note ${spec}`, `rsync note ${spec}`,
   `cp note ${spec} 2>/dev/null`, `cp -t ${project}/spec note`,
   `mv ${spec} note`, `mv note ${spec}`, `rm -rf ${project}/spec`, `dd if=note of=${spec}`,
   `git checkout HEAD -- ${spec}`, `git restore ${spec}`, `git rm ${spec}`, `git mv note ${spec}`,
-  `git -C ${project} restore -- spec/Outline.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
+  `git -C ${project} restore -- spec/개요.md`, 'git -C "$PW" checkout -- "$PW/$PROJECT/spec/x"',
   `rm -r scratch; touch ${spec}`, `sudo rm -rf ${project}/spec`,
   `if false; then true; else touch ${spec}; fi`, `time touch ${spec}`, `nohup touch ${spec}`,
   `echo probe 2>&1 > ${spec}`,
@@ -251,10 +251,10 @@ for (const command of [
   "git add -- spec/readme.md", "git push origin HEAD", "gh pr view 10",
   "git commit -m 'do not force-push or merge'", "echo 'git push --force'", "echo sudo rm -rf",
   `cp ${spec} note`, `rsync ${spec} note`, `grep -n sample ${spec}`, `echo '>${spec}'`,
-  'touch "$PW/$PROJECT/STATUS.md"', "rm -f scratch", "git clean -n", "git restore note",
+  'touch "$PW/$PROJECT/현재-상태.md"', "rm -f scratch", "git clean -n", "git restore note",
   "dd if=note", "chmod 600 scratch",
-  `echo probe >& ${project}/STATUS.md`, `echo probe &> ${project}/STATUS.md`,
-  `echo probe &>> ${project}/STATUS.md`, `cd ${project}/spec; echo probe 2>&1 >&-`,
+  `echo probe >& ${project}/현재-상태.md`, `echo probe &> ${project}/현재-상태.md`,
+  `echo probe &>> ${project}/현재-상태.md`, `cd ${project}/spec; echo probe 2>&1 >&-`,
 ]) assert.equal(await bash(command, mustNotPrompt), undefined, command);
 assert.equal(await invoke("write", { path: "Vaults/Specs/demo/specify/note.md" }), undefined);
 
@@ -316,8 +316,8 @@ const hooks = {};
 guard({ on(event, callback) { hooks[event] = callback; } });
 const started = await hooks.before_agent_start({ systemPrompt: "BASE" }, {});
 const call = async (toolName, input) => (await hooks.tool_call({ toolName, input }, { cwd: process.cwd() }))?.reason;
-console.log(JSON.stringify([started?.systemPrompt, await call("write", { path: "brief.md" }),
-  await call("bash", { command: "echo x > STATUS.md" }), await call("bash", { command: "git commit -m x" }),
+console.log(JSON.stringify([started?.systemPrompt, await call("write", { path: "결정/결정-000-처음-요청.md" }),
+  await call("bash", { command: "echo x > 현재-상태.md" }), await call("bash", { command: "git commit -m x" }),
   await call("bash", { command: '"$PY" -m productforge.work start "$WORK_ID"' }),
   await call("bash", { command: "git log 2>/dev/null" })]));
 """).stdout
@@ -328,10 +328,13 @@ console.log(JSON.stringify([started?.systemPrompt, await call("write", { path: "
     git("commit", "--allow-empty", "-m", "start")
     assert turn() == [None] * 6  # no project branch yet
     git("checkout", "-b", "demo")
-    metadata = "recorded_by: blacksmith\ndate: 2026-12-06T00:00:00Z\n---\n## User words\n확인\n\n## Directives\n- D1: 확인\n"
-    commit("directions/D-1.md", "---\nkind: outline_revise\nstatus: draft\n" + metadata)
+    import record_tree as fixtures
+
+    story = fixtures.open_question(demo, 1, blocking=False)
+    commit(story.relative_to(demo).as_posix(), story.read_text())
     assert turn() == [None] * 6  # nothing is approved yet
-    commit("directions/D-2.md", "---\nkind: outline_approve\nstatus: confirmed\n" + metadata)
+    approval = fixtures.approval(demo, 1)
+    commit(approval.relative_to(demo).as_posix(), approval.read_text())
     prompt, *refused, read = turn()
     assert prompt.startswith("BASE") and "용어.md" in prompt and read is None
     assert len(refused) == 4 and all("용어.md" in reason for reason in refused)
