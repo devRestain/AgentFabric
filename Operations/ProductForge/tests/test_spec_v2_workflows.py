@@ -950,17 +950,17 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
         task = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(str(repo), "demo", fid, 1, base))
         worktree = Path(task["worktree"])
         rel = f"demo/spec/기능/{idx}-{fid}/REQ-{req}-기본-요구.md"
-        put(worktree, rel, f"---\ntags: [층/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: 개요 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
+        put(worktree, rel, f"---\ntags: [구조/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: 개요 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
         # Force a collision between candidates at the Git merge boundary, not by moving the parent.
         paths = [rel]
         if fid == "auth":
             collision = "demo/spec/기능/3-search/REQ-300-기본-요구.md"
-            put(worktree, collision, "---\ntags: [층/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: 개요 1장\n")
+            put(worktree, collision, "---\ntags: [구조/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: 개요 1장\n")
             paths.append(collision)
         verified = commit(worktree, *paths)
         candidates.append({"feature": fid, "branch": task["branch"], "verified_commit": verified})
         if fid == "billing":
-            put(worktree, rel, "---\ntags: [층/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: 개요 1장\n")
+            put(worktree, rel, "---\ntags: [구조/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: 개요 1장\n")
             commit(worktree, rel)
     params = MergePassedFeaturesInput(str(repo), "demo", 1, candidates, base_commit=base)
     first = await merge_passed_features_activity(params)
@@ -981,9 +981,9 @@ async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
     token = "demo/spec/기능/1-auth/기준/기준-1-01-토큰.md"
     search_req = "demo/spec/기능/2-search/REQ-200-기본-요구.md"
     search_rule = "demo/spec/기능/2-search/기준/기준-2-01-오류.md"
-    put(repo, token, "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 한 시간입니다.\n")
+    put(repo, token, "---\ntags: [구조/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 한 시간입니다.\n")
     put(repo, requirements, (repo / requirements).read_text() + "\n[토큰](기준/기준-1-01-토큰.md)\n")
-    put(repo, search_rule, "---\ntags: [층/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유를 담습니다.\n")
+    put(repo, search_rule, "---\ntags: [구조/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유를 담습니다.\n")
     put(repo, search_req, (repo / search_req).read_text() + "\n[오류](기준/기준-2-01-오류.md)\n")
     commit(repo, "demo/spec")
     direction(repo, "결정-003", "outline_approve", "confirmed")
@@ -999,7 +999,7 @@ async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         second = await harness.cycle(2, outline_approval="승인-3")
         assert not harness.child.inputs and second["decision"] == "converged"
 
-        put(repo, token, "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 두 시간입니다.\n")
+        put(repo, token, "---\ntags: [구조/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 두 시간입니다.\n")
         commit(repo, token)
         prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "승인-3"))
         assert prep["changed_features"] == ["auth"] and prep["valid_passed_features"] == ["search"]
@@ -1007,7 +1007,7 @@ async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         assert [p.feature for p in harness.child.inputs] == ["auth"] and third["merged"] == ["auth"]
 
         harness.child.inputs.clear()
-        put(repo, search_rule, "---\ntags: [층/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유와 다음 행동을 담습니다.\n")
+        put(repo, search_rule, "---\ntags: [구조/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유와 다음 행동을 담습니다.\n")
         commit(repo, search_rule)
         prep4 = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 4, "승인-3"))
         assert prep4["changed_features"] == ["search"] and prep4["valid_passed_features"] == ["auth"]

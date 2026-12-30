@@ -296,7 +296,8 @@ def test_real_legacy_record_round_trips_without_new_keys():
     for n in (1, 5, 6):
         row = cycle(n)
         assert "directions" not in row["integrated"] and "plan" not in row["inputs"]
-        assert specs.render_cycle_record(row, date=row["date"]).encode() == (FIXTURES / f"C-{n}.md").read_bytes()
+        expected = (FIXTURES / f"C-{n}.md").read_text().replace("---\n", "---\ntags: [운영/회차]\n", 1)
+        assert specs.render_cycle_record(row, date=row["date"]) == expected
 
 
 def next_record(record, n):

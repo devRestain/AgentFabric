@@ -771,14 +771,14 @@ async def test_two_new_features_needing_each_others_criteria_converge(
         rule_dir = base / "기준"
         rule_dir.mkdir(parents=True, exist_ok=True)
         own_rule = rule_dir / f"기준-{fnum}-01-규칙.md"
-        own_rule.write_text(f"---\ntags: [층/기준]\n---\n# 기준-{fnum}-01: 규칙\n\n공통 규칙.\n", encoding="utf-8")
+        own_rule.write_text(f"---\ntags: [구조/기준]\n---\n# 기준-{fnum}-01: 규칙\n\n공통 규칙.\n", encoding="utf-8")
         peer_target = (f"../{peer_dir}/{peer_dir}.md" if params.cycle == 1
                        else f"../{peer_dir}/기준/{peer_rule}")
         if params.cycle == 2:
             assert (wt / PROJECT / "spec/기능" / peer_dir / "기준" / peer_rule).is_file()
         req = base / f"REQ-{req_n}-기능.md"
         req.write_text(
-            f"---\ntags: [층/요구사항]\n---\n# REQ-{req_n}: 기능\n\n"
+            f"---\ntags: [구조/요구사항]\n---\n# REQ-{req_n}: 기능\n\n"
             f"근거: 개요 1장\n\n"
             f"[상대 규칙]({peer_target})과 [내 규칙](기준/기준-{fnum}-01-규칙.md)을 따른다.\n\n"
             f"- AC-{req_n}-1: 규칙을 지킨다.\n  - Verify: 동작 확인\n",

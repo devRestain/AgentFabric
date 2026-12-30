@@ -43,7 +43,7 @@ def spec() -> dict[str, bytes]:
     docs = {
         "개요.md": dedent("""
             ---
-            tags: [층/개요]
+            tags: [구조/계약]
             ---
             # 도서 대여 알림
 
@@ -96,7 +96,7 @@ def spec() -> dict[str, bytes]:
             ---
             id: loan
             reqs: REQ-1..REQ-10
-            tags: [층/기능]
+            tags: [구조/기능]
             ---
             # 1. 대여
 
@@ -109,7 +109,7 @@ def spec() -> dict[str, bytes]:
             ---
             id: notice
             reqs: REQ-11..REQ-20
-            tags: [층/기능]
+            tags: [구조/기능]
             ---
             # 2. 알림
 
@@ -119,7 +119,7 @@ def spec() -> dict[str, bytes]:
         """).lstrip("\n"),
         LOAN_REQ: dedent("""
             ---
-            tags: [층/요구사항]
+            tags: [구조/요구사항]
             ---
             # REQ-1: 대여 접수
 
@@ -131,7 +131,7 @@ def spec() -> dict[str, bytes]:
         """).lstrip("\n"),
         NOTICE_REQ: dedent("""
             ---
-            tags: [층/요구사항]
+            tags: [구조/요구사항]
             ---
             # REQ-11: 반납 알림
 
@@ -252,7 +252,7 @@ def test_rule_e_uses_in_two_features_and_exemptions(spec):
 def with_external(spec: dict[str, bytes]) -> dict[str, bytes]:
     ext = md("""
         ---
-        tags: [층/외부-규칙]
+        tags: [구조/계약]
         ---
         # 외부 규칙
 

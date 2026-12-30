@@ -353,3 +353,15 @@ def test_an_adjustment_after_the_stop_is_what_comes_next(repo):
 def test_pr_link_is_in_the_first_part(repo):
     pr = {"state": "open", "draft": True, "approved": False, "url": "https://example.invalid/pull/1"}
     assert "https://example.invalid/pull/1" in render(repo / "demo", pr=pr).partition("\n## ")[0]
+
+
+@pytest.mark.parametrize("words", ["PR #15를 병합했어. `#9는`", "\\#15를", "```\n#1은\n```\n> #2는", "[a](#req-1) (#114로)"])
+def test_a_number_with_a_particle_is_no_tag_and_the_words_stay_exact(tmp_path, words):
+    path, raw = records.render_story("결정-001", "번호", status="유효", situation="#96으로 옮긴다", words=[words], decision="한다")
+    story = records.parse(path, raw)
+    assert story.words == (words,)
+    assert raw.decode().startswith("---\ntags: [운영/결정]\n") and "\\#96으로" in raw.decode()
+    assert records._HASHTAG.search(raw.decode().split("```")[-1].replace("`#9는`", "").split("## 결정")[0].replace("\\#", "")) is None
+    row = records.Approval("승인-1", "2026-12-30T00:00:00Z", "Work 시작", words)
+    assert records.parse_approvals((f"---\n{records.TAGS}\n---\n{records.APPROVAL_HEADER}" + row.line()).encode()) == [row]
+    assert records.parse(path, records.revise_state(story, "바뀜", replaced_by="결정-002")).words == (words,)

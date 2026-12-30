@@ -33,10 +33,10 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
     root = repository
     checkout = project(root.parent, ["alpha", "bravo", "charlie"])
     put(checkout, "demo/spec/외부-규칙.md",
-        "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 위치 | 규칙 | 적용 |\n|---|---|---|---|\n"
+        "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n| ID | 위치 | 규칙 | 적용 |\n|---|---|---|---|\n"
         "| X-1 | core-rules/rule | 외부 기준 | [첫 기능](기능/1-alpha/REQ-100-기본-요구.md) |\n")
     put(checkout, "demo/spec/기능/2-bravo/기준/기준-2-01-예전-동작.md",
-        "---\ntags: [층/기준]\n---\n# 기준-2-01: 예전 동작\n\n예전 동작을 쓴다.\n")
+        "---\ntags: [구조/기준]\n---\n# 기준-2-01: 예전 동작\n\n예전 동작을 쓴다.\n")
     fixtures.story(checkout / "demo", 1, title="선택", decision="이전 값", features=[1])
     put(checkout, "demo/cycles/C-1.md", "EARLIER-VERDICT-SENTINEL\n")
     base = commit(checkout, "demo")

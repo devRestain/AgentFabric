@@ -45,10 +45,10 @@ def review(repository):
     root = repository
     checkout = project(root.parent, FEATURES)
     for path, text in {
-        EXPERIENCE: f"---\ntags: [층/기준]\n---\n# 기준-3-01: 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
-        RELEASE: "---\ntags: [층/기준]\n---\n# 기준-4-01: 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
-        INTAKE: f"---\ntags: [층/기준]\n---\n# 기준-1-01: 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
-        RESILIENCE: "---\ntags: [층/기준]\n---\n# 기준-2-01: 송신자 브랜치별 장애 격리\n",
+        EXPERIENCE: f"---\ntags: [구조/기준]\n---\n# 기준-3-01: 분류\n\n## {EXPERIENCE_HEADING}\n\n```markdown\n## 존재하지 않는 절\n```\n",
+        RELEASE: "---\ntags: [구조/기준]\n---\n# 기준-4-01: 배포용 Skill Markdown 본문 구성 및 검증 기준\n",
+        INTAKE: f"---\ntags: [구조/기준]\n---\n# 기준-1-01: 브랜치 무결성·서명·Core 계약 검증 기준\n\n### {INTAKE_HEADING}\n",
+        RESILIENCE: "---\ntags: [구조/기준]\n---\n# 기준-2-01: 송신자 브랜치별 장애 격리\n",
     }.items():
         put(checkout, f"demo/{path}", text)
     sha = commit(checkout, "demo/spec")

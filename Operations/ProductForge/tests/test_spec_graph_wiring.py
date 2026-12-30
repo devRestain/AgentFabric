@@ -44,7 +44,7 @@ def add_external(repo):
     put(
         repo,
         "demo/spec/외부-규칙.md",
-        "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
+        "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
         "| X-1 | `gateway/retry` | 다시 보냅니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
         "| X-2 | `handbook/window` | 유효 기간을 제한합니다. | [인증](기능/1-auth/REQ-100-기본-요구.md) |\n"
         "위임: gateway — 나머지 규칙을 따릅니다.\n위임: handbook — 나머지 규칙을 따릅니다.\n",

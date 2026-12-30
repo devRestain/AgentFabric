@@ -16,7 +16,7 @@ Use the supplied plan and effective default-branch snapshot, not the integration
 
 ### B. Outline (`spec/개요.md`)
 
-Start with YAML front matter `tags: [층/개요]`. The owner reads the Outline in a few minutes to follow the flow of the product, and to catch a contact or a scenario they do not want before it is built. They trust ProductForge with the technical choices and open a feature document when they want the detail. Write which situation leads to which flow, from top to bottom, without jumping ahead or repeating yourself. Never link `REQ-*` or `기준-*` from `개요.md`.
+Start with YAML front matter `tags: [구조/계약]`. The owner reads the Outline in a few minutes to follow the flow of the product, and to catch a contact or a scenario they do not want before it is built. They trust ProductForge with the technical choices and open a feature document when they want the detail. Write which situation leads to which flow, from top to bottom, without jumping ahead or repeating yourself. Never link `REQ-*` or `기준-*` from `개요.md`.
 
 | Part, in this order | What to show |
 |---|---|
@@ -93,7 +93,7 @@ Before reporting, read the page aloud as an owner who knows no other document:
 
 ### Feature documents (`기능/<n>-<이름>/<n>-<이름>.md`)
 
-Start with front matter (`id`, `reqs`, optional `authority`, `tags: [층/기능]`) and `# <n>. <이름>`. Explain what the feature does for the user, when it runs, what it receives and produces, what it does not do and which other features it relies on. Use the same plain Korean as `개요.md`. Keep the feature document aligned with changed behavior and link its `REQ-<m>-<이름>.md` files (and `기준/` files when present).
+Start with front matter (`id`, `reqs`, optional `authority`, `tags: [구조/기능]`) and `# <n>. <이름>`. Explain what the feature does for the user, when it runs, what it receives and produces, what it does not do and which other features it relies on. Use the same plain Korean as `개요.md`. Keep the feature document aligned with changed behavior and link its `REQ-<m>-<이름>.md` files (and `기준/` files when present).
 
 ## `detail` (`SpecFeatureWorkflow`)
 

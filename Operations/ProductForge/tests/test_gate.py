@@ -149,7 +149,7 @@ class GateGrammarTests(unittest.TestCase):
             ("status: 답-기다림", "status: closed", "결정 상태"),
             ("features: [1]", "features: [0]", "기능은"),
             ("status: 답-기다림", "status: 답-기다림\nextra: x", "잘못된 앞머리"),
-            ("---\nstatus", "status", "앞머리를"),
+            ("---\ntags", "tags", "앞머리를"),
             ("Where should documents be saved?", "", "질문을 적고"),
         ]:
             with self.subTest(expected=expected):
@@ -209,7 +209,7 @@ class GateGrammarTests(unittest.TestCase):
     def test_wrong_parent_and_orphan_criteria_are_rejected(self):
         self.write(VALID_REQ_PATH, VALID_SPEC.replace("AC-1-1", "AC-2-1"))
         self.assert_failure("no matching parent REQ")
-        self.write(VALID_REQ_PATH, "---\ntags: [층/요구사항]\n---\n- AC-1-1: Save it.\n  - Verify: File exists.\n")
+        self.write(VALID_REQ_PATH, "---\ntags: [구조/요구사항]\n---\n- AC-1-1: Save it.\n  - Verify: File exists.\n")
         self.assert_failure("no matching parent REQ")
 
     def test_malformed_markdown_records_are_rejected(self):
@@ -230,7 +230,7 @@ class GateGrammarTests(unittest.TestCase):
     def test_code_examples_cannot_satisfy_gate(self):
         for fence in ("```", "~~~~"):
             with self.subTest(fence=fence):
-                self.write(VALID_REQ_PATH, f"---\ntags: [층/요구사항]\n---\n{fence}markdown\n{VALID_SPEC}{fence}\n")
+                self.write(VALID_REQ_PATH, f"---\ntags: [구조/요구사항]\n---\n{fence}markdown\n{VALID_SPEC}{fence}\n")
                 self.assert_failure("no requirements found")
 
     def test_unclosed_code_fence_is_ambiguous(self):
@@ -367,7 +367,7 @@ class GateV2Tests(unittest.TestCase):
     def test_digest_covers_every_spec_file_and_grammar_applies_to_rules(self):
         before = spec_digest(self.project)
         write(self.project, f"spec/{SEARCH_RULE_2_PATH}",
-              "---\ntags: [층/기준]\n---\n# 기준-1-02: 순서\n\n- AC-100-9: 숨은 기준\n")
+              "---\ntags: [구조/기준]\n---\n# 기준-1-02: 순서\n\n- AC-100-9: 숨은 기준\n")
         self.assertNotEqual(spec_digest(self.project), before)
         self.assert_failure("기준-1-02-순서.md:6: AC-100-9 has no matching parent REQ")
 
@@ -403,7 +403,7 @@ class GateV2Tests(unittest.TestCase):
         replace(self.project, f"spec/{SEARCH_DOC_PATH}", "REQ-101-빈-결과.md)", "REQ-101-빈-결과.md)\n- [REQ-250](REQ-250-범위-밖.md)")
         self.assert_failure("outside")
         write(self.project, "spec/기능/1-검색/기준/기준-1-09-고아.md",
-              "---\ntags: [층/기준]\n---\n# 기준-1-09: 고아\n\n연결 없음.\n")
+              "---\ntags: [구조/기준]\n---\n# 기준-1-09: 고아\n\n연결 없음.\n")
         self.assert_failure("not reachable")
 
     def test_missing_inputs_fail_closed(self):
