@@ -54,7 +54,7 @@ from test_spec_feature_nodes import (
 
 FEATURE_SCOPED = (
     "---\n"
-    "tags: [층/요구사항]\n"
+    "tags: [구조/요구사항]\n"
     "---\n"
     "# REQ-200: 검색 기본\n"
     "\n"
@@ -520,7 +520,7 @@ async def test_focused_scoped_fix_validates_cumulative_edits_against_scope_base_
     # Detail replaces lines 8..9 with 3 lines (shifting later line numbers in HEAD), keeping lines 1..7 and 10..12 intact.
     after_detail = (
         "---\n"
-        "tags: [층/요구사항]\n"
+        "tags: [구조/요구사항]\n"
         "---\n"
         "# REQ-200: 검색 기본\n"
         "\n"

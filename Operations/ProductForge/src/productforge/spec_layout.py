@@ -1,13 +1,13 @@
 """Single authority for the four-level specification layout under `<project>/spec/`.
 
 Layout:
-  개요.md                                 tags: [층/개요]
-  용어.md                                    tags: [층/용어]
-  외부-규칙.md                               tags: [층/외부-규칙]
+  개요.md                                 tags: [구조/계약]
+  용어.md                                    tags: [구조/계약]
+  외부-규칙.md                               tags: [구조/계약]
   기능/<n>-<이름>/
-    <n>-<이름>.md                            id, reqs, [authority], tags: [층/기능]
-    REQ-<m>-<이름>.md                        tags: [층/요구사항]
-    기준/기준-<n>-<nn>-<이름>.md             tags: [층/기준]
+    <n>-<이름>.md                            id, reqs, [authority], tags: [구조/기능]
+    REQ-<m>-<이름>.md                        tags: [구조/요구사항]
+    기준/기준-<n>-<nn>-<이름>.md             tags: [구조/기준]
 
 Every other module asks this module for spec paths, feature metadata and legacy
 cycle path mapping instead of building or matching spec paths itself.
@@ -40,12 +40,12 @@ OUTLINE_FEATURE_HEADER = ("기능", "하는 일", "위치")
 SOFT_REQ_LIMIT_BYTES = 30 * 1024
 
 TAGS = {
-    "outline": "층/개요",
-    "terms": "층/용어",
-    "external": "층/외부-규칙",
-    "feature": "층/기능",
-    "req": "층/요구사항",
-    "rule": "층/기준",
+    "outline": "구조/계약",
+    "terms": "구조/계약",
+    "external": "구조/계약",
+    "feature": "구조/기능",
+    "req": "구조/요구사항",
+    "rule": "구조/기준",
 }
 
 _FEATURE_DIR_RE = re.compile(rf"\A({NUMBER})-([가-힣A-Za-z0-9-]+)\Z")
@@ -332,7 +332,7 @@ def split_front_matter(path: str, text: str) -> tuple[dict[str, object], str, in
             if value:
                 parsed = _parse_tag_list(value)
                 if parsed is None:
-                    raise ValueError(f"{path}: tags must be a YAML list such as [층/기능]")
+                    raise ValueError(f"{path}: tags must be a YAML list such as [구조/기능]")
                 fields[key] = parsed
                 i += 1
             else:

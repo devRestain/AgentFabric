@@ -34,7 +34,7 @@ class PlannedBuild(Scenario):
 def spec_with_works(e):
     req = e.specs / PROJECT / REQUIREMENTS
     req.write_text(
-        "---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n" + "".join(
+        "---\ntags: [구조/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n" + "".join(
             f"- AC-1-{n}: 기능 {n}을 제공한다.\n  - Verify: {'실제 환경 확인.' if n == 4 else f'`$ test -f src/{n}.py`'}\n"
             for n in range(1, 6)) + "\n[공유 규칙](기준/기준-1-01-rules.md)\n",
         encoding="utf-8",
@@ -42,7 +42,7 @@ def spec_with_works(e):
     rules = req.parent / "기준"
     rules.mkdir(exist_ok=True)
     (rules / "기준-1-01-rules.md").write_text(
-        "---\ntags: [층/기준]\n---\n# 기준-1-01: Rules\n\n기능은 읽기 전용입니다.\n",
+        "---\ntags: [구조/기준]\n---\n# 기준-1-01: Rules\n\n기능은 읽기 전용입니다.\n",
         encoding="utf-8",
     )
     return approve_tree(e)
@@ -301,7 +301,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     req = e.specs / PROJECT / REQUIREMENTS
     req.write_text(req.read_text().replace("`$ test -f src/1.py`", "`$ test -r src/1.py`"))
     (req.parent / "기준/기준-1-01-rules.md").write_text(
-        "---\ntags: [층/기준]\n---\n# 기준-1-01: Rules\n\n기능은 작업 기록을 남깁니다.\n",
+        "---\ntags: [구조/기준]\n---\n# 기준-1-01: Rules\n\n기능은 작업 기록을 남깁니다.\n",
         encoding="utf-8",
     )
     latest = approve_tree(e)

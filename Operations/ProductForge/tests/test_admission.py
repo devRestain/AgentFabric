@@ -429,7 +429,7 @@ def test_schema_refusal_does_not_write_work(example):
 def test_long_ac_binds_text_and_verify_but_still_checks_assessment_capacity(example, count):
     text = "가" * 1223
     spec_file = example.specs / PROJECT / REQUIREMENTS
-    lines = ["---", "tags: [층/요구사항]", "---", "# REQ-1: Large", "", "근거: 개요 1장"]
+    lines = ["---", "tags: [구조/요구사항]", "---", "# REQ-1: Large", "", "근거: 개요 1장"]
     lines.extend(line for i in range(1, count + 1) for line in (f"- AC-1-{i}: {text}", "  - Verify: Inspect."))
     spec_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     reviewed(example.specs / PROJECT)

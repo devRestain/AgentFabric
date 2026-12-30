@@ -91,7 +91,7 @@ class Run:
             page = self.directory / "spec/개요.md"
             page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 계약 규칙을 확인합니다.\n")
             put(self.directory, "spec/외부-규칙.md",
-                "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
+                "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
                 "| X-1 | `core-git-mailbox/streams/writers` | 쓰기 권한은 외부 계약을 따른다. | [REQ-100](기능/1-mailbox-intake/REQ-100-기본-요구.md) |\n")
             for path, rule_id, title, body, fdoc_rel in (
                 (EXPERIENCE, "기준-3-01", "등급 분류", "affected_operations는 비워 둘 수 있습니다.",
@@ -335,7 +335,7 @@ async def test_cycle_repairs_ownerless_graph_problem_before_first_detail(example
     path = "spec/외부-규칙.md"
     outline = "spec/개요.md"
     put(run.directory, outline, (run.directory / outline).read_text() + "\n- [외부 규칙](외부-규칙.md)\n")
-    put(run.directory, path, "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n[용어](없는-파일.md)\n")
+    put(run.directory, path, "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n[용어](없는-파일.md)\n")
     commit(run.checkout, f"demo/{outline}", f"demo/{path}")
     direction(run.checkout, "결정-003", "outline_approve", "confirmed")
     run.approval = "승인-3"

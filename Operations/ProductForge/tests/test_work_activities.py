@@ -24,14 +24,14 @@ def compose_fixture(example):
     shutil.rmtree(project / "spec")
     make_project(example.specs, PROJECT)
     write(project, "spec/기능/1-검색/REQ-100-제목으로-찾기.md",
-          "---\ntags: [층/요구사항]\n---\n# REQ-100: 제목으로 찾기\n\n근거: 개요 1장\n\n"
+          "---\ntags: [구조/요구사항]\n---\n# REQ-100: 제목으로 찾기\n\n근거: 개요 1장\n\n"
           "- AC-100-1: [한도](기준/기준-1-01-한도.md)를 지킨다.\n  - Verify: 한도를 확인한다.\n")
     write(project, "spec/기능/1-검색/기준/기준-1-01-한도.md",
-          "---\ntags: [층/기준]\n---\n# 기준-1-01: 한도\n\n25개로 제한한다. [정렬](기준-1-02-순서.md)\n")
+          "---\ntags: [구조/기준]\n---\n# 기준-1-01: 한도\n\n25개로 제한한다. [정렬](기준-1-02-순서.md)\n")
     write(project, "spec/기능/1-검색/기준/기준-1-02-순서.md",
-          "---\ntags: [층/기준]\n---\n# 기준-1-02: 순서\n\n최신부터 정렬한다.\n")
+          "---\ntags: [구조/기준]\n---\n# 기준-1-02: 순서\n\n최신부터 정렬한다.\n")
     write(project, "spec/기능/2-메모-저장/REQ-200-저장.md",
-          "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n근거: 개요 2장\n\n"
+          "---\ntags: [구조/요구사항]\n---\n# REQ-200: 저장\n\n근거: 개요 2장\n\n"
           "- AC-200-1: 메모를 저장한다.\n  - Verify: 새 메모를 확인한다.\n")
     reviewed(project)
     git(example.specs, "add", "--", PROJECT)

@@ -15,7 +15,7 @@ from productforge.acceptance import (
 from spec_tree import TERMS, feature_doc, owner_page, req_doc, rule_doc
 
 SPEC = """---
-tags: [층/요구사항]
+tags: [구조/요구사항]
 ---
 # REQ-3: Save work
 - AC-3-1: Save the document.
@@ -248,8 +248,8 @@ def test_requirement_sections_preserve_exact_markdown_and_respect_fences(newline
         f"{closing}\n"
         "- AC-100-1: Preserve it.\n  - Verify: Exactly.\n"
     )
-    req100 = ("---\ntags: [층/요구사항]\n---\n" + body).replace("\n", newline)
-    req200 = "---\ntags: [층/요구사항]\n---\n# REQ-200: Other\nBody without final newline"
+    req100 = ("---\ntags: [구조/요구사항]\n---\n" + body).replace("\n", newline)
+    req200 = "---\ntags: [구조/요구사항]\n---\n# REQ-200: Other\nBody without final newline"
     files = [*mapped({"REQ-100-Whitespace.md": req100}, save_reqs={"REQ-200-Other.md": req200}),
              ("ignored.bin", b"\xff")]
     assert mapped_sections(files, ["REQ-200", "REQ-100", "REQ-200"]) == {
@@ -263,7 +263,7 @@ def test_requirement_sections_reject_missing_duplicate_or_invalid_sources():
     files = mapped({"REQ-100-Save.md": req_doc("REQ-100", "Save", "- AC-100-1: Ok.\n  - Verify: Ok.\n")})
     with pytest.raises(ValueError, match="Missing cited requirement: REQ-108"):
         requirement_sections(files, ["REQ-108", "REQ-109"])
-    fenced = mapped({"REQ-100-Save.md": "---\ntags: [층/요구사항]\n---\n```\n# REQ-100: Save\n```\n"})
+    fenced = mapped({"REQ-100-Save.md": "---\ntags: [구조/요구사항]\n---\n```\n# REQ-100: Save\n```\n"})
     with pytest.raises(ValueError, match="missing '# REQ-100: <title>'"):
         requirement_sections(fenced, ["REQ-100"])
     bad_utf8 = mapped({"REQ-100-Save.md": b"\xff"})
@@ -365,7 +365,7 @@ def test_sections_carry_only_reachable_rules_once_per_prompt():
 
 def test_shared_rules_external_rows_delegation_and_adrs():
     ext = (
-        "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n"
+        "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n"
         "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
         "| X-1 | guide/a | Norm A | [user](기능/1-search/REQ-100-Search.md) |\n"
         "| X-2 | guide/b | Norm B | [user](기능/1-search/REQ-100-Search.md) |\n\n"
@@ -408,7 +408,7 @@ def test_shared_rules_external_rows_delegation_and_adrs():
 ])
 def test_unresolved_rule_is_refused(citation):
     ext = (
-        "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n"
+        "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n"
         "| ID | Source | Rule | Users |\n|---|---|---|---|\n"
         "| X-1 | guide/a | Norm A | [user](기능/1-search/REQ-100-Search.md) |\n"
     )

@@ -36,7 +36,7 @@ FEATURE_DETAILED = req_doc(
 )
 FEATURE_GAP = FEATURE_DETAILED.replace("  - Verify: `true`\n", "")
 OUTLINE_DOC = (
-    "---\ntags: [층/개요]\n---\n"
+    "---\ntags: [구조/계약]\n---\n"
     "# 데모\n\n"
     "비공개 개요.\n\n"
     "예를 들어 사용자가 제목을 적으면 결과를 보여 줍니다.\n\n"
@@ -806,7 +806,7 @@ async def test_isolated_nodes_receive_the_valid_story_text_never_a_pointer_to_a_
 
 FEATURE_CRLF = (
     "---\r\n"
-    "tags: [층/요구사항]\r\n"
+    "tags: [구조/요구사항]\r\n"
     "---\r\n"
     "# REQ-200: 검색 기본\r\n"
     "\r\n"

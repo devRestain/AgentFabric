@@ -173,12 +173,12 @@ match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` (`main`, `wt` and `_contract` reserved for
 Vaults/Specs/
   AGENTS.md                                                  layout, ID rules, Git via spec-git
   <project>/spec/
-    개요.md                                                     Outline; `층/개요`
-    용어.md                                                     terms; `층/용어`
-    외부-규칙.md                                                external rules; `층/외부-규칙`
-    기능/<n>-<이름>/<n>-<이름>.md                               feature; `층/기능`
-    기능/<n>-<이름>/REQ-<m>-<이름>.md                           requirement; `층/요구사항`
-    기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md                 shared rule; `층/기준`
+    개요.md                                                     Outline; `구조/계약`
+    용어.md                                                     terms; `구조/계약`
+    외부-규칙.md                                                external rules; `구조/계약`
+    기능/<n>-<이름>/<n>-<이름>.md                               feature; `구조/기능`
+    기능/<n>-<이름>/REQ-<m>-<이름>.md                           requirement; `구조/요구사항`
+    기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md                 shared rule; `구조/기준`
   <project>/결정/결정-000-처음-요청.md                          intake
   <project>/결정/결정-<nnn>-<결정의-제목>.md                     decision story
   <project>/결정/승인.md                                        approval table
@@ -241,7 +241,7 @@ and transfers for continued targets follow §7.
   approval receives intake; no Cycle or BUILD pin includes it.
 - `결정/결정-<nnn>-<title>.md` is one story per decision. Its front matter is
   `status` (`답-기다림`, `반영-기다림`, `반영됨`, `유효`, `바뀜`), `features`
-  (Outline feature numbers, empty for product-wide), `blocking: true` only on
+  (Outline feature numbers, empty for product-wide), `tags: [운영/결정]`, `blocking: true` only on
   an open blocking question, `replaced_by` only on a fully superseded story,
   and `old` only on converted records. `## 상황` stands alone; `## 질문`
   contains choices and recommendation if any; `## 소유자의 말` quotes each
@@ -265,7 +265,9 @@ and transfers for continued targets follow §7.
   reviewer choice; a bare reference does not.
 - `결정/승인.md` is an append-only table: `승인-<n>`, UTC date, what (`개요 전체`,
   `Work 시작`, `보류`, `다시 시작`), exact owner message, `이전 번호` (migration
-  only). An approval pins the Outline bytes at the commit appending the row.
+  only), under `tags: [운영/결정]`. An approval pins the Outline bytes at the commit appending the row.
+- Obsidian reads `#15를` as a tag, so the program writes `\#15를` in stories and approvals outside code
+  and takes the backslash away when it reads the owner's words, which stay exact.
   An Outline sentence change retains its separate approval in the story.
   A record command that stopped after its commit is finished by the next one: files still at the
   previous commit are brought to the recorded one.
@@ -295,7 +297,7 @@ and transfers for continued targets follow §7.
   A slice can repeat Outlines until its implementation is merged; later changes need a new slice.
   Abandonment uses a confirmed reopening story with the original slice ID and a fenced `abandon` JSON block listing all
   restored feature IDs (§7); it is not a Cycle/BUILD plan.
-- **`cycles/C-<n>.md`** (numeric `<n>` order, written by the Cycle method): cycle number, base
+- **`cycles/C-<n>.md`** (numeric `<n>` order, `tags: [운영/회차]`, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, optional `shared_commit` (the exact shared task candidate), carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
   `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`), review counts, findings, retained branches

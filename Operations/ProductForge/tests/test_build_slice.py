@@ -323,7 +323,7 @@ def test_only_validated_target_features_can_be_empty():
     assert lanes._requirements(acceptance.acceptance_sources(base_files)) == []
     # Without untouched text or a Target locator, target feature without REQ files fails.
     no_locator = (
-        "---\nid: search\nreqs: REQ-10..REQ-19\nauthority: target\ntags: [층/기능]\n---\n"
+        "---\nid: search\nreqs: REQ-10..REQ-19\nauthority: target\ntags: [구조/기능]\n---\n"
         "# 1. search\n\nSearch behavior needs detailing.\n"
     ).encode()
     with pytest.raises(ValueError, match="Target locator"):

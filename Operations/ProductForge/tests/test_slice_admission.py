@@ -74,12 +74,12 @@ def _write_opted(checkout, *, intent="target", neighbor=True):
         if not neighbor and name == SEARCH_REQ_100_PATH:
             body = body.replace("[저장](../2-메모-저장/2-메모-저장.md)한 ", "")
         if name == SEARCH_DOC_PATH:
-            body = body.replace("tags: [층/기능]", f"authority: {intent}\ntags: [층/기능]")
+            body = body.replace("tags: [구조/기능]", f"authority: {intent}\ntags: [구조/기능]")
             body += _json_section("Target locator", LOCATOR)
         elif name == SEARCH_REQ_100_PATH and intent == "target":
             body = body.replace("근거: 개요 1장\n", "근거: 개요 1장\n\n## Change contract\n\nThis review covers only the current slice.\n")
         elif name == SAVE_DOC_PATH:
-            body = body.replace("tags: [층/기능]", "authority: target\ntags: [층/기능]")
+            body = body.replace("tags: [구조/기능]", "authority: target\ntags: [구조/기능]")
             body = body.replace("- [REQ-200: 저장](REQ-200-저장.md)", "기존 동작을 그대로 유지합니다.")
             body += _json_section("Target locator", {**LOCATOR, "section": "Save"})
         _put(checkout, f"spec/{name}", body)
@@ -193,7 +193,7 @@ def _merged_build(example, *, intent="target", early_write=None, findings=(), ex
     _write_opted(branch, intent=intent)
     if external:
         _put(branch, "spec/외부-규칙.md",
-             "---\ntags: [층/외부-규칙]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
+             "---\ntags: [구조/계약]\n---\n# 외부 규칙\n\n| ID | 계약 | 규칙 | 처리 |\n|---|---|---|---|\n"
              f"| X-1 | `rule/search` | 로컬에서 검색합니다. | [검색]({SEARCH_REQ_100_PATH}) |\n")
         page = branch / PROJECT / "spec/개요.md"
         page.write_text(page.read_text() + "- [외부 규칙](외부-규칙.md): 외부 규칙.\n")
@@ -735,7 +735,7 @@ async def test_untouched_target_feature_readers_and_actual_pass(tmp_path):
     assert not gate.check_v2(project, required_feature_passes=["save-note"], **fields)["ready"]
     assert "현재 상태" in status.render(project, source_commit="a" * 40, observed_at="2026-12-10T13:00:00Z")
     # Adding a stray broken REQ under an untouched target feature breaks outline & gate checks.
-    _put(tmp_path, "spec/기능/2-메모-저장/REQ-200-저장.md", "---\ntags: [층/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
+    _put(tmp_path, "spec/기능/2-메모-저장/REQ-200-저장.md", "---\ntags: [구조/요구사항]\n---\n# REQ-200: 저장\n\n- AC-1-1: stray\n")
     assert specs.outline_check(project)
     assert not gate.check_v2(project, required_feature_passes=["search"], **fields)["ready"]
 

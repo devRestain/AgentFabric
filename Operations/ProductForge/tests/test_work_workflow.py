@@ -338,7 +338,7 @@ def prepare(example, case):
         acceptance += "\n[rules](기준/기준-1-01-rules.md)\n"
         (spec.parent / "기준").mkdir(exist_ok=True)
         (spec.parent / "기준/기준-1-01-rules.md").write_text(
-            "---\ntags: [층/기준]\n---\n# 기준-1-01: Rules\n" + "".join(f"## Rule {i}\n{'규칙 ' * 4150}\n" for i in range(40)),
+            "---\ntags: [구조/기준]\n---\n# 기준-1-01: Rules\n" + "".join(f"## Rule {i}\n{'규칙 ' * 4150}\n" for i in range(40)),
             encoding="utf-8",
         )
     if case == "single":
@@ -346,17 +346,17 @@ def prepare(example, case):
         rules_dir = spec.parent / "기준"
         rules_dir.mkdir(exist_ok=True)
         (rules_dir / "기준-1-01-limit.md").write_text(
-            "---\ntags: [층/기준]\n---\n# 기준-1-01: Limit\n\nExactly seventeen. 결정-001\n",
+            "---\ntags: [구조/기준]\n---\n# 기준-1-01: Limit\n\nExactly seventeen. 결정-001\n",
             encoding="utf-8",
         )
         (rules_dir / "기준-1-02-bounds.md").write_text(
-            "---\ntags: [층/기준]\n---\n# 기준-1-02: Bounds\n\nUse inclusive bounds. [limit](기준-1-01-limit.md)\n",
+            "---\ntags: [구조/기준]\n---\n# 기준-1-02: Bounds\n\nUse inclusive bounds. [limit](기준-1-01-limit.md)\n",
             encoding="utf-8",
         )
         from record_tree import story
 
         story(example.specs / PROJECT, 1, situation="Owner record.", decision="Owner chose this limit.", features=[1])
-    spec.write_text(f"---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n{acceptance}", encoding="utf-8")
+    spec.write_text(f"---\ntags: [구조/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n{acceptance}", encoding="utf-8")
     reviewed(example.specs / PROJECT)
     git(example.specs, "add", "--", PROJECT)
     tree = git(example.specs, "write-tree")
