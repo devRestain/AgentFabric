@@ -24,7 +24,8 @@ for a full final read, add `"final_scope": "full"` to the Cycle constraints; exp
 read request, not permission to edit more files.
 
 Before asking the owner to confirm a Work, run `"$PY" -m productforge.usage_policy show`. Report each
-provider's used percentage and reset time. For a Cycle add the likely Antigravity five-hour use: the number of
+provider's used percentage and reset time. If `spec_draft_full` in `config/role-bindings.json` is an `antigravity`
+executor, add for a Cycle the likely Antigravity five-hour use: the number of
 features to write times `antigravity_percent_per_draft`. This is an estimate for one segment; a later segment
 adds more. If it exceeds the remaining room, say that the Work will wait for resets, and offer to start later.
 

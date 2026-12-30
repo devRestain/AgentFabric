@@ -80,7 +80,7 @@ def test_evaluator_cannot_share_an_executor_with_manager_or_any_candidate(op, re
         registry.load_registry(op_root=op)
 
 
-@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.6:high", "antigravity:neon:xhigh"])
+@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.6:high", "claude:opus-5.6:medium"])
 def test_spec_evaluator_is_independent_of_graph_and_internal_providers(op, ref):
     _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(spec_macro_review=[ref]))
     with pytest.raises(registry.RegistryError, match="disjoint.*internal roles"):
@@ -137,7 +137,7 @@ def test_spec_team_resolves_fixed_methods_with_a_dedicated_manager(op):
         assert ref["executor_refs"][ref["manager_executor_id"]] == "productforge:spec-method:v1"
         assert "model_guide_digest" not in ref
         composite = "productforge.spec-feature-loop.v1"
-        assert ref["composite_executors"] == {composite: ["antigravity.neon.xhigh", "pi.gpt-6-2-sol.high", "claude.sonnet-5-6.high"]}
+        assert ref["composite_executors"] == {composite: ["claude.opus-5-6.medium", "pi.gpt-6-2-sol.high", "claude.sonnet-5-6.high"]}
         candidate = next(row for row in ref["candidate_executors"] if row["executor_id"] == composite)
         assert candidate["role_id"] == "spec_feature_loop"
     assert definitions[0]["definition_digest"] != definitions[1]["definition_digest"]

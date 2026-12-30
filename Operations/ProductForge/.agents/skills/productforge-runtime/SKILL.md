@@ -89,6 +89,10 @@ atomically. Build implement and review selections must match the model guide's
 coverage. Run `bindings check` after either edit path; it does not inspect
 installed files. Swaps affect newly admitted Work only.
 
+Give `spec_draft_full` exactly one executor. A draft cannot choose between several: a feature loop always writes
+with the first and waits for the usage of all of them. Choose the writer of coming Work here, with the owner's
+approval: `claude:opus-5.6:medium`, or `antigravity:neon:xhigh` while its week has room.
+
 Check `config/executors.json` and the generated files on this host separately:
 
 ```sh

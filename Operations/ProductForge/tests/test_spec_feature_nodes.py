@@ -246,7 +246,7 @@ async def test_first_detail_runs_in_its_own_working_folder(
     root = tmp_path / "root"
     state = make_state(repo, run_detail=True, first_detail=True, detail_reasons=["첫 상세 작성"],
                        adjustments=["결정-002"], decisions=["결정-001"])
-    hc = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"},
+    hc = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"},
                      on_send=writer(root, state, "detail", 1, detail_result(
                          adjustments=[{"directive": "결정-002/D1", "status": "applied", "reason": "AC에 반영"},
                                       {"directive": "결정-002/D2", "status": "not_needed", "reason": "이 기능 범위가 아님"}],
@@ -256,7 +256,7 @@ async def test_first_detail_runs_in_its_own_working_folder(
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert ws.root.parent.name == "workspace"
     assert launches[0]["cwd"] == ws.root and hc.launched[0][1] == ws.root
-    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "agy"
+    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "claude"
 
     tree = launches[0]["tree"]
     assert f"work/{FREQ}" in tree and f"work/{FDOC}" in tree and "ctx/outline.md" in tree
