@@ -159,6 +159,8 @@ including its scope and any item gaps. A pending inbox is not a question for the
 final-review stop (`final_review` or `error`, see `SPEC.md` §5), leave the PR draft and use the halt route in `productforge-mode`.
 On a `usage_limited` stop, report which features finished and which did not, and the provider and reset time
 from `usage_policy show`. Propose a new Cycle after that reset; the allowance is not charged.
+On an `interrupted` stop, report the named features with their reasons and kept branches. Check that the
+connection and the project's furnace work before you propose a new Cycle; the allowance is not charged.
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For a slice Outline, use `productforge-interview` to settle the Outline approval from the committed

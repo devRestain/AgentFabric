@@ -47,6 +47,10 @@ class PaneFinishedWithoutResult(RuntimeError):
     """The pane is known to have finished and did not publish a result file."""
 
 
+class ProviderConnectionLost(PaneFinishedWithoutResult):
+    """The provider could not be reached for the whole wait; the pane is closed."""
+
+
 class PaneOutputError(RuntimeError):
     def __init__(self, node: str, pane: str, validation_error: str):
         self.validation_error = validation_error
@@ -830,6 +834,8 @@ async def run_interactive_node(
             raise ProviderLimitError(detail, reset)
         if kind == "finished_without_result":
             raise PaneFinishedWithoutResult(detail)
+        if kind == "connection_lost":
+            raise ProviderConnectionLost(detail)
         raise PaneOutputError(node, pane, detail)
 
     if rejection is not None and rejection.exists():
@@ -886,7 +892,7 @@ async def run_interactive_node(
         while _connection_lost(info) and load_and_validate_result(node, result_p, **validate_kwargs)[0] is None:
             message = normalize_status(info).msg
             if (seconds := next(pauses, None)) is None:
-                await reject("finished_without_result", f"The provider connection of pane {pane} did not come back: {message}")
+                await reject("connection_lost", f"The provider connection of pane {pane} did not come back: {message}")
             logger.warning("pane=%s lost its provider connection (%s); trying again in %ds", pane, message, seconds)
             await _connection_pause(pane, seconds)
             started = clock()

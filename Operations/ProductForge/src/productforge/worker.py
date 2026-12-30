@@ -21,6 +21,7 @@ from productforge.models import SPEC_FEATURE_GRAPH_NAME
 from productforge.notify import notify_activity
 from productforge.spec_feature_graph import build_spec_feature_graph
 from productforge.spec_feature_nodes import (
+    close_feature_panes_activity,
     commit_feature_spec_activity,
     update_feature_source_map_activity,
 )
@@ -142,6 +143,7 @@ def create_worker(
         prepare_cycle_worktrees_activity,
         repair_shared_spec_activity,
         update_feature_source_map_activity,
+        close_feature_panes_activity,
         ensure_feature_worktree_activity,
         feature_reference_tree_activity,
         merge_passed_features_activity,

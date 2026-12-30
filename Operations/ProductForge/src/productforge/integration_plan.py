@@ -22,6 +22,7 @@ DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
 PREREQUISITE_FAILED = "prerequisite_failed"
 USAGE_LIMITED = "usage_limited"  # also the matching Cycle stop reason
+INTERRUPTED = "interrupted"  # a turn whose outcome stayed unknown; also the matching Cycle stop reason
 DEFERRAL_CAUSES = ("dependency", "owner_decision", "limit")
 WRITER_REFERENCE_FILE_BYTES = 128 * 1024
 WRITER_REFERENCE_TOTAL_BYTES = 1024 * 1024
@@ -378,6 +379,10 @@ def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[st
         if direction["id"] not in obsolete:
             covered.update(_covered_findings(direction, findings))
     return [item for n, item in enumerate(findings, 1) if n not in covered]
+
+
+def interrupted_features(cycle: Mapping) -> list[str]:
+    return [fid for fid, row in cycle.get("features", {}).items() if row["result"] == INTERRUPTED]
 
 
 def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:

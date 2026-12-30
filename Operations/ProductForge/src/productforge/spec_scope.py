@@ -6,16 +6,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
 import json
 
-from productforge.integration_plan import USAGE_LIMITED, rejected_inbox, review_packet
+from productforge.integration_plan import INTERRUPTED, USAGE_LIMITED, rejected_inbox, review_packet
 
 
 def charges_cycle_allowance(*, bootstrap: bool, first_failed_final: bool = False, technical: bool = False) -> bool:
     return not (bootstrap or first_failed_final or technical)
 
 
-def usage_limited(features: Mapping[str, dict]) -> bool:
-    """A Cycle whose features ran out of provider usage does not consume the allowance, whatever stopped it."""
-    return any(row["result"] == USAGE_LIMITED for row in features.values())
+def technically_ended(features: Mapping[str, dict]) -> bool:
+    """A Cycle with a feature that ran out of usage or was interrupted does not consume the allowance, whatever stopped it."""
+    return any(row["result"] in (USAGE_LIMITED, INTERRUPTED) for row in features.values())
 
 
 def _final_budget_key(record: dict) -> str:
@@ -45,7 +45,7 @@ def cycle_budget_history(cycles: Iterable[dict], *, outline_approval: str,
         if not attempted and charges_cycle_allowance(bootstrap=rec["inputs"].get("bootstrap", False),
                                                      first_failed_final=first.get(_final_budget_key(rec)) == rec["cycle"],
                                                      technical=rec.get("stop_reason") == "error"
-                                                     or usage_limited(rec.get("features", {}))):
+                                                     or technically_ended(rec.get("features", {}))):
             consumed += 1
         attempted.update(rec["inputs"]["adjustments"])
     new = [did for did in adjustments if did not in attempted]

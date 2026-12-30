@@ -300,7 +300,7 @@ and transfers for continued targets follow §7.
 - **`cycles/C-<n>.md`** (numeric `<n>` order, `tags: [운영/회차]`, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, optional `shared_commit` (the exact shared task candidate), carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
-  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`), review counts, findings, retained branches
+  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`, `interrupted`), review counts, findings, retained branches
   and commits, changed/merged features, integrated verdict, digest and findings (`detail|outline`),
   gate result and continuation decision (`continue`, `converged` or `stop` with reason).
   New keys are optional so older records still validate and render:
@@ -375,6 +375,11 @@ five-hour room, and waits for the reset when nothing runs ahead of it. Usage tha
 not hold a turn back. When the reset is more than 6 hours away or the limit outlasts the attempts, that
 feature ends as `usage_limited`: the Cycle merges the other verified features, reviews and records them as
 usual, then stops as `usage_limited` without charging the allowance, and the next Cycle continues.
+A feature turn whose outcome stays unknown after its attempts, or whose provider connection does not come back (§8),
+ends the feature as `interrupted` in the same way: a feature loop writes only its own task branch, so once all its
+panes are confirmed closed, the Cycle merges, reviews and records the others, names the feature with the reason, keeps
+its branch and stops as `interrupted` without charging the allowance. If a pane cannot be confirmed closed, the
+feature effect stays unknown and stops the Work, as an unknown shared repair, merge or record effect always does.
 Anywhere else, including the integrated review, a reset beyond 6 hours returns the Work to the Director;
 commits already merged stay on the project branch. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
 classifications and limits.

@@ -7,18 +7,19 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
     from langgraph.checkpoint.memory import InMemorySaver
     from temporalio.langgraph import graph
 
-from productforge.integration_plan import PREREQUISITE_FAILED, USAGE_LIMITED
+from productforge.integration_plan import INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED
 from productforge.models import SPEC_FEATURE_GRAPH_NAME, SpecFeatureInput, SpecFeatureState
 from productforge.spec_feature_graph import FeatureSourceMapInput, feature_notify, feature_start_notice_node
 from productforge.work_method import PROVIDER_LIMIT
 
 SHORT_ACTIVITY_TIMEOUT = timedelta(seconds=30)
+PANE_CLOSE_TIMEOUT = timedelta(minutes=2)
 SHORT_ACTIVITY_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
@@ -136,11 +137,21 @@ class SpecFeatureWorkflow:
             try:
                 final_state = await compiled.ainvoke(initial_state, config=config)
             except ActivityError as error:
-                if not isinstance(error.cause, ApplicationError) or error.cause.type != PROVIDER_LIMIT:
+                if is_cancelled_exception(error):
                     raise
+                kind = error.cause.type if isinstance(error.cause, ApplicationError) else ""
+                if kind == PROVIDER_LIMIT:
+                    status, reason = USAGE_LIMITED, "제공자 사용량 한도가 제때 풀리지 않아"
+                else:
+                    # The loop writes only its own task branch. Once its panes are gone, the feature is lost, not the Cycle.
+                    workflow.logger.warning("Feature %s ended without a known outcome: %s", params.feature, error.cause)
+                    await workflow.execute_activity("v2_close_feature_panes", wf_id, start_to_close_timeout=PANE_CLOSE_TIMEOUT,
+                                                    retry_policy=SHORT_ACTIVITY_RETRY)
+                    status, reason = INTERRUPTED, ("제공자 연결이 돌아오지 않아" if kind == "ProviderConnectionLost" else
+                                                   "실행 결과를 확인하지 못해")
                 # Keep what earlier nodes committed and reported, so the Cycle can merge and record the other features.
-                final_state = dict((await compiled.aget_state(config)).values, status=USAGE_LIMITED, verified_commit="",
-                                   summary="제공자 사용량 한도가 제때 풀리지 않아 이 기능을 끝내지 못했습니다.")
+                final_state = dict((await compiled.aget_state(config)).values, status=status, verified_commit="",
+                                   summary=f"{reason} 이 기능을 끝내지 못했습니다.")
                 final_state["findings"] = final_state.get("findings") or list(params.carried_findings)
 
         state_status = str(final_state["status"])

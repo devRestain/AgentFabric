@@ -332,6 +332,7 @@ def test_a_question_title_ends_at_a_word(repo):
 
 @pytest.mark.parametrize("reason, why, following", [
     ("cycle_budget", "예산을 다 써서", "추가 Cycle"), ("usage_limited", "사용량 한도", "사용량이 다시 찬 뒤"),
+    ("interrupted", "실행이 끊겨", "Cycle을 다시 시작합니다"),
     ("question", "소유자의 답을", "받은 답을 반영해"), ("outline", "개요와 어긋나는", "개요를 고칠지"),
 ])
 def test_status_says_why_the_cycle_stopped_and_what_helps(repo, reason, why, following):

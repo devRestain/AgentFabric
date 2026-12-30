@@ -12,7 +12,7 @@ from temporalio import workflow
 from productforge import registry, slice_plan, spec_admission, spec_layout, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
+    DIRECTIVE_DONE, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
     outline_direction, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
@@ -35,7 +35,7 @@ from productforge.spec_feature_graph import (
 from productforge.work_method import DirectorStop, Evaluation, NodeHandler, TechnicalStop, effect_id
 
 _FEATURE_RESULTS = ("pass", "budget_exhausted", "needs_human", "scope_violation", "outline_proposal", PREREQUISITE_FAILED,
-                    USAGE_LIMITED)
+                    USAGE_LIMITED, INTERRUPTED)
 CAPABILITIES = {"spec_feature_loop": registry.Capability(
     "1.0.0",
     "Run SpecFeatureWorkflow on one pinned feature branch, bounded by the admitted scope and review budget. "
@@ -305,7 +305,7 @@ def _feature_record(out: dict, *, managed: bool = False) -> dict:
                                         "detail_ran", "verified_commit", "review_modes", "adjustments", "evidence_requests")}
     if out["outline_proposals"] and not managed:
         record["result"] = "outline_proposal"
-    elif out["result"] != USAGE_LIMITED and any(q["blocking"] for q in out["questions"]):
+    elif out["result"] not in (USAGE_LIMITED, INTERRUPTED) and any(q["blocking"] for q in out["questions"]):
         record["result"] = "needs_human"
     if out.get("references"):
         record["references"] = out["references"]
@@ -562,6 +562,14 @@ def _read_only_failures(writes, features, directions, feature_dirs=None):
 
 
 def _cycle_summary(disposition, domain, *, scoped):
+    summary = _stop_summary(disposition, domain, scoped=scoped)
+    if lost := domain.get("interrupted"):
+        named = ", ".join(f"{fid}({reason})" for fid, reason in lost.items())
+        summary += f" 실행이 끊긴 기능: {named} 그 기능의 브랜치는 그대로 두었습니다."
+    return summary
+
+
+def _stop_summary(disposition, domain, *, scoped):
     merged = len(domain["merged"])
     if disposition.outcome == "complete":
         return domain["integrated_summary"] or "모든 기능 검증과 통합 검토를 통과했습니다."
@@ -573,6 +581,9 @@ def _cycle_summary(disposition, domain, *, scoped):
     if domain["stop_reason"] == USAGE_LIMITED:
         return (f"제공자 사용량 한도 때문에 멈췄습니다(통과 병합 {merged}개). 이번 사이클은 한도에서 빼지 않습니다. "
                 "사용량이 초기화된 뒤 사이클을 다시 실행해 주세요.")
+    if domain["stop_reason"] == INTERRUPTED:
+        return (f"실행이 끊긴 기능이 있어 멈췄습니다(통과 병합 {merged}개). 이번 사이클은 한도에서 빼지 않습니다. "
+                "연결과 실행 환경을 확인한 뒤 사이클을 다시 실행해 주세요.")
     if domain["stop_reason"] == "outline":
         return "개요 수준 수정이 필요해 사이클을 멈추고 개요 검토로 전환합니다."
     if domain["stop_reason"] == "question":
@@ -925,15 +936,16 @@ class CycleMethod:
         await _notice(segment, "readiness_gate", 4, status="ready" if assessment["ready"] else "running",
                       verdict="pass" if assessment["ready"] else "fail", failures=len(assessment["failures"]),
                       gate_failures=len(assessment["failures"]))
-        limited = spec_scope.usage_limited(features)
+        limited = any(row["result"] == USAGE_LIMITED for row in features.values())
+        interrupted = {fid: outputs[fid]["summary"] for fid, row in features.items() if row["result"] == INTERRUPTED}
         allowance = run.definition["ordinary_cycle_allowance"]
         used = plan["consumed_budget"] + spec_scope.charges_cycle_allowance(
             bootstrap=bool(plan.get("bootstrap")), first_failed_final=failed_final and not plan.get("failed_final_before"),
-            technical=bool(unusable) or limited)
+            technical=bool(unusable) or spec_scope.technically_ended(features))
         budget_exhausted = plan.get("managed") and used >= allowance and not assessment["ready"]
         reason = ("error" if unusable else "invalid_directions" if invalid else "final_review" if final_stop and not scope_gaps
                   else "outline" if outline else "question" if blocking else "slice_scope" if scope_gaps
-                  else USAGE_LIMITED if limited
+                  else USAGE_LIMITED if limited else INTERRUPTED if interrupted
                   else "no_progress" if no_progress and not failed_final
                   else "cycle_budget" if budget_exhausted else "")
         work_summary = summary if all(value == "satisfied" for value in outcomes.values()) else (
@@ -951,7 +963,7 @@ class CycleMethod:
             "questions": questions, "question_ids": list(dict.fromkeys(question_ids)), "outline_proposals": proposals,
             **({"open_directions": open_count} if direction_review else {}),
             "terms": sorted(filter(None, used_terms)),
-            **({"scope_gaps": scope_gaps} if scope_gaps else {}),
+            **({"scope_gaps": scope_gaps} if scope_gaps else {}), **({"interrupted": interrupted} if interrupted else {}),
             **({"inbox": inbox} if inbox else {}), **({"inbox_rulings": rulings} if rulings is not None else {}),
             **({"final": final} if final is not None else {}),
             "outstanding_findings": len(feature_findings) + len(integrated["findings"]) + len(final["findings"] if final else []),
