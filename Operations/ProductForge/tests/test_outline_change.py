@@ -1,4 +1,5 @@
 """The approved Outline changes only by exact, owner-confirmed sentences with matching digest, or after it is reopened."""
+import json
 import re
 
 import pytest
@@ -230,7 +231,7 @@ def test_change_needs_the_approved_outline_a_clean_checkout_and_no_open_work(rep
     from productforge import work_activities
 
     runs = {"pf.demo.b1": {"state": "completed"}, "pf.demo.b2": {"state": "blocked"}, "pf.other.b1": None}
-    monkeypatch.setattr(work_activities, "_latest_run", lambda work, root: runs[work])
+    monkeypatch.setattr(work_activities, "latest_run_row", lambda work, root: runs[work])
     for work in runs:
         (config.work_root(tmp_path) / work).mkdir(parents=True)
     assert outline_change.show(repo / "demo", "결정-003")
@@ -467,3 +468,19 @@ def test_apply_retry_ignores_trailing_whitespace_or_newline(repo):
     digest = shown_digest(outline_change.show(repo / "demo", "결정-003"))
     first = outline_change.apply(repo / "demo", "결정-003", "결정-003 승인\n", digest=digest)
     assert outline_change.apply(repo / "demo", "결정-003", "결정-003 승인", digest=digest) == first
+
+
+def test_open_works_reads_runs_that_ended_under_an_earlier_core(tmp_path):
+    def run(work, *states):
+        for revision, state in enumerate(states, 1):
+            path = config.work_dir(work, tmp_path) / f"records/WorkRun/{revision}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"work_id": work, "work_spec_revision": 1, "revision": revision,
+                                        "state": state, "core_version": "1.8.3"}))
+
+    run("pf.demo.b1", "running", "completed")
+    run("pf.demo.b2", "blocked")
+    assert outline_change.open_works("demo", tmp_path) == []
+    run("pf.demo.b3", "completed", "running")
+    config.work_dir("pf.demo.b4", tmp_path).mkdir(parents=True)
+    assert outline_change.open_works("demo", tmp_path) == ["pf.demo.b3", "pf.demo.b4"]
