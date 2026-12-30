@@ -15,10 +15,10 @@ _ENDED = {"completed", "failed", "blocked", "cancelled"}
 
 
 def open_works(project: str, root: Path | None = None) -> list[str]:
-    from productforge.work_activities import _latest_run
+    from productforge.work_activities import latest_run_row
 
     works = sorted(path.name for path in config.work_root(root).glob(f"pf.{project}.b*"))
-    return [work for work in works if (_latest_run(work, root) or {}).get("state") not in _ENDED]
+    return [work for work in works if (latest_run_row(work, root) or {}).get("state") not in _ENDED]
 
 
 def confirm_digest(authored: bytes, outline: bytes) -> str:

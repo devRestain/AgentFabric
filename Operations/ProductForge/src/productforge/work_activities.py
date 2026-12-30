@@ -416,16 +416,22 @@ async def load_work_admission(params: WorkRunInput) -> dict:
         raise _build_error(error) from None
 
 
-def _latest_run(work_id: str, root: Path | None, *, revision: int | None = None) -> dict | None:
+def latest_run_row(work_id: str, root: Path | None, *, revision: int | None = None) -> dict | None:
+    """Read the newest run record as written; a run that ended under an earlier Core stays readable."""
     directory = config.work_dir(work_id, root) / "records/WorkRun"
     if directory.resolve() != directory:
         raise ValueError("WorkRun State must not traverse symlinks")
     rows = [admission._read(path) for path in sorted(directory.glob("*.json"))]
     latest = max((row for row in rows if revision is None or row["work_spec_revision"] == revision),
                  key=lambda row: (row["work_spec_revision"], row["revision"]), default=None)
+    if latest is not None and latest["work_id"] != work_id:
+        raise ValueError("WorkRun does not match its State location")
+    return latest
+
+
+def _latest_run(work_id: str, root: Path | None, *, revision: int | None = None) -> dict | None:
+    latest = latest_run_row(work_id, root, revision=revision)
     if latest is not None:
-        if latest["work_id"] != work_id:
-            raise ValueError("WorkRun does not match its State location")
         work_records.validate_record("WorkRun", latest, work_records.load_core(root))
     return latest
 
