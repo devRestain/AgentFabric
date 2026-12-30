@@ -14,9 +14,9 @@ Use `R`, `PY`, `PROJECT` and `PW` from `productforge-mode` §1, and let
 Use `productforge-mode` §§1–3 to route to Outline, Cycle, or publication only
 (§6 here). Reconcile any existing project Work and pending publication before
 allocating a new ID. For a new proposal, inspect the exact `spec/`, latest cycle,
-owner request and Q/ADR records. Follow `SPEC.md` §3 for proposal and confirmation
+owner request and decision stories. Follow `SPEC.md` §3 for proposal and confirmation
 and §5 for scope, including when full mode is authorized. For historical evidence
-order recovery use the retained inputs named in `SPEC.md` §5, not today's map or STATUS.
+order recovery use the retained inputs named in `SPEC.md` §5, not today's map or 현재-상태.
 For an eligible full-mode continuation confirm the Work, not a feature allocation; show the latest
 review, open rework and budget. Draft `mode: "full"` without `features` or `scope`. Do not draft
 or write a plan record; the Manager's checked allocation belongs to the Work. When the owner asks
@@ -39,7 +39,7 @@ BASE_COMMIT=$(git -C "$PW" rev-parse "$PROJECT^{commit}")
 ```
 
 Admission refuses a Cycle whose Outline differs from the approved one, and an Outline Work that could write
-an approved Outline that no confirmed direction reopened; route both through `productforge-interview` §4. It also
+an approved Outline that no confirmed direction reopened; route both through `productforge-interview`. It also
 stops when `spec/용어.md` is missing or invalid.
 Re-read the approved hunks at that pin. If the approved spec changed, re-plan
 and re-confirm. Check any prior passes required by the scope contract before dispatch.
@@ -81,8 +81,10 @@ limits in `SPEC.md` §5 again at admission.
 Number Outline rounds from 1, above retained admitted rounds for that project
 (reconcile unfinished work first). Use the next `C-<n>` number for Cycle. Omit
 Outline `directions` and Cycle `outline_approval` to have Admission resolve them
-at the pin; compare them to the confirmed records. Do not apply part of a mixed
-`adjust` without agreement on the whole direction. For owner-confirmed Cycle
+at the pin; compare them to the confirmed records. Pass Cycle `adjustments`
+explicitly from `modes`' `queued_adjustments` (Admission does not resolve them),
+so feature writers and the integrated review pin the same waiting stories. Do not
+apply part of a mixed work-item story without agreement on the whole story. For owner-confirmed Cycle
 bounds, see `SPEC.md` §5. Do not add paths, alternative briefs or direct source pins to the draft.
 If Admission refuses an exhausted budget, follow `SPEC.md` §5 and the `HALTED`
 route in `productforge-mode`; do not change a running Work.
@@ -160,13 +162,12 @@ from `usage_policy show`. Propose a new Cycle after that reset; the allowance is
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For a slice Outline, use `productforge-interview` to settle the Outline approval from the committed
-result. For a slice Cycle, compare the recorded D blob, source and evidence manifest to the
+result. For a slice Cycle, compare the authored story digest, source and evidence manifest to the
 admitted plan and exact digest; require real selected passes and supported preservation for
 convergence. Run `spec-git` step 3's cumulative check with the original admission pin.
 Do not publish a stale approval basis. Check that returned
-questions have corresponding committed Q records; do not duplicate them or repair
-contradictory evidence by hand. After the owner answers an integration question, commit the
-Q and accepted ADR before pinning any new Work. Follow §1 for the unfiltered full continuation.
+questions have corresponding committed stories; do not duplicate them or repair
+contradictory evidence by hand. After the owner answers an integration question, commit the answered story before pinning any new Work. Follow §1 for the unfiltered full continuation.
 
 At the terminal Work boundary, process held directions, then publish each
 completed Outline round or Cycle to the draft PR via `spec-git` step 3. For a

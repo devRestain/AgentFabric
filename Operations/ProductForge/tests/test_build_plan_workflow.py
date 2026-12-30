@@ -34,7 +34,7 @@ class PlannedBuild(Scenario):
 def spec_with_works(e):
     req = e.specs / PROJECT / REQUIREMENTS
     req.write_text(
-        "---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: Outline 1장\n" + "".join(
+        "---\ntags: [층/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n" + "".join(
             f"- AC-1-{n}: 기능 {n}을 제공한다.\n  - Verify: {'실제 환경 확인.' if n == 4 else f'`$ test -f src/{n}.py`'}\n"
             for n in range(1, 6)) + "\n[공유 규칙](기준/기준-1-01-rules.md)\n",
         encoding="utf-8",

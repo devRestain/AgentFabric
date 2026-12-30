@@ -42,7 +42,6 @@ class OutlineActivityInput:
     round: int = 1
     attempt: int = 1
     directions: list[str] = field(default_factory=list)
-    brief: str = ""
     prior_failures: list[str] = field(default_factory=list)
     source: dict[str, Any] = field(default_factory=dict)
     scope: dict[str, Any] = field(default_factory=dict)
@@ -121,7 +120,7 @@ class MarkDirectionsInput:
 
 @dataclass
 class RenderStatusInput:
-    """Activity input for regenerating `<project>/STATUS.md` via `status.render`."""
+    """Activity input for regenerating `<project>/현재-상태.md` via `status.render`."""
 
     worktree: str
     project: str
@@ -133,7 +132,7 @@ class RenderStatusInput:
 
 @dataclass
 class CommitV2RecordsInput:
-    """Activity input for committing non-`spec/` records (`cycles/`, `directions/`, `questions/`, `STATUS.md`)."""
+    """Activity input for committing non-`spec/` records (`cycles/`, `결정/`, `현재-상태.md`)."""
 
     worktree: str
     project: str
@@ -244,7 +243,7 @@ class MergePassedFeaturesInput:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     base_commit: str = ""
     prior_bases: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
-    decisions: dict[str, dict[str, str]] = field(default_factory=dict)
+    decisions: dict[str, list[str]] = field(default_factory=dict)  # stories in the pass basis per feature
     source_commit: str = ""
     evidence: dict[str, list[str]] = field(default_factory=dict)
     slice_writes: list[str] = field(default_factory=list, metadata={"omit_empty": True})
@@ -254,7 +253,7 @@ class MergePassedFeaturesInput:
 
 @dataclass
 class WriteQuestionsInput:
-    """Activity input for serializing returned questions into `questions/Q-<n>.md`."""
+    """Activity input for serializing returned questions into `결정/결정-<nnn>-<제목>.md`."""
 
     worktree: str
     project: str
@@ -308,6 +307,7 @@ class IntegratedReviewOutput(TypedDict):
     previous: NotRequired[list[Previous]]
     inbox_rulings: NotRequired[list[dict[str, Any]]]  # packet positions, not recorded I-IDs
     removed_directions: NotRequired[list[str]]
+    rejection: NotRequired[str]  # why the directions of an `invalid_directions` stop were refused
     stop_reason: NotRequired[Literal["invalid_directions", "error"]]
     base_commit: NotRequired[str]
     changed_nodes: NotRequired[list[str]]
@@ -678,8 +678,8 @@ async def commit_fix_node(state: SpecFeatureState) -> dict[str, Any]:
 
 
 def _proposal_stops(state: SpecFeatureState) -> bool:
-    """A managed Cycle passes proposals to the integrated review; the feature's own files still get theirs."""
-    return bool(state.get("outline_proposals")) and not state.get("goal")
+    """A full Cycle (first Detail or managed) passes proposals to the integrated review; the feature's own files still get theirs."""
+    return bool(state.get("outline_proposals")) and not (state.get("goal") or state.get("first_detail"))
 
 
 def _stop_status(state: SpecFeatureState, *, proposals: bool = False) -> str:

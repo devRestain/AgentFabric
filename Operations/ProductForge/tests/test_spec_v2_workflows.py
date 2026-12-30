@@ -52,6 +52,7 @@ from productforge.spec_v2_activities import (
 from productforge.work_methods import SPEC_CAPABILITIES
 from productforge.work_workflow import WorkRunWorkflow
 from spec_tree import spec_tree, write_spec
+import record_tree as fixtures
 from stub_feature_workflow import StubFeatureWorkflow
 
 
@@ -73,14 +74,13 @@ def commit(directory: Path, *paths: str) -> str:
 
 
 def direction(directory: Path, did: str, kind: str, status: str) -> None:
-    path = f"demo/directions/{did}.md"
-    put(directory, path, f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\n"
-        "date: 2026-12-06T00:00:00Z\n---\n## User words\n사용자 지시\n\n## Directives\n"
-        + ("- D1: 사용자 지시 반영\n" if kind != "outline_approve" else ""))
-    commit(directory, path)
+    from test_specs import direction as put_direction
+
+    path = put_direction(directory / "demo", int(did.rsplit("-", 1)[1]), kind, status, date="2026-12-06T00:00:00Z")
+    commit(directory, str(path.relative_to(directory)))
 
 
-def project(root: Path, features: list[str], *, approval: str = "D-2") -> Path:
+def project(root: Path, features: list[str], *, approval: str = "승인-2") -> Path:
     repo = root / "Specs"
     repo.mkdir()
     git(repo, "init", "-b", "demo")
@@ -90,8 +90,8 @@ def project(root: Path, features: list[str], *, approval: str = "D-2") -> Path:
     write_spec(repo / "demo", spec_tree({
         fid: (i * 100, i * 100 + 99, f"# REQ-{i * 100}: 기본 요구\n- AC-{i * 100}-1: 정상입니다.\n  - Verify: 테스트\n")
         for i, fid in enumerate(features, 1)}))
-    put(repo, "demo/brief.md", "# 목표\n\n간단한 데모입니다.\n")
-    commit(repo, "demo/spec", "demo/brief.md")
+    fixtures.story(repo / "demo", 0, situation="간단한 데모입니다.")
+    commit(repo, "demo/spec", "demo/결정")
     if approval:
         direction(repo, approval, "outline_approve", "confirmed")
     return repo
@@ -290,7 +290,7 @@ class CycleHarness:
                       activities=[*PARENT_ACTIVITIES, *self.work_activities(), self.notice, self.review, self.child.run, self.compose],
                       plugins=[LangGraphPlugin(graphs={})])
 
-    def params(self, number: int, *, outline_approval="D-2", scope=None, source=None, segments=1, **kwargs) -> WorkRunInput:
+    def params(self, number: int, *, outline_approval="승인-2", scope=None, source=None, segments=1, **kwargs) -> WorkRunInput:
         serial = int(core.core_digest(self.queue).split(":")[1][:10], 16) + number
         work_id = f"pf.demo.b{serial}"
         method_inputs = {"cycle": number, "outline_approval": outline_approval, "scope": scope or {}, **kwargs}
@@ -363,9 +363,8 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
     assert result["gate"]["ready"] and result["decision"] == "converged"
     assert specs.outline_check(repo / "demo") == []
     assert result["integrated"]["pins"] == harness.reviews[0].pins == {
-        "outline_approval": "D-2", "outline_commit": approval_commit, "outline_digest": approval_digest,
-        "brief": git(repo, "rev-parse", "HEAD:demo/brief.md"),
-        "directions": {"D-2": git(repo, "rev-parse", "HEAD:demo/directions/D-2.md")}, "decisions": {},
+        "outline_approval": "승인-2", "outline_commit": approval_commit, "outline_digest": approval_digest,
+        "stories": {}, "tasks": {},
     }
     rows = harness.records[result["work_id"]]
     graph = rows["GraphSpec"][0]
@@ -399,30 +398,30 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             attributes = event.activity_task_scheduled_event_attributes
             if attributes.activity_type.name == "v2_prepare_cycle":
                 [payload] = await DataConverter.default.decode(attributes.input.payloads)
-                assert payload == {"worktree": str(repo), "project": "demo", "cycle": 1, "outline_approval": "D-2",
+                assert payload == {"worktree": str(repo), "project": "demo", "cycle": 1, "outline_approval": "승인-2",
                                    "adjustments": [], "source": {}, "scope": {}}
     await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(history)
 
 
 def test_managed_directive_status_retains_prior_completion_and_uses_only_merged_reports():
     plan = {
-        "allocation": {"deferred": [{"item": "D-3/D3", "reason": "다음 사이클"}]},
-        "directive_progress": {"D-3/D1": "not_needed"},
-        "managed_assignments": {"auth": {"adjustments": ["D-3/D2"]}},
-        "owner_adjustments": [{"id": "D-3", "directives": ["D1: 하나", "D2: 둘", "D3: 셋"]}],
+        "allocation": {"deferred": [{"item": "결정-003/D3", "reason": "다음 사이클"}]},
+        "directive_progress": {"결정-003/D1": "not_needed"},
+        "managed_assignments": {"auth": {"adjustments": ["결정-003/D2"]}},
+        "owner_adjustments": [{"id": "결정-003", "directives": ["D1: 하나", "D2: 둘", "D3: 셋"]}],
     }
     features = {"auth": {"detail_ran": True}}
-    outputs = {"auth": {"directive_status": {"D-3/D2": "applied"}}}
-    first = _managed_adjustment_status(plan, features, outputs, set())["D-3"]
+    outputs = {"auth": {"directive_status": {"결정-003/D2": "applied"}}}
+    first = _managed_adjustment_status(plan, features, outputs, set())["결정-003"]
     assert first == {"status": "queued", "features": {"auth": "not_applied"},
                      "directives": {"D1": "not_needed", "D2": "not_applied", "D3": "deferred"}}
-    second = _managed_adjustment_status(plan, features, outputs, {"auth"})["D-3"]
+    second = _managed_adjustment_status(plan, features, outputs, {"auth"})["결정-003"]
     assert second["directives"]["D2"] == "applied"
-    plan["directive_progress"] = {f"D-3/{did}": status for did, status in second["directives"].items()}
-    plan["managed_assignments"] = {"auth": {"adjustments": ["D-3/D3"]}}
+    plan["directive_progress"] = {f"결정-003/{did}": status for did, status in second["directives"].items()}
+    plan["managed_assignments"] = {"auth": {"adjustments": ["결정-003/D3"]}}
     plan["allocation"]["deferred"] = []
-    outputs["auth"]["directive_status"] = {"D-3/D3": "applied"}
-    final = _managed_adjustment_status(plan, features, outputs, {"auth"})["D-3"]
+    outputs["auth"]["directive_status"] = {"결정-003/D3": "applied"}
+    final = _managed_adjustment_status(plan, features, outputs, {"auth"})["결정-003"]
     assert final == {"status": "applied", "features": {"auth": "applied"},
                      "directives": {"D1": "not_needed", "D2": "applied", "D3": "applied"}}
 
@@ -454,9 +453,9 @@ def test_managed_review_closes_deferred_resolved_directions_and_keeps_invalid_re
 
 def managed_direction(*, question=""):
     return {"resolves": [1], "rule": "빈 값은 빈 목록이다.",
-            "authority": {"kind": "feature", "path": "spec/features/2-auth/REQ-200-기본-요구.md", "heading": "REQ-200: 기본 요구"},
+            "authority": {"kind": "feature", "path": "spec/기능/2-auth/REQ-200-기본-요구.md", "heading": "REQ-200: 기본 요구"},
             "references": [], "check": "두 기능이 같은 값을 명시한다.",
-            "changes": [{"feature": fid, "requirement": req, "path": f"spec/features/{idx}-{fid}/REQ-{req.removeprefix('REQ-')}-기본-요구.md",
+            "changes": [{"feature": fid, "requirement": req, "path": f"spec/기능/{idx}-{fid}/REQ-{req.removeprefix('REQ-')}-기본-요구.md",
                          "action": "규칙과 일치시킨다."} for idx, fid, req in [(2, "auth", "REQ-200"), (1, "search", "REQ-100")]],
             "needs_owner": bool(question), "question": question}
 
@@ -468,7 +467,7 @@ async def test_a_shared_adjust_runs_in_parallel_and_the_named_definer_goes_first
     finding = {"severity": "medium", "level": "detail", "feature": "audit", "requirement": "REQ-300", "text": "값이 다릅니다."}
     harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
     alone = managed_direction()
-    alone["authority"]["path"] = "spec/features/3-audit/REQ-300-기본-요구.md"
+    alone["authority"]["path"] = "spec/기능/3-audit/REQ-300-기본-요구.md"
     alone["changes"] = [{**alone["changes"][0], "feature": "audit", "requirement": "REQ-300", "path": alone["authority"]["path"]}]
     harness.review_extensions = {2: {"directions": [alone]}, 3: {"directions": [], "previous": [
         {"id": "I-2-1", "status": "resolved", "note": "재검토"}]}}
@@ -482,15 +481,15 @@ async def test_a_shared_adjust_runs_in_parallel_and_the_named_definer_goes_first
                 put(repo, path, (repo / path).read_text() + f"\n`{name}` 값을 읽는다.\n")
                 paths.append(path)
         commit(repo, *paths)
-        direction(repo, "D-3", "adjust", "queued")
-        shared = ["D-3/D1"]
+        direction(repo, "결정-003", "adjust", "queued")
+        shared = ["결정-003/D1"]
         harness.allocations[3] = {"plan": {"assignments": [
             {"feature": "search", "goal": "정의를 따릅니다.", "directions": [], "adjustments": shared},
             {"feature": "auth", "goal": "값을 정의합니다.", "directions": [], "adjustments": shared, "defines": ["shared_state"]},
             {"feature": "audit", "goal": "따로 고칩니다.", "directions": ["I-2-1"], "adjustments": shared},
         ], "deferred": [{"item": fid, "reason": "다음에 정리합니다.", "cause": "limit"} for fid in ("export", "sync")],
             "summary": "세 기능에 나눴습니다."}}
-        await harness.cycle(2, mode="full", segments=2, adjustments=["D-3"])
+        await harness.cycle(2, mode="full", segments=2, adjustments=["결정-003"])
     [compose] = harness.manager
     assert {name: sorted(uses) for name, uses in compose.shared_names.items()} == {
         "shared_state": ["auth", "search"], "late_state": ["export", "sync"]}
@@ -521,15 +520,15 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
                                        "status": "resolved" if producer_passes else "unresolved", "note": "재검토"}]}}
     async with harness.worker():
         await harness.cycle(1)
-        direction(repo, "D-3", "adjust", "queued")
+        direction(repo, "결정-003", "adjust", "queued")
         harness.allocations[3] = {"plan": {
             "assignments": [{"feature": fid, "goal": "규칙을 맞춥니다.", "directions": ["I-2-1"],
-                             "adjustments": ["D-3/D1"] if fid == "auth" else []} for fid in ["search", "auth"]],
+                             "adjustments": ["결정-003/D1"] if fid == "auth" else []} for fid in ["search", "auth"]],
             "deferred": [], "summary": "기준 기능부터 수정합니다.",
         }}
         if not producer_passes:
             harness.child.result_by_cycle[3] = {"auth": "budget_exhausted"}
-        result = await harness.cycle(2, mode="full", segments=2, adjustments=["D-3"])
+        result = await harness.cycle(2, mode="full", segments=2, adjustments=["결정-003"])
     assert result["outcome"] == ("complete" if producer_passes else "return_to_director")
     _, bootstrap, final = specs.parse_cycles(repo / "demo")
     assert bootstrap["inputs"]["bootstrap"] and bootstrap["inputs"]["adjustments"] == []
@@ -543,22 +542,22 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
     assert any(set(row) == {harness.definition["method_manager_executor_id"]} for row in harness.usage_requests)
     producer, consumer = [child for child in harness.child.inputs if child.cycle == 3]
     assert (producer.feature, consumer.feature) == ("auth", "search")
-    assert producer.directives == ["D-3/D1"] and not consumer.directives and not consumer.adjustments
+    assert producer.directives == ["결정-003/D1"] and not consumer.directives and not consumer.adjustments
     assert final["inputs"]["plan"]["order"] == ["auth", "search"]
-    assert final["inputs"]["adjustments"] == ["D-3"]
+    assert final["inputs"]["adjustments"] == ["결정-003"]
     if producer_passes:
         sha = final["features"]["auth"]["verified_commit"]
-        path = "spec/features/2-auth/REQ-200-기본-요구.md"
+        path = "spec/기능/2-auth/REQ-200-기본-요구.md"
         assert {"commit": sha, "path": path, "blob": git(repo, "rev-parse", f"{sha}:demo/{path}")} in consumer.references
         assert final["features"]["search"]["references"] == consumer.references and not consumer.blocked_by
         assert final["merged"] == ["auth", "search"] and final["decision"] == "converged"
-        assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "applied"}
+        assert final["adjustments_status"]["결정-003"]["directives"] == {"D1": "applied"}
     else:
         assert final["features"]["search"]["result"] == "prerequisite_failed"
         assert final["features"]["search"]["findings"] == consumer.carried_findings == [own]
         assert consumer.blocked_by == ["auth"] and not consumer.references and not final["merged"]
         assert final["integrated"]["previous"][0]["status"] == "unresolved" and final["stop_reason"] == "no_progress"
-        assert final["adjustments_status"]["D-3"]["directives"] == {"D1": "not_applied"}
+        assert final["adjustments_status"]["결정-003"]["directives"] == {"D1": "not_applied"}
     [notice] = [n for n in harness.notices if n.node == "cycle_done" and n.round == 3]
     detail = json.loads(notice.detail)
     assert detail["plan"] == final["inputs"]["plan"] and detail["open_directions"] == int(not producer_passes)
@@ -576,9 +575,9 @@ async def test_integrated_direction_writes_q_and_stops_without_manager(temporal_
     async with harness.worker():
         result = await harness.cycle(1, mode="full", segments=2)
     assert result["outcome"] == "return_to_director" and result["stop_reason"] == "question"
-    assert result["integrated"]["directions"][0]["question_id"] == "Q-1"
-    [question] = specs.parse_questions(repo / "demo")
-    assert question["blocking"] and question["text"] == "어느 값으로 할까요?"
+    assert result["integrated"]["directions"][0]["question_id"] == "결정-001"
+    [question] = fixtures.records.Records.from_dir(repo / "demo").blocking()
+    assert question.blocking and question.sections["질문"].strip() == "어느 값으로 할까요?"
     assert not harness.manager and all(p.first_detail and p.run_detail for p in harness.child.inputs)
 
 
@@ -596,7 +595,7 @@ async def test_later_empty_detail_still_verifies_changed_and_unpassed_and_reject
         old = specs.parse_cycles(repo / "demo")[-1]
         old["features"]["billing"]["findings"] = []
         put(repo, "demo/cycles/C-1.md", specs.render_cycle_record(old, date=old["date"]))
-        search = "demo/spec/features/2-search/REQ-200-기본-요구.md"
+        search = "demo/spec/기능/2-search/REQ-200-기본-요구.md"
         put(repo, search, (repo / search).read_text() + "\n개요를 수정했습니다.\n")
         commit(repo, search, "demo/cycles/C-1.md")
         harness.child.inputs.clear()
@@ -616,13 +615,13 @@ async def test_later_empty_detail_still_verifies_changed_and_unpassed_and_reject
 async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_queued(temporal_env, tmp_path):
     features = ["auth", "search", "billing", "help", "alerts", "mobile"]
     repo = project(tmp_path, features)
-    direction(repo, "D-3", "adjust", "queued")
+    direction(repo, "결정-003", "adjust", "queued")
     harness = CycleHarness(temporal_env, repo, "cycle-selective")
     harness.child.result = {"search": "budget_exhausted", "billing": "needs_human", "help": "outline_proposal",
                             "alerts": "scope_violation"}
     harness.child.move_tip.add("mobile")
     async with harness.worker():
-        result = await harness.cycle(1, adjustments=["D-3"])
+        result = await harness.cycle(1, adjustments=["결정-003"])
     assert result["merged"] == ["auth"]
     assert [result["features"][fid]["result"] for fid in features] == [
         "pass", "budget_exhausted", "needs_human", "outline_proposal", "scope_violation", "conflict"]
@@ -631,14 +630,14 @@ async def test_selective_merge_refuses_moved_tip_and_keeps_partial_adjustment_qu
     assert result["question_ids"] == [] and result["integrated"]["verdict"] == "fail"
     assert {row["kind"] for row in result["inbox"]} == {"question", "outline_proposal"}
     assert all(not row["direction"] for row in result["inbox_rulings"])
-    assert result["adjustments_status"]["D-3"]["status"] == "queued"
-    assert result["adjustments_status"]["D-3"]["features"]["auth"] == "applied"
-    assert specs.parse_directions(repo / "demo")[-1]["status"] == "queued"
+    assert result["adjustments_status"]["결정-003"]["status"] == "queued"
+    assert result["adjustments_status"]["결정-003"]["features"]["auth"] == "applied"
+    assert fixtures.records.Records.from_dir(repo / "demo").work_items()[-1]["status"] == "queued"
     layout = spec_layout.from_project_dir(repo / "demo")
     for fid in features[1:]:
         assert "초안" not in (repo / f"demo/spec/{layout.req_files(fid)[0]}").read_text()
         assert git(repo, "rev-parse", result["features"][fid]["branch"])
-    prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "D-2", ["D-3"]))
+    prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 2, "승인-2", ["결정-003"]))
     assert prep["new_adjustments"] == []
 
 
@@ -651,20 +650,20 @@ async def test_unlinked_shared_edit_reuses_passes_and_applies_complete_adjust(te
         first = await harness.cycle(1)
         assert first["merged"] == ["auth", "search"]
         # Edit an Outline opening sentence outside cited chapters and re-approve: basis stays unchanged, passes reuse.
-        outline = "demo/spec/Outline.md"
+        outline = "demo/spec/개요.md"
         put(repo, outline, (repo / outline).read_text().replace("사용자가 기능을 씁니다.", "사용자가 매일 기능을 씁니다."))
         commit(repo, outline)
-        direction(repo, "D-3", "outline_approve", "confirmed")
+        direction(repo, "결정-003", "outline_approve", "confirmed")
         harness.child.inputs.clear()
-        second = await harness.cycle(2, outline_approval="D-3")
+        second = await harness.cycle(2, outline_approval="승인-3")
         assert second["detail"]["skipped"] and second["merged"] == []
         assert not harness.child.inputs and second["gate"]["ready"]
-        direction(repo, "D-4", "adjust", "queued")
-        third = await harness.cycle(3, outline_approval="D-3", adjustments=["D-4"])
-    assert third["adjustments_status"]["D-4"] == {
+        direction(repo, "결정-004", "adjust", "queued")
+        third = await harness.cycle(3, outline_approval="승인-3", adjustments=["결정-004"])
+    assert third["adjustments_status"]["결정-004"] == {
         "status": "applied", "features": {"auth": "not_needed", "search": "not_needed"},
     }
-    assert specs.parse_directions(repo / "demo")[-1]["status"] == "applied"
+    assert fixtures.records.Records.from_dir(repo / "demo").work_items()[-1]["status"] == "applied"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -688,7 +687,7 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
     repo = project(tmp_path, ["auth", "search"])
     harness = CycleHarness(temporal_env, repo, f"cycle-{case}-disposition")
     if case == "budget":
-        direction(repo, "D-3", "adjust", "queued")
+        direction(repo, "결정-003", "adjust", "queued")
         finding = {"severity": "medium", "level": "detail", "feature": "search", "requirement": "REQ-200", "text": "검색 기준 보완"}
         harness.integrated_findings_by_cycle = {1: [finding], 3: [finding]}
         harness.review_extensions[1] = {"directions": [], "previous": []}
@@ -702,7 +701,7 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
         if case == "repeat":
             harness.child.result_by_cycle[2] = harness.child.result_by_cycle[1]
     async with harness.worker():
-        result = await harness.cycle(1, **({"mode": "full", "segments": 4, "adjustments": ["D-3"]}
+        result = await harness.cycle(1, **({"mode": "full", "segments": 4, "adjustments": ["결정-003"]}
                                            if case == "budget" else {"segments": 3}))
     assert (result["outcome"], result["stop_reason"], result["segments"]) == (outcome, stop_reason, cycles)
     records = harness.records[result["work_id"]]
@@ -715,9 +714,9 @@ async def test_cycle_segments_follow_remaining_work_and_stop_bounds(temporal_env
     assert [row["decision"] for row in persisted] == ["continue"] * (cycles - 1) + [result["decision"]]
     assert records["WorkRun"][-1]["repeated_gap_count"] == int(case == "repeat")
     if case == "budget":
-        assert persisted[0]["adjustments_status"]["D-3"]["status"] == "applied"
+        assert persisted[0]["adjustments_status"]["결정-003"]["status"] == "applied"
         assert all(not row["adjustments_status"] for row in persisted[1:])
-        assert specs.parse_directions(repo / "demo")[-1]["status"] == "applied"
+        assert fixtures.records.Records.from_dir(repo / "demo").work_items()[-1]["status"] == "applied"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -886,11 +885,11 @@ def legacy_cycle(repo: Path, cycle: int, approval: str, *, features: dict | None
 
 @pytest.mark.asyncio
 async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(tmp_path):
-    repo = project(tmp_path, ["auth", "search", "billing", "help"], approval="D-4")
-    legacy_cycle(repo, 1, "D-4")
-    direction(repo, "D-6", "outline_approve", "confirmed")
+    repo = project(tmp_path, ["auth", "search", "billing", "help"], approval="승인-4")
+    legacy_cycle(repo, 1, "승인-4")
+    direction(repo, "결정-006", "outline_approve", "confirmed")
     finding = {"requirement": "REQ-200", "severity": "medium", "text": "검색 조건 수정", "evidence": "src/a:4"}
-    legacy_cycle(repo, 2, "D-6", features={"search": {
+    legacy_cycle(repo, 2, "승인-6", features={"search": {
         "result": "budget_exhausted", "reviews": 5, "findings": [finding],
         "branch": "wt/demo/search-c2", "commit": "", "workflow_id": "pf-demo-old-2-f-search",
     }}, integrated=[
@@ -898,42 +897,37 @@ async def test_prepare_carries_c2_findings_and_answered_qs_into_new_d9_sequence(
         {**finding, "level": "outline", "feature": "help"},
         {**finding, "level": "detail", "feature": "removed"},
     ], questions=["Q-1", "Q-2"])
-    for number, requirement in enumerate(("REQ-300", "none"), 1):
-        specs.write_question(repo / "demo", {
-            "requirement": requirement, "text": "방식은 무엇인가요?", "blocking": True, "raised_by": "spec_macro_review",
-        }, number)
-        path = repo / f"demo/questions/Q-{number}.md"
-        path.write_text(path.read_text().replace("status: open", "status: answered").replace("answer: null", "answer: 기본 방식"))
-    put(repo, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 질문에 답함\ndecision: 기본 방식\n"
-        "consequences: 명세에 반영\nsource_question: questions/Q-1.md\n---\n# ADR-1: 사용자 결정\n")
-    commit(repo, "demo/questions", "demo/decisions")
-    direction(repo, "D-9", "outline_approve", "confirmed")
+    fixtures.story(repo / "demo", 1, question="방식은 무엇인가요?", words=["기본 방식"], decision="기본 방식을 적용한다.",
+                    features=[3], old=["Q-1", "ADR-1"])
+    fixtures.story(repo / "demo", 2, question="방식은 무엇인가요?", words=["기본 방식"], decision="기본 방식을 적용한다.", old=["Q-2"])
+    commit(repo, "demo/결정")
+    direction(repo, "결정-009", "outline_approve", "confirmed")
 
-    prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "D-9"))
+    prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "승인-9"))
 
     assert prep["carried_from"] == "C-2"
     assert [f["feature"] for f in prep["carried_findings"]] == ["search", "auth"]
     assert all(f["evidence"] == "src/a:4" for f in prep["carried_findings"])
     assert prep["excluded_findings"] == 2
     assert prep["detail_scope"] == ["auth", "search", "billing"]
-    assert prep["detail_reasons"]["billing"] == ["ADR-1 반영"]
-    assert prep["feature_decisions"]["billing"] == ["ADR-1"]
+    assert prep["detail_reasons"]["billing"] == ["결정-001 반영"]
+    assert prep["feature_decisions"]["billing"] == ["결정-001", "결정-002"]
     assert prep["answered"] == [
-        {"question": "Q-1", "requirement": "REQ-300", "feature": "billing", "adr": "ADR-1"},
-        {"question": "Q-2", "requirement": "none", "feature": "", "adr": ""},
+        {"question": "Q-1", "requirement": "none", "feature": "billing", "adr": "결정-001"},
+        {"question": "Q-2", "requirement": "none", "feature": "", "adr": "결정-002"},
     ]
     assert prep["detail_done_before"]
-    assert prep["pins"]["decisions"]["ADR-1"] == git(repo, "rev-parse", "HEAD:demo/decisions/ADR-1.md")
+    assert prep["pins"]["stories"]["결정-001"] == fixtures.read_story(repo / "demo", 1).digest
 
 
 @pytest.mark.asyncio
 async def test_missing_basis_is_not_reusable_even_before_any_shared_change(tmp_path):
     repo = project(tmp_path, ["auth"])
-    legacy_cycle(repo, 1, "D-2", merged=["auth"], features={"auth": {
+    legacy_cycle(repo, 1, "승인-2", merged=["auth"], features={"auth": {
         "result": "pass", "reviews": 1, "findings": [], "branch": "wt/demo/auth-c1", "commit": "",
         "workflow_id": "pf-demo-old-1-f-auth",
     }})
-    params = PrepareCycleInput(str(repo), "demo", 2, "D-2")
+    params = PrepareCycleInput(str(repo), "demo", 2, "승인-2")
     prep = await prepare_spec_cycle(params)
     assert prep["valid_passed_features"] == [] and prep["verify_scope"] == ["auth"]
     assert prep["review_baselines"] == {}
@@ -942,7 +936,7 @@ async def test_missing_basis_is_not_reusable_even_before_any_shared_change(tmp_p
     commit(repo, ontology)
     prep = await prepare_spec_cycle(params)
     assert prep["detail_scope"] == [] and prep["verify_scope"] == ["auth"]
-    direction(repo, "D-3", "outline_revise", "confirmed")
+    direction(repo, "결정-003", "outline_revise", "confirmed")
     with pytest.raises(OutlineApprovalRequired):
         await prepare_spec_cycle(params)
 
@@ -955,18 +949,18 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     for idx, (fid, req) in enumerate((("auth", 100), ("billing", 200), ("search", 300)), 1):
         task = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(str(repo), "demo", fid, 1, base))
         worktree = Path(task["worktree"])
-        rel = f"demo/spec/features/{idx}-{fid}/REQ-{req}-기본-요구.md"
-        put(worktree, rel, f"---\ntags: [층/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: Outline 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
+        rel = f"demo/spec/기능/{idx}-{fid}/REQ-{req}-기본-요구.md"
+        put(worktree, rel, f"---\ntags: [층/요구사항]\n---\n# REQ-{req}: 검토한 변경\n\n근거: 개요 1장\n- AC-{req}-1: 확인.\n  - Verify: 테스트\n")
         # Force a collision between candidates at the Git merge boundary, not by moving the parent.
         paths = [rel]
         if fid == "auth":
-            collision = "demo/spec/features/3-search/REQ-300-기본-요구.md"
-            put(worktree, collision, "---\ntags: [층/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: Outline 1장\n")
+            collision = "demo/spec/기능/3-search/REQ-300-기본-요구.md"
+            put(worktree, collision, "---\ntags: [층/요구사항]\n---\n# REQ-300: 먼저 병합되는 변경\n\n근거: 개요 1장\n")
             paths.append(collision)
         verified = commit(worktree, *paths)
         candidates.append({"feature": fid, "branch": task["branch"], "verified_commit": verified})
         if fid == "billing":
-            put(worktree, rel, "---\ntags: [층/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: Outline 1장\n")
+            put(worktree, rel, "---\ntags: [층/요구사항]\n---\n# REQ-200: 검증되지 않은 후속 변경\n\n근거: 개요 1장\n")
             commit(worktree, rel)
     params = MergePassedFeaturesInput(str(repo), "demo", 1, candidates, base_commit=base)
     first = await merge_passed_features_activity(params)
@@ -974,7 +968,7 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
     assert first == second and first["merged"] == ["auth"]
     assert first["bases"]["auth"].startswith("sha256:")
     assert "tip moved after verification" in first["conflicts"]["billing"][0].lower()
-    assert first["conflicts"]["search"] == ["demo/spec/features/3-search/REQ-300-기본-요구.md"]
+    assert first["conflicts"]["search"] == ["demo/spec/기능/3-search/REQ-300-기본-요구.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-parse", "HEAD^2") == candidates[0]["verified_commit"]
 
@@ -983,41 +977,41 @@ async def test_exact_sha_merge_reconciles_retry_refuses_moved_tip_and_aborts_rea
 async def test_cycle_records_directory_basis_and_reverifies_changed_documents(
         temporal_env, tmp_path):
     repo = project(tmp_path, ["auth", "search"])
-    requirements = "demo/spec/features/1-auth/REQ-100-기본-요구.md"
-    token = "demo/spec/features/1-auth/기준/기준-1-01-토큰.md"
-    search_req = "demo/spec/features/2-search/REQ-200-기본-요구.md"
-    search_rule = "demo/spec/features/2-search/기준/기준-2-01-오류.md"
+    requirements = "demo/spec/기능/1-auth/REQ-100-기본-요구.md"
+    token = "demo/spec/기능/1-auth/기준/기준-1-01-토큰.md"
+    search_req = "demo/spec/기능/2-search/REQ-200-기본-요구.md"
+    search_rule = "demo/spec/기능/2-search/기준/기준-2-01-오류.md"
     put(repo, token, "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 한 시간입니다.\n")
     put(repo, requirements, (repo / requirements).read_text() + "\n[토큰](기준/기준-1-01-토큰.md)\n")
     put(repo, search_rule, "---\ntags: [층/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유를 담습니다.\n")
     put(repo, search_req, (repo / search_req).read_text() + "\n[오류](기준/기준-2-01-오류.md)\n")
     commit(repo, "demo/spec")
-    direction(repo, "D-3", "outline_approve", "confirmed")
+    direction(repo, "결정-003", "outline_approve", "confirmed")
     assert specs.outline_check(repo / "demo") == []
     harness = CycleHarness(temporal_env, repo, "cycle-documents")
     harness.child.skip_edits.add("search")
     async with harness.worker():
-        first = await harness.cycle(1, outline_approval="D-3")
+        first = await harness.cycle(1, outline_approval="승인-3")
         assert first["merged"] == ["auth", "search"] and first["decision"] == "converged"
         # The basis the merge recorded is the basis preparation computes: nothing to run again.
         harness.child.inputs.clear()
         harness.child.skip_edits.add("auth")
-        second = await harness.cycle(2, outline_approval="D-3")
+        second = await harness.cycle(2, outline_approval="승인-3")
         assert not harness.child.inputs and second["decision"] == "converged"
 
         put(repo, token, "---\ntags: [층/기준]\n---\n# 기준-1-01: 토큰\n\n만료 시간은 두 시간입니다.\n")
         commit(repo, token)
-        prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "D-3"))
+        prep = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 3, "승인-3"))
         assert prep["changed_features"] == ["auth"] and prep["valid_passed_features"] == ["search"]
-        third = await harness.cycle(3, outline_approval="D-3")
+        third = await harness.cycle(3, outline_approval="승인-3")
         assert [p.feature for p in harness.child.inputs] == ["auth"] and third["merged"] == ["auth"]
 
         harness.child.inputs.clear()
         put(repo, search_rule, "---\ntags: [층/기준]\n---\n# 기준-2-01: 오류\n\n오류에는 이유와 다음 행동을 담습니다.\n")
         commit(repo, search_rule)
-        prep4 = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 4, "D-3"))
+        prep4 = await prepare_spec_cycle(PrepareCycleInput(str(repo), "demo", 4, "승인-3"))
         assert prep4["changed_features"] == ["search"] and prep4["valid_passed_features"] == ["auth"]
-        fourth = await harness.cycle(4, outline_approval="D-3")
+        fourth = await harness.cycle(4, outline_approval="승인-3")
     assert [p.feature for p in harness.child.inputs] == ["search"] and fourth["merged"] == ["search"] and fourth["gate"]["ready"]
 
 
@@ -1025,8 +1019,8 @@ def test_scope_edits_reach_the_feature_that_owns_the_path():
     def edit(path: str) -> dict:
         return {"path": path, "start": 1, "end": 1, "issue": "수정"}
 
-    paths = ["spec/features/1-auth/1-auth.md", "spec/features/2-search/REQ-200-기본-요구.md",
-             "spec/features/2-search/기준/기준-2-01-rank.md", "spec/features/3-search-more/3-search-more.md", "spec/Outline.md"]
+    paths = ["spec/기능/1-auth/1-auth.md", "spec/기능/2-search/REQ-200-기본-요구.md",
+             "spec/기능/2-search/기준/기준-2-01-rank.md", "spec/기능/3-search-more/3-search-more.md", "spec/개요.md"]
     scope = {"mode": "focused", "base_commit": "0" * 40, "edits": [edit(path) for path in paths],
              "verify": {"auth": "확인", "billing": "확인"}}
     assert [e["path"] for e in _project_child_scope(scope, "auth")["edits"]] == paths[:1]

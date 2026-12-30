@@ -23,11 +23,11 @@ CODE = f"{COMPONENT}/code.py"
 NEIGHBOR = f"{COMPONENT}/neighbor.py"
 LOCATOR = {"path": DOC, "section": "Search"}
 SPEC_REPO = "devRestain/SpecHub"
-FEATURE_DOC_PATH = "spec/features/1-search/1-search.md"
-REQ_PATH = "spec/features/1-search/REQ-10-Search.md"
+FEATURE_DOC_PATH = "spec/기능/1-search/1-search.md"
+REQ_PATH = "spec/기능/1-search/REQ-10-Search.md"
 MAIN_DOC = "# Demo\n\n## Search\n\nSearch is case insensitive.\n\n## Other\n\nDo not change this section.\n"
 AC = "- AC-10-1: Search is case insensitive.\n  - Verify: Search for HELLO and find hello.\n"
-REQ_BODY = f"근거: Outline 1장\n\n{AC}"
+REQ_BODY = f"근거: 개요 1장\n\n{AC}"
 REQ = req_doc("REQ-10", "Search", REQ_BODY)
 
 
@@ -92,7 +92,7 @@ def slice_case(tmp_path):
     base = commit(target_repo, {DOC: MAIN_DOC, CODE: "# Base", NEIGHBOR: "# Preserve"})
     git(target_repo, "update-ref", "refs/heads/main", base)
     files = {
-        "demo/spec/Outline.md": OUTLINE_MD,
+        "demo/spec/개요.md": OUTLINE_MD,
         "demo/spec/용어.md": TERMS,
         f"demo/{FEATURE_DOC_PATH}": feature_index("specs"),
         f"demo/{REQ_PATH}": REQ,
@@ -101,7 +101,7 @@ def slice_case(tmp_path):
     snapshot = {"repo": "devRestain/AgentFabric", "branch": "main", "commit": base,
                 "features": {"search": {"authority": "target", "locator": LOCATOR},
                              "neighbor": {"authority": "target", "locator": {"path": NEIGHBOR}}}}
-    plan = {"slice_id": "D-1", "source": {"repo": snapshot["repo"], "component_root": COMPONENT, "commit": base,
+    plan = {"slice_id": "결정-001", "source": {"repo": snapshot["repo"], "component_root": COMPONENT, "commit": base,
                                            "read_roots": []},
             "edited_features": ["search"], "verify_only_features": ["neighbor"], "transfers": {"search": "specs"},
             "target_paths": [DOC, TRACE, CODE], "change": [], "preserve": [], "exclude": []}
@@ -256,18 +256,18 @@ async def test_mechanical_node_and_exact_head(slice_case, monkeypatch):
 def test_receipt_binds_slice_to_original_base_and_full_ac_verify(slice_case):
     _, _, target, context = slice_case
     handoff = context["slice"]
-    binding = {"scope_ref": "D-1", "plan": handoff["plan"], "specs_commit": context["pin"].removeprefix("Specs@"),
+    binding = {"scope_ref": "결정-001", "plan": handoff["plan"], "specs_commit": context["pin"].removeprefix("Specs@"),
                "criteria": {cid.upper(): row for cid, row in context["criteria"].items()}}
-    resolution = {"method_inputs": {"scope_ref": "D-1", "slice": binding}, "target": target, "project": "demo",
+    resolution = {"method_inputs": {"scope_ref": "결정-001", "slice": binding}, "target": target, "project": "demo",
                   "specs_repo": handoff["specs_repo"], "authority_snapshot": handoff["authority_snapshot"],
                   "specs_approval": handoff["specs_approval"], "input_pins": {
                       "specs": {"ref": context["pin"]}, "target": {"commit": handoff["base_commit"]}}}
-    spec = {"constraints": '{"scope_ref":"D-1","change_level":"detail"}', "acceptance_criteria": [
+    spec = {"constraints": '{"scope_ref":"결정-001","change_level":"detail"}', "acceptance_criteria": [
         {"criterion_id": "ac-10-1", "description": acceptance.description(context["criteria"]["ac-10-1"])}]}
     actual = work_activities._spec_context(resolution, spec, ["ac-10-1"])
     assert actual["slice"] == handoff
     assert actual["criteria"] == context["criteria"]
-    resolution["method_inputs"]["scope_ref"] = "D-2"
+    resolution["method_inputs"]["scope_ref"] = "결정-002"
     with pytest.raises(ValueError, match="matching resolved scope_ref"):
         work_activities._spec_context(resolution, spec, ["ac-10-1"])
 
@@ -315,9 +315,9 @@ def test_compiler_inserts_aggregate_before_manager_check_and_requires_exact_path
 
 def test_only_validated_target_features_can_be_empty():
     base_files = [
-        ("Outline.md", OUTLINE_MD.encode()),
+        ("개요.md", OUTLINE_MD.encode()),
         ("용어.md", TERMS.encode()),
-        ("features/1-search/1-search.md", feature_index("target", with_req=False).encode()),
+        ("기능/1-search/1-search.md", feature_index("target", with_req=False).encode()),
     ]
     assert acceptance.parse_acceptance(base_files) == {}
     assert lanes._requirements(acceptance.acceptance_sources(base_files)) == []
@@ -327,13 +327,13 @@ def test_only_validated_target_features_can_be_empty():
         "# 1. search\n\nSearch behavior needs detailing.\n"
     ).encode()
     with pytest.raises(ValueError, match="Target locator"):
-        acceptance.parse_acceptance([base_files[0], base_files[1], ("features/1-search/1-search.md", no_locator)])
+        acceptance.parse_acceptance([base_files[0], base_files[1], ("기능/1-search/1-search.md", no_locator)])
     # A malformed AC inside a REQ file is still rejected.
     with_bad_req = [
         base_files[0],
         base_files[1],
-        ("features/1-search/1-search.md", feature_index("target", with_req=True).encode()),
-        ("features/1-search/REQ-10-Search.md", (REQ + "- AC-10-2 missing colon\n").encode()),
+        ("기능/1-search/1-search.md", feature_index("target", with_req=True).encode()),
+        ("기능/1-search/REQ-10-Search.md", (REQ + "- AC-10-2 missing colon\n").encode()),
     ]
     with pytest.raises(ValueError, match="malformed AC"):
         acceptance.parse_acceptance(with_bad_req)

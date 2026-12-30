@@ -71,9 +71,9 @@ def _parse_spec_path(
                 return value, fid
             raise ValueError(f"edit.path names an unknown feature directory: {value!r}")
     raise ValueError(
-        "edit.path must be spec/Outline.md, spec/용어.md, spec/외부-규칙.md, "
-        "spec/features/<n>-<이름>/<n>-<이름>.md, spec/features/<n>-<이름>/REQ-<m>-<이름>.md "
-        f"or spec/features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md: {value!r}"
+        "edit.path must be spec/개요.md, spec/용어.md, spec/외부-규칙.md, "
+        "spec/기능/<n>-<이름>/<n>-<이름>.md, spec/기능/<n>-<이름>/REQ-<m>-<이름>.md "
+        f"or spec/기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md: {value!r}"
     )
 
 

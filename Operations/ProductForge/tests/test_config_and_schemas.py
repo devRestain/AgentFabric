@@ -142,27 +142,27 @@ def test_v2_schema_validation_all_nodes() -> None:
         "outline",
         {
             "summary": "개요와 기능 지도를 작성했습니다.",
-            "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/1-search/REQ-1-검색.md"],
+            "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/1-search/REQ-1-검색.md"],
             "needs_human": False,
             "questions": [],
             "directives_applied": [
-                {"directive": "D-1/D1", "applied": True, "note": "검색 기능 추가"}
+                {"directive": "결정-001/D1", "applied": True, "note": "검색 기능 추가"}
             ],
             "proposals": ["인증 기능 분리 제안"],
         },
-    )["directives_applied"][0]["directive"] == "D-1/D1"
+    )["directives_applied"][0]["directive"] == "결정-001/D1"
 
     assert validate_node_result(
         "outline-fix",
         {
             "summary": "개요 점검 오류를 수정했습니다.",
-            "files": ["demo/spec/Outline.md"],
+            "files": ["demo/spec/개요.md"],
             "needs_human": False,
             "questions": [],
             "directives_applied": [],
             "proposals": [],
         },
-    )["files"] == ["demo/spec/Outline.md"]
+    )["files"] == ["demo/spec/개요.md"]
 
     assert validate_node_result(
         "detail",
@@ -171,7 +171,7 @@ def test_v2_schema_validation_all_nodes() -> None:
             "needs_human": False,
             "questions": [],
             "outline_proposals": ["공유 에러 코드 표 확장 필요"],
-            "adjustments": [{"directive": "D-3/D1", "status": "not_needed", "reason": "이미 반영됨"}],
+            "adjustments": [{"directive": "결정-003/D1", "status": "not_needed", "reason": "이미 반영됨"}],
             "findings_status": [
                 {"feature": "search", "requirement": "REQ-100", "status": "applied", "note": "수정"}
             ],
@@ -323,15 +323,16 @@ def test_v2_schema_validation_all_nodes() -> None:
 def test_v2_writer_scope_validation(tmp_path: Path) -> None:
     wt = tmp_path / "wt"
     write_spec(wt / "demo", spec_tree({"search": (1, 9, "# REQ-1: 검색\n"), "auth": (10, 19, "# REQ-10: 인증\n")}))
-    (wt / "demo" / "questions").mkdir(parents=True)
-    (wt / "demo" / "questions" / "Q-1.md").write_text("q\n", encoding="utf-8")
+    from record_tree import open_question
+
+    story = open_question(wt / "demo")
 
     res_file = tmp_path / "res.json"
 
     # outline may write spec/** only.
     res_file.write_text(json.dumps({
         "summary": "개요를 작성했습니다.",
-        "files": ["demo/spec/Outline.md", "demo/spec/용어.md", "demo/spec/features/1-search/REQ-1-검색.md"],
+        "files": ["demo/spec/개요.md", "demo/spec/용어.md", "demo/spec/기능/1-search/REQ-1-검색.md"],
         "needs_human": False,
         "questions": [],
         "directives_applied": [],
@@ -342,7 +343,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
 
     res_file.write_text(json.dumps({
         "summary": "잘못된 경로입니다.",
-        "files": ["demo/questions/Q-1.md"],
+        "files": [story.relative_to(wt).as_posix()],
         "needs_human": False,
         "questions": [],
         "directives_applied": [],
@@ -357,7 +358,7 @@ def test_v2_writer_scope_validation(tmp_path: Path) -> None:
         assert "files" not in NODE_SCHEMAS[node]["properties"]
         res_file.write_text(json.dumps({
             "summary": "범위를 선언했습니다.",
-            "files": ["demo/spec/features/1-search/REQ-1-검색.md"],
+            "files": ["demo/spec/기능/1-search/REQ-1-검색.md"],
             "issues": [],
             "needs_human": False,
             "questions": [],
@@ -414,10 +415,10 @@ def test_find_fix_issue_ids_are_unique_and_status_is_required() -> None:
 def test_detail_adjustment_and_findings_status_enums() -> None:
     base = {"summary": "작성했습니다.", "needs_human": False, "questions": [], "outline_proposals": []}
     for status in ("applied", "not_needed", "not_applied"):
-        validate_node_result("detail", {**base, "adjustments": [{"directive": "D-3/D1", "status": status, "reason": "사유"}]})
+        validate_node_result("detail", {**base, "adjustments": [{"directive": "결정-003/D1", "status": status, "reason": "사유"}]})
     for bad in ({"directive": "D-3", "status": "applied", "reason": "x"},
-                {"directive": "D-3/D1", "status": "done", "reason": "x"},
-                {"directive": "D-3/D1", "status": "applied", "reason": ""}):
+                {"directive": "결정-003/D1", "status": "done", "reason": "x"},
+                {"directive": "결정-003/D1", "status": "applied", "reason": ""}):
         with pytest.raises(ValueError, match="Schema validation failed"):
             validate_node_result("detail", {**base, "adjustments": [bad]})
     for status in ("applied", "already_resolved", "obsolete", "deferred"):

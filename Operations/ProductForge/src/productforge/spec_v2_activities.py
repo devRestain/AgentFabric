@@ -14,7 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from operationkit.canonical import canonical
-from productforge import integration_plan, slice_plan as slices, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_layout, spec_references, spec_scope
+from productforge import records, integration_plan, slice_plan as slices, source_pin, spec_admission, spec_boundary, spec_graph, spec_graph_inputs, spec_layout, spec_references, spec_scope
 from productforge import terms as project_terms
 from productforge.work_records import publish_json
 from productforge.config import repo_root
@@ -131,80 +131,34 @@ def _normalize_questions(
     return normalized
 
 
-def _resolve_brief_text(worktree: Path, project: str, brief: str) -> str:
-    if brief:
-        brief_path = Path(brief)
-        if not brief_path.is_file():
-            raise FileNotFoundError(f"Brief file does not exist: {brief_path}")
-        return brief_path.read_text(encoding="utf-8")
-    default_brief = worktree / project / "brief.md"
-    if default_brief.is_file():
-        return default_brief.read_text(encoding="utf-8")
-    return ""
+def _intake_context(worktree: Path, project: str) -> str:
+    project_dir = worktree / project
+    data = records.Records.from_dir(project_dir)
+    if any(row.kind == "개요 전체" for row in data.approvals):
+        return ""
+    story = data.stories.get(records.INTAKE)
+    return story.authored if story else ""
 
 
-def _format_directions_context(
-    project_dir: Path,
-    direction_ids: list[str],
-    *,
-    expected_kind: str,
-    expected_status: str | None = None,
-) -> str:
-    if not direction_ids:
-        return "(none)"
-    specs = _load_specs_module()
-    all_dirs = {str(item["id"]): item for item in specs.parse_directions(project_dir)}
-    sections: list[str] = []
-    for d_id in direction_ids:
-        item = all_dirs.get(d_id)
-        if item is None:
-            raise ValueError(f"Direction {d_id!r} not found in {project_dir / 'directions'}")
-        if item.get("kind") != expected_kind:
-            raise ValueError(
-                f"Direction {d_id!r} has kind {item.get('kind')!r}, expected {expected_kind!r}"
-            )
-        if expected_status is not None and item.get("status") != expected_status:
-            raise ValueError(f"Direction {d_id!r} must be {expected_status!r}")
-        directives = list(item.get("directives", []))
-        lines = [
-            f"### {d_id} (status: {item.get('status')})",
-            "User words:",
-            str(item.get("user_words", "")).strip(),
-            "Directives:",
-        ]
-        for idx, raw_directive in enumerate(directives, start=1):
-            raw_str = str(raw_directive).strip()
-            match = re.match(r"^(D[1-9][0-9]*):\s*(.*)$", raw_str)
-            if match:
-                q_id = f"{d_id}/{match.group(1)}"
-                body_text = match.group(2).strip()
-            else:
-                q_id = f"{d_id}/D{idx}"
-                body_text = raw_str
-            lines.append(f"- {q_id}: {body_text}")
-        sections.append("\n".join(lines))
-    return "\n\n".join(sections)
+def _format_directions_context(project_dir: Path, direction_ids: list[str], *, expected_kind: str,
+                               expected_status: str | None = None) -> str:
+    data = records.Records.from_dir(project_dir)
+    rows = {item["id"]: item for item in data.work_items()}
+    for sid in direction_ids:
+        row = rows.get(sid)
+        if not row or row["kind"] != expected_kind or (expected_status and row["status"] != expected_status):
+            raise ValueError(f"{sid}: 이 작업에서 반영할 결정 이야기가 아닙니다.")
+    sections = []
+    for sid in direction_ids:
+        story = data.stories[sid]
+        reports = "\n".join(f"- {sid}/D{number}: {task}" for number, task in story.tasks.items())
+        sections.append(f"{story.authored}\nReport these items:\n{reports}")
+    return "\n\n".join(sections) or "(없음)"
 
 
 def _format_decisions_context(project_dir: Path) -> str:
-    """Accepted owner answers, so a resumed node applies them instead of asking again."""
-    if not (project_dir / "decisions").is_dir():
-        return "(none)"
-    specs = _load_specs_module()
-    questions = {str(item["id"]): item for item in specs.parse_questions(project_dir)}
-    sections: list[str] = []
-    for decision in specs.parse_decisions(project_dir):
-        if decision["status"] != "accepted":
-            continue
-        question = questions[str(decision["source_question"])]
-        sections.append(
-            f"### {decision['id']} (`{project_dir.name}/decisions/{decision['id']}.md`, "
-            f"answers {question['id']}, {question['requirement']})\n"
-            f"Question: {question['text']}\n"
-            f"Owner answer: {question['answer'] or '(see the decision record)'}\n"
-            f"Decision: {decision['text']}"
-        )
-    return "\n\n".join(sections) or "(none)"
+    data = records.Records.from_dir(project_dir)
+    return "\n\n".join(story.authored for story in data.valid() + data.waiting()) or "(없음)"
 
 
 def _extract_feature_from_path(
@@ -250,9 +204,18 @@ async def _diff_changed_features(
             _extract_feature_from_path(project, rel, layout=head_layout)
             or _extract_feature_from_path(project, rel, layout=base_layout)
         )
-        if fid is not None:
+        if fid is not None and not await _only_decision_list(worktree, project, rel, base_commit, head):
             features.add(fid)
     return sorted(features)
+
+
+async def _only_decision_list(worktree: Path, project: str, path: str, before: str, after: str = "") -> bool:
+    """Whether only the generated decision list of a feature document differs; no `after` reads the folder."""
+    name = path.removeprefix(f"{project}/spec/")
+    old = await _git_blob(worktree, before, path)
+    file = worktree / path
+    new = await _git_blob(worktree, after, path) if after else file.read_bytes() if file.is_file() else None
+    return name != path and None not in (old, new) and records.authored_spec(name, old) == records.authored_spec(name, new)
 
 
 def feature_worktree_path(
@@ -301,7 +264,7 @@ def _group_scope_edits(
         fid = _extract_feature_from_path(project, rel_path, layout=layout)
         if features_only and fid is None:
             raise ValueError(
-                f"Scoped cycle edits must target feature files under spec/features/<n>-<이름>/, got {edit['path']!r}"
+                f"Scoped cycle edits must target feature files under spec/기능/<n>-<이름>/, got {edit['path']!r}"
             )
         by_rel.setdefault(rel_path, []).append(dict(edit))
         if fid is not None:
@@ -599,7 +562,7 @@ async def commit_v2_spec_changes(
     before = dict(await asyncio.to_thread(spec_admission.project_spec_files, tree))
     after = dict(_load_specs_module()._snapshot(wt / project)) if not discard else before
     if locked and after.get(spec_layout.OUTLINE_PATH) != locked["outline"]:
-        raise ValueError("승인된 Outline은 작업에서 바꿀 수 없습니다. 바뀐 파일: spec/Outline.md")
+        raise ValueError("승인된 Outline은 작업에서 바꿀 수 없습니다. 바뀐 파일: spec/개요.md")
 
     if discard:
         if not norm_scope:
@@ -649,15 +612,12 @@ async def commit_v2_spec_changes(
 
 
 def _is_allowed_record_path(project: str, rel_path: str) -> bool:
-    if rel_path == f"{project}/STATUS.md":
-        return True
-    allowed_dirs = (
-        f"{project}/directions/",
-        f"{project}/cycles/",
-        f"{project}/questions/",
-        f"{project}/decisions/",
-    )
-    return any(rel_path.startswith(prefix) for prefix in allowed_dirs)
+    prefix = f"{project}/"
+    if not rel_path.startswith(prefix):
+        return False
+    path = rel_path.removeprefix(prefix)
+    return (path == records.STATUS_PATH or re.fullmatch(r"cycles/C-[1-9][0-9]*\.md", path) is not None
+            or path.startswith(f"{records.DIRECTORY}/") and records.STORY_FILE.fullmatch(Path(path).name) is not None)
 
 
 async def commit_v2_record_changes(
@@ -667,7 +627,7 @@ async def commit_v2_record_changes(
     label: str,
     round_num: int,
 ) -> dict[str, Any]:
-    """Commit only non-`spec/` records (`cycles/`, `directions/`, `questions/`, `decisions/`, `STATUS.md`)."""
+    """Commit only non-`spec/` records (`cycles/`, `결정/`, `현재-상태.md`)."""
     validate_project_id(project)
     wt = Path(worktree)
     if not wt.is_dir():
@@ -677,7 +637,8 @@ async def commit_v2_record_changes(
     if code != 0:
         raise RuntimeError(f"git status failed in {wt}: {_decode(err)}")
     changed_paths = _parse_porcelain_z(status_raw)
-    disallowed = [p for p in changed_paths if not _is_allowed_record_path(project, p)]
+    disallowed = [p for p in changed_paths if not _is_allowed_record_path(project, p)
+                  and not await _only_decision_list(wt, project, p, "HEAD")]
     if disallowed:
         raise RuntimeError(
             f"Record commit for {project} found disallowed modified paths "
@@ -748,12 +709,12 @@ _OUTLINE_AUTHORING_RULES = "Follow the bound `pf-spec-author` and `pf-spec-graph
 
 def _outline_format_rules(project: str) -> str:
     """Mechanical rules of the four-level specification tree."""
-    return f"""- Allowed paths under `{project}/spec/`: `Outline.md`, `용어.md`, `외부-규칙.md`, `features/<n>-<이름>/<n>-<이름>.md`, `features/<n>-<이름>/REQ-<m>-<이름>.md`, and `features/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md`. All names use NFC Hangul, ASCII letters, digits and hyphens.
-- Start each Markdown file with YAML front matter carrying its layer tag (`tags: [층/outline]`, `[층/용어]`, `[층/외부-규칙]`, `[층/기능]`, `[층/요구사항]`, `[층/기준]`), followed by `# <제목>`. Feature documents also carry `id: <kebab-case>`, `reqs: REQ-<lo>..REQ-<hi>`, and for slices `authority: specs|target`.
-- `Outline.md` holds: opening sentences, `## 한눈에 보기` (Mermaid flowchart), `## 기능` table (`기능 | 하는 일 | 위치`, linked `[n. 이름](features/n-이름/n-이름.md)`), numbered chapters (`## 1. …`) naming features as `기능 n` (with `### 소유자가 정하는 것: …` and `### 문제가 생기면` as needed), `## 이번 버전의 범위`, and `## 더 읽을거리` (linking `용어.md` and `외부-규칙.md` if present). Never link `REQ-*` or `기준-*` from `Outline.md`.
-- Every `기능 n` named in `Outline.md` must exist in the `## 기능` table, every feature in the table must be named in at least one numbered chapter, and every table link must open. Missing feature documents are created automatically by code at commit time.
+    return f"""- Allowed paths under `{project}/spec/`: `개요.md`, `용어.md`, `외부-규칙.md`, `기능/<n>-<이름>/<n>-<이름>.md`, `기능/<n>-<이름>/REQ-<m>-<이름>.md`, and `기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md`. All names use NFC Hangul, ASCII letters, digits and hyphens.
+- Start each Markdown file with YAML front matter carrying its layer tag (`tags: [층/개요]`, `[층/용어]`, `[층/외부-규칙]`, `[층/기능]`, `[층/요구사항]`, `[층/기준]`), followed by `# <제목>`. Feature documents also carry `id: <kebab-case>`, `reqs: REQ-<lo>..REQ-<hi>`, and for slices `authority: specs|target`.
+- `개요.md` holds: opening sentences, `## 한눈에 보기` (Mermaid flowchart), `## 기능` table (`기능 | 하는 일 | 위치`, linked `[n. 이름](기능/n-이름/n-이름.md)`), numbered chapters (`## 1. …`) naming features as `기능 n` (with `### 소유자가 정하는 것: …` and `### 문제가 생기면` as needed), `## 이번 버전의 범위`, and `## 더 읽을거리` (linking `용어.md` and `외부-규칙.md` if present). Never link `REQ-*` or `기준-*` from `개요.md`.
+- Every `기능 n` named in `개요.md` must exist in the `## 기능` table, every feature in the table must be named in at least one numbered chapter, and every table link must open. Missing feature documents are created automatically by code at commit time.
 - `용어.md`: at most 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` (first two cells non-empty; no duplicate word or code name), then `## 헷갈리기 쉬운 말`.
-- Reach every file from `Outline.md` through relative links within `spec/`. Each `REQ-<m>-<이름>.md` has `# REQ-<m>: <제목>` inside its feature's `reqs` band and a `근거: Outline <k>장` line.
+- Reach every file from `개요.md` through relative links within `spec/`. Each `REQ-<m>-<이름>.md` has `# REQ-<m>: <제목>` inside its feature's `reqs` band and a `근거: 개요 <k>장` line.
 """
 
 
@@ -800,7 +761,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method (`{s
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
 - In `{worktree}`, edit ONLY the exact paths and 1-based inclusive line ranges (`start`..`end`, relative to `scope.base_commit` `{base_commit}`) listed in the Scoped Edit Plan below.
 - Preserve EVERY unplanned file, section, untouched line, and existing CR/LF line ending verbatim. Do NOT touch unplanned files.
-- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside the planned paths under `{project}/spec/`.
+- NEVER write files under `{project}/결정/`, `{project}/cycles/`, `{project}/현재-상태.md`, or anywhere outside the planned paths under `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 - Any edit outside the exact planned spans (or any symlink/mode change) is mechanically rejected before commit.
 
@@ -811,7 +772,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method (`{s
 
 ## Reference Format Rules (for edited spans only)
 {format_rules}
-- Cite ADRs (`ADR-<n>`) and questions (`Q-<n>`) by ID as plain text only; all relative Markdown links must stay strictly inside `spec/`.
+- Use `결정-<nnn>` for decision citations. A decision link may go to its story under `결정/`.
 {failures_section}
 ## Confirmed Outline Revision Directions (report per-directive application)
 {directions_text}
@@ -830,7 +791,7 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method (`{s
 {schema}
 ```
 
-- List ONLY the planned file(s) you actually edited in `"files"` relative to the worktree (e.g. `"{project}/spec/Outline.md"`).
+- List ONLY the planned file(s) you actually edited in `"files"` relative to the worktree (e.g. `"{project}/spec/개요.md"`).
 - Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas (including changes needed outside the pinned spans) in `"proposals"` (empty list if none).
 {sources_rule}- {summary_rule}
@@ -846,8 +807,8 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
 - Worktree: `{worktree}`
 - Project: `{project}`
 - Do NOT run git commands, do NOT launch subagents or extra terminals.
-- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/Outline.md`, `spec/용어.md`, `spec/외부-규칙.md`, `spec/features/<n>-<이름>/`).
-- NEVER write files under `{project}/questions/`, `{project}/decisions/`, `{project}/directions/`, `{project}/cycles/`, `{project}/STATUS.md`, or anywhere outside `{project}/spec/`.
+- In `{worktree}`, edit ONLY files under `{worktree}/{project}/spec/` (`spec/개요.md`, `spec/용어.md`, `spec/외부-규칙.md`, `spec/기능/<n>-<이름>/`).
+- NEVER write files under `{project}/결정/`, `{project}/cycles/`, `{project}/현재-상태.md`, or anywhere outside `{project}/spec/`.
 - The ONLY file you may write outside `{worktree}/{project}/spec/` is the JSON result file at `{result_path}`.
 
 ## Language and Spec Format Rules
@@ -864,14 +825,14 @@ You are acting as `spec_draft_full` in ProductForge's `spec_outline` method.
 {decisions_text}
 {source_section}{evidence_requests}
 ## Deliverables
-1. Write or revise `Outline.md`, `용어.md`, `외부-규칙.md` (when external contracts are admitted), and the affected feature documents under `{worktree}/{project}/spec/`. Preserve existing detail.
+1. Write or revise `개요.md`, `용어.md`, `외부-규칙.md` (when external contracts are admitted), and the affected feature documents under `{worktree}/{project}/spec/`. Preserve existing detail.
 2. Write ONLY ONE valid JSON object (no markdown fences, no commentary) to `{result_path}` matching this exact JSON Schema:
 
 ```json
 {schema}
 ```
 
-- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/Outline.md"`).
+- List every written file in `"files"` relative to the worktree (e.g. `"{project}/spec/개요.md"`).
 - Report each directive from the confirmed directions in `"directives_applied"` (`directive`, `applied`, `note`).
 - Put any non-blocking design proposals or follow-up ideas in `"proposals"` (empty list if none).
 {sources_rule}- {summary_rule}
@@ -1059,7 +1020,7 @@ async def run_outline(
         publish_json(marker, canonical({"head": expected_head, "scope": scope, "plan": slice_plan, "source": source}))
     else:
         source, snapshot = await _pinned_source(params.source, project=project, root=resolved_root)
-    brief_text = _resolve_brief_text(worktree, project, params.brief)
+    brief_text = _intake_context(worktree, project)
     directions_text = _format_directions_context(
         project_dir, list(params.directions), expected_kind="outline_revise", expected_status="confirmed"
     )
@@ -1075,7 +1036,7 @@ async def run_outline(
             + "\n"
         )
 
-    brief_section = brief_text if brief_text else "(no brief.md; preserve and revise the existing outline)"
+    brief_section = brief_text if brief_text else "(No intake story for this Outline turn.)"
     sources_rule = (
         '- In optional `"sources"`, report every pinned file used, grouped by feature ID, as repository-relative paths.\n'
         if source else ""
@@ -1114,7 +1075,7 @@ async def run_outline(
         prompt += "\n## Admitted external contracts (read-only)\n" + "\n".join(
             f"- `{id}`: `{path}`" for id, path in sorted(staged.items()))
         if not slice_plan:
-            prompt += f"\nRecord the rules this spec uses in `{spec_layout.EXTERNAL_PATH}` and link it from `Outline.md`.\n"
+            prompt += f"\nRecord the rules this spec uses in `{spec_layout.EXTERNAL_PATH}` and link it from `개요.md`.\n"
 
     investigations = []
     if slice_plan:
@@ -1205,15 +1166,15 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
     worktree = Path(params.worktree)
     try:
         if params.commit and not params.draft:
-            files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, params.commit)
+            files, story_files = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, params.commit)
         else:
             files = dict(specs._snapshot(worktree / project))
-            adrs = spec_graph_inputs.decisions(worktree / project)
+            story_files = spec_graph_inputs.stories(worktree / project)
         failures = specs._outline_failures(list(files.items()))
         if params.base_commit:
             before, _ = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, params.base_commit)
             failures.extend(project_terms.added_failures(before, files))
-        graph = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project, params.contract_references)
+        graph = await asyncio.to_thread(spec_graph_inputs.inputs, files, story_files, project, params.contract_references)
         problems, notes = graph.check()
         layout = None
         try:
@@ -1241,8 +1202,8 @@ async def outline_check_activity(params: OutlineCheckInput) -> dict[str, Any]:
         approval = await asyncio.to_thread(spec_admission.approved_outline, tree) if tree else None
         if tree and page is not None and (not approval or page != approval["outline"]):
             try:
-                records = [name for name in tree.files if name.startswith(("directions/", "decisions/", "questions/", "cycles/"))]
-                known = specs.record_ids(records, files.values(), [raw for _, _, raw in tree.records("cycles", "C")])
+                names = [name for name in tree.files if name.startswith((f"{records.DIRECTORY}/", "cycles/"))]
+                known = specs.record_ids(names, files.values(), [raw for _, _, raw in tree.records("cycles", "C")])
                 failures.extend(await asyncio.to_thread(specs.owner_page_failures, page, known, files=files))
             except RuntimeError as error:
                 if activity.in_activity():
@@ -1281,12 +1242,12 @@ async def commit_v2_spec_activity(params: CommitV2SpecInput) -> dict[str, Any]:
 async def mark_directions_applied_activity(params: MarkDirectionsInput) -> dict[str, Any]:
     """Mark consumed directions and their replaced queued records in one step."""
     project_dir = Path(params.worktree) / validate_project_id(params.project)
-    return {"updated": _load_specs_module().update_direction_statuses(project_dir, params.directions, params.status)}
+    return {"updated": records.apply_work_items(project_dir, params.directions)}
 
 
 @activity.defn(name="v2_render_status")
 async def render_status_activity(params: RenderStatusInput) -> dict[str, Any]:
-    """Regenerate and write `<project>/STATUS.md` via `status.render`."""
+    """Regenerate and write `<project>/현재-상태.md` via `status.render`."""
     project = validate_project_id(params.project)
     project_dir = Path(params.worktree) / project
     status_mod = _load_status_module()
@@ -1299,10 +1260,10 @@ async def render_status_activity(params: RenderStatusInput) -> dict[str, Any]:
             **({"authority_snapshot": params.authority_snapshot} if params.authority_snapshot is not None else {}),
         )
     )
-    status_path = project_dir / "STATUS.md"
+    status_path = project_dir / records.STATUS_PATH
     status_path.parent.mkdir(parents=True, exist_ok=True)
     status_path.write_text(rendered, encoding="utf-8")
-    return {"path": f"{project}/STATUS.md", "bytes": len(rendered.encode("utf-8"))}
+    return {"path": f"{project}/현재-상태.md", "bytes": len(rendered.encode("utf-8"))}
 
 
 @activity.defn(name="v2_commit_records")
@@ -1323,7 +1284,8 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, 
             diff, paths, _ = await _run_git(wt, "--no-replace-objects", "diff", "--name-only", "-z", parent, head, "--")
             changed = sorted(part.decode("utf-8") for part in paths.split(b"\0") if part)
             if code or diff or _decode(history) != expected or record not in changed or not all(
-                _is_allowed_record_path(project, path) for path in changed
+                [_is_allowed_record_path(project, path) or await _only_decision_list(wt, project, path, parent, head)
+                 for path in changed]
             ):
                 _fail_fast(ValueError("Integration HEAD moved before committing the managed Cycle records"))
             await _require_clean(wt)
@@ -1337,6 +1299,8 @@ async def commit_v2_records_activity(params: CommitV2RecordsInput) -> dict[str, 
                                       "-m", f"{project}: unmergeable Outline draft r{params.round}", "--", f"{project}/spec/")
         if code:
             _fail_fast(ValueError(f"Outline 초안을 따로 보관하지 못했습니다: {_decode(err)}"))
+    if params.label == "cycle-records":
+        await asyncio.to_thread(records.refresh_feature_lists, Path(params.worktree) / validate_project_id(params.project))
     return await commit_v2_record_changes(
         params.worktree,
         params.project,
@@ -1363,11 +1327,6 @@ async def _introduced_at(worktree: Path, base: str, path: str) -> str:
 async def _git_blob(worktree: Path, commit: str, path: str) -> bytes | None:
     code, out, _ = await _run_git(worktree, "cat-file", "blob", f"{commit}:{path}")
     return None if code else out
-
-
-async def _blob_id(worktree: Path, commit: str, path: str) -> str:
-    code, out, _ = await _run_git(worktree, "rev-parse", "--verify", f"{commit}:{path}")
-    return "" if code else _decode(out)
 
 
 async def _spec_digest_at(worktree: Path, project: str, commit: str) -> str:
@@ -1513,7 +1472,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             await _require_clean(wt, project)
         else:
             await _require_clean(wt, *(f"{project}/{name}" for name in (
-                "spec", "brief.md", "directions", "decisions", "questions", "cycles",
+                "spec", records.DIRECTORY, "cycles",
             )))
         base_commit = await head_commit(wt)
         specs = _load_specs_module()
@@ -1545,15 +1504,22 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             _, edit_issues_by_feature = _group_scope_edits(project, scope, features_only=True, layout=layout)
             await _verify_scope_base_and_ranges(wt, project, scope, layout=layout)
 
-        directions = list(specs.parse_directions(project_dir))
         tree = await asyncio.to_thread(spec_admission._ProjectTree, wt, project, base_commit)
+        owner_records = records.Records.from_tree(tree)
+        directions = owner_records.work_items()
+        if slice_plan:
+            original = spec_admission._ProjectTree(wt, project, params.slice_admission_commit)
+            admitted = slices.select_plan(spec_admission.project_directions(original), params.scope_ref, stage="cycle")
+            current = slices.select_plan(directions, params.scope_ref, stage="cycle")
+            if admitted["slice_plan"] != slice_plan or current["digest"] != admitted["digest"]:
+                raise ValueError("Slice Cycle does not match its admitted story and plan")
         approval = await asyncio.to_thread(spec_admission.require_approved_outline, tree)
         if approval["id"] != params.outline_approval:
             raise spec_admission.OutlineApprovalRequired(
                 f"이 사이클은 {params.outline_approval}의 승인으로 시작했지만 지금의 승인은 {approval['id']}입니다. 사이클을 다시 제안하세요.")
         outline_commit = approval["commit"]
 
-        queued = {d["id"] for d in specs.queued_adjustments(directions)}
+        queued = {d["id"] for d in owner_records.queued()}
         adjustments = list(dict.fromkeys(params.adjustments))
         if any(did not in queued for did in adjustments):
             raise ValueError("Cycle adjustments must name queued adjust directions")
@@ -1587,45 +1553,29 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
         bands = {feat.id: feat.band for feat in layout.features}
-        questions = specs.parse_questions(project_dir)
-        decisions = [adr for adr in specs.parse_decisions(project_dir) if adr["status"] == "accepted"]
         answer_ids = spec_scope.pending_answer_ids(cycles) if managed else history["carry_source_questions"]
-        answered_map, answered = spec_scope.map_answered_questions(answer_ids, questions, decisions, bands)
+        answered_map, answered = owner_records.answers(answer_ids, {feat.number: feat.id for feat in layout.features})
         ac_gap_features = specs.feature_ac_gaps(project_dir)
-
-        terms = await asyncio.to_thread(project_terms.read, wt, project, base_commit)  # Stop before any launch.
+        if blocked := owner_records.blocking({feat.number for feat in layout.features if feat.id in reach} if slice_plan else None):
+            raise ValueError("답을 기다리는 결정부터 해결해 주세요: " + ", ".join(story.id for story in blocked))
+        terms = await asyncio.to_thread(project_terms.read, wt, project, base_commit)
         pins = {
             "outline_approval": params.outline_approval,
             "outline_commit": outline_commit,
             "outline_digest": await _spec_digest_at(wt, project, outline_commit),
-            "brief": await _blob_id(wt, base_commit, f"{project}/brief.md"),
-            "directions": {
-                d["id"]: await _blob_id(wt, base_commit, f"{project}/directions/{d['id']}.md")
-                for d in directions if d["status"] in ("confirmed", "applied") or d["id"] in adjustments
-            },
-            "decisions": {
-                adr["id"]: await _blob_id(wt, base_commit, f"{project}/decisions/{adr['id']}.md")
-                for adr in decisions
-            },
+            "stories": owner_records.review_stories(),
+            "tasks": {row["id"]: row["digest"] for row in directions if row["id"] in {*adjustments, params.scope_ref}},
         }
-        # All accepted mapped ADRs affect the basis, not just answers from the carry cycle.
-        _, mapped_adrs = spec_scope.map_answered_questions(
-            (adr["source_question"] for adr in decisions), questions, decisions, bands,
-        )
-        feature_decisions: dict[str, list[str]] = {fid: [] for fid in all_features}
-        decision_blobs: dict[str, dict[str, str]] = {fid: {} for fid in all_features}
-        for answer in [*mapped_adrs, *answered]:
-            fid, adr = answer["feature"], answer["adr"]
-            if not fid:
-                continue
-            if adr:
-                decision_blobs[fid][adr] = pins["decisions"][adr]
-            decision_id = adr or answer["question"]
-            if decision_id not in feature_decisions[fid]:
-                feature_decisions[fid].append(decision_id)
+        # A bootstrap Cycle carries no items. Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
+        delivered = integration_plan.delivered_stories(cycles, owner_records)
+        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, () if bootstrap else adjustments, delivered)
+                             for feat in layout.features}
+        directive_features, story_features = integration_plan.named_features(
+            [row for row in directions if row["id"] in adjustments], {feat.number: feat.id for feat in layout.features},
+            [fid for fid in all_features if fid in writable])
 
-        files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base_commit)
-        graph_inputs = await asyncio.to_thread(spec_graph_inputs.inputs, files, adrs, project,
+        files, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base_commit)
+        graph_inputs = await asyncio.to_thread(spec_graph_inputs.inputs, files, story_files, project,
                                                params.contract_references, root=resolved_root)
         graph = graph_inputs.build()
         problems, _ = graph_inputs.check()
@@ -1702,12 +1652,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 return False
             if slice_plan:
                 previous_slice = rec["inputs"].get("slice", {})
-                if (previous_slice.get("plan_blob") != pins["directions"].get(params.scope_ref)
+                if (previous_slice.get("plan_blob") != pins["tasks"].get(params.scope_ref)
                         or previous_slice.get("source") != slice_plan["source"]
                         or previous_slice.get("evidence", {}).get(fid, {}) != manifests[fid]):
                     return False
             if prior["basis"] != spec_scope.basis_digest(
-                feature_basis=spec_graph.feature_basis(graph, fid), decisions=decision_blobs[fid],
+                feature_basis=spec_graph.feature_basis(graph, fid, feature_decisions[fid]),
                 source_commit=source.get("commit", ""), evidence=evidence[fid],
             ):
                 return False
@@ -1716,7 +1666,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         slice_context, manifests = {}, {}
         if slice_plan:
-            plan_blob = pins["directions"].get(params.scope_ref)
+            plan_blob = pins["tasks"].get(params.scope_ref)
             if not plan_blob:
                 raise ValueError("Slice Cycle could not bind its admitted direction blob")
             preservation = await asyncio.to_thread(_slice_preservation_paths, slice_plan, source)
@@ -1803,12 +1753,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         management = {}
         if not scope:
-            answered_questions = {q["id"] for q in questions if q["status"] == "answered"} | {
-                adr["source_question"] for adr in decisions
-            }
-            intent_paths = ["brief.md", *(f"directions/{did}.md" for did in pins["directions"]),
-                            *(f"decisions/{aid}.md" for aid in pins["decisions"]),
-                            *(f"questions/{qid}.md" for qid in sorted(answered_questions))]
+            answer_stories = {story.id: story for story in owner_records.stories.values()
+                              if story.words and story.sections.get("질문") and story.status != "답-기다림"}
+            answered_questions = set(answer_stories) | {old for old, sid in owner_records.old.items() if sid in answer_stories}
+            intent_paths = [owner_records.stories[sid].path for sid in pins["stories"] | pins["tasks"]]
             inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
                                                    prefix=f"{project}/")
             opened = {
@@ -1819,7 +1767,12 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             obsolete_ids = {row["id"] for row in obsolete}
             for did in obsolete_ids:
                 opened.pop(did)
-            integration_plan.attach_direction_answers(opened, questions, decisions)
+            for row in opened.values():
+                ident = row.get("question_id", "")
+                if answer := answer_stories.get(owner_records.resolve(ident)):
+                    row["answer"] = {"question_id": ident, "question": answer.sections["질문"].strip(),
+                                     "answer": "\n\n".join(answer.words), "adr": answer.id,
+                                     "decision": answer.sections.get("결정", "").strip()}
             # Replaced directions stay open until a review closes them, but are never work to assign.
             replaced = integration_plan.applied_replacements(cycles, directions)
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
@@ -1836,12 +1789,16 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     dispatchable, answered_questions=answered_questions, layout=layout,
                 )
                 rework["directions"] = feature
+                if named := {item: fids for item, fids in directive_features.items() if item in rework["directives"]}:
+                    rework["directive_features"] = named
+                if story_features:
+                    rework["story_features"] = story_features
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
                     cycles, carried_findings, opened=opened,
                 ) if not item.get("feature") or item["feature"] in all_features]
             owner_can_supersede = [did for did, row in opened.items()
-                                   if did in replaced or row.get("question_id") in answered_questions or int(params.outline_approval[2:]) > int(
-                                       cycles_by_number[int(did.split("-")[1])]["outline_approval"][2:])]
+                                   if did in replaced or row.get("question_id") in answered_questions or params.outline_approval !=
+                                   owner_records.resolve(cycles_by_number[int(did.split("-")[1])]["outline_approval"])]
             management = {"rework": rework, "open_directions": opened, "obsolete_directions": obsolete,
                           "owner_can_supersede": owner_can_supersede, "replaced_directions": sorted(replaced), "answered_questions": sorted(answered_questions)}
             if earlier := integration_plan.earlier_review_findings(cycles, obsolete_ids=obsolete_ids):
@@ -1863,17 +1820,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                     new_adjustments = []
                 else:
                     management.update(shared_directions=shared, graph_repairs=graph_repairs)
-        blocking = sorted(q["id"] for q in questions if q["blocking"] and q["status"] == "open")
-        if slice_plan:
-            # Only a requirement in an unambiguous mapped band can classify a question as unrelated.
-            known = {q["id"]: q for q in questions}
-            def reached_question(qid):
-                token = known.get(qid, {}).get("requirement", "")
-                match = re.fullmatch(r"(?:REQ|AC)-([0-9]+)(?:-[0-9]+)?", token)
-                owners = ([fid for fid, (low, high) in bands.items() if low <= int(match[1]) <= high]
-                          if match else [])
-                return len(owners) != 1 or owners[0] in reach
-            blocking = [qid for qid in blocking if reached_question(qid)]
         return {
             **history,
             **management,
@@ -1882,7 +1828,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "base_commit": base_commit,
             "all_features": all_features,
             "feature_dirs": feature_dirs,
-            "existing_open_blocking_questions": blocking,
+            "existing_open_blocking_questions": [],
             "consumed_budget": consumed,
             "integrated_base": await review_base(integrated_base),
             "final_base": await review_base(final_base),
@@ -1899,6 +1845,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "pins": pins,
             "answered": answered,
             "adjustments": adjustments,
+            **({"directive_features": directive_features} if directive_features else {}),
             "new_adjustments": new_adjustments,
             "changed_features": [fid for fid in all_features if fid in changed],
             "detail_scope": detail_scope,
@@ -1908,7 +1855,6 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "prior_bases": {fid: prior_bases[fid] for fid in valid_passed},
             "review_baselines": review_baselines,
             "feature_decisions": feature_decisions,
-            "decision_blobs": decision_blobs,
             "evidence": evidence,
         }
     except spec_admission.OutlineApprovalRequired:
@@ -2023,14 +1969,14 @@ async def merge_passed_features_activity(
             await abort_merge(wt)
             _fail_fast(ValueError("Could not merge the exact shared candidate: " + ", ".join(result["conflicted_files"])))
     def pass_basis(graph, fid):
-        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid),
-                                      decisions=params.decisions.get(fid, {}), source_commit=params.source_commit,
+        return spec_scope.basis_digest(feature_basis=spec_graph.feature_basis(graph, fid, params.decisions.get(fid, ())),
+                                      source_commit=params.source_commit,
                                       evidence=params.evidence.get(fid, []))
 
-    base_files, adrs = ({}, {})
+    base_files, story_files = ({}, {})
     base_layout = None
     if candidate and params.candidates:
-        base_files, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, candidate)
+        base_files, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, candidate)
         base_layout = spec_layout.parse(base_files)
     cycle_files = base_files
     if shared:
@@ -2074,7 +2020,7 @@ async def merge_passed_features_activity(
             view = await asyncio.to_thread(spec_graph_inputs.feature_view, base_files, wt, project, candidate,
                                            fid, {name.removeprefix(prefix): raw for name, raw in files}, cand.get("references", ()))
             view = {**view, spec_layout.TERMS_PATH: cycle_terms}  # The words this pass was written and reviewed with.
-            graph = (await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project, params.contract_references)).build()
+            graph = (await asyncio.to_thread(spec_graph_inputs.inputs, view, story_files, project, params.contract_references)).build()
             basis = pass_basis(graph, fid)
         # Never merge by branch name, even if its ref moves after the check above.
         res = await merge_task_branch(wt, verified, message=subject(fid))
@@ -2097,35 +2043,19 @@ async def merge_passed_features_activity(
 
 @activity.defn(name="v2_write_questions")
 async def write_spec_questions_activity(params: WriteQuestionsInput) -> dict[str, Any]:
-    """Serialize returned questions to `questions/Q-<n>.md` idempotently before gating."""
-    project = validate_project_id(params.project)
-    project_dir = Path(params.worktree) / project
-    specs = _load_specs_module()
-    existing = {(q["requirement"], q["raised_by"], q["blocking"], q["text"]): q["id"]
-                for q in specs.parse_questions(project_dir) if q["status"] == "open"}
-
-    written_ids: list[str] = []
+    """Record model questions without inventing an owner answer."""
+    project_dir = Path(params.worktree) / validate_project_id(params.project)
+    written_ids = []
     has_blocking = False
     for raw in params.questions:
-        q = {
-            "requirement": str(raw["requirement"]),
-            "text": str(raw["text"]).strip(),
-            "blocking": bool(raw.get("blocking", True)),
-            "raised_by": str(raw.get("raised_by") or "productforge"),
-        }
-        if q["blocking"]:
-            has_blocking = True
-        sig = (q["requirement"], q["raised_by"], q["blocking"], q["text"])
-        if sig in existing:
-            q_id = existing[sig]
-        else:
-            n = int(specs.next_number(project_dir, "Q"))
-            specs.write_question(project_dir, q, n)
-            q_id = f"Q-{n}"
-            existing[sig] = q_id
-        if q_id not in written_ids:
-            written_ids.append(q_id)
-
+        need = str(raw["requirement"])
+        text = str(raw["text"]).strip()
+        blocking = bool(raw.get("blocking", True))
+        sid = records.record_question(project_dir, text, need, str(raw.get("raised_by") or "ProductForge"),
+                                      blocking=blocking)
+        if sid not in written_ids:
+            written_ids.append(sid)
+        has_blocking |= blocking
     return {"question_ids": written_ids, "has_blocking": has_blocking}
 
 
@@ -2137,9 +2067,9 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     if params.expected_commit and await head_commit(params.worktree) != params.expected_commit:
         _fail_fast(ValueError("Readiness gate requires the exact reviewed merge commit"))
     gate = _load_gate_module()
-    adrs = None
+    story_files = None
     if params.expected_commit:
-        adrs = await asyncio.to_thread(spec_graph_inputs.committed_adrs, Path(params.worktree), project, params.expected_commit)
+        story_files = await asyncio.to_thread(spec_graph_inputs.committed_stories, Path(params.worktree), project, params.expected_commit)
     try:
         await asyncio.to_thread(spec_admission.require_approved_outline, spec_admission._ProjectTree(
             Path(params.worktree), project, await head_commit(params.worktree)))
@@ -2147,7 +2077,7 @@ async def readiness_gate_v2_activity(params: ReadinessGateV2Input) -> dict[str, 
     except spec_admission.OutlineApprovalRequired:
         approved = False
     return await asyncio.to_thread(
-        gate.check_v2, project_dir, adrs=adrs, contract_references=params.contract_references,
+        gate.check_v2, project_dir, story_files=story_files, contract_references=params.contract_references,
         integrated=params.integrated,
         feature_results=dict(params.feature_results),
         open_high_issues=int(params.open_high_issues),

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+import record_tree as fixtures
 
 from productforge import gate, integrated_review, schemas, spec_graph, specs
 from productforge.config import results_dir, run_dir
@@ -18,10 +19,10 @@ from test_spec_v2_workflows import commit, git, project, put
 FIXTURES = Path(__file__).parent / "fixtures/lemnosisland-integration"
 FEATURES = ["mailbox-intake", "intake-resilience", "experience-synthesis", "release-review",
             "adoption-approval", "batch-operations", "operation-alignment"]
-EXPERIENCE = "spec/features/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
-RELEASE = "spec/features/4-release-review/기준/기준-4-01-skill-markdown-format.md"
-INTAKE = "spec/features/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
-RESILIENCE = "spec/features/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
+EXPERIENCE = "spec/기능/3-experience-synthesis/기준/기준-3-01-tier-classification-rules.md"
+RELEASE = "spec/기능/4-release-review/기준/기준-4-01-skill-markdown-format.md"
+INTAKE = "spec/기능/1-mailbox-intake/기준/기준-1-01-branch-and-contract-validation.md"
+RESILIENCE = "spec/기능/2-intake-resilience/기준/기준-2-01-branch-fault-isolation.md"
 EXPERIENCE_HEADING = "3. 필수 분류 메타데이터 및 저장 전 검증"
 INTAKE_HEADING = "송신자 서명 및 단일 부모 이력 검증 예외 처리"
 
@@ -202,6 +203,10 @@ async def test_exhausted_correction_keeps_the_review_core(review, fake_hc_cls, l
     assert output["findings"] == (corrected if last == "invalid-directions" else good)["findings"]
     assert output["directions"] == []
     assert output["stop_reason"] == "invalid_directions" and output["verdict"] == "fail"
+    if last == "invalid-directions":
+        assert "a question is required exactly when needs_owner is true" in output["rejection"]
+    else:
+        assert output["rejection"]
     assert "previous" not in output
     assert schemas.result_validator.get() is None
 
@@ -216,7 +221,7 @@ async def test_owner_question_requires_an_owner_page_change(review, fake_hc_cls)
     fixed = deepcopy(valid)
     fixed["directions"][0]["question"] += (" 1. Outline을 그대로 둡니다: 인계 문서를 지금 문장에 맞춥니다. "
                                            "2. Outline에 인계 규칙을 더합니다.")
-    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/Outline.md", "requirement": "none",
+    fixed["directions"][0]["changes"] = [{"feature": "", "path": "spec/개요.md", "requirement": "none",
                                          "action": "소유자 답변에 맞게 Outline을 수정합니다."}]
     hc, run = _run(review, fake_hc_cls, valid, fixed)
     assert await run == {**fixed, "terms": TERMS_DIGEST, "verdict": "fail", "pins": {}}
@@ -251,18 +256,14 @@ async def test_bad_review_digest_is_not_an_invalid_directions_stop(review, fake_
 @pytest.mark.parametrize(("statuses", "verdict"), [("resolved obsolete", "pass"), ("partial unresolved", "fail")])
 async def test_prior_coverage_and_open_directions_prevent_convergence(review, fake_hc_cls, statuses, verdict):
     _, checkout, params, good = review
-    header = "---\nblocking: true\nrequirement: REQ-61\nraised_by: spec_macro_review\n"
-    put(checkout, "demo/questions/Q-1.md", header + "status: answered\nanswer: 기준 문서를 따릅니다.\n---\n어떤 기준인가요?\n")
-    for n in (2, 3):
-        put(checkout, f"demo/questions/Q-{n}.md", header + "status: open\nanswer: null\n---\n어떤 기준인가요?\n")
-    put(checkout, "demo/decisions/ADR-1.md", "---\nstatus: accepted\ncontext: 인계\ndecision: 승인\n"
-        "consequences: 적용\nsource_question: questions/Q-2.md\n---\n# ADR-1: 인계\n")
-    params.commit = commit(checkout, "demo/questions", "demo/decisions")
-    params.pins = {"outline_approval": "D-2", "brief": git(checkout, "rev-parse", "HEAD:demo/brief.md"),
-                   "decisions": {"ADR-1": git(checkout, "rev-parse", "HEAD:demo/decisions/ADR-1.md")},
-                   "directions": {"D-2": git(checkout, "rev-parse", "HEAD:demo/directions/D-2.md")}}
+    project_dir = checkout / "demo"
+    first = fixtures.story(project_dir, 1, question="어떤 기준인가요?", words=["기준 문서를 따릅니다."], decision="기준을 따른다.")
+    second = fixtures.story(project_dir, 2, question="어떻게 인계할까요?", words=["승인"], decision="인계 형식")
+    waiting = fixtures.open_question(project_dir, 3)
+    params.commit = commit(checkout, "demo/결정")
+    params.pins = fixtures.review_pins(project_dir, commit=params.commit)
     params.goals = {"release-review": "인계 형식을 맞춥니다."}
-    params.directions = {f"I-6-{n}": {**row, "id": f"I-6-{n}", "status": "unresolved", "outline": False, "note": ""}
+    params.directions = {f"I-6-{n}": {**row, "id": f"I-6-{n}", "status": "unresolved", "outline": False, "note": "", "question_id": fixtures.sid(n)}
                          for n, row in enumerate(good["directions"], 1)}
     new = {**good, "verdict": "pass", "directions": [], "findings": [], "previous": [
         {"id": did, "status": status, "note": "현재 경계에서 대조했습니다."}
@@ -279,10 +280,10 @@ async def test_prior_coverage_and_open_directions_prevent_convergence(review, fa
 
     data = review_data(prompt)
     assert data["open_directions"] == params.directions and data["goals"] == params.goals
-    assert data["intent_pins"]["outline_approval"] == "D-2"
-    assert data["owner_answers"]["Q-1"]["path"] == "questions/Q-1.md"
-    assert data["owner_answers"]["Q-2"]["accepted_decisions"] == ["decisions/ADR-1.md"]
-    assert "Q-3" not in data["owner_answers"] and "questions/Q-3.md" not in prompt
+    assert data["intent_pins"]["outline_approval"] == "승인-2"
+    assert data["owner_answers"]["결정-001"]["path"] == first.relative_to(project_dir).as_posix()
+    assert data["owner_answers"]["결정-002"]["path"] == second.relative_to(project_dir).as_posix()
+    assert "결정-003" not in data["owner_answers"] and waiting.name not in prompt
 
 
 @pytest.mark.asyncio
@@ -304,6 +305,9 @@ async def test_integrated_review_rules_once_on_each_feature_inbox_entry(review, 
 def test_normalized_experiment_packets(variant, finding_count):
     recorded = json.loads((FIXTURES / f"{variant}-directions.json").read_bytes())
     directions = [{key: value for key, value in row.items() if key != "id"} for row in recorded]
+    for row in directions:
+        for item in [row["authority"], *row["references"], *row["changes"]]:
+            item["path"] = item["path"].replace("spec/features/", "spec/기능/")
     files = {}
     external = {"core-git-mailbox", "operationkit-mailbox"}
     covered = {n for row in directions for n in row["resolves"]}

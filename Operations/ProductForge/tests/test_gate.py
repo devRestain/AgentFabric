@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from productforge.gate import check_v2, spec_digest
+import record_tree as fixtures
 from spec_tree import req_doc, spec_tree, write_spec
 from test_specs import (
     SAVE_REQ_200_PATH,
@@ -22,12 +23,12 @@ from test_specs import (
 
 
 VALID_REQ_BODY = (
-    "근거: Outline 1장\n"
+    "근거: 개요 1장\n"
     "- AC-1-1: The document is saved.\n"
     "  - Verify: `save document` exits 0 and the document appears in the list.\n"
 )
 VALID_SPEC = req_doc("REQ-1", "Save work", VALID_REQ_BODY)
-VALID_REQ_PATH = "spec/features/1-behavior/REQ-1-Save-work.md"
+VALID_REQ_PATH = "spec/기능/1-behavior/REQ-1-Save-work.md"
 
 
 class GateGrammarTests(unittest.TestCase):
@@ -44,16 +45,11 @@ class GateGrammarTests(unittest.TestCase):
         path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
         return path
 
-    def question(self, *, blocking="true", status="open", answer="null", name="Q-1.md"):
-        return self.write(f"questions/{name}", f"""---
-blocking: {blocking}
-requirement: REQ-1
-raised_by: issue_finder
-status: {status}
-answer: {answer}
----
-Where should documents be saved?
-""")
+    def question(self, *, blocking="true", status="open", answer="null", n=1):
+        if status == "answered":
+            return fixtures.story(self.project, n, question="Where should documents be saved?", words=[answer],
+                                   decision="Use a local path.", features=[1])
+        return fixtures.open_question(self.project, n, text="Where should documents be saved?", blocking=blocking == "true")
 
     def run_gate(self, *, high=0, integrated="current"):
         if integrated == "current":
@@ -72,9 +68,9 @@ Where should documents be saved?
 
     def test_one_failure_is_reported_alone(self):
         self.assertEqual(self.run_gate(high=1)["failures"], ["1 open high-severity issue(s)"])
-        path = self.project / "spec/Outline.md"
-        self.write("spec/Outline.md", path.read_text(encoding="utf-8").replace("- [용어](용어.md): 문서에 나오는 말의 뜻을 확인합니다.\n", ""))
-        self.assert_failure("spec/Outline.md: must link to 용어.md")
+        path = self.project / "spec/개요.md"
+        self.write("spec/개요.md", path.read_text(encoding="utf-8").replace("- [용어](용어.md): 문서에 나오는 말의 뜻을 확인합니다.\n", ""))
+        self.assert_failure("spec/개요.md: must link to 용어.md")
 
     def test_digest_format_and_repeatability(self):
         digest = spec_digest(self.project)
@@ -113,8 +109,8 @@ Where should documents be saved?
     def test_digest_ignores_questions_decisions_and_status(self):
         before = spec_digest(self.project)
         self.question()
-        self.write("decisions/ADR-1.md", "a decision")
-        self.write("STATUS.md", "derived")
+        fixtures.story(self.project, 2, decision="제품 결정.")
+        self.write("현재-상태.md", "derived")
         self.assertEqual(before, spec_digest(self.project))
 
     def test_digest_preserves_line_endings_while_parser_accepts_crlf(self):
@@ -127,7 +123,7 @@ Where should documents be saved?
 
     def test_open_blocking_question(self):
         self.question()
-        self.assert_failure("open blocking question")
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
 
     def test_open_nonblocking_question(self):
         self.question(blocking="false")
@@ -135,7 +131,7 @@ Where should documents be saved?
 
     def test_answered_blocking_and_nonblocking_questions(self):
         self.question(status="answered", answer='"Use the project directory."')
-        self.question(status="answered", blocking="false", answer="Use local files.", name="Q-2.md")
+        self.question(status="answered", blocking="false", answer="Use local files.", n=2)
         self.assertTrue(self.run_gate()["ready"])
 
     def test_single_quoted_answer_with_escaped_quote(self):
@@ -143,23 +139,18 @@ Where should documents be saved?
         self.assertTrue(self.run_gate()["ready"])
 
     def test_duplicate_question_fields_are_ambiguous(self):
-        path = self.question(blocking="false")
-        path.write_text(path.read_text().replace("blocking: false", "blocking: true\nblocking: false"))
-        self.assert_failure("duplicate front matter field blocking")
+        path = self.question()
+        path.write_text(path.read_text().replace("blocking: true", "blocking: true\nblocking: true"))
+        self.assert_failure("잘못된 앞머리 항목: blocking")
 
     def test_malformed_question_metadata_fails_closed(self):
         for old, new, expected in [
-            ("blocking: true", "blocking: yes", "blocking must"),
-            ("status: open", "status: closed", "status must"),
-            ("answer: null", "answer: already answered", "answer must be null"),
-            ("requirement: REQ-1", "requirement: REQ-0", "requirement must"),
-            ("raised_by: issue_finder", "raised_by: ''", "raised_by must"),
-            ("raised_by: issue_finder\n", "", "missing front matter fields"),
-            ("raised_by: issue_finder", "raised_by: issue_finder\nextra: x", "unknown front matter field"),
-            ("answer: null", "answer: |\n  hidden", "flat 'key: value'"),
-            ("---\nblocking", "blocking", "missing front matter opening"),
-            ("\n---\nWhere", "\nWhere", "missing front matter closing"),
-            ("Where should documents be saved?", "", "missing question text"),
+            ("blocking: true", "blocking: yes", "막는 질문"),
+            ("status: 답-기다림", "status: closed", "결정 상태"),
+            ("features: [1]", "features: [0]", "기능은"),
+            ("status: 답-기다림", "status: 답-기다림\nextra: x", "잘못된 앞머리"),
+            ("---\nstatus", "status", "앞머리를"),
+            ("Where should documents be saved?", "", "질문을 적고"),
         ]:
             with self.subTest(expected=expected):
                 path = self.question()
@@ -167,21 +158,23 @@ Where should documents be saved?
                 self.assert_failure(expected)
 
     def test_answered_question_requires_answer(self):
-        for answer in ("null", '""', "' '", "|", '"unterminated', "'bad'quote'"):
+        path = self.question(status="answered", answer="Public only.")
+        valid = path.read_text()
+        for answer in ("", ">\n", "unquoted\n"):
             with self.subTest(answer=answer):
-                self.question(status="answered", answer=answer)
-                self.assert_failure("questions/Q-1.md")
+                path.write_text(valid.replace("> Public only.\n", answer))
+                self.assert_failure("결정-001")
 
     def test_unexpected_question_filename_is_rejected(self):
-        self.question(name="hidden.md")
-        self.assert_failure("expected filename Q-<n>.md")
+        self.write("결정/hidden.md", "x")
+        self.assert_failure("파일 이름")
 
     def test_invalid_utf8_question_is_rejected(self):
-        self.write("questions/Q-1.md", b"\xff")
-        self.assert_failure("questions/Q-1.md")
+        self.write("결정/결정-001-시험-이야기-1.md", b"\xff")
+        self.assert_failure("결정-001")
 
     def test_requirement_without_ac(self):
-        self.write(VALID_REQ_PATH, req_doc("REQ-1", "Save work", "근거: Outline 1장\n"))
+        self.write(VALID_REQ_PATH, req_doc("REQ-1", "Save work", "근거: 개요 1장\n"))
         self.assert_failure("REQ-1: no acceptance criteria")
 
     def test_ac_without_verify(self):
@@ -209,7 +202,7 @@ Where should documents be saved?
         self.assertTrue(self.run_gate()["ready"])
 
     def test_duplicate_requirement_and_ac_are_rejected(self):
-        self.write("spec/features/1-behavior/REQ-1-duplicate.md", VALID_SPEC)
+        self.write("spec/기능/1-behavior/REQ-1-duplicate.md", VALID_SPEC)
         result = self.assert_failure("duplicate REQ-1")
         self.assertTrue(any("duplicate AC-1-1" in failure for failure in result["failures"]))
 
@@ -263,7 +256,7 @@ Where should documents be saved?
         self.assert_failure("Markdown must be UTF-8")
 
     def test_symlink_file_and_directory_are_rejected(self):
-        for name, target in (("link.md", "Outline.md"), ("linked-dir", ".")):
+        for name, target in (("link.md", "개요.md"), ("linked-dir", ".")):
             with self.subTest(name=name):
                 link = self.project / "spec" / name
                 link.symlink_to(target)
@@ -273,8 +266,8 @@ Where should documents be saved?
                 link.unlink()
 
     def test_broken_questions_symlink_is_rejected(self):
-        (self.project / "questions").symlink_to("missing")
-        self.assert_failure("questions/")
+        (self.project / "결정").symlink_to("missing")
+        self.assert_failure("결정/")
 
     def test_high_issues(self):
         self.assert_failure("3 open high-severity", high=3)
@@ -304,12 +297,12 @@ Where should documents be saved?
 
     def test_multiple_failures_are_reported_together(self):
         self.question()
-        self.write(VALID_REQ_PATH, req_doc("REQ-1", "Save work", "근거: Outline 1장\n- AC-1-1: Save it.\n"))
-        self.write("spec/features/1-behavior/REQ-2-List-work.md", req_doc("REQ-2", "List work", "근거: Outline 1장\n"))
-        fdoc = self.project / "spec/features/1-behavior/1-behavior.md"
+        self.write(VALID_REQ_PATH, req_doc("REQ-1", "Save work", "근거: 개요 1장\n- AC-1-1: Save it.\n"))
+        self.write("spec/기능/1-behavior/REQ-2-List-work.md", req_doc("REQ-2", "List work", "근거: 개요 1장\n"))
+        fdoc = self.project / "spec/기능/1-behavior/1-behavior.md"
         fdoc.write_text(fdoc.read_text(encoding="utf-8") + "- [REQ-2: List work](REQ-2-List-work.md)\n", encoding="utf-8")
         result = self.run_gate(high=2, integrated={"verdict": "fail", "digest": "stale"})
-        for expected in ("open blocking question", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
+        for expected in ("답을 기다려 작업을 시작할 수 없습니다", "REQ-2: no acceptance", "AC-1-1: missing", "2 open high-severity", "verdict must be pass", "digest does not match"):
             self.assertTrue(any(expected in failure for failure in result["failures"]), result)
         self.assertEqual(len(result["failures"]), 6)
 
@@ -348,20 +341,20 @@ class GateV2Tests(unittest.TestCase):
 
     def test_open_blocking_and_malformed_questions(self):
         question(self.project)
-        self.assert_failure("open blocking question")
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
         question(self.project, blocking="false")
         self.assertTrue(self.run_gate()["ready"])
-        question(self.project, status="closed")
-        self.assert_failure("status must be")
+        malformed = question(self.project)
+        malformed.write_text(malformed.read_text().replace("답-기다림", "closed"))
+        self.assert_failure("결정 상태")
 
     def test_question_without_a_requirement(self):
-        path = question(self.project)
-        path.write_text(path.read_text().replace("requirement: REQ-100", "requirement: none"))
-        self.assert_failure("open blocking question (none)")
+        fixtures.open_question(self.project, features=())
+        self.assert_failure("답을 기다려 작업을 시작할 수 없습니다")
 
     def test_feature_without_a_requirement_is_rejected_by_gate(self):
         (self.project / f"spec/{SAVE_REQ_200_PATH}").unlink()
-        replace(self.project, "spec/features/2-메모-저장/2-메모-저장.md",
+        replace(self.project, "spec/기능/2-메모-저장/2-메모-저장.md",
                 "- [REQ-200: 저장](REQ-200-저장.md)", "요구사항: 아직 없음")
         self.assert_failure("needs at least one REQ file")
 
@@ -405,17 +398,17 @@ class GateV2Tests(unittest.TestCase):
             self.assert_failure("not the approved one", outline_approved=value)
         replace(self.project, f"spec/{SEARCH_REQ_100_PATH}", "../2-메모-저장/2-메모-저장.md", "../2-메모-저장/gone.md")
         self.assert_failure("broken link")
-        write(self.project, "spec/features/1-검색/REQ-250-범위-밖.md",
-              req_doc("REQ-250", "범위 밖", "근거: Outline 1장\n- AC-250-1: 확인.\n  - Verify: 확인.\n"))
+        write(self.project, "spec/기능/1-검색/REQ-250-범위-밖.md",
+              req_doc("REQ-250", "범위 밖", "근거: 개요 1장\n- AC-250-1: 확인.\n  - Verify: 확인.\n"))
         replace(self.project, f"spec/{SEARCH_DOC_PATH}", "REQ-101-빈-결과.md)", "REQ-101-빈-결과.md)\n- [REQ-250](REQ-250-범위-밖.md)")
         self.assert_failure("outside")
-        write(self.project, "spec/features/1-검색/기준/기준-1-09-고아.md",
+        write(self.project, "spec/기능/1-검색/기준/기준-1-09-고아.md",
               "---\ntags: [층/기준]\n---\n# 기준-1-09: 고아\n\n연결 없음.\n")
         self.assert_failure("not reachable")
 
     def test_missing_inputs_fail_closed(self):
-        (self.project / "spec/Outline.md").unlink()
-        self.assert_failure("spec/Outline.md: missing")
+        (self.project / "spec/개요.md").unlink()
+        self.assert_failure("spec/개요.md: missing")
         self.assert_failure("valid Outline feature table")
         result = check_v2(self.root / "absent", integrated={"verdict": "pass", "digest": ""},
                           feature_results={}, open_high_issues=0, outline_approved=True)

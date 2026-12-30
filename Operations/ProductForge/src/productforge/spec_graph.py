@@ -1,7 +1,7 @@
 """The four-level specification graph and its deterministic review inputs (no repository access).
 
-One file is one node (`Outline.md`, `용어.md`, feature docs, `REQ-*.md`, `기준-*.md`,
-accepted `ADR-*.md`), except `외부-규칙.md` where each `X-<n>` table row is its own node.
+One file is one node (`개요.md`, `용어.md`, feature docs, `REQ-*.md`, `기준-*.md`,
+valid `결정-*.md` stories), except `외부-규칙.md` where each `X-<n>` table row is its own node.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import re
 from urllib.parse import unquote
 
 from productforge import spec_layout
-from productforge.specs import decision_status
+from productforge import records
 
 Files = Mapping[str, bytes]
 
@@ -23,7 +23,7 @@ Files = Mapping[str, bytes]
 @dataclass(frozen=True)
 class Node:
     id: str
-    kind: str  # "outline" | "terms" | "external_doc" | "external" | "feature" | "req" | "rule" | "adr"
+    kind: str  # "outline" | "terms" | "external_doc" | "external" | "feature" | "req" | "rule" | "story"
     feature: str
     path: str
     line: int
@@ -106,6 +106,7 @@ class Graph:
     layout: spec_layout.SpecLayout | None = None
     req_chapters: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     chapters: Mapping[int, spec_layout.OutlineChapter] = field(default_factory=dict)
+    stories: Mapping[str, records.Story] = field(default_factory=dict)
 
     def users(self, id: str) -> list[str]:
         return list(self._incoming.get(id, ()))
@@ -115,8 +116,8 @@ _NUMBER = r"[1-9][0-9]*"
 _REQ_H1 = re.compile(rf"(REQ-({_NUMBER})):\s+(\S.*)")
 _RULE_H1 = re.compile(rf"(기준-({_NUMBER})-(0[1-9]|[1-9][0-9]+)):\s+(\S.*)")
 _X = re.compile(rf"X-{_NUMBER}")
-_ADR = re.compile(rf"(?<![A-Za-z0-9_-])ADR-{_NUMBER}(?![A-Za-z0-9_-])")
-_GROUND_CHAPTER = re.compile(rf"\AOutline\s+({_NUMBER})장\Z")
+_STORY = re.compile(rf"(?<![A-Za-z0-9_-]){records.STORY_ID}(?![A-Za-z0-9_-])")
+_GROUND_CHAPTER = re.compile(rf"\A개요\s+({_NUMBER})장\Z")
 _HEADING = re.compile(r" {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 _FENCE = re.compile(r"(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)")
 _LABEL = re.compile(r"!?\[((?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(")
@@ -236,7 +237,7 @@ def _read_rows(visible: _Lines) -> Iterator[tuple[int, list[str], _Lines]]:
 
 @dataclass(frozen=True)
 class _Found:
-    """An owner item on Outline.md, its display text, and its name span."""
+    """An owner item on 개요.md, its display text, and its name span."""
     item: PageItem
     text: str
     span: tuple[int, int]
@@ -491,6 +492,8 @@ def _external_rows(visible: _Lines) -> Iterator[tuple[int, str, str]]:
     for _, _, rows in _read_rows(visible):
         for n, row in rows:
             cells = [_plain(row[a:b]) for a, b in _cells(row)]
+            if cells:
+                cells[0] = re.sub(r'\s+<a name="x-[1-9][0-9]*"></a>$', '', cells[0])
             if cells and _X.fullmatch(cells[0]):
                 yield n, cells[0], cells[1] if len(cells) > 1 else ""
 
@@ -512,7 +515,7 @@ def _external_delegations(files: Files) -> dict[str, list[str]]:
 
 def _analyse(
     files: Files,
-    adrs: Files,
+    story_files: Files,
     contracts: Files,
     *,
     sliced: bool = False,
@@ -662,27 +665,16 @@ def _analyse(
             if _MALFORMED_REQ.match(line) and not (parsed and parsed.kind == "req" and n == h1_line and strict_req.fullmatch(line)):
                 problems.append(Problem("a", "", path, n, "malformed REQ heading; use '# REQ-<n>: <title>'"))
 
-    # Accepted ADRs
-    known_adrs: set[str] = set()
-    for key, data in sorted(adrs.items()):
-        id = posixpath.basename(key).removesuffix(".md")
-        if not _ADR.fullmatch(id):
-            continue
-        known_adrs.add(id)
-        path = f"decisions/{id}.md"
-        if decision_status(f"{id}.md", data) != "accepted":
-            continue
-        lines = _decode(data).splitlines()
-        body_idx = lines.index("---", 1) + 1
-        title_line = next((line for line in lines[body_idx:] if line.strip()), "")
-        title = spec_layout.h1_title(title_line) or id
-        if add(id, "adr", path, 1, title):
-            content[id].lines = list(enumerate(lines, 1))
+    # A superseded story is still a link target but is not a feature input.
+    known_stories = records.Records(story_files).stories
+    for story in known_stories.values():
+        path, id = story.path, story.id
+        landings[path] = None
+        if story.valid and add(id, "story", path, 1, story.title):
+            content[id].lines = list(enumerate(story.authored.splitlines(), 1))
             landings[path] = id
-            vis_adr, _ = _visible(lines)
-            for _, line in vis_adr:
-                if m := _HEADING.fullmatch(line):
-                    anchors[path, _slug(m[2])] = id
+        for heading in story.sections:
+            anchors[path, _slug(heading)] = landings[path]
 
     visible_numbers = {path: {n for n, _ in lines} for path, lines in documents.items()}
     table_rows = {path: {n for start, _, rows in _read_rows(lines)
@@ -735,7 +727,7 @@ def _analyse(
             if resolved.startswith("spec/"):
                 resolved = resolved.removeprefix("spec/")
                 exists = resolved in files
-            elif resolved.startswith("decisions/"):
+            elif resolved.startswith(f"{records.DIRECTORY}/"):
                 exists = resolved in landings
             else:
                 problem("a", source, f"link leaves spec/: {target}. Point it to an existing file or heading.", line)
@@ -748,7 +740,7 @@ def _analyse(
         if source.kind == "outline":
             parsed_dest = spec_layout.classify(resolved)
             if parsed_dest is not None and parsed_dest.kind in ("req", "rule"):
-                problem("a", source, f"Outline.md must not link to a requirement or 기준: {target}", line)
+                problem("a", source, f"개요.md must not link to a requirement or 기준: {target}", line)
                 return None
         target_id = anchors[resolved, unquote(fragment)] if mark else landings.get(resolved)
         return (target_id,) if target_id else ()
@@ -760,7 +752,7 @@ def _analyse(
     # Resolve every block for structural checks and neighbour excerpts.
     for id, node in nodes.items():
         record = content[id]
-        if node.kind == "adr":
+        if node.kind == "story":
             nodes[id] = replace(node, text=_text(record.lines))
             continue
         links: set[str] = set()
@@ -813,7 +805,7 @@ def _analyse(
                     has_ground = True
                     raw_tokens = [tok.strip() for tok in ground[1].split(",") if tok.strip()]
                     if not raw_tokens:
-                        problem("b", node, "List at least one 'Outline <n>장' or decision number on this 근거: line.", n)
+                        problem("b", node, "List at least one '개요 <n>장' or decision number on this 근거: line.", n)
                     for tok in raw_tokens:
                         if ch_m := _GROUND_CHAPTER.fullmatch(tok):
                             cnum = int(ch_m[1])
@@ -823,19 +815,19 @@ def _analyse(
                                 if cnum not in cited_chapters:
                                     cited_chapters.append(cnum)
                                 chapter_users[cnum].add(id)
-                        elif _ADR.fullmatch(tok):
-                            if tok not in known_adrs:
-                                problem("a", node, f"Unknown ADR: {tok}. Cite an existing decision record.", n)
+                        elif _STORY.fullmatch(tok):
+                            if tok not in known_stories:
+                                problem("a", node, f"Unknown story: {tok}. Cite an existing decision story.", n)
                             elif tok in nodes:
                                 links.add(tok)
                         else:
-                            problem("b", node, f"Invalid 근거: reference {tok!r}; use 'Outline <n>장' or an existing decision number.", n)
+                            problem("b", node, f"Invalid 근거: reference {tok!r}; use '개요 <n>장' or an existing decision number.", n)
                     continue
 
-                for match in _ADR.finditer(masked):
+                for match in _STORY.finditer(masked):
                     target = match[0]
-                    if target not in known_adrs:
-                        problem("a", node, f"Unknown ADR: {target}. Cite an existing decision record.", n)
+                    if target not in known_stories:
+                        problem("a", node, f"Unknown story: {target}. Cite an existing decision story.", n)
                     elif target in nodes:
                         block_refs.append(_Ref(n, match.start(), match.end(), (target,)))
 
@@ -863,7 +855,7 @@ def _analyse(
             req_chapters[id] = tuple(cited_chapters)
             record.chapters = tuple(cited_chapters)
             if not has_ground:
-                problem("b", node, "Write `근거: Outline <n>장` (and any decision numbers) on its own plain line.")
+                problem("b", node, "Write `근거: 개요 <n>장` (and any decision numbers) on its own plain line.")
         if node.kind == "external" and not external_target:
             problem("f", node, f"Link {id} to the specification node that acts on the external rule.")
 
@@ -919,6 +911,7 @@ def _analyse(
         layout,
         req_chapters,
         chapters,
+        known_stories,
     )
     order = lambda finding: (finding.path, finding.line, finding.rule, finding.node, finding.message)
     return graph, sorted(problems, key=order), sorted(notes, key=order)
@@ -941,13 +934,13 @@ def feature_links(graph: Graph) -> dict[str, list[str]]:
     return {fid: sorted(users) for fid, users in sorted(links.items()) if users}
 
 
-def build(files: Files, *, adrs: Files = {}, contracts: Files = {}) -> Graph:
-    return _analyse(files, adrs, contracts)[0]
+def build(files: Files, *, story_files: Files = {}, contracts: Files = {}) -> Graph:
+    return _analyse(files, story_files, contracts)[0]
 
 
 def check(files: Files, *, sliced: bool = False, contract_names: Iterable[str] = (),
-          adrs: Files = {}, contracts: Files = {}) -> tuple[list[Problem], list[Note]]:
-    return _analyse(files, adrs, contracts, sliced=sliced, contract_names=contract_names)[1:]
+          story_files: Files = {}, contracts: Files = {}) -> tuple[list[Problem], list[Note]]:
+    return _analyse(files, story_files, contracts, sliced=sliced, contract_names=contract_names)[1:]
 
 
 def _comparison(graph: Graph, id: str, targets: Mapping[str, str]) -> tuple:
@@ -1018,7 +1011,7 @@ def node_document(node: Node) -> tuple[str, str]:
     name = node.id.replace("/", "-").replace(":", "-")
     if not re.fullmatch(r"[A-Za-z0-9가-힣._-]{1,80}", name):
         name = f"{node.kind}-{hashlib.sha256(node.id.encode()).hexdigest()[:12]}"
-    path = node.path if node.kind == "adr" else f"spec/{node.path}"
+    path = node.path if node.kind == "story" else f"spec/{node.path}"
     return f"{name}.md", f"<!-- {node.id} — {path}:{node.line} -->\n\n{node.text}"
 
 
@@ -1103,7 +1096,7 @@ def feature_dependencies(
     targets.update(user for node in own for user in graph.users(node.id) if graph.nodes[user].kind == "external")
     return [
         node for node in (graph.nodes[id] for id in sorted(targets))
-        if node.feature != feature and node.kind in {"rule", "external", "adr", "req"}
+        if node.feature != feature and node.kind in {"rule", "external", "story", "req"}
     ]
 
 
@@ -1157,13 +1150,14 @@ def stage_feature_dependency(graph: Graph, feature: str, node: Node, *, source_p
     return name, header + req_core_text(raw_target)
 
 
-def feature_basis(graph: Graph, feature: str) -> bytes:
+def feature_basis(graph: Graph, feature: str, stories: Iterable[str] = ()) -> bytes:
     """Hash everything a feature's pass rests on:
-    1. Its own directory files (exact bytes)
-    2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and accepted ADRs
+    1. Its own directory files (exact bytes, without the generated decision list)
+    2. Directly linked 기준, external rules (+ pinned contract excerpts & 위임), and decision stories
     3. Terms rows whose preferred word, forbidden word or code name occurs in its own files
     4. Outline chapters cited by its requirements in `근거:`
     5. Its own row of the Outline `## 기능` table
+    6. The `stories` its turns read (`Records.for_feature`)
     """
     from productforge import terms
 
@@ -1174,15 +1168,16 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
     else:
         prefix = ""
         row_bytes = b""
-    own = [(path, data) for path, data in sorted(graph._files.items())
+    own = [(path, records.authored_spec(path, data)) for path, data in sorted(graph._files.items())
            if (prefix and path.startswith(prefix)) or (not prefix and path in {
                n.path for n in graph.nodes.values() if n.feature == feature
            })]
+    covered = sorted(set(stories))
     linked = [
         (node.id, (stage_feature_dependency(graph, feature, node)[1].partition("\n\n")[2] if node.kind == "req"
                    else _text(graph._content[node.id].lines)).encode("utf-8"),
          graph._content[node.id].pinned or b"", graph._content[node.id].delegation)
-        for node in feature_dependencies(graph, feature)
+        for node in feature_dependencies(graph, feature) if node.id not in covered
     ]
     terms_bytes = terms.used_rows(graph._files.get(spec_layout.TERMS_PATH, b""), (data for _, data in own))
     cited_chapters = sorted({
@@ -1195,7 +1190,10 @@ def feature_basis(graph: Graph, feature: str) -> bytes:
         (cnum, graph.chapters[cnum].text.encode("utf-8"))
         for cnum in cited_chapters if cnum in graph.chapters
     ]
-    parts = [b"spec-graph-feature-v2", b"directory", str(len(own)).encode()]
+    parts = [b"spec-graph-feature-v3", b"stories", str(len(covered)).encode()]
+    for sid in covered:
+        parts.extend((sid.encode(), graph.stories[sid].digest.encode()))
+    parts.extend((b"directory", str(len(own)).encode()))
     for path, data in own:
         parts.extend((path.encode("utf-8"), data))
     parts.extend((b"links", str(len(linked)).encode()))

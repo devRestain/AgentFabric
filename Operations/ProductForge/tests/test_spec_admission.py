@@ -29,6 +29,7 @@ from productforge.spec_v2_activities import (commit_v2_records_activity, commit_
 from productforge.work import _Work
 from productforge.work_workflow import WorkRunWorkflow, _composite_decision
 from spec_tree import spec_tree, write_spec
+import record_tree as fixtures
 from test_admission import PROJECT, assert_no_work, example, git
 from test_specs import cycle_record
 from stub_feature_workflow import StubFeatureWorkflow
@@ -48,9 +49,10 @@ def _put(checkout, name, text):
 
 
 def _direction(checkout, n, kind, status):
-    _put(checkout, f"directions/D-{n}.md", f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\n"
-         "date: 2026-12-12T12:00:00Z\n---\n## User words\nConfirmed by owner.\n## Directives\n"
-         + ("- D1: Clarify the specification.\n" if kind != "outline_approve" else ""))
+    from test_specs import direction
+
+    return direction(checkout / PROJECT, n, kind, status, date="2026-12-12T12:00:00Z", words="Confirmed by owner.",
+                     directives=["Clarify the specification."])
 
 
 def _feature_map(checkout, n):
@@ -58,7 +60,7 @@ def _feature_map(checkout, n):
     write_spec(checkout / PROJECT, spec_tree({
         f"f{i}": (i, i, f"# REQ-{i}: Demo\nEvidence.\n") for i in range(1, n + 1)
     }))
-    _direction(checkout, specs.next_number(checkout / PROJECT, "D"), "outline_approve", "confirmed")
+    _direction(checkout, len(fixtures.records.Records.from_dir(checkout / PROJECT).approvals) + 1, "outline_approve", "confirmed")
 
 
 def _commit(checkout):
@@ -74,7 +76,7 @@ def spec_project(example, monkeypatch):
     copy_core(example.root)
     checkout = example.root / "Tmp/worktrees/Vaults/Specs" / PROJECT
     checkout.parent.mkdir(parents=True)
-    # Use the empty parent: a fresh SPEC project may not reuse the BUILD fixture's D-1.
+    # Use the empty parent: a fresh SPEC project may not reuse the BUILD fixture's 결정-001.
     git(example.specs, "worktree", "add", "-b", PROJECT, str(checkout), example.main)
     write_spec(checkout / PROJECT, spec_tree({"f1": (1, 1, "# REQ-1: Demo\nEvidence.\n")}))
     _direction(checkout, 1, "outline_approve", "confirmed")
@@ -87,7 +89,7 @@ def spec_project(example, monkeypatch):
 def _draft(e, method="spec_outline", **overrides):
     outline = method == "spec_outline"
     checkout = getattr(e, "spec_checkout", None)  # the slice test keeps its own directions
-    if outline and checkout and (checkout / PROJECT).is_dir() and not (checkout / PROJECT / "directions/D-3.md").exists():
+    if outline and checkout and (checkout / PROJECT).is_dir() and not (checkout / PROJECT / "결정/결정-003-시험-이야기-3.md").exists():
         _direction(checkout, 3, "outline_revise", "confirmed")  # only a reopened Outline takes a Work
         e.head = _commit(e.spec_checkout)
     data = {"round": 1} if outline else {"cycle": 1}
@@ -134,7 +136,7 @@ def test_specs_admission_resolves_local_project_and_canonical_workspec(spec_proj
     assert str(e.spec_checkout) not in json.dumps(spec)
     assert "contract_references" not in res["method_inputs"]
     if method == "spec_cycle":
-        assert res["method_inputs"]["outline_approval"] == "D-1"
+        assert res["method_inputs"]["outline_approval"] == "승인-1"
         assert res["definition"]["method_manager_role"] == "spec_manager"
 
 
@@ -178,8 +180,8 @@ def test_spec_draft_contract_refusals(spec_project, case, match):
     ("spec_cycle", {"cycle": 0}, "positive integer"),
     ("spec_cycle", {"cycle_budget": 3}, "fields not allowed"),
     ("spec_cycle", {"cycle": 2}, "next record number"),
-    ("spec_cycle", {"outline_approval": "D-2"}, "current approval D-1"),
-    ("spec_cycle", {"adjustments": ["D-1"]}, "queued adjust"),
+    ("spec_cycle", {"outline_approval": "승인-2"}, "current approval 승인-1"),
+    ("spec_cycle", {"adjustments": ["결정-001"]}, "queued work-item stories"),
     ("spec_cycle", {"features": ["f1"]}, "fields not allowed"),
     ("spec_cycle", {"mode": "micro"}, "micro scope"),
 ])
@@ -191,21 +193,21 @@ def test_invalid_spec_method_inputs(spec_project, method, data, match):
 
 def _scope(e, *, end=8, mode="micro"):
     return {"mode": mode, "base_commit": e.head,
-            "edits": [{"path": "spec/features/1-f1/REQ-1-Demo.md", "start": 4, "end": end, "issue": "Clarify"}],
+            "edits": [{"path": "spec/기능/1-f1/REQ-1-Demo.md", "start": 4, "end": end, "issue": "Clarify"}],
             "verify": {"f1": "Confirm evidence"}}
 
 
 def test_scoped_cycle_reads_committed_range_and_adjustments(spec_project):
     e = spec_project
-    _put(e.spec_checkout, "spec/features/1-f1/REQ-1-Demo.md", "changed checkout text\n")
+    _put(e.spec_checkout, "spec/기능/1-f1/REQ-1-Demo.md", "changed checkout text\n")
     with pytest.raises(ValueError, match="out of range"):
-        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e, end=12)))
-    draft = _draft(e, "spec_cycle", mode="micro", adjustments=["D-2"], scope=_scope(e))
+        _admit(e, _draft(e, "spec_cycle", mode="micro", adjustments=["결정-002"], scope=_scope(e, end=12)))
+    draft = _draft(e, "spec_cycle", mode="micro", adjustments=["결정-002"], scope=_scope(e))
     with pytest.raises(ValueError, match="does not allow continuation"):
         _admit(e, dict(draft, continuation_policy={"max_segments": 1}))
     _, admitted = _admit(e, draft)
     assert "continuation_policy" not in admitted["workspec"]
-    assert admitted["receipt"]["resolution"]["method_inputs"]["adjustments"] == ["D-2"]
+    assert admitted["receipt"]["resolution"]["method_inputs"]["adjustments"] == ["결정-002"]
     assert admitted["receipt"]["resolution"]["method_inputs"]["scope"] == _scope(e)
 
 
@@ -214,7 +216,7 @@ def test_scope_must_be_pinned_and_cycle_cannot_edit_shared_spec(spec_project):
     scope = _scope(e, mode="focused")
     with pytest.raises(ValueError, match="equal to the Specs pin"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=dict(scope, base_commit=e.pin)))
-    scope["edits"][0]["path"] = "spec/Outline.md"
+    scope["edits"][0]["path"] = "spec/개요.md"
     with pytest.raises(ValueError, match="must target feature files"):
         _admit(e, _draft(e, "spec_cycle", mode="scoped", scope=scope))
 
@@ -226,7 +228,7 @@ def test_newer_revise_invalidates_approval_and_reaches_the_outline(spec_project)
     with pytest.raises(ValueError, match="승인된 Outline이 없습니다"):
         _admit(e, _draft(e, "spec_cycle"))
     _, admitted = _admit(e, _draft(e))
-    assert admitted["receipt"]["resolution"]["method_inputs"]["directions"] == ["D-3"]
+    assert admitted["receipt"]["resolution"]["method_inputs"]["directions"] == ["결정-003"]
 
 
 def test_spec_project_must_exist_at_pin(spec_project):
@@ -296,10 +298,10 @@ def test_cycle_budget_uses_pinned_history_across_works_and_resets_only_on_first_
         data = {} if mode == "full" else {"scope": _scope(e)}
         with pytest.raises(ValueError, match="budget exhausted.*HALTED.*owner direction"):
             _admit(e, _draft(e, "spec_cycle", cycle=4, mode=mode, **data))
-    _, reset = _admit(e, _draft(e, "spec_cycle", cycle=4, adjustments=["D-2"]))
+    _, reset = _admit(e, _draft(e, "spec_cycle", cycle=4, adjustments=["결정-002"]))
     assert reset["workspec"]["continuation_policy"]["max_segments"] == 4
-    append_cycle(4, ["D-2"])
-    _, partial = _admit(e, _draft(e, "spec_cycle", cycle=5, adjustments=["D-2"]))
+    append_cycle(4, ["결정-002"])
+    _, partial = _admit(e, _draft(e, "spec_cycle", cycle=5, adjustments=["결정-002"]))
     assert partial["workspec"]["continuation_policy"]["max_segments"] == 3
 
 
@@ -346,7 +348,7 @@ def test_scoped_failed_review_cannot_restore_free_bootstrap_after_protocol_use(s
 
 def test_open_integration_direction_allows_only_unfiltered_full_cycle(spec_project):
     e = spec_project
-    path = "spec/features/1-f1/REQ-1-Demo.md"
+    path = "spec/기능/1-f1/REQ-1-Demo.md"
     finding = {"feature": "f1", "level": "detail", "severity": "medium", "requirement": "REQ-1", "text": "명확히 합니다."}
     record = _integration_record(e, 1, findings=[finding], directions=[{
         "id": "I-1-1", "resolves": [1], "rule": "기존 규칙을 명확히 합니다.", "check": "확인합니다.", "references": [],
@@ -731,7 +733,136 @@ async def test_work_start_refuses_pin_moved_since_admission(spec_project):
     work_id, _ = _admit(e, _draft(e))
     loaded = await actions.run_load_admission(WorkRunInput(work_id, 1), root=e.root)
     assert loaded["target_base"] == e.head
-    _put(e.spec_checkout, "brief.md", "New content")
+    fixtures.story(e.spec_checkout / PROJECT, 4, decision="The owner changed the project.")
     _commit(e.spec_checkout)
     with pytest.raises(ApplicationError, match="current project branch head"):
         await actions.work_integration_head({"target": loaded["target"], "target_base": loaded["target_base"]})
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_two_new_features_needing_each_others_criteria_converge(
+    spec_project, temporal_env, monkeypatch,
+):
+    e = spec_project
+    shutil.rmtree(e.spec_checkout / PROJECT / "spec", ignore_errors=True)
+    write_spec(e.spec_checkout / PROJECT, spec_tree({
+        "f1": (1, 10, ""),
+        "f2": (11, 20, ""),
+    }))
+    _direction(e.spec_checkout, 2, "outline_approve", "confirmed")
+    e.head = _commit(e.spec_checkout)
+    draft = _draft(e, "spec_cycle")
+    draft.update(admission.spec_criteria(draft, PROJECT, root=e.root))
+    work_id, _ = _admit(e, draft, work_id=f"pf.{PROJECT}.b9")
+    monkeypatch.setattr(config, "repo_root", lambda: e.root)
+    monkeypatch.setattr(spec_v2_activities, "repo_root", lambda: e.root)
+    dirs = {"f1": ("1-f1", 1, 1), "f2": ("2-f2", 2, 11)}
+    peers = {"f1": ("f2", "2-f2", "기준-2-01-규칙.md"), "f2": ("f1", "1-f1", "기준-1-01-규칙.md")}
+
+    from productforge.models import SpecFeatureInput
+
+    @activity.defn(name="stub_feature_step")
+    async def mutual_step(params: SpecFeatureInput) -> dict:
+        wt = Path(params.worktree)
+        fid = params.feature
+        fdir, fnum, req_n = dirs[fid]
+        peer_id, peer_dir, peer_rule = peers[fid]
+        base = wt / PROJECT / "spec/기능" / fdir
+        rule_dir = base / "기준"
+        rule_dir.mkdir(parents=True, exist_ok=True)
+        own_rule = rule_dir / f"기준-{fnum}-01-규칙.md"
+        own_rule.write_text(f"---\ntags: [층/기준]\n---\n# 기준-{fnum}-01: 규칙\n\n공통 규칙.\n", encoding="utf-8")
+        peer_target = (f"../{peer_dir}/{peer_dir}.md" if params.cycle == 1
+                       else f"../{peer_dir}/기준/{peer_rule}")
+        if params.cycle == 2:
+            assert (wt / PROJECT / "spec/기능" / peer_dir / "기준" / peer_rule).is_file()
+        req = base / f"REQ-{req_n}-기능.md"
+        req.write_text(
+            f"---\ntags: [층/요구사항]\n---\n# REQ-{req_n}: 기능\n\n"
+            f"근거: 개요 1장\n\n"
+            f"[상대 규칙]({peer_target})과 [내 규칙](기준/기준-{fnum}-01-규칙.md)을 따른다.\n\n"
+            f"- AC-{req_n}-1: 규칙을 지킨다.\n  - Verify: 동작 확인\n",
+            encoding="utf-8",
+        )
+        feat_doc = base / f"{fdir}.md"
+        text = feat_doc.read_text(encoding="utf-8")
+        link_line = f"- [REQ-{req_n}](REQ-{req_n}-기능.md)\n"
+        if link_line not in text:
+            feat_doc.write_text(text.rstrip() + f"\n\n## 요구사항\n\n{link_line}", encoding="utf-8")
+        git(wt, "add", "--", f"{PROJECT}/spec/기능/{fdir}/")
+        git(wt, "commit", "-m", f"spec({PROJECT}): {fid} c{params.cycle}")
+        commit = git(wt, "rev-parse", "HEAD")
+        proposals = ([f"{peer_id}의 기준 파일이 병합되면 정확한 기준 링크로 바꿉니다."] if params.cycle == 1 else [])
+        return {
+            "feature": fid, "branch": params.branch, "workflow_id": activity.info().workflow_id,
+            "result": "pass", "reviews": 1, "findings": [], "commit": commit, "verified_commit": commit,
+            "detail_ran": True, "review_modes": ["full"], "adjustments": {}, "evidence_requests": [],
+            "outline_proposals": proposals, "questions": [], "findings_status": [],
+        }
+
+    @activity.defn(name="notify")
+    async def notice(params: NotifyInput) -> dict:
+        return {"outcome": "delivered"}
+
+    @activity.defn(name="observe_usage")
+    async def usage(refs: dict) -> dict:
+        return {"decisions": dict.fromkeys(refs, {"kind": "allow"})}
+
+    @activity.defn(name="v2_integrated_review")
+    async def review(params: IntegratedReviewActivityInput) -> dict:
+        if params.final_review:
+            from stub_spec_review import final_pass
+
+            return final_pass(params.digest, base_commit=params.base_commit)
+        if params.cycle == 1:
+            spec_root = e.spec_checkout / PROJECT / "spec/기능"
+            assert (spec_root / "1-f1/기준/기준-1-01-규칙.md").is_file()
+            assert (spec_root / "2-f2/기준/기준-2-01-규칙.md").is_file()
+            rulings = [{"id": row["id"], "direction": 1, "reason": ""} for row in params.inbox]
+            return {
+                "digest": params.digest, "verdict": "fail", "pins": params.pins, "summary": "정확한 기준 링크로 교체 필요",
+                "findings": [{"feature": "", "requirement": "none", "level": "detail", "severity": "medium",
+                              "text": "기능 문서 링크를 병합된 기준 링크로 교체한다."}],
+                "directions": [{
+                    "rule": "두 기능의 임시 기능 문서 링크를 병합된 상대 기준 파일 링크로 교체한다.",
+                    "check": "두 REQ가 상대 기준 파일을 직접 링크한다.",
+                    "authority": {"kind": "shared", "path": "spec/개요.md", "heading": "1. f1"},
+                    "changes": [
+                        {"feature": "f1", "path": "spec/기능/1-f1/REQ-1-기능.md", "requirement": "REQ-1", "action": "기준-2-01 링크로 교체"},
+                        {"feature": "f2", "path": "spec/기능/2-f2/REQ-11-기능.md", "requirement": "REQ-11", "action": "기준-1-01 링크로 교체"},
+                    ],
+                    "references": [], "resolves": [1], "needs_owner": False, "question": "", "decided": "",
+                }],
+                "previous": [], "inbox_rulings": rulings,
+            }
+        return {
+            "digest": params.digest, "verdict": "pass", "pins": params.pins, "summary": "교차 기준 링크 확인 완료",
+            "findings": [], "directions": [],
+            "previous": [{"id": "I-1-1", "status": "resolved", "note": "두 기준 링크 모두 교체됨"}],
+        }
+
+    @activity.defn(name=SPEC_CYCLE_COMPOSE_ACTIVITY)
+    async def compose(params: ComposeSpecCycleInput) -> dict:
+        assert params.cycle == 2
+        return {"plan": {"assignments": [
+            {"feature": "f1", "goal": "기준-2-01 링크로 교체", "directions": ["I-1-1"], "adjustments": []},
+            {"feature": "f2", "goal": "기준-1-01 링크로 교체", "directions": ["I-1-1"], "adjustments": []},
+        ], "deferred": [], "summary": "병합된 상대 기준 링크를 반영합니다."}, "errors": []}
+
+    registered = [*PARENT_ACTIVITIES, spec_v2_activities.prepare_spec_cycle_activity, notice, usage, review, compose,
+                  mutual_step, actions.load_work_admission, actions.work_integration_head, actions.work_branch_lock,
+                  actions.write_work_state, actions.write_work_usage]
+    request = _Work(work_id, 1)
+    queue = "spec-cycle-mutual-criteria"
+    async with Worker(temporal_env.client, task_queue=queue, workflows=[WorkRunWorkflow, StubFeatureWorkflow],
+                      activities=registered, plugins=[LangGraphPlugin(graphs={})]):
+        result = await temporal_env.client.execute_workflow(WorkRunWorkflow.run, request.input,
+                                                             id=request.workflow_id, task_queue=queue)
+    assert result["outcome"] == "complete" and result["segments"] == 2
+    cycles = specs.parse_cycles(e.spec_checkout / PROJECT)
+    assert [c["cycle"] for c in cycles] == [1, 2]
+    assert cycles[0]["merged"] == ["f1", "f2"] and cycles[-1]["decision"] == "converged"
+    req1 = (e.spec_checkout / PROJECT / "spec/기능/1-f1/REQ-1-기능.md").read_text(encoding="utf-8")
+    req2 = (e.spec_checkout / PROJECT / "spec/기능/2-f2/REQ-11-기능.md").read_text(encoding="utf-8")
+    assert "../2-f2/기준/기준-2-01-규칙.md" in req1
+    assert "../1-f1/기준/기준-1-01-규칙.md" in req2

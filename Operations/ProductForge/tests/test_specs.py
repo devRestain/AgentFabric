@@ -4,7 +4,8 @@ import copy
 
 import pytest
 
-from productforge import spec_layout, specs
+from productforge import records, spec_layout, specs
+import record_tree as fixtures
 from productforge.gate import spec_digest
 from spec_tree import TERMS, feature_doc, owner_page, req_doc, rule_doc, write_spec
 
@@ -13,7 +14,7 @@ STAMP = "2026-12-04T01:02:03Z"
 BASE = "a" * 40
 
 INDEX = (
-    "---\ntags: [층/outline]\n---\n"
+    "---\ntags: [층/개요]\n---\n"
     "# 검색 서비스\n\n"
     "저장한 글을 다시 찾는 서비스입니다.\n\n"
     "예를 들어 사용자가 제목을 적으면 맞는 글을 찾아 줍니다.\n\n"
@@ -22,8 +23,8 @@ INDEX = (
     "## 기능\n\n"
     "| 기능 | 하는 일 | 위치 |\n"
     "| --- | --- | --- |\n"
-    "| [1. 검색](features/1-검색/1-검색.md) | 문서를 찾습니다. | 1장 |\n"
-    "| [2. 메모 저장](features/2-메모-저장/2-메모-저장.md) | 메모를 저장합니다. | 2장 |\n\n"
+    "| [1. 검색](기능/1-검색/1-검색.md) | 문서를 찾습니다. | 1장 |\n"
+    "| [2. 메모 저장](기능/2-메모-저장/2-메모-저장.md) | 메모를 저장합니다. | 2장 |\n\n"
     "## 1. 검색\n\n"
     "기능 1이 저장된 글을 제목으로 찾습니다.\n\n"
     "## 2. 메모 저장\n\n"
@@ -36,10 +37,10 @@ INDEX = (
     "- [용어](용어.md): 이 프로젝트에서 쓰는 말.\n"
 )
 
-ONTOLOGY = TERMS + "- 메모는 문서의 한 종류입니다. [개요](Outline.md)\n"
+ONTOLOGY = TERMS + "- 메모는 문서의 한 종류입니다. [개요](개요.md)\n"
 
-SEARCH_DIR = "features/1-검색"
-SAVE_DIR = "features/2-메모-저장"
+SEARCH_DIR = "기능/1-검색"
+SAVE_DIR = "기능/2-메모-저장"
 SEARCH_DOC_PATH = f"{SEARCH_DIR}/1-검색.md"
 SAVE_DOC_PATH = f"{SAVE_DIR}/2-메모-저장.md"
 SEARCH_REQ_100_PATH = f"{SEARCH_DIR}/REQ-100-제목으로-찾기.md"
@@ -54,7 +55,7 @@ SEARCH_REQ_100 = req_doc(
     "[저장](../2-메모-저장/2-메모-저장.md)한 문서를 찾습니다.\n"
     "- AC-100-1: 제목이 같은 문서가 나옵니다.\n"
     "  - Verify: `search title` 결과에 문서가 있습니다.\n"
-    "근거: Outline 1장\n",
+    "근거: 개요 1장\n",
 )
 
 SEARCH_REQ_101 = req_doc(
@@ -63,7 +64,7 @@ SEARCH_REQ_101 = req_doc(
     "- AC-101-1: 없으면 빈 목록이 나옵니다.\n"
     "  - Verify: 목록 길이가 0입니다.\n\n"
     "[값](기준/기준-1-01-한도.md)\n"
-    "근거: Outline 1장\n",
+    "근거: 개요 1장\n",
 )
 
 SAVE_REQ_200 = req_doc(
@@ -71,7 +72,7 @@ SAVE_REQ_200 = req_doc(
     "저장",
     "- AC-200-1: 메모가 저장됩니다.\n"
     "  - Verify: `save` 명령이 0으로 끝납니다.\n"
-    "근거: Outline 2장\n",
+    "근거: 개요 2장\n",
 )
 
 SEARCH_DOC = feature_doc(
@@ -97,7 +98,7 @@ SAVE_DOC = feature_doc(
 )
 
 DOCUMENTS = {
-    "Outline.md": INDEX,
+    "개요.md": INDEX,
     "용어.md": ONTOLOGY,
     SEARCH_DOC_PATH: SEARCH_DOC,
     SEARCH_REQ_100_PATH: SEARCH_REQ_100,
@@ -128,30 +129,30 @@ def snapshot(project):
 
 
 def direction(project, n, kind, status=None, *, date=STAMP, words="사용자가 한 말", directives=None, replaces=None):
-    status = status or {"adjust": "queued"}.get(kind, "confirmed")
-    if directives is None:
-        directives = [] if kind in ("outline_approve", "park", "resume") else ["검색을 먼저 만든다."]
-    bullets = "".join(f"- D{k}: {text}\n" for k, text in enumerate(directives, 1))
-    target = f"replaces: {replaces}\n" if replaces is not None else ""
-    return write(project, f"directions/D-{n}.md",
-                 f"---\nkind: {kind}\nstatus: {status}\nrecorded_by: blacksmith\ndate: {date}\n{target}---\n"
-                 f"## User words\n{words}\n\n## Directives\n{bullets}")
+    if kind in {"outline_approve", "park", "resume"}:
+        return fixtures.approval(project, n, {"outline_approve": "개요 전체", "park": "보류", "resume": "다시 시작"}[kind], date=date, words=words)
+    tasks = [records.REOPEN] if kind == "outline_revise" else (directives if directives is not None else ["검색을 먼저 만든다."])
+    result = fixtures.story(project, n, status="반영됨" if status == "applied" else "반영-기다림", words=[words], tasks=tasks)
+    if replaces:
+        records.annotate_replacement(project, replaces, fixtures.sid(n))
+    return result
 
 
 def question(project, n=1, *, blocking="true", status="open", answer="null"):
-    return write(project, f"questions/Q-{n}.md",
-                 f"---\nblocking: {blocking}\nrequirement: REQ-100\nraised_by: spec_issue_finder\n"
-                 f"status: {status}\nanswer: {answer}\n---\n어디에 저장할까요?\n")
+    result = fixtures.open_question(project, n, blocking=blocking in {True, "true"})
+    if status == "answered":
+        result = fixtures.answer_question(project, n, words=(answer.strip('"'),))
+    return result
 
 
-def decision(project, n=1, source="../questions/Q-1.md"):
-    return write(project, f"decisions/ADR-{n}.md",
-                 f"---\nstatus: accepted\ncontext: |\n  저장 위치를 정합니다.\n  여러 줄입니다.\n"
-                 f"decision: 로컬에 저장합니다.\nconsequences: 동기화는 없습니다.\n"
-                 f"source_question: {source}\n---\n\n# ADR-{n}: 저장 위치\n")
+def decision(project, n=1, source=None):
+    result = fixtures.story(project, n, status="유효", situation="저장 위치를 정합니다.\n여러 줄입니다.",
+                            question="어디에 저장할까요?", words=["로컬에 저장합니다."],
+                            decision="로컬에 저장합니다. 동기화는 없습니다.", features=[1])
+    return result
 
 
-def cycle_record(n=1, *, decision="continue", stop_reason="", digest="", approval="D-1", results=None):
+def cycle_record(n=1, *, decision="continue", stop_reason="", digest="", approval="승인-1", results=None):
     results = {"search": "pass", "save-note": "budget_exhausted"} if results is None else results
     finding = {"severity": "high", "requirement": "REQ-200", "text": "검증 방법이 모호합니다."}
     return {
@@ -213,8 +214,7 @@ def test_valid_outline_passes_and_layout_is_typed(project):
         (1, "search", SEARCH_DOC_PATH, (100, 199), "문서를 찾습니다."),
         (2, "save-note", SAVE_DOC_PATH, (200, 299), "메모를 저장합니다."),
     ]
-    assert specs.feature_requirements(project, "search") == ["REQ-100", "REQ-101"]
-    assert specs.feature_requirements(project, "save-note") == ["REQ-200"]
+    assert layout.by_id["search"].req_files == (SEARCH_REQ_100_PATH, SEARCH_REQ_101_PATH)
 
 
 @pytest.mark.parametrize("band", ["REQ-100..REQ-199", "REQ-100–REQ-199", "REQ-100 — REQ-199",
@@ -225,17 +225,17 @@ def test_band_separators(project, band):
 
 
 @pytest.mark.parametrize(("target", "old", "new", "fragment"), [
-    ("Outline.md", "# 검색 서비스\n", "검색 서비스\n", "missing '# <title>'"),
-    ("Outline.md", "\n## 기능\n", "\n## 기능 목록\n", "exactly one '## 기능'"),
-    ("Outline.md", "| 기능 | 하는 일 | 위치 |", "| 위치 | 기능 | 하는 일 |", "'## 기능' header"),
-    ("Outline.md", "| --- | --- | --- |", "| x | y | z |", "separator"),
-    ("Outline.md", "[1. 검색](features/1-검색/1-검색.md)", "1. 검색", "feature cell"),
-    ("Outline.md", "[2. 메모 저장](features/2-메모-저장/2-메모-저장.md)",
-     "[1. 메모 저장](features/1-검색/1-검색.md)", "duplicate feature number"),
-    ("Outline.md", "| 문서를 찾습니다. |", "| |", "하는 일"),
-    ("Outline.md", "| 1장 |", "| |", "위치"),
-    ("Outline.md", "| 1장 |", "| 1장 | 추가 |", "3 cells"),
-    ("Outline.md", "| 2장 |", "| 2장 |\n\n| 다른 | 표 | 위치 |\n| --- | --- | --- |\n| x | y | z |", "exactly one table"),
+    ("개요.md", "# 검색 서비스\n", "검색 서비스\n", "missing '# <title>'"),
+    ("개요.md", "\n## 기능\n", "\n## 기능 목록\n", "exactly one '## 기능'"),
+    ("개요.md", "| 기능 | 하는 일 | 위치 |", "| 위치 | 기능 | 하는 일 |", "'## 기능' header"),
+    ("개요.md", "| --- | --- | --- |", "| x | y | z |", "separator"),
+    ("개요.md", "[1. 검색](기능/1-검색/1-검색.md)", "1. 검색", "feature cell"),
+    ("개요.md", "[2. 메모 저장](기능/2-메모-저장/2-메모-저장.md)",
+     "[1. 메모 저장](기능/1-검색/1-검색.md)", "duplicate feature number"),
+    ("개요.md", "| 문서를 찾습니다. |", "| |", "하는 일"),
+    ("개요.md", "| 1장 |", "| |", "위치"),
+    ("개요.md", "| 1장 |", "| 1장 | 추가 |", "3 cells"),
+    ("개요.md", "| 2장 |", "| 2장 |\n\n| 다른 | 표 | 위치 |\n| --- | --- | --- |\n| x | y | z |", "exactly one table"),
     (SAVE_DOC_PATH, "id: save-note", "id: search", "duplicate feature id"),
     (SEARCH_DOC_PATH, "id: search", "id: Search", "lowercase"),
     (SEARCH_DOC_PATH, "REQ-100..REQ-199", "REQ-199..REQ-100", "reqs must be"),
@@ -251,12 +251,12 @@ def test_malformed_outline_or_feature_front_matter(project, target, old, new, fr
 
 
 def test_empty_feature_table_and_fenced_table(project):
-    text = (project / "spec/Outline.md").read_text(encoding="utf-8")
+    text = (project / "spec/개요.md").read_text(encoding="utf-8")
     rows = [line for line in text.splitlines() if line.startswith("| [")]
-    write(project, "spec/Outline.md", "\n".join(line for line in text.splitlines() if line not in rows))
+    write(project, "spec/개요.md", "\n".join(line for line in text.splitlines() if line not in rows))
     with pytest.raises(ValueError, match="at least one feature"):
         specs.parse_index(project)
-    write(project, "spec/Outline.md", text + "\n```\n| 예시 | 설명 | 위치 |\n```\n")
+    write(project, "spec/개요.md", text + "\n```\n| 예시 | 설명 | 위치 |\n```\n")
     assert len(specs.parse_index(project).features) == 2
 
 
@@ -289,7 +289,7 @@ def test_ignored_links_and_resolvable_forms(project):
     write(project, f"spec/{SEARCH_REQ_100_PATH}", SEARCH_REQ_100 + """
 [외부](https://example.invalid/a) [메일](mailto:a@example.invalid) [절](#req-100-제목으로-찾기)
 `[예시](missing.md)` 그리고 [`save-note`](../2-메모-저장/REQ-200-저장.md "저장")
-[상위](../../Outline.md)
+[상위](../../개요.md)
 ```
 [코드](missing.md)
 # REQ-100: 코드 안의 예시
@@ -299,16 +299,16 @@ def test_ignored_links_and_resolvable_forms(project):
 
 
 def test_listing_reachability_and_extra_files(project):
-    write(project, "spec/features/3-기타/3-기타.md",
+    write(project, "spec/기능/3-기타/3-기타.md",
           feature_doc(3, "기타", fid="extra", band=(300, 399), summary="기타."))
-    assert_outline_failure(project, "spec/features/3-기타/: not listed in Outline.md")
-    assert_outline_failure(project, "spec/features/3-기타/3-기타.md: not reachable")
-    (project / "spec/features/3-기타/3-기타.md").unlink()
-    (project / "spec/features/3-기타").rmdir()
+    assert_outline_failure(project, "spec/기능/3-기타/: not listed in 개요.md")
+    assert_outline_failure(project, "spec/기능/3-기타/3-기타.md: not reachable")
+    (project / "spec/기능/3-기타/3-기타.md").unlink()
+    (project / "spec/기능/3-기타").rmdir()
 
     # REQ outside its feature's band fails outline_check.
     write(project, f"spec/{SEARCH_DIR}/REQ-300-범위-밖.md",
-          req_doc("REQ-300", "범위 밖", "근거: Outline 1장\n"))
+          req_doc("REQ-300", "범위 밖", "근거: 개요 1장\n"))
     replace(project, f"spec/{SEARCH_DOC_PATH}", "REQ-101-빈-결과.md)", "REQ-101-빈-결과.md)\n- [REQ-300](REQ-300-범위-밖.md)")
     assert_outline_failure(project, "outside search's band REQ-100..REQ-199")
     (project / f"spec/{SEARCH_DIR}/REQ-300-범위-밖.md").unlink()
@@ -321,14 +321,14 @@ def test_listing_reachability_and_extra_files(project):
 
 @pytest.mark.parametrize("path", [
     "notes.md",
-    "features/1-검색.md",
-    "features/1-검색/other.md",
-    "features/1-검색/REQ-0-영번.md",
-    "features/1-검색/기준/other.md",
-    "features/1-검색/기준/기준-2-01-다른-기능.md",
-    "features/1-검색/deep/a.md",
-    "features/0-영/0-영.md",
-    "features/1-검색/a.txt",
+    "기능/1-검색.md",
+    "기능/1-검색/other.md",
+    "기능/1-검색/REQ-0-영번.md",
+    "기능/1-검색/기준/other.md",
+    "기능/1-검색/기준/기준-2-01-다른-기능.md",
+    "기능/1-검색/deep/a.md",
+    "기능/0-영/0-영.md",
+    "기능/1-검색/a.txt",
 ])
 def test_only_four_level_paths_are_allowed(project, path):
     write(project, f"spec/{path}", "# 참고\n")
@@ -336,11 +336,11 @@ def test_only_four_level_paths_are_allowed(project, path):
 
 
 def test_disallowed_characters_in_path_are_rejected(project):
-    write(project, "spec/features/1-검색_밑줄/1-검색_밑줄.md", "# 참고\n")
+    write(project, "spec/기능/1-검색_밑줄/1-검색_밑줄.md", "# 참고\n")
     assert_outline_failure(project, "may only use Hangul, ASCII letters, digits and hyphens")
 
 
-@pytest.mark.parametrize("path", ["Outline.md", "용어.md", SEARCH_DOC_PATH])
+@pytest.mark.parametrize("path", ["개요.md", "용어.md", SEARCH_DOC_PATH])
 def test_required_documents(project, path):
     (project / "spec" / path).unlink()
     assert_outline_failure(project, f"spec/{path}: ")
@@ -348,16 +348,16 @@ def test_required_documents(project, path):
 
 
 def test_outline_must_link_terms_even_when_reachable(project):
-    replace(project, "spec/Outline.md", "- [용어](용어.md): 이 프로젝트에서 쓰는 말.\n", "")
-    replace(project, f"spec/{SEARCH_REQ_100_PATH}", "근거: Outline 1장", "[용어](../../용어.md)\n근거: Outline 1장")
-    assert specs.outline_check(project) == ["spec/Outline.md: must link to 용어.md"]
+    replace(project, "spec/개요.md", "- [용어](용어.md): 이 프로젝트에서 쓰는 말.\n", "")
+    replace(project, f"spec/{SEARCH_REQ_100_PATH}", "근거: 개요 1장", "[용어](../../용어.md)\n근거: 개요 1장")
+    assert specs.outline_check(project) == ["spec/개요.md: must link to 용어.md"]
 
 
 def test_missing_documents_and_links_out_of_spec(project, tmp_path):
     (project / "spec/용어.md").unlink()
     assert_outline_failure(project, "spec/용어.md: missing")
-    (project / "spec/Outline.md").unlink()
-    assert_outline_failure(project, "spec/Outline.md: missing")
+    (project / "spec/개요.md").unlink()
+    assert_outline_failure(project, "spec/개요.md: missing")
     outside = write(tmp_path, "outside.md", ONTOLOGY)
     (project / "spec/용어.md").symlink_to(outside)
     assert_outline_failure(project, "found link or special file")
@@ -371,13 +371,6 @@ def test_day1_skeleton_feature_without_reqs_passes_outline_check(project):
     write(project, f"spec/{SAVE_DOC_PATH}",
           feature_doc(2, "메모 저장", fid="save-note", band=(200, 299), summary="메모를 남깁니다."))
     assert specs.outline_check(project) == []
-
-
-@pytest.mark.parametrize("damage", ["## REQ-100 제목", "# REQ-101: 중복", "```"])
-def test_feature_requirements_fail_closed(project, damage):
-    write(project, f"spec/{SEARCH_REQ_100_PATH}", SEARCH_REQ_100 + damage + "\n")
-    with pytest.raises(ValueError):
-        specs.feature_requirements(project, "search")
 
 
 @pytest.mark.parametrize(("text", "gap"), [
@@ -416,148 +409,94 @@ def test_reads_reject_symlinked_directories(project, tmp_path):
     (project / f"spec/{SEARCH_DIR}").rename(outside)
     (project / f"spec/{SEARCH_DIR}").symlink_to(outside)
     with pytest.raises(ValueError, match="link or special file"):
-        specs.feature_requirements(project, "search")
-    with pytest.raises(ValueError):
         specs.feature_files(project, "search")
     assert_outline_failure(project, "found link or special file")
 
 
-def test_feature_requirements_rejects_unknown_ids(project):
-    for fid in ("../Outline", "missing", "Search"):
-        with pytest.raises(ValueError):
-            specs.feature_requirements(project, fid)
+# --- Owner records --------------------------------------------------------------
 
 
-# --- directions -----------------------------------------------------------------
-
-
-def test_directions_are_typed_sorted_and_keep_words(project):
+def test_stories_sort_and_keep_owner_words(project):
     words = "첫 줄\n\n## Directives\n사용자가 쓴 제목\n  들여쓰기"
-    direction(project, 10, "adjust", words=words, directives=["정렬한다.", "찾기를 고친다."])
-    direction(project, 2, "outline_approve", words="좋아요, 승인합니다.")
-    parsed = specs.parse_directions(project)
-    assert [item["id"] for item in parsed] == ["D-2", "D-10"]
-    assert parsed[0]["directives"] == []
-    assert parsed[1] == {"id": "D-10", "n": 10, "kind": "adjust", "status": "queued",
-                         "recorded_by": "blacksmith", "date": STAMP, "user_words": words,
-                         "directives": ["D1: 정렬한다.", "D2: 찾기를 고친다."]}
-
-
-@pytest.mark.parametrize(("kind", "status"), [
-    ("outline_revise", "draft"), ("outline_revise", "confirmed"), ("outline_revise", "applied"),
-    ("outline_approve", "confirmed"), ("adjust", "queued"), ("adjust", "applied"),
-    ("park", "confirmed"), ("resume", "confirmed"),
-])
-def test_valid_direction_pairs(project, kind, status):
-    direction(project, 1, kind, status)
-    assert specs.parse_directions(project)[0]["status"] == status
+    fixtures.story(project, 10, status="반영-기다림", words=[words], tasks=["정렬한다.", "찾기를 고친다."])
+    fixtures.story(project, 2, decision="로컬에 저장한다.")
+    data = records.Records.from_dir(project)
+    assert [item["n"] for item in data.work_items()] == [10]
+    assert list(data.stories) == ["결정-002", "결정-010"]
+    story = data.stories["결정-010"]
+    assert story.words == (words,) and story.tasks == {1: "정렬한다.", 2: "찾기를 고친다."}
 
 
 @pytest.mark.parametrize(("old", "new"), [
-    ("kind: adjust", "kind: other"),
-    ("status: queued", "status: confirmed"),
-    ("recorded_by: blacksmith", "recorded_by: dialogue"),
-    (STAMP, "2026-12-04T01:02:03+09:00"),
-    ("---\nkind", "kind"),
-    ("kind: adjust\n", ""),
-    ("kind: adjust", "kind: adjust\nextra: 1"),
-    ("## User words", "## 사용자 말"),
-    ("## Directives", "## 지시"),
-    ("사용자가 한 말", ""),
-    ("- D1: 검색을 먼저 만든다.\n", ""),
-    ("- D1:", "- D0:"),
-    ("- D1: 검색을 먼저 만든다.", "검색을 먼저 만든다."),
-    ("- D1: 검색을 먼저 만든다.", "- D1: 하나\n- D1: 둘"),
+    ("status: 반영-기다림", "status: other"), ("features: []", "features: [0]"),
+    ("---\nstatus", "status"), ("status: 반영-기다림\n", ""),
+    ("features: []", "features: []\nextra: 1"), ("## 상황", "## 다른 제목"),
+    ("## 소유자의 말", "## 사용자 말"), ("> 사용자가 한 말", "사용자가 한 말"),
+    ("- 1: 검색을 먼저 만든다.\n", ""), ("- 1:", "- 0:"),
+    ("- 1: 검색을 먼저 만든다.", "검색을 먼저 만든다."),
+    ("- 1: 검색을 먼저 만든다.", "- 1: 하나\n- 1: 둘"),
 ])
-def test_malformed_direction(project, old, new):
+def test_malformed_story(project, old, new):
     path = direction(project, 1, "adjust")
-    replace(project, "directions/D-1.md", old, new)
-    with pytest.raises(ValueError, match="D-1.md"):
-        specs.parse_directions(project)
+    replace(project, path.relative_to(project).as_posix(), old, new)
+    with pytest.raises(ValueError, match="결정-001"):
+        records.Records.from_dir(project)
     with pytest.raises(ValueError):
-        specs.set_direction_status(path, "applied")
+        records.apply_work_items(project, ["결정-001"])
 
 
 def test_unexpected_record_names_and_links(project, tmp_path):
-    direction(project, 1, "park")
-    write(project, "directions/note.md", "x")
-    with pytest.raises(ValueError, match="D-<n>.md"):
-        specs.parse_directions(project)
-    (project / "directions/note.md").unlink()
-    (project / "directions/D-2.md").symlink_to(project / "directions/D-1.md")
+    valid = fixtures.story(project, 1, decision="기준.")
+    other = write(project, "결정/note.md", "x")
+    with pytest.raises(ValueError, match="파일 이름"):
+        records.Records.from_dir(project)
+    other.unlink()
+    (project / "결정/결정-002-링크.md").symlink_to(valid)
     with pytest.raises(ValueError):
-        specs.parse_directions(project)
-    assert specs.parse_directions(tmp_path / "absent") == []
+        records.Records.from_dir(project)
+    assert not records.Records.from_dir(tmp_path / "absent").stories
 
 
-def test_set_direction_status_rewrites_only_that_field(project):
-    path = direction(project, 3, "outline_revise", "confirmed", words="status: confirmed")
-    before = path.read_bytes().replace(b"\n", b"\r\n")
-    path.write_bytes(before)
-    specs.set_direction_status(path, "applied")
-    assert path.read_bytes() == before.replace(b"status: confirmed", b"status: applied", 1)
-    assert specs.parse_directions(project)[0]["status"] == "applied"
-    specs.set_direction_status(path, "applied")
-    with pytest.raises(ValueError, match="not valid"):
-        specs.set_direction_status(path, "queued")
-    assert sorted(item.name for item in path.parent.iterdir()) == ["D-3.md"]
-
-
-# --- questions, decisions, numbering --------------------------------------------
+def test_apply_reopening_status_does_not_rewrite_authored_words(project):
+    path = fixtures.story(project, 3, status="반영-기다림", words=["status: 반영-기다림"], tasks=[records.REOPEN])
+    before = path.read_bytes()
+    assert records.apply_work_items(project, ["결정-003"]) == ["결정-003"]
+    assert path.read_bytes() == before.replace("status: 반영-기다림".encode(), "status: 반영됨".encode(), 1)
+    assert records.apply_work_items(project, ["결정-003"]) == ["결정-003"]
+    assert list(path.parent.iterdir()) == [path]
 
 
 def test_write_question_round_trip_and_retry(project):
-    item = {"requirement": "REQ-100", "text": "어디에 저장할까요?\n\n선택지: 로컬, 원격",
-            "blocking": True, "raised_by": "spec_issue_finder"}
-    path = specs.write_question(project, item, 4)
-    assert path == project / "questions/Q-4.md"
-    assert path.read_text(encoding="utf-8").startswith(
-        "---\nblocking: true\nrequirement: REQ-100\nraised_by: spec_issue_finder\n"
-        "status: open\nanswer: null\n---\n")
-    assert specs.parse_questions(project)[0]["text"] == item["text"]
-    assert specs.write_question(project, item, 4) == path
-    with pytest.raises(ValueError, match="already exists"):
-        specs.write_question(project, {**item, "text": "다른 질문"}, 4)
+    text = "어디에 저장할까요?\n\n선택지: 로컬, 원격"
+    sid = records.record_question(project, text, "REQ-100", "spec_issue_finder", blocking=True)
+    story = fixtures.read_story(project, sid)
+    assert sid == "결정-001" and story.features == (1,) and story.blocking
+    assert story.sections["질문"].strip() == text
+    assert records.record_question(project, text, "REQ-100", "spec_issue_finder", blocking=True) == sid
+    assert records.record_question(project, "다른 질문", "REQ-100", "spec_issue_finder", blocking=True) == "결정-002"
 
 
 @pytest.mark.parametrize("raised_by", ["role: with colon", "true", '"quoted"', "line\u2028break"])
-def test_write_question_quotes_awkward_scalars(project, raised_by):
-    specs.write_question(project, {"requirement": "REQ-1", "text": "질문", "blocking": False,
-                                   "raised_by": raised_by}, 1)
-    assert specs.parse_questions(project)[0]["raised_by"] == raised_by
+def test_write_question_keeps_origin_text(project, raised_by):
+    sid = records.record_question(project, "질문", "REQ-1", raised_by, blocking=False)
+    assert raised_by in fixtures.read_story(project, sid).sections["상황"]
 
 
 def test_question_without_a_requirement(project):
-    item = {"requirement": "none", "text": "대상 사용자는 누구인가요?", "blocking": True,
-            "raised_by": "spec_draft_full"}
-    path = specs.write_question(project, item, 1)
-    assert "\nrequirement: none\n" in path.read_text(encoding="utf-8")
-    assert specs.parse_questions(project)[0]["requirement"] == "none"
+    sid = records.record_question(project, "대상 사용자는 누구인가요?", "none", "spec_draft_full", blocking=True)
+    assert fixtures.read_story(project, sid).features == ()
     assert specs.check_project(project) == []
 
 
 @pytest.mark.parametrize("change", [
-    {"requirement": "None"}, {"requirement": "REQ-0"},
-    {"requirement": "steering"}, {"requirement": ""}, {"text": "  "}, {"raised_by": None},
-    {"blocking": "true"},
+    {"requirement": "None"}, {"requirement": "REQ-0"}, {"requirement": "steering"},
+    {"requirement": ""}, {"text": "  "}, {"role": None}, {"blocking": "true"},
 ])
 def test_write_question_rejects_invalid_input(project, change):
-    item = {"requirement": "REQ-1", "text": "질문", "blocking": True, "raised_by": "writer", **change}
+    item = {"requirement": "REQ-1", "text": "질문", "blocking": True, "role": "writer", **change}
     with pytest.raises(ValueError):
-        specs.write_question(project, item, 1)
-    assert not (project / "questions").exists()
-
-
-def test_next_number(project):
-    assert [specs.next_number(project, kind) for kind in ("D", "Q", "ADR", "C")] == [1, 1, 1, 1]
-    direction(project, 2, "park")
-    direction(project, 10, "resume")
-    question(project, 3)
-    decision(project, 5, "../questions/Q-3.md")
-    write_cycle(project, 7)
-    assert [specs.next_number(project, kind) for kind in ("D", "Q", "ADR", "C")] == [11, 4, 6, 8]
-    with pytest.raises(ValueError):
-        specs.next_number(project, "S")
+        records.record_question(project, **item)
+    assert not (project / records.DIRECTORY).exists()
 
 
 # --- cycle records --------------------------------------------------------------
@@ -760,7 +699,7 @@ def test_cli_check_accepts_every_record_type(project, capsys):
     question(project, 1)
     decision(project, 1)
     write_cycle(project, 1)
-    write(project, "brief.md", "## 사용자 원문\n말\n## 합의된 요약\n## 범위 밖\n## 열린 질문\n## 대화 재개 지점\n")
+    fixtures.story(project, 0, words=["말"])
     before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
     assert specs.main(["check", str(project)]) == 0
     assert capsys.readouterr().out == "OK\n"
@@ -768,25 +707,18 @@ def test_cli_check_accepts_every_record_type(project, capsys):
 
 
 def test_cli_check_lists_every_error(project, capsys):
-    direction(project, 1, "adjust", "confirmed")
-    direction(project, 2, "adjust", "draft")
-    question(project, 1, blocking="maybe")
-    decision(project, 1, "../questions/Q-9.md")
+    write(project, "결정/결정-001-시험-이야기-1.md", "broken")
     write(project, "cycles/C-1.md", "broken")
-    write(project, "brief.md", "## 사용자 원문\n말\n")
     replace(project, f"spec/{SEARCH_REQ_100_PATH}", "../2-메모-저장/2-메모-저장.md", "../2-메모-저장/gone.md")
     assert specs.main(["check", str(project)]) == 1
     errors = capsys.readouterr().err
-    for fragment in ("D-1.md", "D-2.md", "Q-1.md", "ADR-1.md", "C-1.md", "brief.md", "gone.md"):
+    for fragment in ("결정-001", "C-1.md", "gone.md"):
         assert fragment in errors
 
 
-@pytest.mark.parametrize(("brief", "code"), [
-    ("https://github.com/example/repo/issues/1\n\n이슈 본문\n", 0), ("메모만 있습니다.\n", 1),
-])
-def test_cli_check_brief_before_outline(tmp_path, brief, code):
-    write(tmp_path / "demo", "brief.md", brief)
-    assert specs.main(["check", str(tmp_path / "demo")]) == code
+def test_cli_check_intake_before_outline(tmp_path):
+    fixtures.story(tmp_path / "demo", 0, situation="첫 요청", words=["이슈 본문"])
+    assert specs.main(["check", str(tmp_path / "demo")]) == 0
 
 
 def test_cli_digest_prints_gate_digest(project, capsys):
@@ -804,17 +736,15 @@ def test_cli_digest_requires_spec_directory(tmp_path, capsys):
 
 
 def test_cli_digest_rejects_symlink(project, capsys):
-    (project / "spec" / "copy.md").symlink_to("Outline.md")
+    (project / "spec" / "copy.md").symlink_to("개요.md")
     assert specs.main(["digest", str(project)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "specs digest failed: spec/copy.md" in captured.err
 
 
-def test_cli_next_and_errors(project, tmp_path, capsys):
-    direction(project, 4, "park")
-    assert specs.main(["next", str(project), "D"]) == 0
-    assert capsys.readouterr().out == "5\n"
-    assert specs.main(["next", str(tmp_path / "absent"), "Q"]) == 1
-    assert specs.main(["check", str(tmp_path / "absent")]) == 1
-    assert capsys.readouterr().err
+def test_cli_next_uses_separate_sequences(project, capsys):
+    fixtures.approval(project, 4, "보류")
+    fixtures.story(project, 11, decision="기준.")
+    assert records.main([str(project), "next"]) == 0
+    assert capsys.readouterr().out == "결정-012 승인-5\n"

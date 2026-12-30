@@ -25,7 +25,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from productforge import admission, config, specs, work_records
+from productforge import admission, config, records, work_records
 from productforge.models import OPERATION_ID, WorkRunInput
 from productforge.pane_names import wait_pane_name
 
@@ -312,10 +312,8 @@ class _Work:
                 or _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
                 != _git(Path(resolution["specs_repo"]), "rev-parse", "--path-format=absolute", "--git-common-dir")):
             raise ValueError("prepare the project's Specs checkout before reconciling returned questions")
-        recorded = specs.parse_questions(checkout / project)
-        return [{"question_index": index, "q_ids": [row["id"] for row in recorded
-                 if all(row[key] == value.strip() if isinstance(value, str) else row[key] == value
-                        for key, value in question.items())]}
+        data = records.Records.from_dir(checkout / project)
+        return [{"question_index": index, "story_ids": records.match_questions(data, question)}
                 for index, question in enumerate(questions, 1)]
 
     def cleanup_tasks(self, final: dict, contract: core.AdoptedCore, target: dict, head: str) -> list[dict]:

@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 
 from operationkit import core
-from productforge import gate, integration_plan, registry, slice_plan, spec_boundary, spec_layout, spec_scope, specs
+from productforge import gate, integration_plan, records, registry, slice_plan, spec_boundary, spec_layout, spec_scope, specs
 from productforge.models import OPERATION_ID
-from productforge.source_pin import REGULAR_FILE_MODES, _git, _text
+from productforge.source_pin import REGULAR_FILE_MODES, _git
 
 OUTLINE = f"spec/{spec_layout.OUTLINE_PATH}"
 
@@ -26,7 +26,7 @@ _CRITERIA = {
         "gate-structure": "The outline passes the structure check, has current confirmed approval, and no project-wide readiness blocker remains.",
     },
 }
-_D_ID = re.compile(r"D-[1-9][0-9]*")
+_STORY_ID = re.compile(records.STORY_ID)
 
 
 def draft_content(draft: dict, team: dict) -> tuple[dict, str]:
@@ -117,8 +117,8 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
     _positive(data, "round" if outline else "cycle")
     has_ref = "scope_ref" in data
     if has_ref and (mode != ("scoped" if outline else "full") or "scope" in data
-                    or not isinstance(data["scope_ref"], str) or not _D_ID.fullmatch(data["scope_ref"])):
-        raise ValueError("scope_ref requires a D ID without inline scope: scoped Outline or full Cycle")
+                    or not isinstance(data["scope_ref"], str) or not _STORY_ID.fullmatch(data["scope_ref"])):
+        raise ValueError("scope_ref requires a story ID without inline scope: scoped Outline or full Cycle")
     scope = {} if data.get("scope", {}) == {} else spec_boundary.validate_scope(data["scope"])
     if scope and (mode == "full" or scope["base_commit"] != pin):
         raise ValueError("scope requires a scoped mode and scope.base_commit equal to the Specs pin")
@@ -127,9 +127,9 @@ def _inputs(method_id: str, data: dict, pin: str) -> dict:
     if outline:
         if mode == "scoped" and not (scope or has_ref):
             raise ValueError("scoped Outline requires scope")
-        _ids(data, "directions", _D_ID)
+        _ids(data, "directions", _STORY_ID)
     else:
-        _ids(data, "adjustments", _D_ID)
+        _ids(data, "adjustments", _STORY_ID)
         if "final_scope" in data and data["final_scope"] != "full":
             raise ValueError('constraints.final_scope must be "full" when supplied')
         if mode != "full" and not (scope or has_ref):
@@ -182,8 +182,7 @@ class _ProjectTree:
 
 
 def project_directions(tree: _ProjectTree) -> list[dict]:
-    return specs.validate_replacements([specs._parse_direction(name, number, specs._decode(name, blob))
-                                        for number, name, blob in sorted(tree.records("directions", "D"))])
+    return records.Records.from_tree(tree).work_items()
 
 
 def project_spec_files(tree: _ProjectTree) -> list[tuple[str, bytes]]:
@@ -195,17 +194,18 @@ def project_cycles(tree: _ProjectTree) -> list[dict]:
 
 
 def review_gap(tree: _ProjectTree, cycle: dict, digest: str) -> str:
-    from productforge.spec_graph_inputs import _decision_documents
-
-    brief = specs.git_blob_id(tree.blob("brief.md")) if "brief.md" in tree.files else ""
-    return specs.final_review_gap(cycle, digest, _decision_documents(tree.records("decisions", "ADR")), brief=brief)
+    return specs.final_review_gap(cycle, digest, records.Records.from_tree(tree).review_stories())
 
 
 def require_no_blocking_questions(tree: _ProjectTree, reached: set[str] | None = None) -> None:
-    unrelated = gate.unrelated_requirements(dict(project_spec_files(tree)), reached) if reached is not None else set()
-    questions = [specs._parse_question(name, n, raw) for n, name, raw in sorted(tree.records("questions", "Q"))]
-    if blocked := [q["id"] for q in questions if q["status"] == "open" and q["blocking"] and q["requirement"] not in unrelated]:
-        raise ValueError("답하지 않은 차단 질문을 먼저 해결해 주세요: " + ", ".join(blocked))
+    data = records.Records.from_tree(tree)
+    if not data.blocking():
+        return
+    scope = None
+    if reached is not None and OUTLINE in tree.files:
+        scope = {feature.number for feature in spec_layout.parse(dict(project_spec_files(tree))).features if feature.id in reached}
+    if blocked := data.blocking(scope):
+        raise ValueError("답을 기다리는 결정부터 해결해 주세요: " + ", ".join(story.id for story in blocked))
 
 
 def require_promotion_locators(tree: _ProjectTree, plan: slice_plan.SlicePlan) -> None:
@@ -218,47 +218,47 @@ class OutlineApprovalRequired(ValueError):
     """The Director must obtain a new approval before a Cycle or BUILD."""
 
 
-def approved_outline(tree: _ProjectTree, *, before: int | None = None, historical: bool = False) -> dict | None:
-    """Resolve the approval and its bytes at the first confirmation, never a later record edit."""
+def approved_outline(tree: _ProjectTree, *, historical: bool = False) -> dict | None:
+    """Resolve the exact committed bytes. Conversion never grants a new approval."""
     from productforge.outline_change import confirms, sentence_change
 
-    for row in reversed(project_directions(tree)):
-        if before is not None and row["n"] >= before:
+    data = records.Records.from_tree(tree)
+    approved = None
+    for row in reversed(data.approvals):
+        if row.kind == "개요 전체" and not row.old:
+            commit = records.approval_commit(tree.repo, tree.project, tree.pin, row)
+            approved = {"id": row.id, "commit": commit, "n": 0}
+            break
+
+    def after(commit, earlier):
+        return commit and commit != earlier and _git(tree.repo, "merge-base", "--is-ancestor", earlier, commit).returncode == 0
+
+    for story in sorted(data.stories.values(), key=lambda item: (item.reopens, item.number)):  # a reopening wins
+        if story.old or story.status not in {"반영-기다림", "반영됨"}:
             continue
-        if row["kind"] == "outline_revise" and row["status"] in {"confirmed", "applied"} and not historical:
-            plan = row.get("slice_plan")
-            if plan is None or OUTLINE in {*plan["spec_adds"], *(e["path"] for e in plan["spec_scope"]["edits"])}:
-                return None
-        if row["kind"] not in {"outline_approve", "outline_edit"} or row["status"] != "confirmed":
-            continue
-        name = f"directions/{row['id']}.md"
-        path = f"{tree.project}/{name}"
-        commits = _text(_git(tree.repo, "log", "--full-history", "--reverse", "--topo-order", "--format=%H",
-                            tree.pin, "--", path, check=True).stdout).splitlines()
-        for commit in commits:
-            found = _git(tree.repo, "cat-file", "blob", f"{commit}:{path}")
-            if found.returncode:
+        if story.reopens and not historical:
+            plan = story.fenced_json("slice")
+            if plan and OUTLINE not in {*plan["spec_adds"], *(edit["path"] for edit in plan["spec_scope"]["edits"])}:
                 continue
-            record = specs._parse_direction(name, row["n"], specs._decode(name, found.stdout))
-            if record["status"] == "confirmed":
-                break
-        else:
+            if story.status == "반영-기다림" or (approved and after(records.story_commit(tree, story, applied=True), approved["commit"])):
+                approved = None
+        if story.status != "반영됨" or not story.outline_edits or not story.words or not confirms(story.id, story.words[-1]):
             continue
-        if record["kind"] not in {"outline_approve", "outline_edit"}:
+        commit = records.story_commit(tree, story, applied=True)
+        if not commit or (approved and not after(commit, approved["commit"])):
             continue
+        parent = _ProjectTree(tree.repo, tree.project, f"{commit}^", missing_ok=True)
         at = _ProjectTree(tree.repo, tree.project, commit)
-        raw = at.blob(OUTLINE) if OUTLINE in at.files else None
-        if record["kind"] == "outline_edit":
-            if not confirms(row["id"], record["user_words"].strip().rpartition("\n")[2]):
-                continue
-            previous = approved_outline(at, before=row["n"])
-            try:
-                if not previous or previous["outline"] is None or sentence_change(previous["outline"], record) != raw:
-                    continue
-            except ValueError:
-                continue
-        return {**record, "commit": commit, "outline": raw}
-    return None
+        previous = approved_outline(parent)
+        applied_story = records.Records.from_tree(at).stories.get(story.id)
+        if (previous and applied_story and applied_story.digest == story.digest
+                and OUTLINE in at.files and OUTLINE in parent.files and previous["outline"] == parent.blob(OUTLINE)
+                and sentence_change(previous["outline"], {"outline_edits": story.outline_edits}) == at.blob(OUTLINE)):
+            approved = {"id": story.id, "commit": commit, "n": story.number}
+    if approved:
+        at = _ProjectTree(tree.repo, tree.project, approved["commit"])
+        approved["outline"] = at.blob(OUTLINE) if OUTLINE in at.files else None
+    return approved
 
 
 def require_approved_outline(tree: _ProjectTree) -> dict:
@@ -301,6 +301,7 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         reach = changed | set(plan["verify_only_features"])
         if len(reach) + 4 > graph_node_limit or len(reach) + len(_CRITERIA["spec_cycle"]) > criteria_limit:
             raise ValueError("slice exceeds the existing Cycle graph or criteria limit")
+    require_no_blocking_questions(tree, reach if plan else None)
     scope = inputs["scope"]
     known: list[str] = []
     origin_layout: spec_layout.SpecLayout | None = None
@@ -351,15 +352,15 @@ def validate_project_inputs(data: dict, method_id: str, repo: Path, project: str
         if not plan and any(row["id"] in pending and "slice_plan" in row for row in directions):
             raise ValueError("confirmed slice Outline requires scope_ref")
         if "directions" in inputs and set(inputs["directions"]) != set(pending):
-            raise ValueError("Outline directions must name the confirmed unapplied outline_revise records")
+            raise ValueError("Outline directions must name the confirmed unapplied reopening stories (개요 다시 조정)")
         return {**inputs, "directions": pending}, [], 0
 
     approval = require_approved_outline(tree)
     if inputs.get("outline_approval", approval["id"]) != approval["id"]:
         raise ValueError(f"constraints.outline_approval must be the current approval {approval['id']}")
-    queued = {row["id"] for row in specs.queued_adjustments(directions)}
+    queued = {row["id"] for row in records.Records.from_tree(tree).queued()}
     if set(inputs.get("adjustments", [])) - queued:
-        raise ValueError("Cycle adjustments must name queued adjust directions")
+        raise ValueError("Cycle adjustments must name queued work-item stories")
     cycles = project_cycles(tree)
     previous = max((row["cycle"] for row in cycles), default=0)
     if inputs["cycle"] != previous + 1:

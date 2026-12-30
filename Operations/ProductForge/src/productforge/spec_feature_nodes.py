@@ -37,7 +37,7 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from productforge import executors as pf_executors
+from productforge import records, executors as pf_executors
 from productforge import provider_slots as pf_slots
 from productforge import source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
 from productforge import terms as project_terms
@@ -85,7 +85,7 @@ DEFAULT_ISSUE_CAP = 10
 IMPROVEMENT_OPENING = "이 cycle의 Detail은 과거 지적을 개선하기 위한 작업이다."
 AC_GAP_REASON = "AC/Verify 보완"
 _REQ_HEADING = re.compile(r"^#\s+(REQ-[1-9][0-9]*):", re.MULTILINE)
-_DIRECTIVE_ID = re.compile(r"^D-[1-9][0-9]*/D[1-9][0-9]*$")
+_DIRECTIVE_ID = re.compile(rf"^(?:D-[1-9][0-9]*|{records.STORY_ID})/D[1-9][0-9]*$")
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _REGULAR_GIT_MODES = ("100644", "100755")
 # Marks the findings that code, not a reviewer, raises and re-checks.
@@ -120,7 +120,7 @@ def aggregate_adjustments(
 ) -> tuple[dict[str, str], list[dict[str, str]]]:
     """Per-direction status from per-directive reports; an unreported directive is not applied.
 
-    `directives` maps each given `D-<n>` to its directive ids (`D-<n>/D<k>`). A direction is
+    `directives` maps each given story ID (or legacy `D-<n>`) to its directive ids (`<id>/D<k>`). A direction is
     `not_applied` when any directive is, else `applied` when any was applied, else `not_needed`.
     """
     by_id = {str(item["directive"]): item for item in reported}
@@ -415,12 +415,12 @@ async def load_context(
     feat, tree = await _feature_tree_with_layout(wt, head, project, fid)
     for content in tree.values():
         content.decode("utf-8")
-    before, adrs = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
+    before, story_files = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, base)
     terms = await asyncio.to_thread(project_terms.read, wt, project, state.get("terms_commit") or base)
     prefix = feat.prefix
     view = await asyncio.to_thread(spec_graph_inputs.feature_view, before, wt, project, base, fid, tree,
                                    state.get("references", ()))
-    graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, adrs, project,
+    graph_input = await asyncio.to_thread(spec_graph_inputs.inputs, view, story_files, project,
                                           state.get("graph_contract_references"), root=root)
     graph = graph_input.build()
     problems, notes = graph_input.check()
@@ -487,92 +487,50 @@ def _reviewer_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def format_adjust_context(
     project_dir: Path, direction_ids: list[str], *, only: set[str] | None = None,
 ) -> tuple[str, dict[str, list[str]]]:
-    """Adjust directions (full text) and the directive ids each must report on."""
+    """The items a feature must report on, by story; `ctx/decisions.md` has the stories themselves."""
     if not direction_ids:
         return "(none)", {}
-    all_dirs = {str(item["id"]): item for item in specs.parse_directions(project_dir)}
+    rows = {item["id"]: item for item in records.Records.from_dir(project_dir).work_items()}
     sections: list[str] = []
     directive_ids: dict[str, list[str]] = {}
     for d_id in direction_ids:
-        item = all_dirs.get(d_id)
+        item = rows.get(d_id)
         if item is None:
-            raise ValueError(f"Direction {d_id!r} not found in {project_dir / 'directions'}")
-        if item.get("kind") != "adjust":
-            raise ValueError(f"Direction {d_id!r} has kind {item.get('kind')!r}, expected 'adjust'")
-        lines = ([f"### {d_id}", "User words:", str(item.get("user_words", "")).strip(), "Directives:"]
-                 if only is None else [f"### {d_id}: assigned directives only"])
-        ids: list[str] = []
-        for idx, raw in enumerate(item.get("directives", []), start=1):
-            match = re.match(r"^(D[1-9][0-9]*):\s*(.*)$", str(raw).strip())
-            label, body = (match.group(1), match.group(2).strip()) if match else (f"D{idx}", str(raw))
-            item_id = f"{d_id}/{label}"
-            if only is None or item_id in only:
-                ids.append(item_id)
-                lines.append(f"- {item_id}: {body}")
-        if ids or only is None:
-            directive_ids[d_id] = ids
-            sections.append("\n".join(lines))
+            raise ValueError(f"Direction {d_id!r} not found in {project_dir / records.DIRECTORY}")
+        if item["kind"] != "adjust":
+            raise ValueError(f"Direction {d_id!r} has kind {item['kind']!r}, expected 'adjust'")
+        chosen = [text for text in item["directives"] if only is None or f"{d_id}/{text.partition(': ')[0]}" in only]
+        if chosen:
+            directive_ids[d_id] = [f"{d_id}/{text.partition(': ')[0]}" for text in chosen]
+            sections.append("\n".join([f"### {d_id}: items to report", *(f"- {d_id}/{text}" for text in chosen)]))
     if only is not None and only != {item for ids in directive_ids.values() for item in ids}:
         raise ValueError("Assigned directive missing from its owner record")
     return "\n\n".join(sections) or "(none)", directive_ids
 
 
-def format_decisions_context(
-    project_dir: Path, ids: list[str], band: tuple[int, int]
-) -> str:
-    """Mapped ADR/Q records plus accepted ADRs whose question lies in this feature's band."""
-    questions = {str(item["id"]): item for item in specs.parse_questions(project_dir)}
-    decisions = {str(item["id"]): item for item in specs.parse_decisions(project_dir)}
-
-    def in_band(requirement: str) -> bool:
-        match = re.fullmatch(r"REQ-([1-9][0-9]*)", requirement)
-        return bool(match) and band[0] <= int(match.group(1)) <= band[1]
-
-    wanted: list[str] = []
-    for item in ids:
-        if item not in wanted:
-            wanted.append(item)
-    for d_id, decision in decisions.items():
-        question = questions.get(str(decision["source_question"]))
-        if (
-            decision["status"] == "accepted"
-            and question is not None
-            and in_band(str(question["requirement"]))
-            and d_id not in wanted
-        ):
-            wanted.append(d_id)
-    sections: list[str] = []
-    for ref in wanted:
-        if ref.startswith("ADR-"):
-            decision = decisions.get(ref)
-            if decision is None or decision["status"] != "accepted":
-                continue
-            question = questions[str(decision["source_question"])]
-            # The working folder holds no decisions/ directory: carry the record's own text, never a pointer.
-            lines = [
-                f"### {ref} (answers {question['id']}, {question['requirement']})",
-                f"Question: {question['text']}",
-            ]
-            if question["answer"]:
-                lines.append(f"Owner answer: {question['answer']}")
-            lines += [
-                f"Decision context: {decision['context']}",
-                f"Decision: {decision['decision']}",
-                f"Consequences: {decision['consequences']}",
-            ]
-            sections.append("\n".join(lines))
-        elif ref.startswith("Q-"):
-            question = questions.get(ref)
-            if question is None or question["status"] != "answered":
-                continue
-            sections.append(
-                f"### {ref} ({question['requirement']})\n"
-                f"Question: {question['text']}\nOwner answer: {question['answer']}"
-            )
-    return "\n\n".join(sections) or "(none)"
+def format_decisions_context(project_dir: Path, ids: list[str], assigned: Mapping[str, list[str]] = {}) -> str:
+    """The full text of a feature's stories; a waiting one says which of its items are this feature's work."""
+    stories = records.Records.from_dir(project_dir).stories
+    sections = []
+    for sid in ids:
+        if sid not in stories:
+            raise ValueError(f"{sid}: decision story not found in {project_dir / records.DIRECTORY}")
+        note = ""
+        if stories[sid].status == "반영-기다림":
+            note = (f"[{sid}: this feature's work in this Cycle is {', '.join(assigned[sid])}. Any other item is information, not a task.]\n"
+                    if assigned.get(sid) else
+                    f"[{sid}: information, not a task. This Cycle gives this feature none of its items: "
+                    "do not carry them out here or report them as missing.]\n")
+        sections.append(note + stories[sid].authored)
+    return "\n\n".join(sections) or "(없음)"
 
 
-# --- Node workspace -----------------------------------------------------------------------
+def _story_context(ctx: FeatureContext, state: SpecFeatureState) -> tuple[str, str, dict[str, list[str]]]:
+    """What every turn of the feature reads: its items, its stories and the item ids by story."""
+    project_dir = ctx.worktree / ctx.project
+    items, assigned = format_adjust_context(project_dir, list(state.get("adjustments", [])),
+                                            only=set(state.get("directives", [])) if state.get("goal") else None)
+    return items, format_decisions_context(project_dir, list(state.get("decisions", [])), assigned), assigned
 
 
 @dataclass(frozen=True)
@@ -691,7 +649,7 @@ async def _stage_task_references(ws: NodeWorkspace, ctx: FeatureContext, state: 
         path, commit = ref["path"], ref["commit"]
         if (source_pin.clean_relpath(path) != path or ".git" in path.lower().split("/")
                 or not (path.startswith("spec/") or (commit == state["base_commit"] and (
-                    path == "brief.md" or re.fullmatch(r"(?:directions/D|decisions/ADR|questions/Q)-[1-9][0-9]*\.md", path))))
+                    path.startswith(f"{records.DIRECTORY}/") and records.STORY_FILE.fullmatch(Path(path).name))))
                 or not _FULL_SHA_RE.fullmatch(commit)):
             raise ReferenceWorkspaceError(f"Invalid pinned spec reference: {path}")
         rel = f"{ctx.project}/{path}"
@@ -844,7 +802,7 @@ its ID and source path. Use original spec-relative links, not workspace paths.{s
 Report missing context or needed edits outside your feature.
 Feature `{ctx.fid}` (#{ctx.feat.number}, `{ctx.feat.directory}`) owns `{ctx.band_label}` ({ctx.summary}).
 Put each requirement in its own `work/REQ-<m>-<이름>.md` file with `# REQ-<m>: <제목>` inside `{ctx.band_label}`
-and a `근거: Outline <k>장` line; extract shared rules used by two or more REQs to `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`."""
+and a `근거: 개요 <k>장` line; extract shared rules used by two or more REQs to `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`."""
 
 
 _SCOPED_MOVE_RULE = "Move nothing between files. Report inconsistencies outside the admitted ranges."
@@ -901,6 +859,7 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "Match references exactly, distinguishing empty, omitted and null. Link to the owning spec path instead "
         "of restating its contract; never link to a workspace copy. Pinned project paths are under `ctx/references/`, "
         "and approved external excerpts are under `ctx/references/contracts/`. Follow no other feature paths. "
+        "The temporary link rule of `pf-spec-graph` also holds for directions. "
         "`defines` lists the shared code names this feature must define via `코드 이름:` in a `기준/` file; other features rely on them. "
         "`defined_elsewhere` maps each other name to the feature that defines it: link that 기준 when it is supplied, "
         "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
@@ -924,7 +883,7 @@ def build_detail_prompt(
     verify_reason: str = "",
 ) -> str:
     adjust_block = (
-        f"""## Queued owner adjustments (`adjust` directions, apply to this feature if relevant)
+        f"""## Queued owner work items (apply to this feature if relevant)
 {adjust_text}
 
 Report EVERY directive above in `"adjustments"` with `status`: `applied` (you changed the file
@@ -995,7 +954,7 @@ You are acting as `spec_draft_full` (Detail writer) for ONE feature in a scoped 
     elif state.get("first_detail"):
         task = f"""## Task: first Detail of this feature
 `work/{ctx.doc_name}` is an outline skeleton. Create one `work/REQ-<m>-<이름>.md` file per requirement
-in `{ctx.band_label}` (with `# REQ-<m>: <제목>`, `근거: Outline <k>장`, behavior, edge cases,
+in `{ctx.band_label}` (with `# REQ-<m>: <제목>`, `근거: 개요 <k>장`, behavior, edge cases,
 boundary/error flows, `- AC-<m>-<k>:` and `  - Verify:`), link them from `work/{ctx.doc_name}`, and
 extract shared rules used by two or more REQs into `work/기준/기준-{ctx.feat.number}-<nn>-<이름>.md`.
 Preserve the source for claims about current implementation."""
@@ -1475,9 +1434,7 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
                                     **{key: state[key] for key in ("defines", "defined_elsewhere") if state.get(key)},
                                     **({"contract_references": state["contract_references"]} if state.get("contract_references") else {})})
         if directives:
-            files["directions.md"], _ = format_adjust_context(
-                ctx.worktree / ctx.project, list(state.get("adjustments", [])), only=set(directives),
-            )
+            files["directions.md"] = _story_context(ctx, state)[0]
     return files
 
 
@@ -1504,10 +1461,7 @@ async def run_feature_detail(
     """Detail one feature (`spec_draft_full`): first write-up, improvement mode, or scoped edit."""
     try:
         ctx = await load_context(state)
-        project_dir = ctx.worktree / ctx.project
-        adjust_text, directive_ids = format_adjust_context(project_dir, list(state.get("adjustments", [])),
-                                                          only=set(state.get("directives", [])) if state.get("goal") else None)
-        decisions_text = format_decisions_context(project_dir, list(state.get("decisions", [])), ctx.band)
+        adjust_text, decisions_text, directive_ids = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
@@ -1634,9 +1588,7 @@ async def run_feature_find_fix(
         if is_scoped(state) or state.get("review_only") or (state.get("goal") and state.get("review_baseline")):
             raise ValueError("find_fix is not permitted for this feature task")
         ctx = await load_context(state)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
     except ValueError as exc:
         _fail_fast(exc)
         raise
@@ -1733,9 +1685,7 @@ async def run_feature_review(
     review_num = int(state["reviews"]) + 1
     try:
         ctx = await load_context(state, include_findings=review_num > 1)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""
@@ -1939,9 +1889,7 @@ async def run_feature_fix(
         if state.get("review_only"):
             raise ValueError("fix is not permitted in a review-only task")
         ctx = await load_context(state, include_findings=True)
-        decisions_text = format_decisions_context(
-            ctx.worktree / ctx.project, list(state.get("decisions", [])), ctx.band
-        )
+        _, decisions_text, _ = _story_context(ctx, state)
         scoped_mode = scope_mode(state)
         scoped_edits: list[dict[str, Any]] = []
         scope_base = ""

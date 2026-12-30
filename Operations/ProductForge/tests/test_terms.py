@@ -60,9 +60,9 @@ def test_report_and_existing_text():
 
 
 def test_check_uses_the_terms_the_turn_leaves():
-    before = {"용어.md": TEXT.encode(), "Outline.md": b"# a\n"}
-    after = {**before, "Outline.md": "# a\n수락을\n".encode()}
-    assert terms.added_failures(before, after) == ["spec/Outline.md:2: '수락' 대신 '받음'을(를) 쓰세요."]
+    before = {"용어.md": TEXT.encode(), "개요.md": b"# a\n"}
+    after = {**before, "개요.md": "# a\n수락을\n".encode()}
+    assert terms.added_failures(before, after) == ["spec/개요.md:2: '수락' 대신 '받음'을(를) 쓰세요."]
     assert terms.added_failures(before, {**after, "용어.md": TEXT.replace("수락, ", "").encode()}) == []
 
 
