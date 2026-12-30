@@ -496,6 +496,31 @@ async def test_convergence_rework_and_stops(example, monkeypatch, fake_hc_cls, t
                 assert why.partition("correction: ")[2]
 
 
+async def test_an_answered_outline_direction_with_work_left_does_not_stop_for_the_outline(
+    example, monkeypatch, fake_hc_cls, temporal_env,
+):
+    """2026-12-31, C-24: the Outline was approved after the answer, and only feature text was still open."""
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "answered-outline")
+    bravo, alpha = "spec/기능/2-bravo/REQ-200-기본-요구.md", "spec/기능/1-alpha/REQ-100-기본-요구.md"
+    asked = {**row(1, "bravo", bravo, authority=alpha), "rule": "소유자가 값을 정합니다.", "needs_owner": True,
+             "question": "어느 값을 사용할까요? 1. Outline을 그대로 둡니다: 기능의 값을 고칩니다. 2. 값을 바꿉니다."}
+    asked["changes"].append({"feature": "", "path": "spec/개요.md", "requirement": "none", "action": "고른 값을 적습니다."})
+    run.reviews[1] = lambda: review([finding("bravo")], [asked])
+    assert (await run.execute(1))["outcome"] == "return_to_director"
+    assert run.cycles()[-1]["stop_reason"] == "outline"
+    qid = run.cycles()[-1]["integrated"]["directions"][0]["question_id"]
+    path = fixtures.answer_question(run.directory, qid, words=["1번으로 할게."], decision="개요를 그대로 둔다.")
+    commit(run.checkout, str(path.relative_to(run.checkout)))
+
+    run.allocations[2] = lambda data: allocation(*((fid, []) for fid in data["rework"]["own_items"]))
+    run.reviews[2] = lambda: review([finding("bravo")], [row(1, "bravo", bravo, authority=alpha)], [judged("I-1-1", "partial")])
+    run.allocations[3] = lambda data: allocation(("bravo", ["I-2-1"]))
+    run.reviews[3] = lambda: review(previous=[judged("I-1-1", "resolved"), judged("I-2-1", "resolved")])
+    result = await run.execute(2)
+    assert run.cycles()[1]["stop_reason"] == "" and run.cycles()[1]["decision"] == "continue"
+    assert result["outcome"] == "complete" and len(run.cycles()) == 3
+
+
 async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
     path = "spec/기능/2-bravo/기준/기준-2-09-추가.md"
