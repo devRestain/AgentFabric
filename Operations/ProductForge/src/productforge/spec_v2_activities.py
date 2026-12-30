@@ -8,6 +8,7 @@ import json
 import re
 import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from temporalio import activity
@@ -1553,8 +1554,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
         bands = {feat.id: feat.band for feat in layout.features}
+        item_stories = () if bootstrap else adjustments  # a bootstrap Cycle carries no items
         answer_ids = spec_scope.pending_answer_ids(cycles) if managed else history["carry_source_questions"]
-        answered_map, answered = owner_records.answers(answer_ids, {feat.number: feat.id for feat in layout.features})
+        answered_map, answered = owner_records.answers(
+            answer_ids, {feat.number: feat.id for feat in layout.features}, item_stories)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
         if blocked := owner_records.blocking({feat.number for feat in layout.features if feat.id in reach} if slice_plan else None):
             raise ValueError("답을 기다리는 결정부터 해결해 주세요: " + ", ".join(story.id for story in blocked))
@@ -1566,9 +1569,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "stories": owner_records.review_stories(),
             "tasks": {row["id"]: row["digest"] for row in directions if row["id"] in {*adjustments, params.scope_ref}},
         }
-        # A bootstrap Cycle carries no items. Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
+        # Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
         delivered = integration_plan.delivered_stories(cycles, owner_records)
-        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, () if bootstrap else adjustments, delivered)
+        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, item_stories, delivered)
                              for feat in layout.features}
         directive_features, story_features = integration_plan.named_features(
             [row for row in directions if row["id"] in adjustments], {feat.number: feat.id for feat in layout.features},
@@ -1775,12 +1778,18 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                                      "decision": answer.sections.get("결정", "").strip()}
             # Replaced directions stay open until a review closes them, but are never work to assign.
             replaced = integration_plan.applied_replacements(cycles, directions)
+
+            def current_item(item: dict) -> bool:
+                """An answer put off by an earlier Cycle may have been applied or replaced since."""
+                return "adr" not in item or (owner_records.to_carry_out(item["adr"], item_stories)
+                                             and item["adr"] in feature_decisions.get(item["feature"], ()))
+
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
             withheld = replaced | integration_plan.replaced_choices(admitted_adjusts)
             rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
                 ac_gaps=ac_gap_features, answers=answered,
-                opened=opened,
+                opened=opened, current=current_item,
             ) if managed else {"directions": opened})
             if managed:
                 dispatchable = {did: row for did, row in opened.items() if did not in withheld
@@ -1794,7 +1803,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 if story_features:
                     rework["story_features"] = story_features
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
-                    cycles, carried_findings, opened=opened,
+                    cycles, carried_findings, opened=opened, current=current_item,
                 ) if not item.get("feature") or item["feature"] in all_features]
             owner_can_supersede = [did for did, row in opened.items()
                                    if did in replaced or row.get("question_id") in answered_questions or params.outline_approval !=
@@ -1889,6 +1898,53 @@ async def ensure_feature_worktree_activity(
     )
 
 
+def _subject(repo: str, commit: str) -> str:
+    return _decode(source_pin._git(repo, "log", "-1", "--format=%s", commit, "--", check=True).stdout)
+
+
+def _start_subject(params: PrepareCycleWorktreesInput, fid: str) -> str:
+    return f"spec({params.project}): start {fid} c{params.cycle} from "
+
+
+def _own_start(params: PrepareCycleWorktreesInput, fid: str, branch: str, candidate: str) -> str:
+    found = _decode(source_pin._git(params.specs_repo, "log", "-1", "--format=%H %P", f"refs/heads/{branch}", "--").stdout).split()
+    own = found[1:] == [candidate] and _subject(params.specs_repo, found[0]).startswith(_start_subject(params, fid))
+    return found[0] if own else ""
+
+
+def _earlier_text(params: PrepareCycleWorktreesInput, fid: str, branch: str, candidate: str) -> str:
+    """Commit on `candidate` the feature folder of the newest branch set aside on the same basis, or return "".
+
+    A recorded Cycle never gets its number again, so every such branch belongs to a Work without a Cycle record.
+    """
+    repo, folder = Path(params.specs_repo), f"spec/{params.restart[fid]}"
+
+    def git(*args: str, index: Path | None = None) -> str:
+        return _decode(source_pin._git(repo, *args, check=True, index=index).stdout)
+
+    def text(tree: spec_admission._ProjectTree) -> dict[str, bytes]:
+        return {path: records.authored_spec(path.removeprefix("spec/"), tree.blob(path))
+                for path in tree.files if path.startswith(f"{folder}/")}
+
+    now = text(spec_admission._ProjectTree(repo, params.project, candidate))
+    for tip in git("for-each-ref", "--sort=-committerdate", "--format=%(objectname)", f"refs/heads/{branch}-kept-*").split():
+        base = spec_admission._ProjectTree(repo, params.project, git("merge-base", tip, candidate), missing_ok=True)
+        approval = spec_admission.approved_outline(base) if base.files else None
+        left = text(spec_admission._ProjectTree(repo, params.project, tip))
+        if not approval or approval["id"] != params.outline_approval or text(base) != now or not left or left == now:
+            continue
+        path = f"{params.project}/{folder}"
+        with TemporaryDirectory() as temp:
+            index = Path(temp) / "index"
+            git("read-tree", candidate, index=index)
+            git("rm", "-rfq", "--cached", "--", path, index=index)
+            git("read-tree", f"--prefix={path}/", f"{tip}:{path}", index=index)
+            return git("commit-tree", git("write-tree", index=index), "-p", candidate, "-m",
+                       f"{_start_subject(params, fid)}{tip[:12]}\n\nOnly {path} was taken from {tip}, "
+                       "which an earlier Work of this Cycle left without a Cycle record.")
+    return ""
+
+
 @activity.defn(name="v2_prepare_cycle_worktrees")
 async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -> dict[str, Any]:
     """Materialize the graph's exact feature worktrees sequentially."""
@@ -1900,12 +1956,18 @@ async def prepare_cycle_worktrees_activity(params: PrepareCycleWorktreesInput) -
     worktrees = {}
     for fid in params.features:
         _heartbeat({"stage": "prepare", "feature": fid})
+        branch, path = feature_worktree_path(params.specs_repo, params.project, fid, params.cycle)
         # No writer of this Work has started, so commits outside the candidate belong to an earlier, stopped Work.
-        await set_aside_task_branch(params.specs_repo, *feature_worktree_path(
-            params.specs_repo, params.project, fid, params.cycle), candidate)
+        # The starting text that this activity committed in an attempt whose answer was lost stays.
+        start = await asyncio.to_thread(_own_start, params, fid, branch, candidate) if fid in params.restart else ""
+        await set_aside_task_branch(params.specs_repo, branch, path, start or candidate)
+        if fid in params.restart and not start:
+            start = await asyncio.to_thread(_earlier_text, params, fid, branch, candidate)
         worktrees[fid] = await ensure_feature_worktree_activity(EnsureFeatureWorktreeInput(
-            params.specs_repo, params.project, fid, params.cycle, candidate,
+            params.specs_repo, params.project, fid, params.cycle, start or candidate,
         ))
+        if start:
+            worktrees[fid]["started_from"] = (await asyncio.to_thread(_subject, params.specs_repo, start)).rpartition(" ")[2]
     result = {"worktrees": worktrees}
     if candidate != params.base_commit:
         prefix = f"{params.project}/"

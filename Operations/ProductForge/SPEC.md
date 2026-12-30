@@ -300,7 +300,7 @@ and transfers for continued targets follow §7.
 - **`cycles/C-<n>.md`** (numeric `<n>` order, `tags: [운영/회차]`, written by the Cycle method): cycle number, base
   commit, `final_commit` (the spec snapshot after any feature merges and before writing records),
   outline approval, optional `shared_commit` (the exact shared task candidate), carried inputs, per-feature results (`pass`, `budget_exhausted`, `needs_human`,
-  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`), review counts, findings, retained branches
+  `conflict`, `scope_violation`, `outline_proposal`, `prerequisite_failed`, `usage_limited`, `interrupted`), review counts, findings, retained branches
   and commits, changed/merged features, integrated verdict, digest and findings (`detail|outline`),
   gate result and continuation decision (`continue`, `converged` or `stop` with reason).
   New keys are optional so older records still validate and render:
@@ -375,6 +375,11 @@ five-hour room, and waits for the reset when nothing runs ahead of it. Usage tha
 not hold a turn back. When the reset is more than 6 hours away or the limit outlasts the attempts, that
 feature ends as `usage_limited`: the Cycle merges the other verified features, reviews and records them as
 usual, then stops as `usage_limited` without charging the allowance, and the next Cycle continues.
+A feature turn whose outcome stays unknown after its attempts, or whose provider connection does not come back (§8),
+ends the feature as `interrupted` in the same way: a feature loop writes only its own task branch, so once all its
+panes are confirmed closed, the Cycle merges, reviews and records the others, names the feature with the reason, keeps
+its branch and stops as `interrupted` without charging the allowance. If a pane cannot be confirmed closed, the
+feature effect stays unknown and stops the Work, as an unknown shared repair, merge or record effect always does.
 Anywhere else, including the integrated review, a reset beyond 6 hours returns the Work to the Director;
 commits already merged stay on the project branch. See [`usage_policy.py`](src/productforge/usage_policy.py) for provider
 classifications and limits.
@@ -588,7 +593,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
      are deferred together by feature ID. A finding covered by an open direction for one of its
      affected features is not a separate own item, even when the feature takes other directions.
-     Deferral keeps work open. Code refuses assignments with shared-file edits, no affected features
+     Deferral keeps work open. An owner answer is a feature's item only while its story is `유효`, or is
+     `반영-기다림` and admitted to this Cycle; an applied or replaced story gives no item, also not from an earlier
+     deferral, so every item a feature gets has its story in that feature's context. Code refuses assignments with shared-file edits, no affected features
      or an unanswered owner question. It allows one corrective turn; if still invalid, send an
      error and return the Work without starting the segment.
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
@@ -602,7 +609,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
    clean one left by an earlier run forward when all its commits are already in the new base. Otherwise they
-   keep its commits on a `-kept-<commit>` branch and start a fresh one. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
+   keep its commits on a `-kept-<commit>` branch and start a fresh one. If such a branch of the same Cycle number has
+   the same Outline approval and the same base text of the feature (generated decision lists aside), the fresh branch of
+   a feature with an unscoped Detail starts with one commit that takes only the feature's folder from it and names the
+   source. The text counts as unreviewed: the writer is told to check it against its items, and the check and review run
+   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
    reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
    Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
    group is one chain ordered by `after`, then the count of rules and names the feature owns, then
@@ -1101,7 +1112,11 @@ pin is drift, not a return to local authority.
   (adopt valid result, else reattach live pane, else launch), pass prompt file + one-line trigger,
   validate one JSON result (`summary` prose, hashes in named fields, one corrective prompt), and
   heartbeat during `hc wait --timeout 20` (`hc get` status `{app, state, kind, msg}`; never
-  infer status from the screen). Added result fields are optional; reconciliation still requires
+  infer status from the screen). A turn that ends in `error` because the provider could not be reached or was
+  overloaded, not in a login, limit or content error, is no answer: the pane stays, no corrective prompt is used
+  up, and the same session is asked to go on after growing pauses, for up to about 30 minutes of an outage. If the
+  connection does not come back, the pane is closed as finished without a result. This holds for every role,
+  also in BUILD. Added result fields are optional; reconciliation still requires
   the matching review pin (§5).
 - **Provider slots:** Outline, feature nodes, integrated review and BUILD provider panes take a
   per-project, per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`

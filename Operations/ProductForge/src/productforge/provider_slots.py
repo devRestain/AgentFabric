@@ -142,6 +142,12 @@ def release_slot(harness: str, pane: str, *, root: Path | None = None) -> None:
     (slots_dir(root) / harness / f"{pane}.json").unlink(missing_ok=True)
 
 
+def release_pane(pane: str, *, root: Path | None = None) -> None:
+    """Free the lease of a closed pane whose harness the caller does not know."""
+    for lease in slots_dir(root).glob(f"*/{pane}.json"):
+        lease.unlink(missing_ok=True)
+
+
 async def slots_ahead(hc: Any, harness: str, pane: str, *, root: Path | None = None, grace: float = SLOT_GRACE_SECS) -> int:
     """Count live leases taken before `pane`'s in every project; the projects share one provider account."""
     leases = [lease for path in slots_dir(root).parent.glob(f"*/{harness}/*.json") if (lease := _read_lease(path))]

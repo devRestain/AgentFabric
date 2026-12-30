@@ -545,3 +545,160 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
         )
     assert fake_hc.keys_pressed == []
     assert len(fake_hc.reads) == 1
+
+
+@pytest.mark.parametrize("app,message", [
+    ("pi", "fetch failed: getaddrinfo EAI_AGAIN chatgpt.com"),  # 2026-12-30, pf.lemnosisland.b34
+    ("pi", '503 {"error":{"message":"upstream connect error"}}'),
+    ("claude-code", "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"),
+    ("claude-code", "API Error: Unable to connect to API. Check your internet connection"),
+    ("claude-code", "API Error: Request timed out."),
+    ("pi", "terminated"),
+    ("pi", "WebSocket closed 1006"),
+    ("pi", "Codex stream ended without a stop reason"),
+    ("claude-code", "API Error: Unable to connect to API (ConnectionRefused)"),
+    ("claude-code", "No internet route — check your connection or VPN (ENETDOWN)"),
+    ("claude-code", 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'),
+    ("antigravity", 'Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com on 127.0.0.53:53: '
+                    "read udp 127.0.0.1:33176->127.0.0.53:53: i/o timeout"),
+    ("antigravity", "Our servers are experiencing high traffic right now, please try again in a minute."),
+])
+def test_a_lost_connection_is_read_from_the_error_status(app, message):
+    status = {"app": app, "state": "error", "kind": "", "msg": message}
+    assert hc_client._connection_lost({"state": "live", "status": status})
+    assert not hc_client._connection_lost({"state": "live", "status": {**status, "state": "done"}})
+    assert not hc_client._connection_lost({"state": "finished", "status": status})
+
+
+@pytest.mark.parametrize("message", [
+    "", "Error", "You have hit your ChatGPT usage limit (plus plan). Try again in ~123 min.",
+    "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h3m9s.",
+    "API Error: 401 Invalid authentication credentials · Please run /login",
+    "Unable to connect to API: SSL certificate has expired",
+    "Unable to connect to API: sign in to network or proxy",
+    "API Error: 400 prompt is too long: 500 tokens over the maximum",
+    "Error: Codex error: insufficient_quota",
+    "Session terminated by the user policy",
+])
+def test_other_errors_are_not_a_lost_connection(message):
+    assert not hc_client._connection_lost({"state": "live", "status": {"state": "error", "msg": message}})
+
+
+_LOST = {"app": "pi", "state": "error", "kind": "", "msg": "fetch failed: getaddrinfo EAI_AGAIN chatgpt.com"}
+_FIXED = {"summary": "고쳤습니다.", "needs_human": False, "questions": [], "addressed": ["REQ-1"]}
+
+
+def _outage(fake_hc_cls, monkeypatch, result, *, lost_turns, then=json.dumps(_FIXED)):
+    """A stub pane whose first `lost_turns` turns end in a connection error; pauses are recorded, not slept."""
+    hc, pauses = fake_hc_cls(boot_status={"app": "pi", "state": "idle"}), []
+    send = hc.send
+
+    async def turn(pane, text, **kwargs):
+        out = await send(pane, text, **kwargs)
+        if len(hc.sent) <= lost_turns:
+            hc.panes[pane]["status"] = dict(_LOST)
+        else:
+            result.write_text(then)
+        return out
+
+    async def pause(pane, seconds):
+        assert pane in hc.panes and not hc.killed
+        pauses.append(seconds)
+
+    hc.send = turn
+    monkeypatch.setattr(hc_client, "_connection_pause", pause)
+    return hc, pauses
+
+
+async def _fix(tmp_path, result, hc, role="spec_feature_fixer", node="fix", executor="pi:gpt-6.2-sol:high"):
+    return await run_interactive_node(role, node, "Fix", result, terms=DEMO_TERMS, workflow_id="outage", round_num=1,
+                                      cwd=tmp_path, run_dir=tmp_path, command=["fake-provider"], executor_ref=executor,
+                                      hc=hc, check_files=False)
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_waits_and_goes_on_in_the_same_pane(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=4)
+    assert (await _fix(tmp_path, result, hc))["summary"] == _FIXED["summary"]
+    assert len(hc.launched) == 1 and len(hc.sent) == 5
+    assert pauses == sorted(pauses) and len(pauses) == 4 and pauses[0] < pauses[-1]
+    assert not list(tmp_path.glob("prompts/*.corrected"))  # the outage used up no corrective turn
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_went_on_by_itself_gets_no_second_instruction(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=1)
+
+    async def pause(pane, seconds):
+        pauses.append(seconds)
+        hc.panes[pane]["status"] = {"app": "pi", "state": "working", "kind": "", "msg": ""}
+
+    async def finished(_hc, pane, **_):
+        result.write_text(json.dumps(_FIXED))
+        hc.panes[pane]["status"] = {"app": "pi", "state": "done", "kind": "", "msg": ""}
+        return hc.panes[pane]
+
+    monkeypatch.setattr(hc_client, "_connection_pause", pause)
+    ready = hc_client._wait_for_pane_ready
+    monkeypatch.setattr(hc_client, "_wait_for_pane_ready",
+                        lambda *a, stage, **kw: (finished if stage == "connection_resume" else ready)(*a, stage=stage, **kw))
+    assert (await _fix(tmp_path, result, hc))["summary"] == _FIXED["summary"]
+    assert len(hc.sent) == 1 and len(pauses) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_corrective_turn_is_still_there_after_an_outage(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    hc, _ = _outage(fake_hc_cls, monkeypatch, result, lost_turns=2, then="not-json")
+    with pytest.raises(hc_client.PaneOutputError):
+        await _fix(tmp_path, result, hc)
+    assert len(hc.sent) == 4 and "failed validation" in hc.sent[-1] and "failed validation" not in hc.sent[-2]
+
+
+@pytest.mark.asyncio
+async def test_an_outage_that_does_not_end_closes_the_pane_and_says_so(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=99)
+    with pytest.raises(hc_client.PaneFinishedWithoutResult, match="connection"):
+        await _fix(tmp_path, result, hc)
+    assert 25 * 60 <= sum(pauses) <= 35 * 60
+    assert len(hc.launched) == 1 and hc.killed == hc.removed and not hc.panes
+
+
+@pytest.mark.asyncio
+async def test_build_and_a_reattached_pane_wait_out_the_same_outage(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    reviewed = {"verdict": "pass", "summary": "검토했습니다.", "findings": [], "questions": [], "needs_spec": False}
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=0, then=json.dumps(reviewed))
+    pane = make_pane_name("outage", "build_review", 1)
+    append_launch_log(tmp_path / "launches.jsonl", pane=pane, attempt=1, workflow_id="outage", node="build_review", round_num=1,
+                      role="build_review", command=["fake-provider"], cwd=tmp_path, terms=DEMO_TERMS.digest)
+    hc.panes[pane] = {"name": pane, "state": "live", "status": dict(_LOST), "turn": 1, "status_ms": 1}
+    monkeypatch.setattr(hc_client, "_activity_attempt", lambda: 2)
+    assert (await _fix(tmp_path, result, hc, "build_review", "build_review", "claude:sonnet-5.6:high"))["verdict"] == "pass"
+    assert not hc.launched and len(pauses) == len(hc.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_pause_keeps_the_heartbeat_going(monkeypatch):
+    beats, slept = [], []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(hc_client.asyncio, "sleep", sleep)
+    monkeypatch.setattr(hc_client, "_heartbeat", beats.append)
+    await hc_client._connection_pause("p", 95)
+    limit = SPEC_NODE_ACTIVITY_METADATA["heartbeat_timeout"].total_seconds()
+    assert sum(slept) == 95 and max(slept) < limit / 2 and len(beats) == len(slept)
+
+
+@pytest.mark.asyncio
+async def test_a_second_outage_after_a_long_turn_gets_its_own_wait(tmp_path, fake_hc_cls, monkeypatch):
+    monkeypatch.setattr(hc_client, "CONNECTION_NEW_OUTAGE_SECS", 0)  # every resumed turn counts as a long one
+    result, turns = tmp_path / "result.json", len(hc_client.CONNECTION_PAUSES) + 3
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=turns)
+    await _fix(tmp_path, result, hc)
+    assert pauses == [hc_client.CONNECTION_PAUSES[0]] * turns

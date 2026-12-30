@@ -217,6 +217,8 @@ class PrepareCycleWorktreesInput:
     base_commit: str
     features: list[str]
     shared_commit: str = ""
+    restart: dict[str, str] = field(default_factory=dict)  # feature folders that a full writer may take over
+    outline_approval: str = ""
 
 
 @dataclass

@@ -391,7 +391,8 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             [payload] = await DataConverter.default.decode(attributes.input.payloads)
             expected = legacy_children[payload["feature"]]
             for key in ("slice_rows", "review_only", "goal", "directives", "directions", "references",
-                        "contract_references", "graph_contract_references", "blocked_by", "defines", "defined_elsewhere"):
+                        "contract_references", "graph_contract_references", "blocked_by", "defines", "defined_elsewhere",
+                        "started_from"):
                 del expected[key]
             assert payload == expected
         if event.HasField("activity_task_scheduled_event_attributes"):
@@ -815,6 +816,26 @@ async def test_a_usage_limit_records_finished_features_and_stops_without_a_charg
     assert spec_scope.cycle_budget_history([record], outline_approval=record["outline_approval"], adjustments=[]) == (0, [])
     mode = modes.derive_mode(repo, "demo")
     assert mode["mode"] == "CYCLE" and "usage limit" in mode["reasons"][0]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_interrupted_feature_is_named_and_the_others_are_merged(temporal_env, tmp_path):
+    repo = project(tmp_path, ["auth", "search"])
+    harness = CycleHarness(temporal_env, repo, "cycle-interrupted")
+    harness.child.result = {"auth": "interrupted"}
+    async with harness.worker():
+        result = await harness.cycle(1, segments=3)
+    assert result["outcome"] == "return_to_director" and result["segments"] == 1 and len(harness.reviews) == 1
+    assert (result["decision"], result["stop_reason"], result["merged"]) == ("stop", "interrupted", ["search"])
+    assert "auth(검토했습니다.)" in result["cycle_summary"]  # the feature with the reason its loop gave
+    [record] = specs.parse_cycles(repo / "demo")
+    row = record["features"]["auth"]
+    assert row["result"] == "interrupted" and row["commit"] == git(repo, "rev-parse", row["branch"])
+    assert spec_scope.cycle_budget_history([record], outline_approval=record["outline_approval"], adjustments=[]) == (0, [])
+    mode = modes.derive_mode(repo, "demo")
+    assert mode["mode"] == "CYCLE" and "auth" in mode["reasons"][0]
+    page = (repo / "demo" / "현재-상태.md").read_text(encoding="utf-8")
+    assert "C-1에서 auth 기능의 실행이 끊겨 멈췄습니다" in page and "Cycle을 다시 시작합니다" in page
 
 
 @pytest.mark.asyncio(loop_scope="module")

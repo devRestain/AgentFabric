@@ -167,6 +167,7 @@ class SpecFeatureInput:
     defined_elsewhere: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     feature_dir: str = field(default="", metadata={"omit_empty": True})
     terms_commit: str = field(default="", metadata={"omit_empty": True})
+    started_from: str = field(default="", metadata={"omit_empty": True})  # earlier commit whose text is the start
 
 
 class SpecFeatureState(TypedDict):
@@ -232,3 +233,4 @@ class SpecFeatureState(TypedDict):
     defines: NotRequired[list[str]]
     defined_elsewhere: NotRequired[dict[str, str]]
     feature_dir: NotRequired[str]
+    started_from: NotRequired[str]

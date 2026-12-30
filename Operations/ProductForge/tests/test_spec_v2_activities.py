@@ -116,7 +116,7 @@ async def test_all_v2_provider_activities_wire_roles_prompts_and_schemas(
         )
 
     base = await head_commit(wt)
-    hc_outline = fake_hc_cls(boot_status={"app": "antigravity", "state": "idle"}, on_send=on_outline_send)
+    hc_outline = fake_hc_cls(boot_status={"app": "claude-code", "state": "idle"}, on_send=on_outline_send)
     out = await run_outline(
         OutlineActivityInput(
             workflow_id="wf-outline-1",

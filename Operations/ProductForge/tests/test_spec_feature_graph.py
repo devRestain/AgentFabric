@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from temporalio import activity
+from temporalio.client import WorkflowFailureError
 from temporalio.common import RetryPolicy
 from temporalio.langgraph import LangGraphPlugin
 from temporalio.testing import WorkflowEnvironment
@@ -33,8 +34,8 @@ from productforge.spec_feature_graph import (
     scope_mode,
 )
 from productforge.graph import SPEC_NODE_ACTIVITY_METADATA
-from productforge.hc_client import ProviderLimitError
-from productforge.spec_feature_nodes import _limit_failure, commit_feature_spec_activity
+from productforge.hc_client import ProviderConnectionLost, ProviderLimitError
+from productforge.spec_feature_nodes import _connection_failure, _limit_failure, commit_feature_spec_activity
 from productforge.spec_v2_workflows import SpecFeatureWorkflow
 
 from test_spec_feature_nodes import (
@@ -201,8 +202,16 @@ def recording_notify(notices: list[NotifyInput]):
 _counter = {"n": 0}
 
 
-async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, **changes: Any) -> tuple[dict[str, Any], list[NotifyInput]]:
+async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, *, closed: list[str] | None = None,
+                    panes_stay: bool = False, **changes: Any) -> tuple[dict[str, Any], list[NotifyInput]]:
     notices: list[NotifyInput] = []
+
+    @activity.defn(name="v2_close_feature_panes")
+    async def close_panes(workflow_id: str) -> None:
+        if panes_stay:
+            raise RuntimeError("the pane is still there")
+        (closed if closed is not None else []).append(workflow_id)
+
     _counter["n"] += 1
     params = SpecFeatureInput(
         project=PROJECT, feature=FID, cycle=2, worktree=str(repo), branch="wt-demo",
@@ -218,7 +227,7 @@ async def run_child(env: WorkflowEnvironment, repo: Path, script: Script, **chan
         env.client,
         task_queue=tq,
         workflows=[SpecFeatureWorkflow],
-        activities=[recording_notify(notices), commit_feature_spec_activity],
+        activities=[recording_notify(notices), commit_feature_spec_activity, close_panes],
         plugins=[LangGraphPlugin(graphs={SPEC_FEATURE_GRAPH_NAME: script.graph()})],
     ):
         result = await env.client.execute_workflow(
@@ -459,6 +468,39 @@ async def test_a_distant_reset_ends_the_feature_and_keeps_its_committed_draft(te
     assert result["detail_ran"] and result["outline_proposals"] == ["공유 문구를 고쳐 주세요."]
     assert result["commit"] == git(repo, "rev-parse", "HEAD")
     assert notices[-1].status == "usage_limited"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, reason", [
+    # 2026-12-30, pf.lemnosisland.b34: every later attempt found the pane gone.
+    (RuntimeError("Previously launched pane p has no adoptable result or live session"), "실행 결과를 확인하지 못해"),
+    (_connection_failure(ProviderConnectionLost("fetch failed")), "제공자 연결이 돌아오지 않아"),
+])
+async def test_a_turn_that_stays_unknown_ends_only_its_feature(temporal_env, tmp_path: Path, error, reason) -> None:
+    repo = make_repo(tmp_path)
+    script = Script(repo, reviews=[fail()])
+
+    async def lost(state: SpecFeatureState) -> dict[str, Any]:
+        raise error
+
+    script.fix_fn, closed = lost, []
+    result, notices = await run_child(temporal_env, repo, script, closed=closed)
+    assert result["result"] == result["status"] == notices[-1].status == "interrupted"
+    assert reason in result["summary"] and str(error) in result["summary"] and result["verified_commit"] == ""
+    assert result["reviews"] == 1 and result["findings"]  # what the review said is not lost
+    assert result["commit"] == git(repo, "rev-parse", "HEAD") and closed == [result["workflow_id"]]
+
+
+@pytest.mark.asyncio
+async def test_a_feature_whose_pane_may_still_write_stays_unknown(temporal_env, tmp_path: Path) -> None:
+    script = Script(make_repo(tmp_path), reviews=[PASS])
+
+    async def lost(state: SpecFeatureState) -> dict[str, Any]:
+        raise RuntimeError("no adoptable result")
+
+    script.review_fn = lost
+    with pytest.raises(WorkflowFailureError):
+        await run_child(temporal_env, script.repo, script, panes_stay=True)
 
 
 # --- scoped runs (`focused`, `micro`, review-only) -----------------------------------------

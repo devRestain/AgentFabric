@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from graphlib import CycleError, TopologicalSorter
 from itertools import combinations
 import json
@@ -22,6 +22,7 @@ DIRECTIVE_DONE = ("applied", "not_needed")
 DIRECTIVE_STATUSES = (*DIRECTIVE_DONE, "not_applied", "deferred")
 PREREQUISITE_FAILED = "prerequisite_failed"
 USAGE_LIMITED = "usage_limited"  # also the matching Cycle stop reason
+INTERRUPTED = "interrupted"  # a turn whose outcome stayed unknown; also the matching Cycle stop reason
 DEFERRAL_CAUSES = ("dependency", "owner_decision", "limit")
 WRITER_REFERENCE_FILE_BYTES = 128 * 1024
 WRITER_REFERENCE_TOTAL_BYTES = 1024 * 1024
@@ -380,6 +381,10 @@ def earlier_review_findings(cycles: Sequence[dict], *, obsolete_ids: Iterable[st
     return [item for n, item in enumerate(findings, 1) if n not in covered]
 
 
+def interrupted_features(cycle: Mapping) -> list[str]:
+    return [fid for fid, row in cycle.get("features", {}).items() if row["result"] == INTERRUPTED]
+
+
 def directive_progress(cycles: Iterable[dict]) -> dict[str, str]:
     """Replay C-record D statuses for prepare/finalize; completed directives stay completed."""
     progress: dict[str, str] = {}
@@ -448,8 +453,9 @@ def _deduplicate(items: Iterable[dict]) -> list[dict]:
 
 
 def carry_deferred_own_items(cycles: Sequence[dict], findings: Iterable[dict], *,
-                             opened: Mapping[str, OpenDirection] | None = None) -> list[dict]:
-    """Carry deferred feature items, but let an open direction exclusively carry its own findings."""
+                             opened: Mapping[str, OpenDirection] | None = None,
+                             current: Callable[[dict], bool] = lambda _item: True) -> list[dict]:
+    """Carry deferred feature items that are still `current`, but let an open direction exclusively carry its own findings."""
     opened = open_directions(cycles) if opened is None else opened
     covered = []
     deferred: dict[str, list[dict]] = {}
@@ -466,7 +472,7 @@ def carry_deferred_own_items(cycles: Sequence[dict], findings: Iterable[dict], *
                 if "findings" in row:
                     deferred[row["item"]] = row["findings"]
     return _deduplicate(item for item in [*findings, *(item for items in deferred.values() for item in items)]
-                        if item not in covered)
+                        if item not in covered and current(item))
 
 
 def feature_own_items(features: Iterable[str], findings: Iterable[dict], *, ac_gaps: Iterable[str] = (),
@@ -490,14 +496,15 @@ def feature_own_items(features: Iterable[str], findings: Iterable[dict], *, ac_g
 
 def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], features: Iterable[str],
                       findings: Iterable[dict], *, ac_gaps: Iterable[str] = (), answers: Iterable[dict] = (),
-                      opened: dict[str, OpenDirection] | None = None) -> ReworkItems:
+                      opened: dict[str, OpenDirection] | None = None,
+                      current: Callable[[dict], bool] = lambda _item: True) -> ReworkItems:
     """Assemble the allocation inputs for prepare/compose from records and prepared candidate items."""
     records = list(cycles)
     opened = open_directions(records) if opened is None else opened
     linked = {direction["question_id"] for rec in records for direction in review_packet(rec).get("directions", [])
               if "question_id" in direction}
     return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
-            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened),
+            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
                                            ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))}
 
 
