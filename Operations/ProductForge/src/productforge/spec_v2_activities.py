@@ -1554,8 +1554,10 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         changed = set(await _diff_changed_features(wt, project, previous_tip, base_commit))
         bands = {feat.id: feat.band for feat in layout.features}
+        item_stories = () if bootstrap else adjustments  # a bootstrap Cycle carries no items
         answer_ids = spec_scope.pending_answer_ids(cycles) if managed else history["carry_source_questions"]
-        answered_map, answered = owner_records.answers(answer_ids, {feat.number: feat.id for feat in layout.features})
+        answered_map, answered = owner_records.answers(
+            answer_ids, {feat.number: feat.id for feat in layout.features}, item_stories)
         ac_gap_features = specs.feature_ac_gaps(project_dir)
         if blocked := owner_records.blocking({feat.number for feat in layout.features if feat.id in reach} if slice_plan else None):
             raise ValueError("답을 기다리는 결정부터 해결해 주세요: " + ", ".join(story.id for story in blocked))
@@ -1567,9 +1569,9 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "stories": owner_records.review_stories(),
             "tasks": {row["id"]: row["digest"] for row in directions if row["id"] in {*adjustments, params.scope_ref}},
         }
-        # A bootstrap Cycle carries no items. Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
+        # Assignments of this Cycle join later (`spec_cycle_method._feature_stories`).
         delivered = integration_plan.delivered_stories(cycles, owner_records)
-        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, () if bootstrap else adjustments, delivered)
+        feature_decisions = {feat.id: owner_records.for_feature(feat.number, feat.id, item_stories, delivered)
                              for feat in layout.features}
         directive_features, story_features = integration_plan.named_features(
             [row for row in directions if row["id"] in adjustments], {feat.number: feat.id for feat in layout.features},
@@ -1776,12 +1778,18 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                                      "decision": answer.sections.get("결정", "").strip()}
             # Replaced directions stay open until a review closes them, but are never work to assign.
             replaced = integration_plan.applied_replacements(cycles, directions)
+
+            def current_item(item: dict) -> bool:
+                """An answer put off by an earlier Cycle may have been applied or replaced since."""
+                return "adr" not in item or (owner_records.to_carry_out(item["adr"], item_stories)
+                                             and item["adr"] in feature_decisions.get(item["feature"], ()))
+
             admitted_adjusts = [d for d in directions if d["id"] in adjustments]
             withheld = replaced | integration_plan.replaced_choices(admitted_adjusts)
             rework = (integration_plan.open_rework_items(
                 cycles, admitted_adjusts, [fid for fid in all_features if fid in writable], carried_findings,
                 ac_gaps=ac_gap_features, answers=answered,
-                opened=opened,
+                opened=opened, current=current_item,
             ) if managed else {"directions": opened})
             if managed:
                 dispatchable = {did: row for did, row in opened.items() if did not in withheld
@@ -1795,7 +1803,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 if story_features:
                     rework["story_features"] = story_features
                 carried_findings = [item for item in integration_plan.carry_deferred_own_items(
-                    cycles, carried_findings, opened=opened,
+                    cycles, carried_findings, opened=opened, current=current_item,
                 ) if not item.get("feature") or item["feature"] in all_features]
             owner_can_supersede = [did for did, row in opened.items()
                                    if did in replaced or row.get("question_id") in answered_questions or params.outline_approval !=

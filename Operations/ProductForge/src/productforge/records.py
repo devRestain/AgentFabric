@@ -497,12 +497,18 @@ class Records:
     def review_stories(self) -> dict[str, str]:
         return {story.id: story.digest for story in self.valid()}
 
-    def answers(self, candidates: Iterable[str], features: Mapping[int, str]) -> tuple[dict[str, list[str]], list[dict]]:
+    def to_carry_out(self, ident: str, pinned: Collection[str]) -> bool:
+        """An answer is work while its story is a decision, or waits and is `pinned` for this Cycle; not once applied."""
+        story = self.stories.get(ident)
+        return bool(story) and (story.status == "유효" or story.status == "반영-기다림" and story.id in pinned)
+
+    def answers(self, candidates: Iterable[str], features: Mapping[int, str],
+                pinned: Collection[str]) -> tuple[dict[str, list[str]], list[dict]]:
         selected: dict[str, list[str]] = {}
         answers = []
         for ident in dict.fromkeys(candidates):
             story = self.stories.get(self.resolve(ident))
-            if not story or story.status in {"답-기다림", "바뀜"} or not story.words or not story.sections.get("질문"):
+            if not story or not self.to_carry_out(story.id, pinned) or not story.words or not story.sections.get("질문"):
                 continue
             placed = [features[number] for number in story.features if number in features]
             for fid in placed or [""]:

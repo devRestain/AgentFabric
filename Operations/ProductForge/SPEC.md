@@ -593,7 +593,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
      are deferred together by feature ID. A finding covered by an open direction for one of its
      affected features is not a separate own item, even when the feature takes other directions.
-     Deferral keeps work open. Code refuses assignments with shared-file edits, no affected features
+     Deferral keeps work open. An owner answer is a feature's item only while its story is `유효`, or is
+     `반영-기다림` and admitted to this Cycle; an applied or replaced story gives no item, also not from an earlier
+     deferral, so every item a feature gets has its story in that feature's context. Code refuses assignments with shared-file edits, no affected features
      or an unanswered owner question. It allows one corrective turn; if still invalid, send an
      error and return the Work without starting the segment.
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing

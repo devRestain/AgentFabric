@@ -89,7 +89,7 @@ def test_answered_stories_are_mapped_or_recorded_only(tmp_path):
         fixtures.story(project, n, question="어느 쪽인가요?", words=["로컬"], decision="로컬에서 합니다.", features=features)
     fixtures.open_question(project, 5)
     data = fixtures.records.Records.from_dir(project)
-    reasons, trace = data.answers([fixtures.sid(n) for n in range(1, 6)], {1: "search", 2: "save-note"})
+    reasons, trace = data.answers([fixtures.sid(n) for n in range(1, 6)], {1: "search", 2: "save-note"}, [])
     assert reasons == {"search": ["결정-001 반영"], "save-note": ["결정-002 반영"]}
     assert [(row["question"], row["feature"]) for row in trace] == [
         ("결정-001", "search"), ("결정-002", "save-note"), ("결정-003", ""), ("결정-004", "")]
