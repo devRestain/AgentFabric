@@ -884,6 +884,15 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
     )
 
 
+def _started_from(state: SpecFeatureState) -> str:
+    if not state.get("started_from"):
+        return ""
+    return ("\n## Starting text\nAn earlier run of this Cycle ended before it was recorded. Its text of this feature is "
+            f"already in `work/` (commit `{state['started_from']}`), so it may already carry out the items below. It was "
+            "not accepted: check it against each item, keep what is right, change only what is missing or wrong, and "
+            "report every item as usual.\n")
+
+
 def build_detail_prompt(
     *,
     ctx: FeatureContext,
@@ -1019,7 +1028,7 @@ isolated feature loop.
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
-
+{_started_from(state)}
 {task}
 {_task_rules(state)}
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}

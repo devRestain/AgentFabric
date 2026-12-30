@@ -191,6 +191,12 @@ def prompt_of(root: Path, state: SpecFeatureState, node: str, round_num: int) ->
     return (run / "prompts" / f"{node}_r{round_num}.md").read_text(encoding="utf-8")
 
 
+def test_a_writer_is_told_that_its_text_may_already_carry_out_the_items() -> None:
+    assert nodes._started_from({}) == ""
+    told = nodes._started_from({"started_from": "abc123"})
+    assert "abc123" in told and "check it against each item" in told and "not accepted" in told
+
+
 # --- pure rules ----------------------------------------------------------------------------
 
 

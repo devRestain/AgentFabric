@@ -161,6 +161,8 @@ On a `usage_limited` stop, report which features finished and which did not, and
 from `usage_policy show`. Propose a new Cycle after that reset; the allowance is not charged.
 On an `interrupted` stop, report the named features with their reasons and kept branches. Check that the
 connection and the project's furnace work before you propose a new Cycle; the allowance is not charged.
+A Work that ended without a Cycle record keeps its task branches. Do not move or delete them: a new Work with the
+same Cycle number and Outline approval starts its writers from their text and reviews it anew (SPEC §5).
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For a slice Outline, use `productforge-interview` to settle the Outline approval from the committed

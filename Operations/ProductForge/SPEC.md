@@ -607,7 +607,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
    clean one left by an earlier run forward when all its commits are already in the new base. Otherwise they
-   keep its commits on a `-kept-<commit>` branch and start a fresh one. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
+   keep its commits on a `-kept-<commit>` branch and start a fresh one. If such a branch of the same Cycle number has
+   the same Outline approval and the same base text of the feature (generated decision lists aside), the fresh branch of
+   a feature with an unscoped Detail starts with one commit that takes only the feature's folder from it and names the
+   source. The text counts as unreviewed: the writer is told to check it against its items, and the check and review run
+   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
    reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
    Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
    group is one chain ordered by `after`, then the count of rules and names the feature owns, then

@@ -144,6 +144,9 @@ def _prepare_inputs(segment, *_):
         **_checkout(run), specs_repo=run.admitted["context"]["specs_repo"], cycle=segment.data["cycle"],
         base_commit=plan["base_commit"], features=plan["verify_scope"],
         shared_commit=segment.data.get("shared_commit", ""),
+        restart={fid: folder for fid, folder in plan.get("feature_dirs", {}).items()
+                 if fid in plan["detail_reasons"] and not plan["scope"]},
+        outline_approval=run.admitted["context"]["method_inputs"]["outline_approval"],
     ))
     if not params["shared_commit"]:
         params.pop("shared_commit")
@@ -269,7 +272,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
         review_baseline=baseline, outline_approval=inputs["outline_approval"],
         source=plan["source"], evidence=plan["evidence"][fid],
         scope=_project_child_scope(scope, fid, plan.get("feature_dirs")),
-        feature_dir=plan.get("feature_dirs", {}).get(fid, ""),
+        feature_dir=plan.get("feature_dirs", {}).get(fid, ""), started_from=wt.get("started_from", ""),
         role_bindings=_cycle_role_bindings(segment.run), graph_contract_references=inputs.get("contract_references"), **task,
     ))
 
