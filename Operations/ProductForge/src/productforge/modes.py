@@ -14,7 +14,7 @@ import sys
 from productforge import records, registry, spec_admission, spec_layout, spec_scope
 from productforge.config import repo_root, validate_project_id
 from productforge.gate import spec_digest
-from productforge.integration_plan import USAGE_LIMITED, open_directions
+from productforge.integration_plan import INTERRUPTED, USAGE_LIMITED, interrupted_features, open_directions
 from productforge.source_pin import _git
 from productforge.specs import _utc, final_review_gap, parse_cycles
 
@@ -169,6 +169,9 @@ def derive_mode(specs_root: Path, project: str, *, spec_pr: dict | None = None, 
         return result("CYCLE", "cycle", f"{label} stopped on questions that are no longer open")
     if under["stop_reason"] == USAGE_LIMITED:
         return result("CYCLE", "cycle", f"{label} stopped on a provider usage limit; check usage before starting again")
+    if under["stop_reason"] == INTERRUPTED:
+        return result("CYCLE", "cycle", f"{label} stopped because the run of {', '.join(interrupted_features(under))} broke off; "
+                      "check the connection and the furnace before starting again")
     reason = under["stop_reason"]
     if reason == "invalid_directions":
         reason += " (integrated review did not produce valid directions; confirm any full-mode retry with the owner)"

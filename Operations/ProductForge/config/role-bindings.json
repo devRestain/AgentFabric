@@ -21,7 +21,7 @@
       "claude:sonnet-5.6:xhigh"
     ],
     "spec_draft_full": [
-      "antigravity:neon:xhigh"
+      "claude:opus-5.6:medium"
     ],
     "spec_feature_fixer": [
       "pi:gpt-6.2-sol:high"

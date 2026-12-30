@@ -24,7 +24,8 @@ for a full final read, add `"final_scope": "full"` to the Cycle constraints; exp
 read request, not permission to edit more files.
 
 Before asking the owner to confirm a Work, run `"$PY" -m productforge.usage_policy show`. Report each
-provider's used percentage and reset time. For a Cycle add the likely Antigravity five-hour use: the number of
+provider's used percentage and reset time. If `spec_draft_full` in `config/role-bindings.json` is an `antigravity`
+executor, add for a Cycle the likely Antigravity five-hour use: the number of
 features to write times `antigravity_percent_per_draft`. This is an estimate for one segment; a later segment
 adds more. If it exceeds the remaining room, say that the Work will wait for resets, and offer to start later.
 
@@ -159,6 +160,10 @@ including its scope and any item gaps. A pending inbox is not a question for the
 final-review stop (`final_review` or `error`, see `SPEC.md` §5), leave the PR draft and use the halt route in `productforge-mode`.
 On a `usage_limited` stop, report which features finished and which did not, and the provider and reset time
 from `usage_policy show`. Propose a new Cycle after that reset; the allowance is not charged.
+On an `interrupted` stop, report the named features with their reasons and kept branches. Check that the
+connection and the project's furnace work before you propose a new Cycle; the allowance is not charged.
+A Work that ended without a Cycle record keeps its task branches. Do not move or delete them: a new Work with the
+same Cycle number and Outline approval starts its writers from their text and reviews it anew (SPEC §5).
 On a compose error report the final
 errors from the Work and the last committed cycle; do not infer a record for the rejected segment.
 For a slice Outline, use `productforge-interview` to settle the Outline approval from the committed

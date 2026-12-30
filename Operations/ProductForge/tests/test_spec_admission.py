@@ -508,7 +508,7 @@ async def test_spec_methods_wait_on_same_project_lock(spec_project, temporal_env
 
     @activity.defn(name="observe_usage")
     async def usage(refs: dict) -> dict:
-        assert refs == {"antigravity.neon.xhigh": "antigravity:neon:xhigh"}
+        assert refs == {"claude.opus-5-6.medium": "claude:opus-5.6:medium"}
         return {"decisions": {key: {"kind": "allow"} for key in refs}}
 
     @activity.defn(name="v2_outline")

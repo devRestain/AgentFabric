@@ -344,3 +344,29 @@ async def test_a_turn_waits_for_earlier_turns_or_reports_the_reset(tmp_path: Pat
         await run("alone")
     assert limited.value.reset == timedelta(hours=3) and seen == [0]
     assert len(hc.launched) == 2 and not slots.slot_usage("claude", tmp_path)[1:]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_feature_closes_its_panes_and_frees_their_slots(tmp_path, fake_hc_cls):
+    from productforge.spec_feature_nodes import close_feature_panes, node_workspace
+
+    hc, mine, other = fake_hc_cls(), "pf.demo.b1.r1.s1.feature.auth.n3", "pf.demo.b1.r1.s1.feature.search.n4"
+    panes = []
+    for workflow_id, node, number in ((mine, "detail", 1), (mine, "fix", 2), (other, "fix", 1)):
+        ws = node_workspace(workflow_id, node, number, root=tmp_path)
+        ws.root.mkdir(parents=True)
+        ws.root.with_name(f"{ws.root.name}.pin.json").write_text("{}")
+        panes.append(ws.pane)
+    for pane in panes[1:]:  # the Detail pane is already gone
+        await hc.run_bg(pane, tmp_path, ["fake"])
+        assert await slots.try_acquire_slot(hc, "pi", 4, pane, root=tmp_path)
+    await close_feature_panes(mine, hc=hc, root=tmp_path)
+    assert hc.killed == hc.removed == [panes[1]] and list(hc.panes) == [panes[2]]
+    assert slots.slot_usage("pi", tmp_path) == [panes[2]]
+
+    async def stays(pane):
+        return None
+
+    hc.kill = hc.rm = stays
+    with pytest.raises(RuntimeError, match=panes[2]):
+        await close_feature_panes(other, hc=hc, root=tmp_path)

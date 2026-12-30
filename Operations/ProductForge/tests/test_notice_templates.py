@@ -99,7 +99,7 @@ THREAD_NODES = {
     "review": ("running", "ready", "pass", "budget_exhausted", "needs_human"),
     "fix": ("running", "needs_human", "scope_violation"),
     "feature_done": ("running", "ready", "pass", "budget_exhausted", "needs_human", "scope_violation", "conflict",
-                     "outline_proposal", "usage_limited"),
+                     "outline_proposal", "usage_limited", "interrupted"),
 }
 V2_NODES = {**OUTLINE_NODES, **CYCLE_NODES, **THREAD_NODES}
 # Manager notices (productforge.notify event); unlisted statuses use the node's generic template.
@@ -122,6 +122,7 @@ V2_EVENTS = [
 V2_STATUSES = (
     "running", "needs_human", "ready", "outlined", "check_failed", "pass", "budget_exhausted",
     "scope_violation", "conflict", "continue", "converged", "stop", "outline_proposal", "usage_limited",
+    "interrupted",
 )
 V2_FACTS = {
     "cycle": 2, "features_total": 3, "features_run": 2, "features_passed": 1, "features_exhausted": 1,

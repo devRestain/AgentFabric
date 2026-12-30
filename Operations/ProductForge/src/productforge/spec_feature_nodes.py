@@ -44,7 +44,7 @@ from productforge import terms as project_terms
 from productforge.config import run_dir as state_run_dir
 from productforge.config import validate_project_id
 from productforge.git_ops import head_commit
-from productforge.hc_client import HcClient, ProviderLimitError, cleanup_pane, make_pane_name, run_interactive_node
+from productforge.hc_client import HcClient, ProviderConnectionLost, ProviderLimitError, cleanup_pane, make_pane_name, run_interactive_node
 from productforge.integration_plan import WRITER_REFERENCE_FILE_BYTES, WRITER_REFERENCE_TOTAL_BYTES
 from productforge.models import SpecFeatureState
 from productforge.schemas import load_and_validate_result, schema_json
@@ -563,6 +563,23 @@ def node_workspace(
     )
 
 
+async def close_feature_panes(workflow_id: str, *, hc: HcClient | None = None, root: Path | None = None) -> None:
+    """End every pane a feature loop may have left, so that nothing of it can still write."""
+    hc = hc or HcClient()
+    for folder in (state_run_dir(workflow_id, root=root) / "workspace").glob("*_r*/"):
+        node, _, number = folder.name.rpartition("_r")
+        pane = make_pane_name(workflow_id, node, int(number))
+        await cleanup_pane(hc, pane)
+        if await hc.get(pane) is not None:
+            raise RuntimeError(f"Pane {pane} is still there after it was closed")
+        pf_slots.release_pane(pane, root=root)
+
+
+@activity.defn(name="v2_close_feature_panes")
+async def close_feature_panes_activity(workflow_id: str) -> None:
+    await close_feature_panes(workflow_id)
+
+
 async def _needs_rebuild(ws: NodeWorkspace, hc: HcClient) -> bool:
     """Rebuild unless a valid result is already adoptable or a live pane still uses the workspace."""
     data, _ = load_and_validate_result(ws.node, ws.result_path)
@@ -867,6 +884,15 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
     )
 
 
+def _started_from(state: SpecFeatureState) -> str:
+    if not state.get("started_from"):
+        return ""
+    return ("\n## Starting text\nAn earlier run of this Cycle ended before it was recorded. Its text of this feature is "
+            f"already in `work/` (commit `{state['started_from']}`), so it may already carry out the items below. It was "
+            "not accepted: check it against each item, keep what is right, change only what is missing or wrong, and "
+            "report every item as usual.\n")
+
+
 def build_detail_prompt(
     *,
     ctx: FeatureContext,
@@ -1002,7 +1028,7 @@ isolated feature loop.
 {_overview(ws, ctx, writable=True, ctx_files=ctx_files, has_source=bool(state.get('source')))}
 - If a change would need the feature list, REQ bands, shared contracts or terminology, do NOT
   write it: return it in `"outline_proposals"` (one sentence each).
-
+{_started_from(state)}
 {task}
 {_task_rules(state)}
 {adjust_block}{decisions_block}{source_section(state, ws, evidence)}
@@ -1354,6 +1380,11 @@ def _limit_failure(error: ProviderLimitError) -> ApplicationError:
                             next_retry_delay=reset + timedelta(minutes=1))
 
 
+def _connection_failure(error: ProviderConnectionLost) -> ApplicationError:
+    """The turn already waited for the connection and its pane is closed, so another attempt cannot adopt anything."""
+    return ApplicationError(str(error), type=ProviderConnectionLost.__name__, non_retryable=True)
+
+
 async def _run_node(
     state: SpecFeatureState,
     ctx: FeatureContext,
@@ -1389,6 +1420,8 @@ async def _run_node(
         )
     except ProviderLimitError as error:
         raise _limit_failure(error) from None
+    except ProviderConnectionLost as error:
+        raise _connection_failure(error) from None
 
 
 def _log_entry(

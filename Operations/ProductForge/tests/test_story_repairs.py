@@ -166,6 +166,36 @@ async def test_preparation_gives_the_manager_and_the_features_the_same_stories(r
     assert prepared["feature_decisions"] == {"alpha": ["결정-001"], "beta": ["결정-001"]}
 
 
+@pytest.mark.asyncio
+async def test_every_item_of_a_feature_has_its_story_in_the_context_of_that_feature(repo):
+    """2026-12-30, C-24: "Q-18 답변을 반영합니다" came with an applied story that the feature could not read."""
+    demo = repo / "demo"
+    asked = {"question": "어느 쪽인가요?", "words": ["앞의 것"], "decision": "앞의 것으로 합니다.", "features": (1,)}
+    fx.story(demo, 1, status="유효", old=["Q-1"], **asked)
+    for n, status in ((2, "반영됨"), (3, "반영-기다림"), (4, "반영-기다림"), (5, "반영됨")):
+        # 결정-014 had no lasting decision, so once applied it is in no context at all.
+        fx.story(demo, n, status=status, old=[f"Q-{n}"], tasks=["고친다."], **{**asked, "decision": "" if n == 2 else asked["decision"]})
+    # An earlier Manager put the item of 결정-005 off; it was applied since.
+    late = {"question": "Q-5", "adr": "결정-005", "feature": "alpha", "requirement": "none", "severity": "medium",
+            "level": "detail", "text": "Q-5 답변을 반영합니다."}
+    kept = {"feature": "alpha", "requirement": "REQ-100", "severity": "medium", "level": "detail", "text": "경계가 빠졌습니다."}
+    plan_row = {"summary": "모두 미룹니다.", "order": [], "predecessors": {}, "references": {}, "assignments": [], "deferred": [{"item": "alpha", "reason": "다음에 합니다.", "cause": "limit",
+                                                 "findings": [late, kept]}]}
+    record = cycle(repo, decision="continue")
+    record["questions"], record["inputs"]["plan"] = [f"Q-{n}" for n in range(1, 6)], plan_row
+    (demo / "cycles/C-1.md").write_text(specs.render_cycle_record(record, date="2026-12-30T00:00:00Z"))
+    commit(repo, "demo")
+    prepared = await prepare_spec_cycle(PrepareCycleInput(worktree=str(repo), project="demo", cycle=2, outline_approval="승인-1",
+                                                          adjustments=["결정-003"], mode="full"), root=repo.parent)
+    rework, stories = prepared["rework"], prepared["feature_decisions"]
+    items = [(fid, item["adr"]) for fid, rows in rework["own_items"].items() for item in rows if "adr" in item]
+    items += [(fid, item.split("/")[0]) for item, fids in rework.get("directive_features", {}).items() for fid in fids]
+    items += [(row["feature"], row["adr"]) for row in [*prepared["answered"], *prepared["carried_findings"]] if "adr" in row]
+    assert ("alpha", "결정-001") in items and all(sid in stories[fid] for fid, sid in items)
+    assert not {"결정-002", "결정-004", "결정-005"} & {sid for _, sid in items}
+    assert kept in rework["own_items"]["alpha"] and kept in prepared["carried_findings"]
+
+
 @pytest.mark.parametrize("decision", ["하루 단위.", ""])
 def test_a_feature_keeps_one_set_of_stories_when_a_story_is_applied(repo, decision):
     demo = repo / "demo"
@@ -332,6 +362,7 @@ def test_a_question_title_ends_at_a_word(repo):
 
 @pytest.mark.parametrize("reason, why, following", [
     ("cycle_budget", "예산을 다 써서", "추가 Cycle"), ("usage_limited", "사용량 한도", "사용량이 다시 찬 뒤"),
+    ("interrupted", "실행이 끊겨", "Cycle을 다시 시작합니다"),
     ("question", "소유자의 답을", "받은 답을 반영해"), ("outline", "개요와 어긋나는", "개요를 고칠지"),
 ])
 def test_status_says_why_the_cycle_stopped_and_what_helps(repo, reason, why, following):

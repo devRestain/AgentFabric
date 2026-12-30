@@ -17,7 +17,7 @@ from productforge.config import operation_root
 def test_owner_assignment_is_registered() -> None:
     reg = ex.load_registry()
     expected = {
-        "spec_draft_full": ["antigravity:neon:xhigh"],
+        "spec_draft_full": ["claude:opus-5.6:medium"],
         "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
         "spec_issue_review": ["claude:sonnet-5.6:high"],
         "spec_macro_review": ["claude:opus-5.6:high"],
@@ -191,7 +191,7 @@ def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
 
 def test_agy_launch_folder_is_trusted_by_exact_path(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    agy = ex.resolve("spec_draft_full", root=tmp_path)
+    agy = ex.resolve("build_implement", root=tmp_path)
     folder = tmp_path / "runs/작업 1"
     folder.mkdir(parents=True)
     settings = tmp_path / ".gemini/antigravity-cli/settings.json"
@@ -308,10 +308,12 @@ def test_cli_bindings_check_and_atomic_multi_role_set(tmp_path, monkeypatch, cap
     assert ex.main(["bindings", "set", "build_eval", ref]) == 1
     assert "not admitted" in capsys.readouterr().err
     assert models.load_bindings(path) == before
-    assert ex.main(["bindings", "set", "build_eval", ref, "--and", "spec_macro_review", ref]) == 0
+    assert ex.main(["bindings", "set", "build_eval", ref, "--and", "spec_macro_review", ref,
+                    "--and", "spec_draft_full", "claude:new-opus:medium"]) == 0
     after = models.load_bindings(path)
     assert capsys.readouterr().out.strip() == f"{before.digest} -> {after.digest}"
-    assert after.roles == {**before.roles, "build_eval": (ref,), "spec_macro_review": (ref,)}
+    assert after.roles == {**before.roles, "build_eval": (ref,), "spec_macro_review": (ref,),
+                           "spec_draft_full": ("claude:new-opus:medium",)}
     assert ex.main(["bindings", "check"]) == 0
 
 
@@ -337,7 +339,7 @@ def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
     assert "build_implement: antigravity:hydrogen:high, antigravity:neon:medium, pi:gpt-6.2-sol:high" in out
-    assert "spec_draft_full: antigravity:neon:xhigh | use pf-spec-author, pf-spec-graph" in out
+    assert "spec_draft_full: claude:opus-5.6:medium | use pf-spec-author, pf-spec-graph" in out
     assert "spec_macro_review: claude:opus-5.6:high | use pf-spec-macro-review, pf-spec-graph" in out
     assert "pf-worker" not in out
     assert "dialogue" not in out
@@ -351,7 +353,7 @@ def test_provider_slots_are_registered() -> None:
     assert "--no-context-files" in reg.harnesses["pi"].argv
     assert reg.roles["build_implement"].executors[0].ref == "antigravity:hydrogen:high"
     assert reg.roles["spec_feature_fixer"].use == ("pf-spec-issues", "pf-spec-graph")
-    assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:neon:xhigh"
+    assert reg.roles["spec_draft_full"].executors[0].ref == "claude:opus-5.6:medium"
 
 
 def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> None:
@@ -363,10 +365,10 @@ def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> 
     pi = ex.resolve("spec_feature_fixer", root=tmp_path)
     assert pi.argv[pi.argv.index("--agent-dir") + 1] == str(tmp_path / "Runtimes/productforge/harness/pi")
     assert pi.links and pi.links[0][1] == Path.home() / ".pi/agent/auth.json"
-    agy = ex.resolve("spec_draft_full", root=tmp_path)
+    agy = ex.resolve("build_implement", root=tmp_path)
     assert {path for path, _, _ in agy.files} == {
-        tmp_path / "Runtimes/productforge/harness/briefs/spec_draft_full.md",
-        Path.home() / ".gemini/config/agents/pf-spec-draft-full.md",
+        tmp_path / "Runtimes/productforge/harness/briefs/build_implement.md",
+        Path.home() / ".gemini/config/agents/pf-build-implement.md",
     }
 
 

@@ -42,6 +42,7 @@ _STOPS = {
     "final_review": ("최종 검토를 통과하지 못해 멈췄습니다", "최종 검토의 지적을 보고 수정 방향을 정합니다."),
     "slice_scope": ("승인한 범위 밖의 수정이 필요해 멈췄습니다", "작업 범위를 다시 정합니다."),
     integration_plan.USAGE_LIMITED: ("모델 사용량 한도에 걸려 멈췄습니다", "사용량이 다시 찬 뒤 Cycle을 다시 시작합니다."),
+    integration_plan.INTERRUPTED: ("기능의 실행이 끊겨 멈췄습니다", "연결과 실행 환경을 확인한 뒤 Cycle을 다시 시작합니다."),
 }
 
 
@@ -55,8 +56,10 @@ def _standing(data: records.Records, cycles: list[dict], mode: dict) -> tuple[st
     if mode["mode"] == "HALTED" and reason == "outline":
         reason = "cycle_budget"  # The owner kept the Outline, but no Cycle is left.
     why, helps = _STOPS[reason]
+    if reason == integration_plan.INTERRUPTED:
+        why = f"{', '.join(integration_plan.interrupted_features(latest))} {why}"
     if mode["mode"] == "HALTED" or ((reason, mode["mode"]) in {
-            ("question", "CYCLE"), (integration_plan.USAGE_LIMITED, "CYCLE"), ("outline", "OUTLINE_REVIEW")}
+            ("question", "CYCLE"), (integration_plan.USAGE_LIMITED, "CYCLE"), (integration_plan.INTERRUPTED, "CYCLE"), ("outline", "OUTLINE_REVIEW")}
             and not (mode.get("queued_adjustments") or mode.get("pending_directions"))):
         following = helps
     return f"{now} — C-{latest['cycle']}에서 {why}.", following
