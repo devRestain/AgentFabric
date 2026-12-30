@@ -30,6 +30,9 @@ TRUST_SETTLE_DELAY_SECS = 0.5
 SEND_SETTLE_SECS = 180  # how long a starting pane may refuse input before the launch fails
 SEND_RETRY_SECS = 3.0
 USAGE_POLL_TICKS = 12  # slot polls between usage checks while earlier turns finish
+CONNECTION_PAUSES = (30, 60, 120, 240, 300, 300, 300, 300)  # seconds before each new try; about 30 minutes in all
+CONNECTION_BEAT_SECS = 10  # heartbeat interval of a pause, well inside the Activity heartbeat timeout
+CONNECTION_NEW_OUTAGE_SECS = 600  # a turn that ran this long had its connection back
 
 
 class ProviderLimitError(RuntimeError):
@@ -112,6 +115,23 @@ def _limit_reset(text: str) -> timedelta | None:
         days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
         return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds) or None
     return None
+
+
+# hc reports a failed turn as `error` with the harness's own words and no error kind, so the words decide.
+_CONNECTION_ERROR = re.compile(
+    r"fetch failed|getaddrinfo|\b(?:EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH)\b"
+    r"|dial tcp|no such host|network (?:is unreachable|error)|socket hang up|other side closed|stream disconnected"
+    r"|connection (?:error|refused|reset|closed|lost|timed out)|check your internet|\btime(?:d[ -]?|-)?out\b"
+    r"|overloaded|high traffic|(?:service|temporarily) unavailable|bad gateway|internal server error"
+    r"|(?:^|error:? |status(?: code)? |http )5\d\d\b", re.IGNORECASE)
+_NOT_CONNECTION = re.compile(r"certificate|\bssl\b|\blog ?in\b|\bsign(?:ed)? ?in\b|unauthori[sz]ed|(?:^|error:? )4\d\d\b", re.IGNORECASE)
+
+
+def _connection_lost(info: dict) -> bool:
+    """True when a live pane's turn ended because the provider could not be reached or was overloaded."""
+    status = normalize_status(info)
+    return (info.get("state") == "live" and status.state == "error" and not _limit_status(info)
+            and bool(_CONNECTION_ERROR.search(status.msg)) and not _NOT_CONNECTION.search(status.msg))
 
 
 @dataclass(frozen=True)
@@ -395,6 +415,13 @@ async def cleanup_pane(hc: HcClient, pane: str) -> None:
     if info.get("state") == "live":
         await hc.kill(pane)
     await hc.rm(pane)
+
+
+async def _connection_pause(pane: str, seconds: float) -> None:
+    while seconds > 0:
+        _heartbeat({"pane": pane, "stage": "connection_wait", "left": seconds})
+        await asyncio.sleep(min(seconds, CONNECTION_BEAT_SECS))
+        seconds -= CONNECTION_BEAT_SECS
 
 
 async def _with_heartbeat(check: Awaitable[Any], pane: str) -> Any:
@@ -705,7 +732,8 @@ async def run_interactive_node(
        - valid result file already present -> cleanup pane if any, adopt without launching;
        - pane already live -> reattach and wait (send trigger only if turn==0 and no result);
        - otherwise -> remove stale finished pane if any, launch via `hc run --bg --no-notify --outlive-parent -- <cmd>`.
-    4. Drive with one-line trigger and `hc wait --timeout 20` heartbeat loop.
+    4. Drive with one-line trigger and `hc wait --timeout 20` heartbeat loop. After a lost connection, wait and
+       ask the same session to go on; this uses up no corrective prompt.
     5. Validate result JSON against node schema; send at most ONE corrective prompt on invalid output.
     6. `hc kill` + `hc rm` the pane after a valid result.
 
@@ -851,6 +879,25 @@ async def run_interactive_node(
         if limited:
             await reject("usage", f"Provider reported a usage limit for {pane}",
                          _limit_reset(normalize_status(info).msg) or _limit_reset(screen))
+
+    async def outlast_outage(info: dict, asked: str) -> dict:
+        """After a lost connection, keep the pane, wait and ask its session to go on with what it was `asked`."""
+        clock, pauses = asyncio.get_running_loop().time, iter(CONNECTION_PAUSES)
+        while _connection_lost(info) and load_and_validate_result(node, result_p, **validate_kwargs)[0] is None:
+            message = normalize_status(info).msg
+            if (seconds := next(pauses, None)) is None:
+                await reject("finished_without_result", f"The provider connection of pane {pane} did not come back: {message}")
+            logger.warning("pane=%s lost its provider connection (%s); trying again in %ds", pane, message, seconds)
+            await _connection_pause(pane, seconds)
+            started = clock()
+            info = await _send_prompt_and_wait(
+                hc_client, pane, f"The connection to the model provider was lost. Go on where you stopped. {asked}",
+                stage="connection_resume", detect_limit=detect_limit, wait_timeout=wait_timeout,
+                trust_settle_delay=trust_settle_delay,
+            )
+            if clock() - started >= CONNECTION_NEW_OUTAGE_SECS:
+                pauses = iter(CONNECTION_PAUSES)
+        return info
 
     # Reconcile step 2: inspect deterministic pane.
     info = await hc_client.get(pane)
@@ -1006,6 +1053,8 @@ async def run_interactive_node(
                 trust_settle_delay=trust_settle_delay,
             )
 
+    info = await outlast_outage(info, trigger_line)
+
     # Validate result JSON; send at most ONE corrective prompt on invalid output.
     data, err = load_and_validate_result(node, result_p, **validate_kwargs)
     if data is None:
@@ -1037,6 +1086,7 @@ async def run_interactive_node(
                 wait_timeout=wait_timeout,
                 trust_settle_delay=trust_settle_delay,
             )
+            info = await outlast_outage(info, corrective)
             data, err = load_and_validate_result(node, result_p, **validate_kwargs)
             if data is None:
                 logger.warning("Validation failed after corrective turn on pane=%s: %s", pane, err)

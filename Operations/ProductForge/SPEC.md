@@ -1101,7 +1101,11 @@ pin is drift, not a return to local authority.
   (adopt valid result, else reattach live pane, else launch), pass prompt file + one-line trigger,
   validate one JSON result (`summary` prose, hashes in named fields, one corrective prompt), and
   heartbeat during `hc wait --timeout 20` (`hc get` status `{app, state, kind, msg}`; never
-  infer status from the screen). Added result fields are optional; reconciliation still requires
+  infer status from the screen). A turn that ends in `error` because the provider could not be reached or was
+  overloaded, not in a login, limit or content error, is no answer: the pane stays, no corrective prompt is used
+  up, and the same session is asked to go on after growing pauses, for up to about 30 minutes of an outage. If the
+  connection does not come back, the pane is closed as finished without a result. This holds for every role,
+  also in BUILD. Added result fields are optional; reconciliation still requires
   the matching review pin (§5).
 - **Provider slots:** Outline, feature nodes, integrated review and BUILD provider panes take a
   per-project, per-harness lease (`productforge.provider_slots`) before launch, using `max_panes`
