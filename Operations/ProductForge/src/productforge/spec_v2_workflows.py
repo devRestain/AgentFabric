@@ -139,7 +139,7 @@ class SpecFeatureWorkflow:
             except ActivityError as error:
                 if is_cancelled_exception(error):
                     raise
-                kind = error.cause.type if isinstance(error.cause, ApplicationError) else ""
+                kind, detail = error.cause.type if isinstance(error.cause, ApplicationError) else "", ""
                 if kind == PROVIDER_LIMIT:
                     status, reason = USAGE_LIMITED, "제공자 사용량 한도가 제때 풀리지 않아"
                 else:
@@ -149,9 +149,10 @@ class SpecFeatureWorkflow:
                                                     retry_policy=SHORT_ACTIVITY_RETRY)
                     status, reason = INTERRUPTED, ("제공자 연결이 돌아오지 않아" if kind == "ProviderConnectionLost" else
                                                    "실행 결과를 확인하지 못해")
+                    detail = " ".join(str(error.cause or error).split())[:200]
                 # Keep what earlier nodes committed and reported, so the Cycle can merge and record the other features.
                 final_state = dict((await compiled.aget_state(config)).values, status=status, verified_commit="",
-                                   summary=f"{reason} 이 기능을 끝내지 못했습니다.")
+                                   summary=f"{reason} 이 기능을 끝내지 못했습니다." + (f" 오류: {detail}" if detail else ""))
                 final_state["findings"] = final_state.get("findings") or list(params.carried_findings)
 
         state_status = str(final_state["status"])

@@ -123,7 +123,8 @@ def _limit_reset(text: str) -> timedelta | None:
 
 # hc reports a failed turn as `error` with the harness's own words and no error kind, so the words decide.
 _CONNECTION_ERROR = re.compile(
-    r"fetch failed|getaddrinfo|\b(?:EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH)\b"
+    r"fetch failed|getaddrinfo|\b(?:EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ERR_PROXY_TUNNEL|ConnectionRefused)\b"
+    r"|^\s*terminated\W*$|websocket (?:closed|error)|upstream connect|reset before headers|ended without|unable to connect|no internet"
     r"|dial tcp|no such host|network (?:is unreachable|error)|socket hang up|other side closed|stream disconnected"
     r"|connection (?:error|refused|reset|closed|lost|timed out)|check your internet|\btime(?:d[ -]?|-)?out\b"
     r"|overloaded|high traffic|(?:service|temporarily) unavailable|bad gateway|internal server error"
@@ -896,6 +897,11 @@ async def run_interactive_node(
             logger.warning("pane=%s lost its provider connection (%s); trying again in %ds", pane, message, seconds)
             await _connection_pause(pane, seconds)
             started = clock()
+            now = await hc_client.get(pane)
+            if now is not None and normalize_status(now).state == "working":  # it went on by itself
+                info = await _wait_for_pane_ready(hc_client, pane, stage="connection_resume", detect_limit=detect_limit,
+                                                  wait_timeout=wait_timeout, trust_settle_delay=trust_settle_delay)
+                continue
             info = await _send_prompt_and_wait(
                 hc_client, pane, f"The connection to the model provider was lost. Go on where you stopped. {asked}",
                 stage="connection_resume", detect_limit=detect_limit, wait_timeout=wait_timeout,

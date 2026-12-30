@@ -486,7 +486,7 @@ async def test_a_turn_that_stays_unknown_ends_only_its_feature(temporal_env, tmp
     script.fix_fn, closed = lost, []
     result, notices = await run_child(temporal_env, repo, script, closed=closed)
     assert result["result"] == result["status"] == notices[-1].status == "interrupted"
-    assert reason in result["summary"] and result["verified_commit"] == ""
+    assert reason in result["summary"] and str(error) in result["summary"] and result["verified_commit"] == ""
     assert result["reviews"] == 1 and result["findings"]  # what the review said is not lost
     assert result["commit"] == git(repo, "rev-parse", "HEAD") and closed == [result["workflow_id"]]
 

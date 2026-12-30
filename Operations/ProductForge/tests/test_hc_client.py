@@ -553,6 +553,11 @@ async def test_non_trust_blocked_prompt_fails_without_pressing_keys(
     ("claude-code", "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"),
     ("claude-code", "API Error: Unable to connect to API. Check your internet connection"),
     ("claude-code", "API Error: Request timed out."),
+    ("pi", "terminated"),
+    ("pi", "WebSocket closed 1006"),
+    ("pi", "Codex stream ended without a stop reason"),
+    ("claude-code", "API Error: Unable to connect to API (ConnectionRefused)"),
+    ("claude-code", "No internet route — check your connection or VPN (ENETDOWN)"),
     ("claude-code", 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'),
     ("antigravity", 'Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com on 127.0.0.53:53: '
                     "read udp 127.0.0.1:33176->127.0.0.53:53: i/o timeout"),
@@ -573,6 +578,7 @@ def test_a_lost_connection_is_read_from_the_error_status(app, message):
     "Unable to connect to API: sign in to network or proxy",
     "API Error: 400 prompt is too long: 500 tokens over the maximum",
     "Error: Codex error: insufficient_quota",
+    "Session terminated by the user policy",
 ])
 def test_other_errors_are_not_a_lost_connection(message):
     assert not hc_client._connection_lost({"state": "live", "status": {"state": "error", "msg": message}})
@@ -618,6 +624,28 @@ async def test_a_lost_connection_waits_and_goes_on_in_the_same_pane(tmp_path, fa
     assert len(hc.launched) == 1 and len(hc.sent) == 5
     assert pauses == sorted(pauses) and len(pauses) == 4 and pauses[0] < pauses[-1]
     assert not list(tmp_path.glob("prompts/*.corrected"))  # the outage used up no corrective turn
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_went_on_by_itself_gets_no_second_instruction(tmp_path, fake_hc_cls, monkeypatch):
+    result = tmp_path / "result.json"
+    hc, pauses = _outage(fake_hc_cls, monkeypatch, result, lost_turns=1)
+
+    async def pause(pane, seconds):
+        pauses.append(seconds)
+        hc.panes[pane]["status"] = {"app": "pi", "state": "working", "kind": "", "msg": ""}
+
+    async def finished(_hc, pane, **_):
+        result.write_text(json.dumps(_FIXED))
+        hc.panes[pane]["status"] = {"app": "pi", "state": "done", "kind": "", "msg": ""}
+        return hc.panes[pane]
+
+    monkeypatch.setattr(hc_client, "_connection_pause", pause)
+    ready = hc_client._wait_for_pane_ready
+    monkeypatch.setattr(hc_client, "_wait_for_pane_ready",
+                        lambda *a, stage, **kw: (finished if stage == "connection_resume" else ready)(*a, stage=stage, **kw))
+    assert (await _fix(tmp_path, result, hc))["summary"] == _FIXED["summary"]
+    assert len(hc.sent) == 1 and len(pauses) == 1
 
 
 @pytest.mark.asyncio
