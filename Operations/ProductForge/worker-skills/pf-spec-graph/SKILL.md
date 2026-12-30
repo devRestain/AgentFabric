@@ -12,12 +12,12 @@ Every file under `<project>/spec/` uses NFC Hangul, ASCII letters, digits and hy
 
 | Level / Node | Path | Front matter & form |
 |---|---|---|
-| Outline (`개요.md`) | `개요.md` | `tags: [층/개요]`. `## 기능` table (`기능 | 하는 일 | 위치`) and numbered chapters (`## 1. …`) naming features `기능 n`. Never links `REQ-*` or `기준-*`. |
-| Feature | `기능/<n>-<이름>/<n>-<이름>.md` | `id: <kebab-case>`, `reqs: REQ-<lo>..REQ-<hi>`, optional `authority: specs|target`, `tags: [층/기능]`. Links its `REQ-*` files. |
-| Requirement | `기능/<n>-<이름>/REQ-<m>-<이름>.md` | `tags: [층/요구사항]`. `# REQ-<m>: <제목>` inside its feature's `reqs` band, one intent sentence, `근거: 개요 <k>장` (and optional `결정-<nnn>`), `- AC-<m>-<k>: <기준>`, `  - Verify: <검증 방법>`, optional `## 세부`. |
-| Rule (`기준`) | `기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md` | `tags: [층/기준]`. `# 기준-<n>-<nn>: <제목>`, short rule statement or small table, optional `코드 이름:` line claiming backticked identifiers. |
-| Terms | `용어.md` | `tags: [층/용어]`. ≤ 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` and `## 헷갈리기 쉬운 말`. |
-| External rule | a row of `외부-규칙.md` | `tags: [층/외부-규칙]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
+| Outline (`개요.md`) | `개요.md` | `tags: [구조/계약]`. `## 기능` table (`기능 | 하는 일 | 위치`) and numbered chapters (`## 1. …`) naming features `기능 n`. Never links `REQ-*` or `기준-*`. |
+| Feature | `기능/<n>-<이름>/<n>-<이름>.md` | `id: <kebab-case>`, `reqs: REQ-<lo>..REQ-<hi>`, optional `authority: specs|target`, `tags: [구조/기능]`. Links its `REQ-*` files. |
+| Requirement | `기능/<n>-<이름>/REQ-<m>-<이름>.md` | `tags: [구조/요구사항]`. `# REQ-<m>: <제목>` inside its feature's `reqs` band, one intent sentence, `근거: 개요 <k>장` (and optional `결정-<nnn>`), `- AC-<m>-<k>: <기준>`, `  - Verify: <검증 방법>`, optional `## 세부`. |
+| Rule (`기준`) | `기능/<n>-<이름>/기준/기준-<n>-<nn>-<이름>.md` | `tags: [구조/기준]`. `# 기준-<n>-<nn>: <제목>`, short rule statement or small table, optional `코드 이름:` line claiming backticked identifiers. |
+| Terms | `용어.md` | `tags: [구조/계약]`. ≤ 5 KB, one table `쓰는 말 | 뜻 | 쓰지 않는 말 | 이어지는 말 | 코드` and `## 헷갈리기 쉬운 말`. |
+| External rule | a row of `외부-규칙.md` | `tags: [구조/계약]`. Table row with `X-<n>`, pinned `contract-id/pointer`, rule summary and link to the acting node; one `위임: <contract-id>` line per contract for remaining rules. |
 | Decision | valid `결정/결정-<nnn>-<제목>.md`, beside `spec/` and not inside it | `결정-<nnn>`; cite it in plain text (including on `근거:` lines). |
 
 Keep the numbers, titles and file names of requirements and `기준` once written. Give a different meaning a new number; do not rename or renumber the old one.
@@ -81,7 +81,7 @@ Single definition (right): one `기준` file decides, both REQs link to it.
 ```markdown
 <!-- 기능/3-경험-종합/기준/기준-3-04-전체-대상-인계-표기.md -->
 ---
-tags: [층/기준]
+tags: [구조/기준]
 ---
 # 기준-3-04: 전체 대상의 인계 표기
 

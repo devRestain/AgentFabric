@@ -51,7 +51,7 @@ def test_parse_layout_and_day1_skeletons(tmp_path):
     created = spec_layout.ensure_feature_skeletons(tmp_path)
     assert created == [fdoc]
     text = (tmp_path / "spec" / fdoc).read_text(encoding="utf-8")
-    assert "tags: [층/기능]" in text and "요구사항: 아직 없음" in text and "# 1. 기록-받기" in text
+    assert "tags: [구조/기능]" in text and "요구사항: 아직 없음" in text and "# 1. 기록-받기" in text
     layout = spec_layout.from_project_dir(tmp_path)
     assert len(layout.features) == 1
     assert layout.features[0].number == 1 and layout.features[0].document == fdoc

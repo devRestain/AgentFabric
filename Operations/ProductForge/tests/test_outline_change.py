@@ -375,7 +375,7 @@ async def test_pass_reuse_follows_basis_across_outline_edit_and_reopened_approva
     r = project(tmp_path, ["alpha", "beta"], approval="")
     # Give alpha 개요 1장 and beta 개요 2장 so editing chapter 1 only invalidates alpha!
     two_ch_outline = (
-        "---\ntags: [층/개요]\n---\n# 데모\n\n사용자가 기능을 씁니다.\n\n"
+        "---\ntags: [구조/계약]\n---\n# 데모\n\n사용자가 기능을 씁니다.\n\n"
         "예를 들어 사용자가 기록을 남기면 처리합니다.\n\n"
         "## 한눈에 보기\n\n```mermaid\nflowchart LR\n  A[1] --> B[2]\n```\n\n"
         "## 기능\n\n| 기능 | 하는 일 | 위치 |\n| --- | --- | --- |\n"

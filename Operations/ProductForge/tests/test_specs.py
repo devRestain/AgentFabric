@@ -14,7 +14,7 @@ STAMP = "2026-12-04T01:02:03Z"
 BASE = "a" * 40
 
 INDEX = (
-    "---\ntags: [층/개요]\n---\n"
+    "---\ntags: [구조/계약]\n---\n"
     "# 검색 서비스\n\n"
     "저장한 글을 다시 찾는 서비스입니다.\n\n"
     "예를 들어 사용자가 제목을 적으면 맞는 글을 찾아 줍니다.\n\n"
@@ -275,7 +275,7 @@ def test_empty_feature_table_and_fenced_table(project):
     (SEARCH_RULE_1_PATH, "# 기준-1-01: 한도", "한도", "first heading after front matter"),
     (SEARCH_RULE_1_PATH, "(기준-1-02-순서.md)", "(gone.md)", "broken link"),
     (SEARCH_RULE_1_PATH, "[순서](기준-1-02-순서.md)", "", "기준-1-02-순서.md: not reachable"),
-    (SEARCH_DOC_PATH, "tags: [층/기능]", "tags: [층/요구사항]", "tags must be"),
+    (SEARCH_DOC_PATH, "tags: [구조/기능]", "tags: [구조/요구사항]", "tags must be"),
     (SEARCH_DOC_PATH, "# 1. 검색", "# 1. 다른 이름", "H1 must be '# 1. 검색'"),
     (SAVE_DOC_PATH, "- [REQ-200: 저장](REQ-200-저장.md)", "", "must link to REQ-200-저장.md"),
 ])
@@ -429,7 +429,7 @@ def test_stories_sort_and_keep_owner_words(project):
 
 @pytest.mark.parametrize(("old", "new"), [
     ("status: 반영-기다림", "status: other"), ("features: []", "features: [0]"),
-    ("---\nstatus", "status"), ("status: 반영-기다림\n", ""),
+    ("---\ntags", "tags"), ("운영/결정", "운영/다른"), ("status: 반영-기다림\n", ""),
     ("features: []", "features: []\nextra: 1"), ("## 상황", "## 다른 제목"),
     ("## 소유자의 말", "## 사용자 말"), ("> 사용자가 한 말", "사용자가 한 말"),
     ("- 1: 검색을 먼저 만든다.\n", ""), ("- 1:", "- 0:"),
@@ -523,7 +523,7 @@ def test_cycle_record_round_trip(changes, with_final_commit):
     parsed = specs.parse_cycle_text(text)
     assert parsed == {**original, "date": STAMP, "digest": original["integrated"]["digest"]}
     assert specs.render_cycle_record(parsed, date=parsed["date"]) == text
-    assert text.startswith(f"---\ncycle: 2\nworkflow_id: pf-demo-cycle-2\ndate: {STAMP}\n")
+    assert text.startswith(f"---\ntags: [운영/회차]\ncycle: 2\nworkflow_id: pf-demo-cycle-2\ndate: {STAMP}\n")
     assert "## 요약\n" in text and "## 기록\n```json\n" in text
 
 

@@ -34,6 +34,7 @@ APPROVAL_HEADER = (
     "# 승인\n\n| 번호 | 날짜 | 무엇을 | 소유자의 말 | 이전 번호 |\n"
     "| --- | --- | --- | --- | --- |\n"
 )
+TAGS = "tags: [운영/결정]"
 _TASK = re.compile(r"- ([1-9][0-9]*)(?: \((모든 기능|기능 [1-9][0-9]*(?:, [1-9][0-9]*)*)\))?: (\S.*)")
 _SECTIONS = ("상황", "질문", "소유자의 말", "결정", "할 일", "바뀐 것")
 
@@ -98,6 +99,34 @@ def _join_markdown_sections(prefix: str, sections: Iterable[tuple[str, str]]) ->
     return prefix + "".join(f"## {heading}\n{content}" for heading, content in sections)
 
 
+# What Obsidian reads as a tag, with the backslashes already before it. A bare number such as #15 is none.
+_HASHTAG = re.compile(r"""(?<![\w&/#\\])(?<!\]\()(?<!=["'])(\\*)(?=#[\w/-]*[^\W\d][\w/-]*|#[\d/-]*[/-])""")
+
+
+def _outside_code(text: str, change) -> str:
+    """Change the backslashes before each would-be tag, but nothing in fenced or inline code."""
+    def prose(line: str) -> str:
+        parts = re.split(r"((`+)(?!`).*?(?<!`)\2(?!`))", line)
+        return "".join(part if index % 3 else _HASHTAG.sub(lambda m: "\\" * change(len(m[1])), part)
+                       for index, part in enumerate(parts) if index % 3 != 2)
+
+    return "".join(prose(line) if outside else line for line, outside in _scan(text)[0])
+
+
+def plain(text: str) -> str:
+    """Keep `#15를` in written text from becoming a tag."""
+    return _outside_code(text, lambda n: n if n % 2 else n + 1)
+
+
+def _escape_words(text: str) -> str:
+    """Like `plain`, but `_unescape_words` gives back the owner's exact words, backslashes included."""
+    return _outside_code(text, lambda n: 2 * n + 1)
+
+
+def _unescape_words(text: str) -> str:
+    return _outside_code(text, lambda n: (n - 1) // 2 if n % 2 else n)
+
+
 def _split_sections(body: str) -> dict[str, str]:
     """Split only top-level headings, not text in quotes or fences."""
     prefix, pairs = _split_markdown_sections(body)
@@ -116,7 +145,7 @@ def _split_sections(body: str) -> dict[str, str]:
 def quote(text: str) -> str:
     if not text.strip():
         raise ValueError("빈 소유자 발언은 기록할 수 없습니다.")
-    return "\n".join("> " + line if line else ">" for line in text.split("\n"))
+    return "\n".join("> " + line if line else ">" for line in _escape_words(text).split("\n"))
 
 
 def _words(section: str) -> tuple[str, ...]:
@@ -128,7 +157,7 @@ def _words(section: str) -> tuple[str, ...]:
         text = "\n".join(line.removeprefix("> ") if line != ">" else "" for line in lines)
         if not text.strip():
             raise ValueError("빈 소유자 발언은 기록할 수 없습니다.")
-        messages.append(text)
+        messages.append(_unescape_words(text))
     return tuple(messages)
 
 
@@ -244,8 +273,10 @@ def parse(path: str, raw: bytes) -> Story:
         values = {}
         for line in meta.splitlines():
             field, sep, value = line.partition(": ")
-            if not sep or field in values or field not in {"status", "blocking", "features", "old", "replaced_by"}:
+            if not sep or field in values or field not in {"tags", "status", "blocking", "features", "old", "replaced_by"}:
                 raise ValueError(f"잘못된 앞머리 항목: {line}")
+            if field == "tags" and line != TAGS:
+                raise ValueError(f"태그는 {TAGS}로 적으세요.")
             values[field] = value
         status = values.get("status")
         blocking = values.get("blocking")
@@ -300,7 +331,7 @@ def render_story(sid: str, title: str, *, status: str, situation: str,
                  changes: str = "", features: Iterable[int] = (), blocking: bool = False,
                  old: Iterable[str] = (), replaced_by: str | None = None) -> tuple[str, bytes]:
     path = _path(sid, title)
-    head = [f"status: {status}"]
+    head = [TAGS, f"status: {status}"]
     if blocking:
         head.append("blocking: true")
     head.append(f"features: [{', '.join(map(str, features))}]")
@@ -308,7 +339,7 @@ def render_story(sid: str, title: str, *, status: str, situation: str,
         head.append(f"replaced_by: {replaced_by}")
     if values := tuple(old):
         head.append(f"old: [{', '.join(values)}]")
-    parts = (situation, question, "\n\n".join(map(quote, words)), decision, tasks, changes)
+    parts = (plain(situation), plain(question), "\n\n".join(map(quote, words)), *map(plain, (decision, tasks, changes)))
     body = f"# {sid}: {title}\n\n" + "\n\n".join(
         f"## {section}\n{value}" for section, value in zip(_SECTIONS, parts) if value
     ) + "\n"
@@ -327,14 +358,14 @@ class Approval:
 
     def line(self) -> str:
         # Markdown table syntax must not split multiline owner text or literal pipes.
-        words = escape(self.words, quote=False).replace("|", "&#124;").replace("\r", "&#13;").replace("\n", "<br>")
+        words = escape(_escape_words(self.words), quote=False).replace("|", "&#124;").replace("\r", "&#13;").replace("\n", "<br>")
         return f"| {self.id} | {self.date} | {self.kind} | {words} | {self.old} |\n"
 
 
 def parse_approvals(raw: bytes) -> list[Approval]:
     if not raw:
         return []
-    text = raw.decode("utf-8")
+    text = raw.decode("utf-8").removeprefix(f"---\n{TAGS}\n---\n")
     if not text.startswith(APPROVAL_HEADER):
         raise ValueError(f"{APPROVALS}: 승인 표의 머리글이 맞지 않습니다.")
     rows = []
@@ -345,7 +376,7 @@ def parse_approvals(raw: bytes) -> list[Approval]:
             raise ValueError(f"{APPROVALS}: 승인 한 건은 한 행에 적으세요.")
         aid, date, kind, shown, old = match.groups()
         timestamp = datetime.fromisoformat(date)
-        words = unescape(shown.replace("&#13;", "\r").replace("<br>", "\n"))
+        words = _unescape_words(unescape(shown.replace("&#13;", "\r").replace("<br>", "\n")))
         row = Approval(aid, date, kind, words, old)
         if (aid != f"승인-{len(rows) + 1}" or timestamp.utcoffset() != timezone.utc.utcoffset(timestamp)
                 or (last is not None and timestamp < last) or kind not in KINDS or not words.strip()
@@ -536,7 +567,7 @@ def revise_state(story: Story, status: str, *, changes: str | None = None, repla
                  confirmation: str | None = None, blocking: bool | None = None) -> bytes:
     """Keep authored bytes intact, appending a separately supplied confirmation if present."""
     is_blocking = story.blocking if blocking is None else blocking
-    head = [f"status: {status}", f"features: [{', '.join(map(str, story.features))}]"]
+    head = [TAGS, f"status: {status}", f"features: [{', '.join(map(str, story.features))}]"]
     if is_blocking and status == "답-기다림":
         head.append("blocking: true")
     if story.old:
@@ -548,7 +579,7 @@ def revise_state(story: Story, status: str, *, changes: str | None = None, repla
     sections = dict(pairs)
     touched: set[str] = set()
     if changes is not None:
-        sections["바뀐 것"] = f"{changes}\n"
+        sections["바뀐 것"] = f"{plain(changes)}\n"
         touched.add("바뀐 것")
     if confirmation is not None:
         addition = quote(confirmation)
@@ -660,8 +691,8 @@ def match_questions(data: Records, question: dict) -> list[str]:
     situation = _question_situation(question["requirement"], question.get("raised_by") or "ProductForge")
     return [story.id for story in data.stories.values()
             if story.status != "바뀜"
-            and story.sections["상황"].strip("\n") == situation
-            and story.sections.get("질문", "").strip("\n") == _question_text(question["text"]).strip("\n")]
+            and story.sections["상황"].strip("\n") == plain(situation)
+            and story.sections.get("질문", "").strip("\n") == plain(_question_text(question["text"])).strip("\n")]
 
 
 def record_question(project: Path, text: str, requirement: str, role: str, *, blocking: bool) -> str:
@@ -829,7 +860,7 @@ def record_approval(project: Path, aid: str, kind: str, words: str, *, now: date
     if _git(repo, "status", "--porcelain=v1", "-z", check=True).stdout:
         raise ValueError("승인은 작업 폴더에 커밋하지 않은 변경이 없을 때만 기록합니다.")
     row = Approval(aid, (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), kind, words)
-    raw = (APPROVAL_HEADER + "".join(item.line() for item in [*rows, row])).encode()
+    raw = (f"---\n{TAGS}\n---\n{APPROVAL_HEADER}" + "".join(item.line() for item in [*rows, row])).encode()
     parse_approvals(raw)
     return commit_files(repo, base, {relative: raw}, f"spec({project_id}): {aid} {kind}")
 

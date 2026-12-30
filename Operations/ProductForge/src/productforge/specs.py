@@ -66,6 +66,7 @@ _CYCLE_KEYS = ("cycle", "workflow_id", "base_commit", "outline_approval", "input
 _CYCLE_OPTIONAL = ("final_commit", "adjustments_status", "shared_commit", "inbox", "inbox_rulings", "final", "terms")
 _CYCLE_FRONT = ("cycle", "workflow_id", "date", "base_commit", "outline_approval", "decision",
                 "stop_reason", "digest")
+_CYCLE_TAGS = "[운영/회차]"
 _CYCLE_MARKER = "\n## 기록\n```json\n"
 
 OUTLINE_PATH = spec_layout.OUTLINE_PATH
@@ -1151,7 +1152,7 @@ def render_cycle_record(record: dict, *, date: str) -> str:
         {key: record[key] for key in (*_CYCLE_KEYS, *_CYCLE_OPTIONAL) if key in record},
         ensure_ascii=False, indent=2, allow_nan=False,
     )
-    return f"---\n{header}---\n## 요약\n{_cycle_overview(record)}\n{_CYCLE_MARKER}{body}\n```\n"
+    return f"---\ntags: {_CYCLE_TAGS}\n{header}---\n## 요약\n{_cycle_overview(record)}\n{_CYCLE_MARKER}{body}\n```\n"
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -1163,7 +1164,8 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
 def parse_cycle_text(text: str) -> dict:
     """Return the record JSON of a cycle file plus its front matter 'date' and 'digest'."""
     text = text.replace("\r\n", "\n")
-    fields, _ = _front_matter_text("cycle record", text, set(_CYCLE_FRONT))
+    fields, _ = _front_matter_text("cycle record", text, set(_CYCLE_FRONT), frozenset({"tags"}))
+    _require(fields.get("tags", _CYCLE_TAGS) == _CYCLE_TAGS, f"cycle record tags must be {_CYCLE_TAGS}")
     # JSON strings may hold characters str.splitlines() treats as line breaks.
     start = text.rfind(_CYCLE_MARKER)
     _require(start >= 0 and "\n## 요약\n" in text[:start + 1], "expected '## 요약' and '## 기록' with a json block")

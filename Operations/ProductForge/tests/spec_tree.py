@@ -11,7 +11,7 @@ from productforge import spec_layout
 from productforge.terms import Terms
 
 TERMS = """---
-tags: [층/용어]
+tags: [구조/계약]
 ---
 # 용어
 

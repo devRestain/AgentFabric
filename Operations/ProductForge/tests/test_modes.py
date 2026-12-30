@@ -124,7 +124,7 @@ def test_outline_stop_resumes_when_the_owner_keeps_the_page(tmp_path, monkeypatc
     assert_mode(project, "INTERVIEW", "interview")
     question(project, 1, status="answered", answer="그대로 둡니다.")
     write(project, "spec/기능/1-search/기준/기준-1-01-순서.md",
-          "---\ntags: [층/기준]\n---\n# 기준-1-01: 순서\n\n먼저 찾습니다.\n")
+          "---\ntags: [구조/기준]\n---\n# 기준-1-01: 순서\n\n먼저 찾습니다.\n")
     assert "다음 통합 검토" in assert_mode(project, "CYCLE", "cycle")["reasons"][0]
 
     monkeypatch.setattr(modes.registry, "spec_cycle_allowance", lambda: 1)
@@ -173,7 +173,7 @@ def test_converged_current_digest_is_ready(project, pr):
     write(project, records.STATUS_PATH, "records outside spec/ keep the digest\n")
     assert_mode(project, "READY", "mark_ready", pr)
     write(project, "spec/기능/1-검색/기준/기준-1-02-순서.md",
-          "---\ntags: [층/기준]\n---\n# 기준-1-02: 바뀜\n")
+          "---\ntags: [구조/기준]\n---\n# 기준-1-02: 바뀜\n")
     result = assert_mode(project, "CYCLE", "cycle", pr)
     assert "명세가 바뀌었습니다" in result["reasons"][0]
 
