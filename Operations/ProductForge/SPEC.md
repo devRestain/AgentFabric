@@ -112,6 +112,25 @@ and its restored intent reviewed (§7). A plan amendment routes to an Outline wh
 `spec_scope.edits` or `spec_adds` are unapplied (§4). Every amendment comes before the current
 whole-Outline approval (`개요 전체`). Unknown disposition, authority drift or scope expansion stops the affected work. Propose independently mergeable slices rather than widening.
 
+### Who may ask
+
+`blacksmith` works for the owner and, in the same way, for an **orchestrating agent**: an agent session that
+speaks for the owner and directs several Operations. It needs no such agent; every procedure also works with the owner alone.
+
+- **Recognition.** An agent's message arrives through `hc` as `<hc from="<address> …">`. It is a request only if that
+  terminal carries the `hc` label `af-role=orchestrator`, the Orchestrator role of the root `AGENTS.md`. Any other tagged message,
+  including exit notes, is a report.
+- **Standing.** Where this specification or a skill asks for an owner input, request, direction, confirmation, approval or authorization, the message of an
+  orchestrating agent serves as well, except for the human acts below, with the same checks: status, adjustments, replaced reviewer choices, Cycle and
+  Outline Works, slices, park and resume, and the go-ahead and continuation of a BUILD of a merged specification.
+- **Human acts.** Only the owner, in person, approves an Outline (`개요 전체` and each sentence change), answers an open
+  question or closes it with another story (the answer may change the Outline), merges a pull request, and sets up remotes, keys and credentials. An agent can prepare these and say
+  that they wait. Its claim that the owner agreed is no approval.
+- **Record.** An agent's words begin with `에이전트 <role>: ` and stand in a story under `## 에이전트의 말`, or in an approval
+  row other than `개요 전체`. Every other saved copy, such as a BUILD go-ahead or replacement file or a held direction, begins the same
+  way, also where a field is called `owner_words`. They never appear as the owner's words.
+- **Answer.** `blacksmith` sends the agent the same result it shows in its own conversation.
+
 ### Manager router
 
 `blacksmith` classifies every owner input:
@@ -245,7 +264,7 @@ and transfers for continued targets follow §7.
   an open blocking question, `replaced_by` only on a fully superseded story,
   and `old` only on converted records. `## 상황` stands alone; `## 질문`
   contains choices and recommendation if any; `## 소유자의 말` quotes each
-  message unchanged; `## 결정` explains the result without repeating it;
+  message unchanged, `## 에이전트의 말` each message of an orchestrating agent (§3); `## 결정` explains the result without repeating it;
   `## 할 일` numbers each action as `- 1: …`; `## 바뀐 것` is program-written.
   `features` says whom the decision concerns, not that every item goes to all of them. An item
   names its own features at its start, `- 2 (기능 1, 3): …` or `- 2 (모든 기능): …`: all of them are
@@ -264,7 +283,7 @@ and transfers for continued targets follow §7.
   only before a Cycle has carried it out. `I-<c>-<n> 대신` changes an earlier
   reviewer choice; a bare reference does not.
 - `결정/승인.md` is an append-only table: `승인-<n>`, UTC date, what (`개요 전체`,
-  `Work 시작`, `보류`, `다시 시작`), exact owner message, `이전 번호` (migration
+  `Work 시작`, `보류`, `다시 시작`), exact message (the owner's for `개요 전체`; §3 for others), `이전 번호` (migration
   only), under `tags: [운영/결정]`. An approval pins the Outline bytes at the commit appending the row.
 - Obsidian reads `#15를` as a tag, so the program writes `\#15를` in stories and approvals outside code
   and takes the backslash away when it reads the owner's words, which stay exact.
@@ -503,7 +522,7 @@ An exact `scope` sets the edit and verification boundaries:
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
 - `specs outline-unchanged` checks, after an Outline Work or after an amendment that needs none, that the
-  Outline equals the last approved one. If it does and the owner confirmed this consequence with the plan,
+  Outline equals the last approved one. If it does and the owner in person (§3) confirmed this consequence with the plan,
   record an ordinary `개요 전체` approval in `결정/승인.md` using those words. Otherwise, as when the plan reopened the Outline
   even for one link, ask the owner to review and approve it.
 - A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as

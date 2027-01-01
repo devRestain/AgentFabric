@@ -17,7 +17,8 @@ Follow the Director SOUL, `SPEC.md` §§3–4 and `spec-git`. Use `PY`, `PW` and
    to carry out. Do not put your own paraphrase, assumed assent or inferred words
    in the owner's mouth. Wait for confirmation; then record only words the
    owner actually gave as such. Supply JSON with `title`, `status`, `situation`
-   and, as needed, `question`, `words` (an array of separate messages),
+   and, as needed, `question`, `words` (an array of separate messages), `agent_words` (the same for an
+   orchestrating agent, each beginning `에이전트 orchestrator: `; `SPEC.md` §3),
    `decision`, `tasks` (Markdown numbered list), `features` and `blocking`.
 3. **Record.** Use `productforge.records`, not handwritten front matter. For
    the first request use `결정-000`; for an answer reuse the question's number.
@@ -29,8 +30,11 @@ Follow the Director SOUL, `SPEC.md` §§3–4 and `spec-git`. Use `PY`, `PW` and
    "$PY" -m productforge.records "$P" story "$DECISION" "$STORY_JSON"
    ```
 
+   An agent's request needs no second confirmation when it already states the whole story.
+   Questions, sentence changes and whole-Outline approvals still need the owner's own words in this conversation.
+
    Pure go-ahead, park, resume and whole-Outline approval are table entries,
-   not stories. For the last, show the committed Outline and run `specs check`
+   not stories. An agent's go-ahead, park or resume keeps its prefix in the row. For the last, show the committed Outline and run `specs check`
    before asking. Save just the exact response in a UTF-8 file:
 
    ```sh

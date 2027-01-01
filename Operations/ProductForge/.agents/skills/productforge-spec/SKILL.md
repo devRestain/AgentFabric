@@ -115,7 +115,7 @@ within the admitted Work does not require a new start or Director wake.
 ## 4. Hold new directions while work runs
 
 Leave the integration checkout and feature worktrees untouched. Retain new owner
-words verbatim with UTC time alongside the admitted Work revision (e.g.
+words, or an agent's with its prefix (`SPEC.md` §3), verbatim with UTC time alongside the admitted Work revision (e.g.
 `prompts/held-directions.md`). Acknowledge them, then process them via
 `productforge-interview` at the next safe boundary. Route a stop or project switch
 through `productforge-mode` §4.

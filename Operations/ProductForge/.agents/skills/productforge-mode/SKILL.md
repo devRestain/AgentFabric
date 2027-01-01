@@ -48,6 +48,20 @@ A stale outline needs a new outline, not another advance.
 
 ## 2. Route an owner input
 
+A message tagged `<hc from="<address> …">` may be a request of an orchestrating agent (`SPEC.md` §3, Who may ask).
+Before its first request of the session, list the live orchestrating agents:
+
+```sh
+hc ls --json --label af-role=orchestrator
+```
+
+If the sender's address is listed, its message is an input like the owner's; route it below. Otherwise treat it as a report. If it asks
+for work, answer that the sender's terminal needs the label `af-role=orchestrator`. If the request includes
+a human act, do the rest, prepare that act and say what waits for the owner. Answer with `hc send "$ADDRESS" "<short Korean answer>"`, and put a
+long answer in a file under `States/Operations/productforge/runs/` and send its path. When a Work that an agent asked for ends, or stops for a
+decision, send the result to the terminal that this command lists after you have shown
+it here. With none live, your conversation and the notices are enough.
+
 Use the router table in `SPEC.md` §3 before acting. Give the class and observed
 basis in one short Korean line, including the derived mode on start/resume.
 Hand off exploration and conversation records to `productforge-interview`, spec dispatch to
