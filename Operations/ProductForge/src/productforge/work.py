@@ -112,15 +112,13 @@ class _Work:
     def first_cycle(self) -> int | None:
         """The Cycle number this Work starts from; only a Spec Cycle has one."""
         receipt = self.load_admission()["receipt"]
-        return receipt["resolution"]["method_inputs"].get("cycle")
+        return receipt["resolution"].get("method_inputs", {}).get("cycle")
 
     def progress(self, *, wait: bool) -> str:
         cycle = self.first_cycle()
         if cycle is None:
             raise ValueError("only a Spec Cycle Work has a feature order")
-        args = (f"{self.work_id}.r{self.revision}", self.directory.parent / "artifacts", cycle, self.root)
-        text = work_progress.wait(*args, limit=_ORDER_WAIT) if wait else work_progress.render(*args)
-        return text or f"C-{cycle}의 작업 순서는 아직 정해지지 않았습니다."
+        return work_progress.show(self.work_id, self.revision, cycle, self.root, wait=_ORDER_WAIT if wait else 0)
 
     async def start(self, client: Client, binding: config.RuntimeBinding, temporal: str, project: str) -> None:
         cycle = self.first_cycle()

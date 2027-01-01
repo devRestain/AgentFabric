@@ -195,6 +195,15 @@ def test_only_text_that_changes_this_cycle_makes_a_feature_wait():
     compose_graph(steps)
 
 
+@pytest.mark.parametrize("features", [["alpha", "bravo", "charlie"], ["alpha", "charlie", "bravo"], ["charlie", "bravo", "alpha"]])
+def test_only_a_feature_inside_a_circle_of_waits_goes_early(features):
+    row = direction("alpha", "bravo", "charlie", authority="alpha")
+    checked = plan([assignment(fid, directions=[row["id"]], after=["bravo"] if fid == "alpha" else None) for fid in features])
+    steps = derive_waves(checked, {row["id"]: row}, features, feature_dirs={fid: f"기능/1-{fid}" for fid in features})
+    assert wave_groups(steps) == [["bravo"], ["alpha"], ["charlie"]]
+    assert steps[-1].predecessors == ["alpha"]
+
+
 @pytest.mark.parametrize("groups", [[2], [1, 1], [1, 3], [3, 1], [2, 2, 2], [1, 2, 1, 3], [3, 1, 2]])
 def test_every_shape_of_waves_compiles(groups):
     fids = iter(FEATURES)

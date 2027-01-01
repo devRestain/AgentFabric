@@ -48,7 +48,7 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "Give each feature one short outcome and keep the cited definition owner. "
         "A direction's owner answer takes precedence over its rule, and both override the goal. "
         "Code already lets the feature that edits a direction's authority file, or defines a shared name, go before the features that follow it; "
-        "all others run at the same time. Use `after` with `after_reason` only for a feature that cannot be written "
+        "features that use a listed name nobody defines run one after another, and all others run at the same time. Use `after` with `after_reason` only for a feature that cannot be written "
         "without text that another one changes in this round and that no direction cites as its authority; every extra wait makes "
         "the round longer. `feature_links` shows who reads whom.\n"
         "`directive_features` lists the features that an adjustment directive names: assign it to all of them and no other, or defer it. "

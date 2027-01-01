@@ -1,4 +1,4 @@
-"""The feature order and state that a running Spec Cycle Work shows the owner."""
+"""The feature order and state that a Spec Cycle Work shows the owner."""
 
 import json
 
@@ -6,63 +6,90 @@ import pytest
 
 from productforge import config, work_progress
 
-RUN = "pf.demo.b3.r1"
+WORK, RUN = "pf.demo.b3", "pf.demo.b3.r1"
 GRAPH = f"{RUN}.s1"
-DIRS = {"auth": "기능/1-로그인", "search": "기능/2-찾아보기", "audit": "기능/3-기록-보기"}
+
+
+def item(fid, label, goal="고친다."):
+    return {"feature": fid, "label": label, "goal": goal}
+
+
+ORDER = {"cycle": 7, "waves": [[item("search", "2 찾아보기"), item("audit", "3 기록 보기")], [item("auth", "1 로그인")]],
+         "deferred": [{"item": "4 내보내기", "reason": "다음에 합니다."}]}
+
+
+class State:
+    def __init__(self, root):
+        self.root = root
+        self.directory = config.work_dir(WORK, root)
+        (self.directory / "artifacts").mkdir(parents=True)
+        (self.directory / "records/WorkRun").mkdir(parents=True)
+
+    def put(self, name, data):
+        (self.directory / "artifacts" / f"{name}.r1.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def run(self, state):
+        (self.directory / "records/WorkRun/run.json").write_text(json.dumps(
+            {"work_id": WORK, "work_spec_revision": 1, "revision": 1, "state": state}))
+
+    def stage(self, *rows, tail=""):
+        config.outbox_path(self.root).write_text("".join(json.dumps(
+            {"kind": "intent", "phase": "start", "workflow_id": f"{graph}.feature.{fid}.n3", "node": node}) + "\n"
+            for graph, fid, node in rows) + tail, encoding="utf-8")
+
+    def show(self, **options):
+        return work_progress.show(WORK, 1, 7, self.root, **options)
+
+    def states(self):
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in self.show().splitlines() if line.startswith("| ")]
+        return {row[1]: (row[0], row[-1]) for row in rows[1:]}
 
 
 @pytest.fixture
-def run(tmp_path):
-    artifacts = tmp_path / "artifacts"
-    artifacts.mkdir()
-
-    def put(name, data):
-        (artifacts / f"{name}.r1.json").write_text(json.dumps(data), encoding="utf-8")
-
-    def notices(*rows):
-        path = config.outbox_path(tmp_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(json.dumps({"kind": "intent", "phase": "start", "workflow_id": f"{graph}.feature.{fid}.n3",
-                                            "node": node}) + "\n" for graph, fid, node in rows), encoding="utf-8")
-
-    notices()
-    return put, notices, lambda: work_progress.render(RUN, artifacts, 7, tmp_path)
+def state(tmp_path):
+    return State(tmp_path)
 
 
-def rows(text):
-    return [[cell.strip() for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| ")][1:]
+def test_order_and_state_follow_the_newest_cycle(state):
+    assert state.show() == "C-7의 작업 순서는 아직 정해지지 않았습니다."
+    state.put(f"{GRAPH}.plan.result", {})
+    state.put(f"{GRAPH}.order", ORDER)
+    state.run("running")
+    assert state.states()["2 찾아보기"] == ("1", "기다림")  # nothing announced yet, and no outbox file
+    state.stage((GRAPH, "search", "feature_detail"), (GRAPH, "search", "review"), (f"{RUN}.s2", "auth", "fix"),
+                tail='{"kind": "intent", "workflow_id": "' + GRAPH + ".feature.audit")
+    assert state.states() == {"2 찾아보기": ("1", "검토 중"), "3 기록 보기": ("1", "기다림"), "1 로그인": ("2", "기다림"),
+                              "전체": ("마지막", "기다림")}
+    text = state.show()
+    assert text.startswith("C-7 작업 순서") and "이번에 하지 않는 것: 4 내보내기 - 다음에 합니다." in text
+
+    state.put(f"{GRAPH}.feature.search.n3.result", {"result": "pass"})
+    state.put(f"{GRAPH}.feature.search.n3.tree.result", {"files": {}})
+    state.put(f"{GRAPH}.merge.n9.result", {})
+    assert state.states()["2 찾아보기"] == ("1", "통과")
+    assert state.states()["전체"] == ("마지막", "합치기 끝, 통합 검토 중")
+
+    state.put(f"{RUN}.s2.plan.result", {})
+    assert state.show() == "C-8의 작업 순서는 아직 정해지지 않았습니다."
 
 
-def test_order_and_state_follow_the_newest_cycle(run):
-    put, notices, show = run
-    assert show() is None
-    plan = {"verify_scope": list(DIRS), "feature_dirs": DIRS}
-    put(f"{GRAPH}.plan.result", plan)
-    assert show() is None  # the Manager has not answered yet
-    put(f"{GRAPH}.allocation", {
-        "assignments": [{"feature": fid, "goal": f"{fid}를 고친다."} for fid in ("auth", "search")],
-        "order": ["search", "auth"], "waves": [["search"], ["auth"]],
-        "deferred": [{"item": "audit", "reason": "다음에 합니다."}]})
-    notices((GRAPH, "search", "feature_detail"), (GRAPH, "search", "review"), (f"{RUN}.s2", "auth", "fix"))
-    text = show()
-    assert text.startswith("C-7 작업 순서")
-    # audit has no new edits and is only checked again, so it waits for nothing.
-    assert rows(text) == [["1", "2 찾아보기", "search를 고친다.", "검토 중"], ["1", "3 기록 보기", "고친 내용 없이 다시 확인", "기다림"],
-                          ["2", "1 로그인", "auth를 고친다.", "기다림"], ["마지막", "전체", "합치기와 통합 검토", "기다림"]]
-    assert "이번에 하지 않는 것: 3 기록 보기 - 다음에 합니다." in text
-
-    put(f"{GRAPH}.feature.search.n3.result", {"result": "pass"})
-    put(f"{GRAPH}.feature.search.n3.tree.result", {"files": {}})
-    put(f"{GRAPH}.merge.n9.result", {})
-    done = rows(show())
-    assert done[0][-1] == "통과" and done[-1][-1] == "합치기 끝, 통합 검토 차례"
-
-    put(f"{RUN}.s2.plan.result", plan)
-    assert show() is None  # the next Cycle has begun and its order is open again
+def test_an_ended_work_never_looks_as_if_it_still_runs(state):
+    state.run("failed")
+    assert state.show(wait=600) == "이 작업은 실패했습니다.\n\nC-7의 작업 순서를 정하지 못했습니다."  # returns at once
+    state.put(f"{GRAPH}.plan.result", {})
+    state.put(f"{GRAPH}.order", ORDER)
+    state.stage((GRAPH, "search", "review"))
+    state.run("cancelled")
+    assert state.show().startswith("이 작업은 취소됐습니다.")
+    assert state.states()["2 찾아보기"] == ("1", "끝내지 못함") and state.states()["전체"][1] == "끝내지 못함"
 
 
-def test_a_cycle_without_a_manager_runs_every_feature_together(run):
-    put, _, show = run
-    put(f"{GRAPH}.plan.result", {"verify_scope": list(DIRS), "feature_dirs": DIRS})
-    put(f"{GRAPH}.prepare.n1.result", {})
-    assert [row[0] for row in rows(show())] == ["1", "1", "1", "마지막"]
+def test_waiting_ends_when_the_order_is_settled(state, monkeypatch):
+    state.run("running")
+
+    def settle(_seconds):
+        state.put(f"{GRAPH}.plan.result", {})
+        state.put(f"{GRAPH}.order", ORDER)
+
+    monkeypatch.setattr(work_progress, "sleep", settle)
+    assert state.show(wait=600).startswith("C-7 작업 순서")

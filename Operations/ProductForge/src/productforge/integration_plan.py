@@ -646,11 +646,24 @@ def derive_waves(
             for fid in users:
                 apart[fid] |= users - {fid}
 
+    def waited_for(fid: str, done: Iterable[str]) -> set[str]:
+        seen: set[str] = set()
+        todo = [fid]
+        while todo:
+            new = (after[node := todo.pop()] | blocking[node]) - set(done) - seen
+            seen |= new
+            todo.extend(new)
+        return seen
+
     waves: dict[str, int] = {}
     while len(waves) < len(rows):
         left = sorted(rows.keys() - waves.keys(), key=lambda fid: (-votes[fid], index[fid]))
-        # When features wait for each other, let the one the Manager and the fewest authorities hold back go first.
-        fid = min(left, key=lambda fid: (len(after[fid] - waves.keys()), len(blocking[fid] - waves.keys())))
+        if not (free := [fid for fid in left if not (after[fid] | blocking[fid]) - waves.keys()]):
+            # Some features wait for each other. Only one of them may go early, never a feature that waits for them.
+            reach = {fid: waited_for(fid, waves.keys()) for fid in left}
+            circle = [fid for fid in left if all(fid in reach[peer] for peer in reach[fid])]
+            free = [min(circle, key=lambda fid: (len(after[fid] - waves.keys()), len(blocking[fid] - waves.keys())))]
+        fid = free[0]
         waves[fid] = 1 + max((waves[peer] for peer in (after[fid] | blocking[fid] | apart[fid]) & waves.keys()), default=0)
     order = sorted(rows, key=lambda fid: (waves[fid], -votes[fid], index[fid]))
 

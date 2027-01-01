@@ -12,7 +12,7 @@ from temporalio import workflow
 from productforge import registry, slice_plan, spec_admission, spec_layout, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_waves, direction_id, feature_label, wave_graph,
+    DIRECTIVE_DONE, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED, WRITER_REFERENCE_TOTAL_BYTES, adjustment_completed, affected_features, cycle_inbox, derive_waves, direction_id, feature_label, wave_graph,
     outline_direction, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
@@ -164,9 +164,15 @@ async def _prepare_settled(segment, _nid, _eid, _result, success):
                   features_run=len(plan["verify_scope"]))
 
 
+# Leaves room for contract excerpts below the limit at which the writer's workspace refuses its references.
+_NEIGHBOUR_BYTES = WRITER_REFERENCE_TOTAL_BYTES * 7 // 8
+
+
 def _assignment_references(segment, fid):
     plan = segment.data["plan"]
-    selectors = plan["allocation"]["references"][fid]
+    # What the work cites comes first; a whole neighbouring feature is extra reading and joins only while it fits.
+    selectors = sorted(plan["allocation"]["references"][fid], key=lambda ref: ref["kind"] == "feature")
+    size = 0
     references, contracts = {}, []
     admitted = segment.run.admitted["context"]["method_inputs"].get("contract_references")
     by_id = {item["id"]: item for item in admitted["items"]} if admitted else {}
@@ -188,9 +194,12 @@ def _assignment_references(segment, fid):
         fdirs = plan.get("feature_dirs")
         paths = ([ref["path"]] if kind == "spec" else
                  [path for path in files if _edit_feature(path, fdirs) == source])
-        for path in paths:
-            if meta := files.get(path):
-                references["spec", path] = {"commit": commit, "path": path, "blob": meta["blob"]}
+        found = {path: files[path] for path in paths if path in files and ("spec", path) not in references}
+        added = sum(meta["size"] for meta in found.values())
+        if kind == "feature" and size + added > _NEIGHBOUR_BYTES:
+            continue
+        size += added
+        references.update({("spec", path): {"commit": commit, "path": path, "blob": meta["blob"]} for path, meta in found.items()})
     return list(references.values()), {"commit": admitted["commit"], "items": contracts} if contracts else None
 
 
@@ -418,6 +427,20 @@ def _adjustment_status(plan, features, merged):
     return status
 
 
+def _order(plan, cycle, groups) -> dict:
+    """What the owner sees of this Cycle: the settled groups, by name, and what each feature does."""
+    goals = {row["feature"]: row["goal"] for row in plan.get("managed_assignments", {}).values()}
+
+    def label(item):
+        return feature_label(plan.get("feature_dirs", {}), item)
+
+    return {"cycle": cycle, "waves": [[{
+        "feature": fid, "label": label(fid),
+        "goal": goals.get(fid) or ("명세를 씁니다." if fid in plan["detail_scope"] else "고치지 않고 다시 확인합니다."),
+    } for fid in group] for group in groups], "deferred": [
+        {"item": label(row["item"]), "reason": row["reason"]} for row in plan.get("allocation", {}).get("deferred", [])]}
+
+
 async def _manage_segment(run, plan, cycle, graph_id, ref):
     if not (plan.get("bootstrap") or plan["detail_done_before"] or plan["open_directions"]):
         return ref, None
@@ -463,8 +486,6 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
         waves = plan["allocation"]["waves"]
         ref = await run.retain_evidence(effect_id(f"{graph_id}.allocation"), plan["allocation"])
         plan["read_verified_trees"] = sorted({ref["feature"] for step in steps for ref in step.references if "feature" in ref})
-        await run.notice("compose", round_num=cycle, status="pass", cycle=cycle, detail=json.dumps(
-            {"waves": [[feature_label(plan.get("feature_dirs", {}), fid) for fid in wave] for wave in waves]}, ensure_ascii=False))
         ids = {ref["path"] for step in steps for ref in step.references if ref["kind"] == "contract"}
         admitted = run.admitted["context"]["method_inputs"].get("contract_references")
         plan["contract_inventory"] = {}
@@ -658,6 +679,11 @@ class CycleMethod:
         extra, links = wave_graph([[f"feature.{fid}" for fid in group] for group in groups], "prepare", "merge")
         if len(selected) + len(extra) + 3 + shared > run.admitted["limits"]["max_graph_nodes"]:
             raise TechnicalStop("Cycle graph exceeds the admitted node bound")
+        if groups:
+            order = _order(plan, cycle, groups)
+            await run.retain_evidence(effect_id(f"{graph_id}.order"), order)
+            await run.notice("compose", round_num=cycle, status="pass", cycle=cycle, detail=json.dumps(
+                {"waves": [[row["label"] for row in wave] for wave in order["waves"]]}, ensure_ascii=False))
         candidates = [row for row in run.definition["candidate_executors"] if row["role_id"] == "spec_feature_loop"]
         if len(candidates) != 1 or not run.definition.get("composite_executors", {}).get(candidates[0]["executor_id"]):
             raise TechnicalStop("Cycle requires a single admitted composite feature executor")

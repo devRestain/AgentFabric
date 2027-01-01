@@ -619,8 +619,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    name it uses, or when the Manager says so in `after`. Users of a shared name without a definer do not run
    together. Other references and a shared owner adjustment never make a feature wait; the integrated review reads the
    merged result. When features wait for each other, the one held back least goes first and reads the
-   other's earlier text. Later waves read earlier verified results. The recorded plan keeps the waves, a notice
-   announces them, and `productforge.work progress` shows them with the state of each feature.
+   other's earlier text. Later waves read earlier verified results. The recorded plan keeps the waves; for every Cycle the
+   Method retains the settled order, a notice announces it, and `productforge.work progress` shows them with the state of each feature.
    An earlier feature that edits such an authority file and has no verified pass blocks its
    consumer before any provider runs (`prerequisite_failed`); keep the consumer's own items and directions
    available for reallocation. Other domain non-passes likewise supply evidence rather than
@@ -745,7 +745,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
   base files for other references, and only the assigned external excerpts. Where the owner answer
   settles a direction, it takes precedence, then the rule, verified predecessor text, base text and
   goal. Match field values exactly. Omit missing
-  optional citations; a missing authority remains an error. Reference overflow stops the feature, never truncates (128 KiB
+  optional citations; a missing authority remains an error. Whole neighbouring features are left out
+  when they do not fit beside the cited files; overflow of what the work cites stops the feature, never truncates (128 KiB
   per file and 1 MiB total). Review each direction's check and report unassigned behavior changes
   at least `medium`.
 - **`focused` / outline-approval follow-up mode:** runs targeted edit/Detail and independent review

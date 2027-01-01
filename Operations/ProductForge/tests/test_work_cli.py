@@ -85,6 +85,7 @@ def test_only_a_spec_cycle_has_a_feature_order(tmp_path, monkeypatch, cycle):
         with pytest.raises(ValueError, match="only a Spec Cycle"):
             target.progress(wait=False)
     else:
+        config.work_dir(SAMPLE_ID, tmp_path).mkdir(parents=True)
         assert target.progress(wait=False) == "C-7의 작업 순서는 아직 정해지지 않았습니다."
 
 

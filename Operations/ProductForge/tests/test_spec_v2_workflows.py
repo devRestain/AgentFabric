@@ -536,8 +536,9 @@ async def test_features_of_a_later_wave_run_together_after_the_whole_wave_before
     graph = list(harness.records.values())[-1]
     links = {(row["source_node_id"], row["target_node_id"]) for row in graph["GraphEdge"]}
     assert {("wave1.done", "wave2.open"), ("wave2.open", "feature.search"), ("wave2.open", "feature.export")} <= links
-    [notice] = [row for row in harness.notices if row.node == "compose"]
-    assert json.loads(notice.detail)["waves"] == [["3 audit", "2 auth"], ["1 search", "4 export"]]
+    orders = [json.loads(row.detail)["waves"] for row in harness.notices if row.node == "compose"]
+    assert orders[0] == [["1 search", "2 auth", "3 audit", "4 export"]]  # the first Cycle needs no Manager
+    assert orders[-1] == [["2 auth", "3 audit"], ["1 search", "4 export"]]
     await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(
         await temporal_env.client.get_workflow_handle(f"{harness.queue}-c2").fetch_history())
 
