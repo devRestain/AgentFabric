@@ -50,7 +50,8 @@ Tell the owner that merging a change to a Core or OperationKit rule the specific
 stops the plan until a new Cycle and a new outline. Ask whether to proceed with that exact outline.
 Explain that details are planned on the synchronized head at each result's start and a criterion may move
 only to a later result, with the reason shown in `show`. Save the owner's affirmative
-words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
+words verbatim in `WORDS_FILE` (UTF-8, in State); an orchestrating agent's go-ahead (`SPEC.md` §3) begins with
+`에이전트 orchestrator: `. Use the displayed `DIGEST`:
 
 ```sh
 "$PY" -m productforge.build_plan authorize "$PROJECT" "$DIGEST" --words-file "$WORDS_FILE"

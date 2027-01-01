@@ -36,7 +36,9 @@ APPROVAL_HEADER = (
 )
 TAGS = "tags: [운영/결정]"
 _TASK = re.compile(r"- ([1-9][0-9]*)(?: \((모든 기능|기능 [1-9][0-9]*(?:, [1-9][0-9]*)*)\))?: (\S.*)")
-_SECTIONS = ("상황", "질문", "소유자의 말", "결정", "할 일", "바뀐 것")
+_SECTIONS = ("상황", "질문", "소유자의 말", "에이전트의 말", "결정", "할 일", "바뀐 것")
+# What an agent said for the owner names the agent, so that it never reads as the owner's own words.
+_AGENT_WORDS = re.compile(r"에이전트 [a-z][a-z0-9-]*: *\S")
 
 
 def _number(sid: str) -> int:
@@ -180,6 +182,7 @@ class Story:
     body: str
     sections: Mapping[str, str]
     words: tuple[str, ...]
+    agent_words: tuple[str, ...]
     tasks: Mapping[int, str]
     task_features: Mapping[int, tuple[int, ...]]  # only items that name features; empty means every feature
     newline: str = "\n"
@@ -296,7 +299,9 @@ def parse(path: str, raw: bytes) -> Story:
         if heading == title or _path(sid, title) != path:
             raise ValueError("제목과 파일 이름이 맞지 않습니다.")
         sections = _split_sections(rest)
-        words = _words(sections.get("소유자의 말", ""))
+        words, agent_words = (_words(sections.get(name, "")) for name in ("소유자의 말", "에이전트의 말"))
+        if any(map(_AGENT_WORDS.match, words)) or not all(map(_AGENT_WORDS.match, agent_words)):
+            raise ValueError("에이전트의 말은 '에이전트 <이름>: …'으로 시작하고, 소유자의 말과 나누어 적으세요.")
         if status == "답-기다림" and (not sections.get("질문", "").strip() or words):
             raise ValueError("답을 기다리는 이야기는 질문을 적고 답은 비워 두세요.")
         if status not in {"답-기다림", "바뀜"} and sections.get("질문", "").strip() and not words:
@@ -318,7 +323,7 @@ def parse(path: str, raw: bytes) -> Story:
         if tasks and status in {"유효", "답-기다림"}:
             raise ValueError("이 상태에는 할 일을 적지 않습니다.")
         story = Story(path, sid, title, status, tuple(map(int, features)), bool(blocking), old,
-                      replaced_by, body, sections, words, tasks, task_features, newline)
+                      replaced_by, body, sections, words, agent_words, tasks, task_features, newline)
         if story.outline_edits and len(tasks) > 1:
             raise ValueError("개요 문장 수정은 할 일 하나로만 적고, 다른 할 일은 새 이야기로 적으세요.")
         return story
@@ -327,8 +332,8 @@ def parse(path: str, raw: bytes) -> Story:
 
 
 def render_story(sid: str, title: str, *, status: str, situation: str,
-                 question: str = "", words: Iterable[str] = (), decision: str = "", tasks: str = "",
-                 changes: str = "", features: Iterable[int] = (), blocking: bool = False,
+                 question: str = "", words: Iterable[str] = (), agent_words: Iterable[str] = (),
+                 decision: str = "", tasks: str = "", changes: str = "", features: Iterable[int] = (), blocking: bool = False,
                  old: Iterable[str] = (), replaced_by: str | None = None) -> tuple[str, bytes]:
     path = _path(sid, title)
     head = [TAGS, f"status: {status}"]
@@ -339,7 +344,8 @@ def render_story(sid: str, title: str, *, status: str, situation: str,
         head.append(f"replaced_by: {replaced_by}")
     if values := tuple(old):
         head.append(f"old: [{', '.join(values)}]")
-    parts = (plain(situation), plain(question), "\n\n".join(map(quote, words)), *map(plain, (decision, tasks, changes)))
+    parts = (plain(situation), plain(question), *("\n\n".join(map(quote, said)) for said in (words, agent_words)),
+             *map(plain, (decision, tasks, changes)))
     body = f"# {sid}: {title}\n\n" + "\n\n".join(
         f"## {section}\n{value}" for section, value in zip(_SECTIONS, parts) if value
     ) + "\n"
@@ -861,6 +867,8 @@ def record_approval(project: Path, aid: str, kind: str, words: str, *, now: date
         raise ValueError(f"{aid}: 다른 말로 기록한 승인이 있습니다.")
     if number != len(rows) + 1:
         raise ValueError(f"다음 승인 번호는 승인-{len(rows) + 1}입니다.")
+    if kind == KINDS[0] and _AGENT_WORDS.match(words):
+        raise ValueError("개요는 소유자만 승인할 수 있습니다. 에이전트의 말로는 승인을 기록하지 않습니다.")
     if kind == KINDS[0] and not (project / "spec" / spec_layout.OUTLINE_PATH).is_file():
         raise ValueError("승인할 개요가 없습니다.")
     if _git(repo, "status", "--porcelain=v1", "-z", check=True).stdout:

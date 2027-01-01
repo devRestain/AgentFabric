@@ -1,6 +1,6 @@
 # ProductForge
 
-ProductForge는 아이디어를 승인된 명세로 다듬고, 그 명세를 검증된 소프트웨어로 옮기는 AgentFabric Operation이다. AgentFabric의 다른 Operation이나 외부 프로그램을 대상으로 삼을 수 있다. 사용자는 Herdr App에서 `blacksmith`와 대화하며 작업을 진행한다.
+ProductForge는 아이디어를 승인된 명세로 다듬고, 그 명세를 검증된 소프트웨어로 옮기는 AgentFabric Operation이다. AgentFabric의 다른 Operation이나 외부 프로그램을 대상으로 삼을 수 있다. 사용자는 Herdr App에서 `blacksmith`와 대화하며 작업을 진행한다. 여러 Operation을 지휘하는 에이전트도 같은 대화로 일을 맡길 수 있지만, 개요 승인과 PR 병합은 사용자만 한다([누가 요청할 수 있나](SPEC.md#who-may-ask)).
 
 - **처음 시작하거나 다시 접속하려면:** [`blacksmith` 설정과 접속 안내](.agents/skills/blacksmith-profile/SKILL.md#4-start-or-enter-owner)
 - **어떻게 동작하는지 보려면:** [동작 명세](SPEC.md), [실행기 설정](config/executors.json), [역할별 모델 선택](config/role-bindings.json), [팀 구성](config/registry.json)
