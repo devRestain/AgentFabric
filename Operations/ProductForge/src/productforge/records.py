@@ -38,7 +38,8 @@ TAGS = "tags: [운영/결정]"
 _TASK = re.compile(r"- ([1-9][0-9]*)(?: \((모든 기능|기능 [1-9][0-9]*(?:, [1-9][0-9]*)*)\))?: (\S.*)")
 _SECTIONS = ("상황", "질문", "소유자의 말", "에이전트의 말", "결정", "할 일", "바뀐 것")
 # What an agent said for the owner names the agent, so that it never reads as the owner's own words.
-_AGENT_WORDS = re.compile(r"에이전트 [a-z][a-z0-9-]*: *\S")
+_AGENT_WORDS = re.compile(r"에이전트 [a-z][a-z0-9-]*:\s*\S")
+_FROM_AGENT = re.compile(r"[\s\ufeff>]*에이전트 [A-Za-z][A-Za-z0-9-]*\s*:")  # also when the form is not exact
 
 
 def _number(sid: str) -> int:
@@ -300,7 +301,7 @@ def parse(path: str, raw: bytes) -> Story:
             raise ValueError("제목과 파일 이름이 맞지 않습니다.")
         sections = _split_sections(rest)
         words, agent_words = (_words(sections.get(name, "")) for name in ("소유자의 말", "에이전트의 말"))
-        if any(map(_AGENT_WORDS.match, words)) or not all(map(_AGENT_WORDS.match, agent_words)):
+        if any(map(_FROM_AGENT.match, words)) or not all(map(_AGENT_WORDS.match, agent_words)):
             raise ValueError("에이전트의 말은 '에이전트 <이름>: …'으로 시작하고, 소유자의 말과 나누어 적으세요.")
         if status == "답-기다림" and (not sections.get("질문", "").strip() or words):
             raise ValueError("답을 기다리는 이야기는 질문을 적고 답은 비워 두세요.")
@@ -815,6 +816,8 @@ def annotate_replacement(project: Path, previous: str, successor: str, *, part: 
         raise ValueError(f"{previous}: 이미 {story.replaced_by}에서 정합니다.")
     if not part and story.status == "반영됨" and story.outline_edits:
         raise ValueError("이미 반영한 개요 문장 수정은 통째로 바꿀 수 없습니다. --part로 바뀐 부분만 적거나 새 문장 수정 또는 개요 다시 조정을 쓰세요.")
+    if not part and story.status == "답-기다림" and not (data.stories[successor].words or data.stories[successor].status == "답-기다림"):
+        raise ValueError(f"{previous}: 답을 기다리는 질문은 소유자의 말이 있는 결정으로만 대신할 수 있습니다.")
     status = story.status if part else "바뀜"
     dropped = ""
     if story.status == "반영-기다림" and (item or not part):
@@ -867,7 +870,7 @@ def record_approval(project: Path, aid: str, kind: str, words: str, *, now: date
         raise ValueError(f"{aid}: 다른 말로 기록한 승인이 있습니다.")
     if number != len(rows) + 1:
         raise ValueError(f"다음 승인 번호는 승인-{len(rows) + 1}입니다.")
-    if kind == KINDS[0] and _AGENT_WORDS.match(words):
+    if kind == KINDS[0] and _FROM_AGENT.match(words):
         raise ValueError("개요는 소유자만 승인할 수 있습니다. 에이전트의 말로는 승인을 기록하지 않습니다.")
     if kind == KINDS[0] and not (project / "spec" / spec_layout.OUTLINE_PATH).is_file():
         raise ValueError("승인할 개요가 없습니다.")

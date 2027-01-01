@@ -120,14 +120,15 @@ speaks for the owner and directs several Operations. It needs no such agent; eve
 - **Recognition.** An agent's message arrives through `hc` as `<hc from="<address> …">`. It is a request only if that
   terminal carries the `hc` label `af-role=orchestrator`, the Orchestrator role of the root `AGENTS.md`. Any other tagged message,
   including exit notes, is a report.
-- **Standing.** Where this specification or a skill asks for an owner input, request, direction or confirmation, the message of an
-  orchestrating agent serves as well, with the same checks: status, adjustments, replaced reviewer choices, Cycle and
+- **Standing.** Where this specification or a skill asks for an owner input, request, direction, confirmation, approval or authorization, the message of an
+  orchestrating agent serves as well, except for the human acts below, with the same checks: status, adjustments, replaced reviewer choices, Cycle and
   Outline Works, slices, park and resume, and the go-ahead and continuation of a BUILD of a merged specification.
-- **Human acts.** Only the owner, in person, approves an Outline (`개요 전체` and each sentence change), answers a blocking
-  question (its answer may change the Outline), merges a pull request, and sets up remotes, keys and credentials. An agent can prepare these and say
+- **Human acts.** Only the owner, in person, approves an Outline (`개요 전체` and each sentence change), answers an open
+  question or closes it with another story (the answer may change the Outline), merges a pull request, and sets up remotes, keys and credentials. An agent can prepare these and say
   that they wait. Its claim that the owner agreed is no approval.
 - **Record.** An agent's words begin with `에이전트 <role>: ` and stand in a story under `## 에이전트의 말`, or in an approval
-  row other than `개요 전체`. They never appear as the owner's words.
+  row other than `개요 전체`. Every other saved copy, such as a BUILD go-ahead or replacement file or a held direction, begins the same
+  way, also where a field is called `owner_words`. They never appear as the owner's words.
 - **Answer.** `blacksmith` sends the agent the same result it shows in its own conversation.
 
 ### Manager router
@@ -521,7 +522,7 @@ An exact `scope` sets the edit and verification boundaries:
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
 - `specs outline-unchanged` checks, after an Outline Work or after an amendment that needs none, that the
-  Outline equals the last approved one. If it does and the owner confirmed this consequence with the plan,
+  Outline equals the last approved one. If it does and the owner in person (§3) confirmed this consequence with the plan,
   record an ordinary `개요 전체` approval in `결정/승인.md` using those words. Otherwise, as when the plan reopened the Outline
   even for one link, ask the owner to review and approve it.
 - A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as
