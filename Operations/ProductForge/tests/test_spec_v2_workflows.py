@@ -500,11 +500,47 @@ async def test_a_shared_adjust_runs_in_parallel_and_the_named_definer_goes_first
     assert children["auth"].defines == ["shared_state"] and not children["auth"].defined_elsewhere
     assert children["search"].defined_elsewhere == {"shared_state": "auth"} and not children["search"].defines
     record = specs.parse_cycles(repo / "demo")[-1]
-    assert record["inputs"]["plan"]["order"] == ["auth", "search", "audit"]
+    assert record["inputs"]["plan"]["waves"] == [["auth", "audit"], ["search"]]
     assert record["inputs"]["plan"]["references"]["search"][0] == {"kind": "feature", "feature": "auth"}
     assert all(row["kind"] != "feature" for row in record["inputs"]["plan"]["references"]["audit"]) and record["decision"] != "converged"
     links = {(row["source_node_id"], row["target_node_id"]) for row in list(harness.records.values())[-1]["GraphEdge"]}
-    assert {("prepare", "feature.auth"), ("feature.auth", "feature.search"), ("prepare", "feature.audit")} <= links
+    assert {("prepare", "feature.auth"), ("prepare", "feature.audit"), ("feature.auth", "wave1.done"),
+            ("feature.audit", "wave1.done"), ("wave1.done", "feature.search")} <= links
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_features_of_a_later_wave_run_together_after_the_whole_wave_before(temporal_env, tmp_path):
+    repo = project(tmp_path, ["search", "auth", "audit", "export"])
+    harness = CycleHarness(temporal_env, repo, "waves")
+    finding = {"severity": "medium", "level": "detail", "feature": "audit", "requirement": "REQ-300", "text": "값이 다릅니다."}
+    harness.integrated_findings_by_cycle = {1: [finding], 2: [finding]}
+    alone = managed_direction()
+    alone["authority"]["path"] = "spec/기능/3-audit/REQ-300-기본-요구.md"
+    alone["changes"] = [{**alone["changes"][0], "feature": "audit", "requirement": "REQ-300", "path": alone["authority"]["path"]}]
+    harness.review_extensions = {2: {"directions": [alone]}, 3: {"directions": [], "previous": [
+        {"id": "I-2-1", "status": "resolved", "note": "재검토"}]}}
+    async with harness.worker():
+        await harness.cycle(1)
+        direction(repo, "결정-003", "adjust", "queued")
+        later = {"after": ["auth", "audit"], "after_reason": "두 기능이 바꾸는 값을 읽어야 합니다."}
+        harness.allocations[3] = {"plan": {"assignments": [
+            {"feature": fid, "goal": "값을 맞춥니다.", "directions": ["I-2-1"] if fid == "audit" else [], "adjustments": ["결정-003/D1"],
+             **(later if fid in ("search", "export") else {})} for fid in ("search", "auth", "audit", "export")],
+            "deferred": [], "summary": "네 기능에 나눴습니다."}}
+        await harness.cycle(2, mode="full", segments=2, adjustments=["결정-003"])
+    record = specs.parse_cycles(repo / "demo")[-1]
+    assert record["inputs"]["plan"]["waves"] == [["audit", "auth"], ["search", "export"]]
+    assert set(record["merged"]) == {"search", "auth", "audit", "export"}
+    started = [child.feature for child in harness.child.inputs if child.cycle == 3]
+    assert set(started[:2]) == {"auth", "audit"} and set(started[2:]) == {"search", "export"}
+    graph = list(harness.records.values())[-1]
+    links = {(row["source_node_id"], row["target_node_id"]) for row in graph["GraphEdge"]}
+    assert {("wave1.done", "wave2.open"), ("wave2.open", "feature.search"), ("wave2.open", "feature.export")} <= links
+    orders = [json.loads(row.detail)["waves"] for row in harness.notices if row.node == "compose"]
+    assert orders[0] == [["1 search", "2 auth", "3 audit", "4 export"]]  # the first Cycle needs no Manager
+    assert orders[-1] == [["2 auth", "3 audit"], ["1 search", "4 export"]]
+    await Replayer(workflows=[WorkRunWorkflow], plugins=[LangGraphPlugin(graphs={})]).replay_workflow(
+        await temporal_env.client.get_workflow_handle(f"{harness.queue}-c2").fetch_history())
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -539,7 +575,6 @@ async def test_bootstrap_and_managed_chain_dispatch_exact_verified_refs(temporal
     [compose] = harness.manager
     assert compose.cycle == 3 and compose.remaining_segments == 1
     assert compose.role_bindings == {"spec_manager": harness.definition["role_bindings"]["spec_manager"]}
-    assert compose.relation_groups == [["auth", "search"]]
     assert any(set(row) == {harness.definition["method_manager_executor_id"]} for row in harness.usage_requests)
     producer, consumer = [child for child in harness.child.inputs if child.cycle == 3]
     assert (producer.feature, consumer.feature) == ("auth", "search")

@@ -160,10 +160,24 @@ hc run --bg --outlive-parent --name "$WF_PANE" --cwd "$R" -- \
   --namespace productforge --workflow-id "$WF_ID" --run-id "$RUN_ID" --output json
 ```
 
+For a Spec Cycle, `productforge.work start` also prints a command that waits for the
+feature order. Launch it unchanged. The Spec Manager sets the order soon after the start. When
+that child exits, remove it and show the owner the table of
+
+```sh
+"$PY" -m productforge.work progress "$WORK_ID" --revision "$REVISION"
+```
+
+Keep its rows, order, feature names and states. Shorten each `이번에 하는 일` to one plain Korean phrase
+without rule or requirement numbers, and say in a sentence or two what runs first and why others wait.
+Then end the turn. Run the same command whenever the owner asks how far the Work is. Further
+Cycles of the Work announce their order on Discord. The order is the Manager's and the code's;
+report it and do not change it.
+
 Use the binding in `config/runtime-binding.json`. Never add `--no-notify` to
-this child. Retain the workflow ID, run ID and pane name, report them, and end
+either child. Retain the workflow ID, run ID and pane name, report them, and end
 the turn. Do not wait with `hc wait`, sleep, poll, or infer state from screen
-text. The child exit note starts the next turn; it supplies no authority or
+text. A child's exit note starts the next turn; it supplies no authority or
 proof of outcome (Director SOUL).
 
 ### Collect and verify

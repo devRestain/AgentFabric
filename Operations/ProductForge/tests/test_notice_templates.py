@@ -158,7 +158,7 @@ def test_every_tracked_template_has_an_event_sample() -> None:
     waiting = {selected_key(sample_notice(node="work_wait", phase=phase, status=status))
                for phase, status in WAIT_EVENTS}
     experience = {selected_key(experience_notice(status)) for status in ("config", "capture", "delivery")}
-    compose = {selected_key(v2_notice("compose", "end", "error"))}
+    compose = {selected_key(v2_notice("compose", "end", status)) for status in ("error", "pass")}
     groups = (first, second, third, waiting, experience, compose, {"default"})
     assert templates == set().union(*groups)
     assert len(templates) == sum(map(len, groups))
@@ -290,6 +290,15 @@ def test_cycle_end_displays_bounded_allocation_and_budget(status, caplog):
     assert "보류: I-6-2: 관련 기능을 함께 수정합니다." in text and "hidden" not in text
     assert "종료된 통합 방향: I-6-1" in text
     assert nt.render(replace(base, detail="{garbled")) == nt.render(base)
+    assert not caplog.records
+
+
+def test_the_order_notice_names_each_wave_with_korean_feature_names(caplog):
+    base = v2_notice("compose", "end", "pass")
+    notice = replace(base, detail=json.dumps({"waves": [["3 개선안 쓰기", "5 적용"], ["6 예약 실행과 운영"]]}))
+    assert not nt.is_muted(notice)
+    text = nt.render(notice)
+    assert "1단계: 3 개선안 쓰기, 5 적용\n2단계: 6 예약 실행과 운영\n" in text
     assert not caplog.records
 
 

@@ -791,7 +791,8 @@ def _validate_recorded_plan(value: object) -> None:
     from productforge.slice_plan import relative_path
 
     where = "inputs.plan"
-    plan = _mapping(value, ("summary", "assignments", "deferred", "order", "predecessors", "references"), where)
+    plan = _mapping(value, ("summary", "assignments", "deferred", "order", "predecessors", "references"), where,
+                    optional=("waves",))
     _require(isinstance(plan["deferred"], list), f"{where}.deferred must be a list")
     deferred = []
     for item in plan["deferred"]:
@@ -812,6 +813,9 @@ def _validate_recorded_plan(value: object) -> None:
     assigned = {row["feature"] for row in plan["assignments"]}
     _require(set(order) == assigned and len(order) == len(assigned) == len(plan["assignments"]),
              f"{where}.order must list exactly the assigned features once")
+    if "waves" in plan:
+        _require(isinstance(plan["waves"], list) and all(isinstance(wave, list) and wave for wave in plan["waves"])
+                 and [fid for wave in plan["waves"] for fid in wave] == order, f"{where}.waves must group the order")
     for name in ("predecessors", "references"):
         _require(_keyed(plan[name], f"{where}.{name}", _FEATURE_ID).keys() == assigned,
                  f"{where}.{name} must contain exactly the assigned features")

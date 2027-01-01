@@ -12,7 +12,7 @@ from temporalio import workflow
 from productforge import registry, slice_plan, spec_admission, spec_layout, spec_scope, work_records as records
 from productforge.graph import COMMIT_RETRY, COMMIT_TIMEOUT, SPEC_PROVIDER_ACTIVITY_ARGS
 from productforge.integration_plan import (
-    DIRECTIVE_DONE, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED, adjustment_completed, affected_features, cycle_inbox, derive_chains, direction_id,
+    DIRECTIVE_DONE, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED, WRITER_REFERENCE_FILE_BYTES, WRITER_REFERENCE_TOTAL_BYTES, adjustment_completed, affected_features, cycle_inbox, derive_waves, direction_id, feature_label, wave_graph,
     outline_direction, record_plan,
 )
 from productforge.models import SpecFeatureInput, SpecSnapshotInput, cycle_payload
@@ -164,12 +164,19 @@ async def _prepare_settled(segment, _nid, _eid, _result, success):
                   features_run=len(plan["verify_scope"]))
 
 
+# Leaves room for contract excerpts below the limit at which the writer's workspace refuses its references.
+_NEIGHBOUR_BYTES = WRITER_REFERENCE_TOTAL_BYTES * 7 // 8
+
+
 def _assignment_references(segment, fid):
     plan = segment.data["plan"]
-    selectors = plan["allocation"]["references"][fid]
+    # What the work cites comes first; a whole neighbouring feature is extra reading and joins only while it fits.
+    selectors = sorted(plan["allocation"]["references"][fid], key=lambda ref: ref["kind"] == "feature")
     references, contracts = {}, []
     admitted = segment.run.admitted["context"]["method_inputs"].get("contract_references")
     by_id = {item["id"]: item for item in admitted["items"]} if admitted else {}
+    size = sum(plan["contract_inventory"][item["path"]]["size"] for ref in selectors if ref["kind"] == "contract"
+               and (item := by_id.get(ref["path"])) and item["path"] in plan["contract_inventory"])
     base = plan["reference_inventory"]
     if "spec_inventory" in segment.results["prepare"]:
         base = {**{path: meta for path, meta in base.items() if not path.startswith("spec/")},
@@ -188,9 +195,13 @@ def _assignment_references(segment, fid):
         fdirs = plan.get("feature_dirs")
         paths = ([ref["path"]] if kind == "spec" else
                  [path for path in files if _edit_feature(path, fdirs) == source])
-        for path in paths:
-            if meta := files.get(path):
-                references["spec", path] = {"commit": commit, "path": path, "blob": meta["blob"]}
+        found = {path: files[path] for path in paths if path in files and ("spec", path) not in references}
+        added = sum(meta["size"] for meta in found.values())
+        if kind == "feature" and (size + added > _NEIGHBOUR_BYTES
+                                  or any(meta["size"] > WRITER_REFERENCE_FILE_BYTES for meta in found.values())):
+            continue
+        size += added
+        references.update({("spec", path): {"commit": commit, "path": path, "blob": meta["blob"]} for path, meta in found.items()})
     return list(references.values()), {"commit": admitted["commit"], "items": contracts} if contracts else None
 
 
@@ -418,21 +429,18 @@ def _adjustment_status(plan, features, merged):
     return status
 
 
-def _relation_groups(plan):
-    """Give the Manager a board of potential dependencies; actual chains follow its allocations."""
-    rework = plan["rework"]
-    rows = [{"feature": fid, "goal": "배분 후보", "directions": [did for did, row in rework["directions"].items()
-                                                       if fid in affected_features(row)],
-             "adjustments": []} for fid in plan["all_features"]]
-    chains = derive_chains({"assignments": rows, "deferred": [], "summary": "배분 후보"},
-                           rework["directions"], plan["all_features"], plan["shared_names"],
-                           feature_dirs=plan.get("feature_dirs"))
-    groups = []
-    for row in chains:
-        if row.after is None:
-            groups.append([])
-        groups[-1].append(row.feature)
-    return groups
+def _order(plan, cycle, groups) -> dict:
+    """What the owner sees of this Cycle: the settled groups, by name, and what each feature does."""
+    goals = {row["feature"]: row["goal"] for row in plan.get("managed_assignments", {}).values()}
+
+    def label(item):
+        return feature_label(plan.get("feature_dirs", {}), item)
+
+    return {"cycle": cycle, "waves": [[{
+        "feature": fid, "label": label(fid),
+        "goal": goals.get(fid) or ("명세를 씁니다." if fid in plan["detail_scope"] else "고치지 않고 다시 확인합니다."),
+    } for fid in group] for group in groups], "deferred": [
+        {"item": label(row["item"]), "reason": row["reason"]} for row in plan.get("allocation", {}).get("deferred", [])]}
 
 
 async def _manage_segment(run, plan, cycle, graph_id, ref):
@@ -440,7 +448,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
         return ref, None
     plan["managed_rework"] = True
     allocation = None
-    chains = None
+    waves = None
     if not plan.get("bootstrap") and any(plan["rework"].values()):
         executor = run.definition["method_manager_executor_id"]
         role = run.definition["method_manager_role"]
@@ -450,7 +458,6 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
         payload = cycle_payload(ComposeSpecCycleInput(
             workflow_id=workflow.info().workflow_id, **_checkout(run), base_commit=plan["base_commit"], cycle=cycle,
             rework=plan["rework"], feature_summaries=plan["feature_summaries"],
-            relation_groups=_relation_groups(plan),
             file_sizes={path: entry["size"] for path, entry in plan["reference_inventory"].items()},
             remaining_segments=min(run.max_segments - run.segment + 1,
                                    run.definition["ordinary_cycle_allowance"] - plan["consumed_budget"]),
@@ -475,12 +482,13 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
                 raise TechnicalStop(errors[0])
             raise DirectorStop("Spec Manager: " + "; ".join(errors))
         allocation = result["plan"]
-        chains = derive_chains(allocation, plan["rework"]["directions"], plan["all_features"], plan["shared_names"],
-                               feature_dirs=plan.get("feature_dirs"))
-        plan["allocation"] = record_plan(allocation, chains, plan["rework"]["own_items"])
+        steps = derive_waves(allocation, plan["rework"]["directions"], plan["all_features"], plan["shared_names"],
+                             feature_dirs=plan.get("feature_dirs"))
+        plan["allocation"] = record_plan(allocation, steps, plan["rework"]["own_items"])
+        waves = plan["allocation"]["waves"]
         ref = await run.retain_evidence(effect_id(f"{graph_id}.allocation"), plan["allocation"])
-        plan["read_verified_trees"] = [row.after for row in chains if row.after is not None]
-        ids = {ref["path"] for step in chains for ref in step.references if ref["kind"] == "contract"}
+        plan["read_verified_trees"] = sorted({ref["feature"] for step in steps for ref in step.references if "feature" in ref})
+        ids = {ref["path"] for step in steps for ref in step.references if ref["kind"] == "contract"}
         admitted = run.admitted["context"]["method_inputs"].get("contract_references")
         plan["contract_inventory"] = {}
         if admitted and (paths := [item["path"] for item in admitted["items"] if item["id"] in ids]):
@@ -489,14 +497,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
             plan["contract_inventory"] = inventory["files"]
     assigned = {row["feature"]: row for row in allocation["assignments"]} if allocation else {}
     plan.update(spec_scope.managed_scopes(plan, assigned), managed_assignments=assigned)
-    return ref, chains
-
-
-def _managed_links(chains, selected):
-    prior = {row.feature: row.after for row in chains}
-    parents = set(prior.values())
-    return ([(f"feature.{prior[fid]}" if prior.get(fid) else "prepare", f"feature.{fid}") for fid in selected]
-            + [(f"feature.{fid}", "merge") for fid in selected if fid not in parents])
+    return ref, waves
 
 
 def _review_progress(plan, review, integrated, merged, cycle, *, shared_changed=False):
@@ -654,9 +655,9 @@ class CycleMethod:
         scope = plan["scope"]
         if inputs["scope"] != scope:
             raise TechnicalStop("Cycle preparation changed the admitted scope")
-        chains = None
+        waves = None
         if managed and plan.get("managed"):
-            ref, chains = await _manage_segment(run, plan, cycle, graph_id, ref)
+            ref, waves = await _manage_segment(run, plan, cycle, graph_id, ref)
         shared = bool(plan.get("shared_directions") or plan.get("graph_repairs"))
         plan["shared_features"] = sorted({fid for row in plan.get("shared_directions", {}).values()
                                          for fid in affected_features(row)})
@@ -674,8 +675,17 @@ class CycleMethod:
                     or plan["slice"]["direction_id"] != inputs["scope_ref"]
                     or plan["slice"]["specs_commit"] != run.initial_head):
                 raise TechnicalStop("Cycle preparation changed the admitted feature-pass or slice binding")
-        if len(selected) + 3 + shared > run.admitted["limits"]["max_graph_nodes"]:
+        # Features that are only checked again wait for nothing.
+        waiting = {fid for wave in (waves or [])[1:] for fid in wave}
+        groups = [[fid for fid in selected if fid not in waiting], *(waves or [])[1:]] if selected else []
+        extra, links = wave_graph([[f"feature.{fid}" for fid in group] for group in groups], "prepare", "merge")
+        if len(selected) + len(extra) + 3 + shared > run.admitted["limits"]["max_graph_nodes"]:
             raise TechnicalStop("Cycle graph exceeds the admitted node bound")
+        order = _order(plan, cycle, groups)
+        await run.retain_evidence(effect_id(f"{graph_id}.order"), order)
+        if groups:
+            await run.notice("compose", round_num=cycle, status="pass", cycle=cycle, detail=json.dumps(
+                {"waves": [[row["label"] for row in wave] for wave in order["waves"]]}, ensure_ascii=False))
         candidates = [row for row in run.definition["candidate_executors"] if row["role_id"] == "spec_feature_loop"]
         if len(candidates) != 1 or not run.definition.get("composite_executors", {}).get(candidates[0]["executor_id"]):
             raise TechnicalStop("Cycle requires a single admitted composite feature executor")
@@ -693,23 +703,22 @@ class CycleMethod:
                      ("merge", "join", "spec_cycle_merge", {"join_policy": "all"}),
                      ("snapshot", "decision", "spec_cycle_snapshot", {}),
                  ]]
-        links = ([("prepare", nid) for nid in f_nodes] + [(nid, "merge") for nid in f_nodes]
-                 if f_nodes else [("prepare", "merge")])
-        if chains:
-            links = _managed_links(chains, selected)
+        nodes.extend(records.graph_node(**ids, node_id=nid, node_kind=kind, **({"join_policy": "all"} if kind == "join" else {}))
+                     for nid, kind in extra)
+        links = links or [("prepare", "merge")]
         if shared:
             links.insert(0, ("shared", "prepare"))
         edges = [records.graph_edge(**ids, edge_id=f"e{index:03}", source_node_id=src, target_node_id=dst, condition="success")
                  for index, (src, dst) in enumerate([*links, ("merge", "snapshot")], 1)]
         assignments = [records.graph_assignment(run.pins, run.spec, profile, **ids, node_id=nid,
                                                 work_run_id=run.run_id, selection_authority="operation_fixed") for nid in f_nodes]
-        if shared:
-            # A post-root fork must be a task in work 3. Its local deterministic
-            # assignment satisfies the graph contract without launching a profile.
-            for nid, role in (("prepare", "spec_method"), ("shared", "spec_feature_fixer")):
-                fixed, = [row for row in run.definition["candidate_executors"] if row["role_id"] == role]
-                assignments.insert(0, records.graph_assignment(run.pins, run.spec, fixed, **ids, node_id=nid,
-                                                               work_run_id=run.run_id, selection_authority="operation_fixed"))
+        # A post-root fork must be a task in work 3. Its local deterministic
+        # assignment satisfies the graph contract without launching a profile.
+        local = [(nid, "spec_method") for nid, kind in extra if kind == "task"]
+        for nid, role in [*local, *([("prepare", "spec_method"), ("shared", "spec_feature_fixer")] if shared else [])]:
+            fixed, = [row for row in run.definition["candidate_executors"] if row["role_id"] == role]
+            assignments.insert(0, records.graph_assignment(run.pins, run.spec, fixed, **ids, node_id=nid,
+                                                           work_run_id=run.run_id, selection_authority="operation_fixed"))
         return {"graph_spec": records.graph_spec(run.pins, **ids, start_node_id="shared" if shared else "prepare", max_steps=len(nodes),
                                                  nodes=nodes, edges=edges),
                 "nodes": nodes, "edges": edges, "assignments": assignments, "target_criterion_ids": criteria,
