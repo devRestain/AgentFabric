@@ -80,7 +80,16 @@ def make_pane_name(workflow_id: str, node: str, round_num: int) -> str:
     return _name(target, tail, workflow_id, node, round_num)
 
 
+def _work_pane(workflow_id: str, purpose: str) -> str:
+    match = _WORK.match(workflow_id)
+    return _name(match[1] if match else _clean(workflow_id) or "work", purpose, workflow_id)
+
+
 def wait_pane_name(workflow_id: str) -> str:
     """Name the terminal that waits for a top-level Work, for example `lemnosisland.b30.wait.k3f92a`."""
-    match = _WORK.match(workflow_id)
-    return _name(match[1] if match else _clean(workflow_id) or "work", "wait", workflow_id)
+    return _work_pane(workflow_id, "wait")
+
+
+def order_pane_name(workflow_id: str) -> str:
+    """Name the terminal that waits for a Spec Cycle's feature order."""
+    return _work_pane(workflow_id, "order")

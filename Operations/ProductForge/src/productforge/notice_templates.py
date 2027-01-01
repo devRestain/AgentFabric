@@ -25,7 +25,7 @@ FACT_FIELDS = frozenset({
 })
 ALLOWED_FIELDS = BASIC_FIELDS | FACT_FIELDS | {
     "bar", "summary", "elapsed", "stop_reason_label", "link", "open_directions", "remaining_cycles", "goals",
-    "deferrals", "compose_errors", "obsolete_directions",
+    "deferrals", "compose_errors", "obsolete_directions", "order",
 }
 THREAD_FIELDS = frozenset({"project", "cycle", "feature"})
 OPTIONAL_LABELS = frozenset({"stop_reason"})
@@ -181,6 +181,10 @@ def _cycle_details(notice: NotifyInput) -> dict[str, str | int]:
         if isinstance(errors, list):
             if lines := "\n".join(f"- {_short(error, 180)}" for error in errors if isinstance(error, str)):
                 return {"compose_errors": lines}
+        waves = detail.get("waves")
+        if isinstance(waves, list) and all(isinstance(wave, list) and all(isinstance(name, str) for name in wave) for wave in waves):
+            return {"order": "\n".join(f"{number}단계: " + ", ".join(_short(name, 64) for name in wave)
+                                       for number, wave in enumerate(waves, 1))}
         return {}
     values: dict[str, str | int] = {
         key: detail[key] for key in ("open_directions", "remaining_cycles")

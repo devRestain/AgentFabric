@@ -613,12 +613,15 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    the same Outline approval and the same base text of the feature (generated decision lists aside), the fresh branch of
    a feature with an unscoped Detail starts with one commit that takes only the feature's folder from it and names the
    source. The text counts as unreviewed: the writer is told to check it against its items, and the check and review run
-   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
-   reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
-   Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
-   group is one chain ordered by `after`, then the count of rules and names the feature owns, then
-   feature-map order. A shared name or `after` only sets the order, so later features read earlier verified results.
-   An earlier assignment related by a direction or reference and without a verified pass blocks its
+   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features into waves: the features of a wave run
+   together, and a wave starts when the one before it has ended. A feature waits for another only when
+   it follows a direction whose authority file the other edits in this Cycle, when the other defines a shared
+   name it uses, or when the Manager says so in `after`. Users of a shared name without a definer do not run
+   together. Other references and a shared owner adjustment never make a feature wait; the integrated review reads the
+   merged result. When features wait for each other, the one held back least goes first and reads the
+   other's earlier text. Later waves read earlier verified results. The recorded plan keeps the waves, a notice
+   announces them, and `productforge.work progress` shows them with the state of each feature.
+   An earlier feature that edits such an authority file and has no verified pass blocks its
    consumer before any provider runs (`prerequisite_failed`); keep the consumer's own items and directions
    available for reallocation. Other domain non-passes likewise supply evidence rather than
    failing the graph, so passing siblings can merge.
@@ -738,7 +741,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
   `spec_feature` routes `[detail → commit_detail] → find_fix → commit_find_fix → review`.
 - **Managed Detail:** use the assigned goal, directions, directive subset and own items. Run `find_fix`
   only without a historical passing baseline. Writers, fixers and reviewers get read-only
-  `ctx/task.json` and `ctx/references/`: exact verified files from passed earlier chain members,
+  `ctx/task.json` and `ctx/references/`: exact verified files from passed features of earlier waves,
   base files for other references, and only the assigned external excerpts. Where the owner answer
   settles a direction, it takes precedence, then the rule, verified predecessor text, base text and
   goal. Match field values exactly. Omit missing

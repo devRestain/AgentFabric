@@ -8,9 +8,9 @@ from temporalio.converter import default
 
 from productforge import config, registry, schemas, specs, work_records as records
 from productforge.integration_plan import (
-    adjustment_completed, carry_deferred_own_items, derive_chains, direction_id, directive_progress,
+    adjustment_completed, carry_deferred_own_items, derive_waves, direction_id, directive_progress,
     earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, applied_replacements, open_adjust_directives, replaced_choices, open_directions,
-    open_rework_items, record_plan, validate_plan,
+    open_rework_items, record_plan, validate_plan, WaveStep, wave_graph, wave_groups,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
 from productforge.spec_cycle_method import CAPABILITIES as CYCLE_CAPABILITIES
@@ -51,7 +51,7 @@ def direction(*fids, authority=None, n=1):
 
 
 def compose_graph(steps):
-    """Build the Cycle start/chains/all-join/decision topology, then compile Core records."""
+    """Build the Cycle start/waves/all-join/decision topology, then compile Core records."""
     contract = records.load_core()
     pins = records.live_pins(contract)
     definition = registry.resolve_team("spec", CYCLE_CAPABILITIES | OUTLINE_CAPABILITIES, method_id="spec_cycle")
@@ -61,20 +61,20 @@ def compose_graph(steps):
                             owner_operation_id="productforge", pins=pins)
     ids = {"graph_id": "pf.example.b1.r1.s1", "graph_revision": 1}
     tasks = [f"feature.{step.feature}" for step in steps]
+    extra, links = wave_graph([[f"feature.{fid}" for fid in wave] for wave in wave_groups(steps)], "prepare", "merge")
     nodes = [records.graph_node(**ids, node_id=nid, node_kind=kind, **fields) for nid, kind, fields in [
         ("prepare", "start", {}), *((nid, "task", {"handler_id": "productforge.spec_feature_loop",
                                                    "handler_version": "1.0.0"}) for nid in tasks),
+        *((nid, kind, {"join_policy": "all"} if kind == "join" else {}) for nid, kind in extra),
         ("merge", "join", {"join_policy": "all"}), ("snapshot", "decision", {}),
     ]]
-    links = [(f"feature.{step.after}" if step.after else "prepare", nid) for step, nid in zip(steps, tasks)]
-    non_leaves = {src for src, _ in links}
-    links += [(nid, "merge") for nid in tasks if nid not in non_leaves]
     links.append(("merge", "snapshot"))
     edges = [records.graph_edge(**ids, edge_id=f"e{n:03}", source_node_id=src, target_node_id=dst, condition="success")
              for n, (src, dst) in enumerate(links, 1)]
     candidate, = [c for c in definition["candidate_executors"] if c["role_id"] == "spec_feature_loop"]
     assignments = [records.graph_assignment(pins, spec, candidate, **ids, node_id=nid, work_run_id="pf.example.b1.r1",
-                                            selection_authority="operation_fixed") for nid in tasks]
+                                            selection_authority="operation_fixed")
+                   for nid in [*tasks, *(nid for nid, kind in extra if kind == "task")]]
     graph = records.graph_spec(pins, **ids, start_node_id="prepare", max_steps=len(nodes), nodes=nodes, edges=edges)
     errors, compiled = work.validate_graph_v3(spec, definition, graph, nodes, edges, assignments, contract.limits)
     assert not errors, errors
@@ -95,9 +95,11 @@ def test_real_direction_sets_compile(variant, findings, count):
                    for fid in FEATURES]
     checked = plan([row for row in assignments if row["directions"]], [key for key in opened if key not in taken])
     assert validate_plan(checked, {"directions": opened, "directives": {}, "own_items": {}}, FEATURES) == []
-    steps = derive_chains(checked, opened, FEATURES)
+    steps = derive_waves(checked, opened, FEATURES)
     assert len(steps) >= 5
-    assert set(steps[-1].predecessors) <= {s.feature for s in steps[:-1]}
+    wave = {step.feature: step.wave for step in steps}
+    assert all(wave[peer] < step.wave for step in steps for peer in step.predecessors)
+    assert len(wave_groups(steps)) < len(steps)  # these sets took one feature after another before
     compose_graph(steps)
     # Direction provenance: every named exact reference remains a selector for each assigned feature.
     for step in steps:
@@ -113,25 +115,23 @@ def test_c6_undefined_name_orders_and_a_shared_adjust_runs_in_parallel():
     assert "mailbox-intake" in finding["text"] and "D10" in finding["text"]
     alpha, beta, independent = FEATURES[:3]
     checked = plan([assignment(fid, adjustments=["D-11/D10"]) for fid in (beta, alpha, independent)])
-    steps = derive_chains(checked, {}, FEATURES)
-    assert [(step.feature, step.after) for step in steps] == [(alpha, None), (beta, None), (independent, None)]
+    steps = derive_waves(checked, {}, FEATURES)
+    assert wave_groups(steps) == [[alpha, beta, independent]]
     compose_graph(steps)
 
     use = {"at": "spec/x.md:1", "text": "contract_violation"}
     names = {"contract_violation": {alpha: use, beta: use}}
-    steps = derive_chains(checked, {}, FEATURES, names)
-    assert [step.feature for step in steps] == [alpha, beta, independent]
-    assert steps[1].predecessors == [] and steps[1].after == alpha  # an undefined name orders, it does not block
-    assert steps[1].references == [{"kind": "feature", "feature": alpha}]
-    assert steps[2].after is None
+    steps = derive_waves(checked, {}, FEATURES, names)
+    assert wave_groups(steps) == [[alpha, independent], [beta]]
+    assert steps[2].predecessors == []  # an undefined name orders, it does not block
+    assert steps[2].references == [{"kind": "feature", "feature": alpha}]
     compose_graph(steps)
 
     checked["assignments"][0]["defines"] = ["contract_violation"]  # the definer writes first, whatever the map order
-    assert [(s.feature, s.after) for s in derive_chains(checked, {}, FEATURES, names)] == [
-        (beta, None), (alpha, beta), (independent, None)]
+    assert wave_groups(derive_waves(checked, {}, FEATURES, names)) == [[beta, independent], [alpha]]
     checked["assignments"][2].update(after=[beta], after_reason="앞 기능이 바꾸는 규칙을 읽어야 합니다.")
-    steps = derive_chains(checked, {}, FEATURES)  # the Manager can order features that share nothing else
-    assert [(s.feature, s.after) for s in steps] == [(alpha, None), (beta, None), (independent, beta)]
+    steps = derive_waves(checked, {}, FEATURES)  # the Manager can order features that share nothing else
+    assert wave_groups(steps) == [[alpha, beta], [independent]]
     compose_graph(steps)
 
 
@@ -171,21 +171,42 @@ def test_hints_and_authority_break_cycles_without_widening_blockers():
     checked = plan([assignment(a, directions=[ab["id"]]), assignment(b, directions=list(dirs)),
                     assignment(c, directions=[bc["id"]])])
     feature_dirs = {fid: f"기능/1-{fid}" for fid in (a, b, c)}
-    assert [s.feature for s in derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs)] == [b, a, c]
+    assert [s.feature for s in derive_waves(checked, dirs, [a, b, c], feature_dirs=feature_dirs)] == [b, a, c]
     checked["assignments"][2]["after"] = [a]
     checked["assignments"][1]["after"] = [a]
-    steps = derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs)
+    steps = derive_waves(checked, dirs, [a, b, c], feature_dirs=feature_dirs)
     assert [s.feature for s in steps] == [a, b, c] and steps[-1].predecessors == [b]
     assert steps[-1].references[:2] == [{"kind": "feature", "feature": a}, {"kind": "feature", "feature": b}]
     checked["assignments"][0]["after"] = [b]  # cyclic hints still yield acyclic edges
-    compose_graph(derive_chains(checked, dirs, [a, b, c], feature_dirs=feature_dirs))
+    compose_graph(derive_waves(checked, dirs, [a, b, c], feature_dirs=feature_dirs))
+
+
+def test_only_text_that_changes_this_cycle_makes_a_feature_wait():
+    a, b, c, d = "alpha", "bravo", "charlie", "delta"
+    dirs_of = {fid: f"기능/1-{fid}" for fid in (a, b, c, d)}
+    edits = direction(a, b, c, authority=a)  # two consumers of one rule do not wait for each other
+    settled = direction(d, authority=b, n=2)  # cites a file of bravo that nobody edits now
+    settled["authority"]["path"] = "spec/기능/1-bravo/REQ-9-그대로.md"
+    settled["references"] = [{"path": edits["changes"][0]["path"], "heading": ""}]
+    checked = plan([assignment(d, directions=["I-7-2"]), *(assignment(fid, directions=["I-7-1"]) for fid in (a, b, c))])
+    steps = derive_waves(checked, {"I-7-1": edits, "I-7-2": settled}, [a, b, c, d], feature_dirs=dirs_of)
+    assert wave_groups(steps) == [[a, d], [b, c]]
+    assert {s.feature: s.predecessors for s in steps} == {a: [], d: [], b: [a], c: [a]}
+    compose_graph(steps)
+
+
+@pytest.mark.parametrize("groups", [[2], [1, 1], [1, 3], [3, 1], [2, 2, 2], [1, 2, 1, 3], [3, 1, 2]])
+def test_every_shape_of_waves_compiles(groups):
+    fids = iter(FEATURES)
+    steps = [WaveStep(next(fids), wave, [], []) for wave, size in enumerate(groups, 1) for _ in range(size)]
+    compose_graph(steps)
 
 
 def test_mutual_authority_orders_distinct_directions():
     a, b = "alpha", "bravo"
     first, second = direction(a, authority=b), direction(b, authority=a, n=2)
     checked = plan([assignment(a, directions=[first["id"]]), assignment(b, directions=[second["id"]])])
-    steps = derive_chains(checked, {d["id"]: d for d in (first, second)}, [a, b],
+    steps = derive_waves(checked, {d["id"]: d for d in (first, second)}, [a, b],
                           feature_dirs={fid: f"기능/1-{fid}" for fid in (a, b)})
     assert [step.feature for step in steps] == [a, b]
     assert steps[0].references == [{"kind": "spec", "path": second["changes"][0]["path"]}]
@@ -260,8 +281,8 @@ def test_empty_changes_uses_all_named_finding_features_for_assignment_and_order(
     assert validate_plan(checked, rework, [alpha, bravo], answered_questions=["Q-1"]) == []
     assert validate_plan(plan(checked["assignments"][:1]), rework, [alpha, bravo], answered_questions=["Q-1"]) == [
         "I-7-1: assign to exactly these affected features: alpha, bravo"]
-    assert [(s.feature, s.predecessors) for s in derive_chains(checked, rework["directions"], [alpha, bravo])] == [
-        (alpha, []), (bravo, [alpha])]
+    assert [(s.feature, s.predecessors) for s in derive_waves(checked, rework["directions"], [alpha, bravo])] == [
+        (alpha, []), (bravo, [])]  # both follow the owner's answer; neither edits what the other must read
     packet["resolves"] = [3]
     featureless = open_rework_items(cycles, [], [alpha, bravo], issues)
     assert featureless["directions"]["I-7-1"]["affected_features"] == []
@@ -350,7 +371,7 @@ def test_deferred_own_items_survive_two_cycles_and_are_not_duplicated():
     c9 = next_record(basis, 9)
     allocated = plan([assignment(fid)])
     assert validate_plan(allocated, rework, FEATURES) == []
-    c9["inputs"]["plan"] = record_plan(allocated, derive_chains(allocated, {}, FEATURES), own)
+    c9["inputs"]["plan"] = record_plan(allocated, derive_waves(allocated, {}, FEATURES), own)
     assert carry_deferred_own_items([basis, c7, c8, round_trip(c9)], []) == []
 
 
@@ -372,7 +393,7 @@ def test_direction_carries_covered_finding_instead_of_leaking_through_an_older_d
 
 def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan):
     checked, req, features = valid_plan
-    steps = derive_chains(checked, req["directions"], features,
+    steps = derive_waves(checked, req["directions"], features,
                           feature_dirs={fid: f"기능/1-{fid}" for fid in features})
     row = next_record(cycle(6), 7)
     row["inputs"]["plan"] = record_plan(checked, steps, req["own_items"])
@@ -383,6 +404,11 @@ def test_record_plan_round_trips_derived_order_blockers_and_selectors(valid_plan
         {"kind": "feature", "feature": "alpha"},
         {"kind": "spec", "feature": "alpha", "path": "spec/기능/1-alpha/1-alpha.md"},
     ]
+    assert stored["waves"] == [["alpha"], ["bravo"]]
+    row["inputs"]["plan"]["waves"] = [["bravo", "alpha"]]
+    with pytest.raises(ValueError, match="waves must group the order"):
+        round_trip(row)
+    row["inputs"]["plan"]["waves"] = [["bravo"], ["alpha"]]
     row["inputs"]["plan"]["order"].reverse()
     with pytest.raises(ValueError, match="invalid predecessors"):
         round_trip(row)
@@ -454,7 +480,7 @@ async def test_empty_new_cycle_fields_omitted_and_manager_packet_temporal_round_
     assert decoded == feature
     inputs = ComposeSpecCycleInput("wf", "/specs", "demo", "a" * 40, 8, {"directions": {"I-7-1": direction("reader")},
                                                        "directives": {}, "own_items": {}},
-                                   [{"feature": "reader", "summary": "요약"}], [["reader"]], {}, 2, "pi:test",
+                                   [{"feature": "reader", "summary": "요약"}], {}, 2, "pi:test",
                                    {"spec_manager": ["pi:test"]})
     decoded, = await default().decode(await default().encode([inputs]), [ComposeSpecCycleInput])
     assert decoded == inputs

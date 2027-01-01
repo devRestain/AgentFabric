@@ -3,6 +3,8 @@
 from argparse import Namespace
 import json
 from pathlib import Path
+import shlex
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -72,3 +74,30 @@ def test_cleanup_preserves_unsafe_task_checkout(tmp_path, case):
         work._remove_task(target, integration_head, task, task_head)
     assert path.is_dir()
     assert git(checkout, "rev-parse", f"refs/heads/{task}") == current
+
+
+@pytest.mark.parametrize("cycle", [None, 7])
+def test_only_a_spec_cycle_has_a_feature_order(tmp_path, monkeypatch, cycle):
+    target = work._Work(SAMPLE_ID, 1, root=tmp_path)
+    inputs = {} if cycle is None else {"cycle": cycle}
+    monkeypatch.setattr(target, "load_admission", lambda: {"receipt": {"resolution": {"method_inputs": inputs}}})
+    if cycle is None:
+        with pytest.raises(ValueError, match="only a Spec Cycle"):
+            target.progress(wait=False)
+    else:
+        assert target.progress(wait=False) == "C-7의 작업 순서는 아직 정해지지 않았습니다."
+
+
+@pytest.mark.asyncio
+async def test_start_prints_the_order_command_for_a_spec_cycle(tmp_path, monkeypatch, capsys):
+    target = work._Work(SAMPLE_ID, 1, root=tmp_path)
+    target.directory.mkdir(parents=True)
+    monkeypatch.setattr(target, "load_admission", lambda: {"receipt": {"resolution": {"method_inputs": {"cycle": 7}}}})
+    client = SimpleNamespace(start_workflow=AsyncMock(return_value=SimpleNamespace(result_run_id="run-1")))
+    await target.start(client, config.load_runtime_binding(), "/bin/temporal", "demo")
+    _, wake, order = capsys.readouterr().out.splitlines()
+    assert "--outlive-parent" in wake
+    argv = shlex.split(order)
+    name = argv[argv.index("--name") + 1]
+    assert ".order." in name and len(name) <= 32
+    assert argv[argv.index("--") + 1:] == [sys.executable, "-m", "productforge.work", "progress", SAMPLE_ID, "--revision", "1", "--wait"]

@@ -158,7 +158,6 @@ class ComposeSpecCycleInput:
     cycle: int
     rework: ReworkItems
     feature_summaries: list[ComposeFeatureSummary]  # in feature-map order
-    relation_groups: list[list[str]]
     file_sizes: dict[str, int]  # project-relative path → bytes
     remaining_segments: int
     executor_ref: str

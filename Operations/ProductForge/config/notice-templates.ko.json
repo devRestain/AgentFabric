@@ -89,6 +89,7 @@
     "cycle.readiness_gate.start": "🚦 ${project} 명세 준비 조건 확인 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과",
     "cycle.readiness_gate.end": "🚦 ${project} 명세 준비 조건 확인 결과: ${verdict}\n? 미충족 조건 ${failures}건\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
     "cycle.readiness_gate.end.ready": "🚦 ${project} 명세 준비 조건 모두 충족\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}",
+    "compose.end.pass": "🗺️ ${project} 사이클 ${round} 작업 순서\n한 단계의 기능은 함께 진행합니다.\n${order}\n마지막: 합치기와 통합 검토",
     "compose.end.error": "⚠️ ${project} 사이클 ${round} · Spec Manager 배분 검증 실패\n사이클을 시작하지 않았습니다.\n? ${compose_errors}",
     "cycle_done.start": "🏁 ${project} 사이클 마무리 시작\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과",
     "cycle_done.end": "🏁 ${project} 사이클 종료\n? 통과 ${features_passed}개 · 한도 도달 ${features_exhausted}개 · 병합 ${merged}개\n통합 검토: ${verdict}\n? ${bar} 사이클 ${cycle} · ${step}/${steps}단계 · ${elapsed} 경과\n└ ${summary}\n? 열린 통합 방향: ${open_directions}건\n? 남은 사이클 예산: ${remaining_cycles}회\n? 종료된 통합 방향: ${obsolete_directions}\n? 기능별 목표: ${goals}\n? 보류: ${deferrals}",

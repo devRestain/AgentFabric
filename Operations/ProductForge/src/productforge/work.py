@@ -25,13 +25,14 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from productforge import admission, config, records, work_records
+from productforge import admission, config, records, work_progress, work_records
 from productforge.models import OPERATION_ID, WorkRunInput
-from productforge.pane_names import wait_pane_name
+from productforge.pane_names import order_pane_name, wait_pane_name
 
 _WORKFLOW_TYPE = "WorkRunWorkflow"
 _STATES = {"complete": "completed", "return_to_director": "blocked", "failed": "failed"}
 _SHA = re.compile(r"[0-9a-f]{40}")
+_ORDER_WAIT = 30 * 60  # seconds; a usage limit can hold the Manager longer, and then the owner can ask again
 
 
 def _object(path: Path) -> dict:
@@ -108,7 +109,21 @@ class _Work:
             raise ValueError("invalid WorkSpec admission; inspect with productforge.admission show")
         return admitted
 
+    def first_cycle(self) -> int | None:
+        """The Cycle number this Work starts from; only a Spec Cycle has one."""
+        receipt = self.load_admission()["receipt"]
+        return receipt["resolution"]["method_inputs"].get("cycle")
+
+    def progress(self, *, wait: bool) -> str:
+        cycle = self.first_cycle()
+        if cycle is None:
+            raise ValueError("only a Spec Cycle Work has a feature order")
+        args = (f"{self.work_id}.r{self.revision}", self.directory.parent / "artifacts", cycle, self.root)
+        text = work_progress.wait(*args, limit=_ORDER_WAIT) if wait else work_progress.render(*args)
+        return text or f"C-{cycle}의 작업 순서는 아직 정해지지 않았습니다."
+
     async def start(self, client: Client, binding: config.RuntimeBinding, temporal: str, project: str) -> None:
+        cycle = self.first_cycle()
         try:
             handle = await client.start_workflow(
                 _WORKFLOW_TYPE, self.input, id=self.workflow_id, task_queue=config.project_task_queue(binding, project),
@@ -131,6 +146,10 @@ class _Work:
         print(shlex.join(["hc", "run", "--bg", "--outlive-parent", "--name", pane, "--cwd", str(self.root), "--",
                           temporal, "workflow", "result", "--address", binding.address, "--namespace", binding.namespace,
                           "--workflow-id", self.workflow_id, "--run-id", run_id, "--output", "json"]))
+        if cycle is not None:
+            print(shlex.join(["hc", "run", "--bg", "--name", order_pane_name(self.workflow_id), "--cwd", str(self.root), "--",
+                              sys.executable, "-m", "productforge.work", "progress", self.work_id,
+                              "--revision", str(self.revision), "--wait"]))
 
     def retained_run_id(self) -> str | None:
         if not os.path.lexists(self.started):
@@ -384,6 +403,9 @@ async def _experience_trigger(target: _Work, *, collect: bool = False, retained:
 
 async def _run(args: argparse.Namespace) -> None:
     target = _Work(args.work_id, args.revision)
+    if args.command == "progress":
+        print(target.progress(wait=args.wait))
+        return
     if args.command == "collect":
         try:
             if os.path.lexists(target.result_file):
@@ -422,6 +444,10 @@ def main(argv: list[str] | None = None) -> int:
         cmd = commands.add_parser(command)
         cmd.add_argument("work_id")
         cmd.add_argument("--revision", type=int, default=1)
+    cmd = commands.add_parser("progress", help="show a Spec Cycle's feature order and state to the owner")
+    cmd.add_argument("work_id")
+    cmd.add_argument("--revision", type=int, default=1)
+    cmd.add_argument("--wait", action="store_true", help="wait until the Manager has set the order")
     try:
         asyncio.run(_run(parser.parse_args(argv)))
     except RPCError as error:
