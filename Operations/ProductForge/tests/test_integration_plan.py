@@ -513,3 +513,37 @@ def test_result_validator_sees_the_parsed_result_before_the_schema(tmp_path):
         schemas.result_validator.reset(token)
     assert seen == [{"directions": "malformed"}]
     assert "Schema validation failed" in schemas.load_and_validate_result("integrated_review", path)[1]
+
+
+def test_neighbouring_features_join_the_references_only_while_they_fit():
+    """2027-01-01, C-25: six whole features over 1 MiB stopped the seventh before it wrote a word."""
+    from types import SimpleNamespace
+
+    from productforge.spec_cycle_method import _assignment_references
+
+    def sized(*sizes):
+        return {f"spec/기능/{n}-x/{n}-{part}.md": {"blob": str(n) * 40, "size": size}
+                for n in (1, 2, 3) for part, size in enumerate(sizes if n < 3 else sizes[:1])}
+
+    files = sized(*[100 * 1024] * 5)
+    selectors = [{"kind": "feature", "feature": f"f{n}"} for n in (1, 2)] + [{"kind": "spec", "path": "spec/기능/3-x/3-0.md"}, {"kind": "contract", "path": "rules"}]
+    inventory = {"rules.json": {"blob": "c" * 40, "size": 1024}}
+    plan = {"allocation": {"references": {"f4": selectors}}, "reference_inventory": files, "base_commit": "a" * 40,
+            "contract_inventory": inventory, "feature_dirs": {f"f{n}": f"기능/{n}-x" for n in (1, 2, 3)}}
+    pins = {"commit": "b" * 40, "items": [{"id": "rules", "path": "rules.json"}]}
+    segment = SimpleNamespace(data={"plan": plan}, results={"prepare": {}},
+                              run=SimpleNamespace(admitted={"context": {"method_inputs": {"contract_references": pins}}}))
+
+    def supplied():
+        found, _ = _assignment_references(segment, "f4")
+        assert {"spec/기능/3-x/3-0.md", "rules.json"} <= {row["path"] for row in found}  # what the work cites always comes
+        return {row["path"].split("/")[2] for row in found if row["path"].startswith("spec/")} - {"3-x"}
+
+    assert supplied() == {"1-x"}  # the second neighbour no longer fits
+    inventory["rules.json"]["size"] = 500 * 1024
+    assert supplied() == set()
+    inventory["rules.json"]["size"] = 1024
+    plan["reference_inventory"] = sized(1024)
+    assert supplied() == {"1-x", "2-x"}
+    plan["reference_inventory"] = sized(1024, 129 * 1024)  # one file above the writer's limit
+    assert supplied() == set()

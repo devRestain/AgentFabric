@@ -25,7 +25,7 @@ def _stages(graph_id: str, root: Path) -> dict[str, str]:
     if not path.is_file():
         return stages
     prefix = f"{graph_id}.feature."
-    with path.open(encoding="utf-8") as lines:
+    with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if prefix not in line:
                 continue

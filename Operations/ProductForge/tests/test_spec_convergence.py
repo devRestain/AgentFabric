@@ -843,23 +843,3 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
     assert review_data(run.review_prompts[3])["owner_can_supersede"] == ["I-1-1"]
     assert review_data(run.review_prompts["final"])["decided"] == {}
-
-
-def test_neighbouring_features_join_the_references_only_while_they_fit():
-    """2027-01-01, C-25: six whole features over 1 MiB stopped the seventh before it wrote a word."""
-    from types import SimpleNamespace
-
-    from productforge.spec_cycle_method import _assignment_references
-
-    half = 500 * 1024
-    files = {f"spec/기능/{n}-x/{n}-x.md": {"blob": str(n) * 40, "size": half} for n in (1, 2, 3)}
-    selectors = [{"kind": "feature", "feature": f"f{n}"} for n in (1, 2)] + [{"kind": "spec", "path": "spec/기능/3-x/3-x.md"}]
-    plan = {"allocation": {"references": {"f4": selectors}}, "reference_inventory": files, "base_commit": "a" * 40,
-            "feature_dirs": {f"f{n}": f"기능/{n}-x" for n in (1, 2, 3)}}
-    segment = SimpleNamespace(data={"plan": plan}, results={"prepare": {}},
-                              run=SimpleNamespace(admitted={"context": {"method_inputs": {}}}))
-    found, contracts = _assignment_references(segment, "f4")
-    assert [row["path"] for row in found] == ["spec/기능/3-x/3-x.md"] and contracts is None
-    for row in files.values():
-        row["size"] = 1024
-    assert len(_assignment_references(segment, "f4")[0]) == 3

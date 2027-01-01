@@ -45,6 +45,15 @@ class State:
         return {row[1]: (row[0], row[-1]) for row in rows[1:]}
 
 
+def test_a_line_cut_inside_a_korean_character_is_skipped(state):
+    state.put(f"{GRAPH}.plan.result", {})
+    state.put(f"{GRAPH}.order", ORDER)
+    state.stage((GRAPH, "search", "fix"))
+    with config.outbox_path(state.root).open("ab") as out:
+        out.write(f'{{"workflow_id": "{GRAPH}.feature.audit'.encode() + "가".encode()[:2])
+    assert state.states()["2 찾아보기"] == ("1", "고치는 중")
+
+
 @pytest.fixture
 def state(tmp_path):
     return State(tmp_path)
