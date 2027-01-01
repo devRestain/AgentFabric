@@ -50,7 +50,8 @@ Tell the owner that merging a change to a Core or OperationKit rule the specific
 stops the plan until a new Cycle and a new outline. Ask whether to proceed with that exact outline.
 Explain that details are planned on the synchronized head at each result's start and a criterion may move
 only to a later result, with the reason shown in `show`. Save the owner's affirmative
-words verbatim in `WORDS_FILE` (UTF-8, in State). Use the displayed `DIGEST`:
+words verbatim in `WORDS_FILE` (UTF-8, in State); an orchestrating agent's go-ahead (`SPEC.md` §3) begins with
+`에이전트 orchestrator: `. Use the displayed `DIGEST`:
 
 ```sh
 "$PY" -m productforge.build_plan authorize "$PROJECT" "$DIGEST" --words-file "$WORDS_FILE"
@@ -83,7 +84,7 @@ If detail planning stops, show the owner the proposed Works or moves you have an
 the unresolved findings or stop reason. If collection returned a `build_plan_digest`,
 read the matching `<hex>.detail.json` in `build-plans/<project>/` in State. Ask
 whether to leave it stopped or plan
-that result again, and what to fix. Save the owner's exact words in `WORDS_FILE`.
+that result again, and what to fix. Save the exact words in `WORDS_FILE`, an agent's with its prefix.
 Use the replacement command below without `--replan-result`. Planning is read-only:
 unknown planning effects do not block that replacement. It receives the previous
 proposal, findings and owner words; it does not rerun the lost planning pane.
@@ -92,8 +93,8 @@ If a code Work stops, show the owner what failed, the relevant planned paths or
 order, and which Works of this result have already completed. If none has completed,
 the owner can ask to redo the details for just this result and say what to change.
 Otherwise the owner can leave it stopped or retry the stopped Work with its existing
-details. Neither choice changes the outline or merged results. Save the owner's exact
-replacement instruction in `WORDS_FILE`. Unresolved code effects block both forms
+details. Neither choice changes the outline or merged results. Save the exact
+replacement instruction in `WORDS_FILE`, an agent's with its prefix. Unresolved code effects block both forms
 of replacement: report them and ask for a new plan.
 
 If the code Work left commits, the owner must also approve taking the work branch

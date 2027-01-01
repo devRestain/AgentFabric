@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from graphlib import CycleError, TopologicalSorter
-from itertools import combinations
 import json
 import re
 from typing import Literal, NamedTuple, NotRequired, TypedDict
@@ -135,15 +134,11 @@ class ResolvedReference(TypedDict):
     blob: str
 
 
-class ChainStep(NamedTuple):
+class WaveStep(NamedTuple):
     feature: str
-    predecessors: list[str]  # direct blockers only, in chain order
+    wave: int  # features of one wave run together, after every earlier wave
+    predecessors: list[str]  # blockers only, in run order
     references: list[ReferenceRequest]
-
-    @property
-    def after(self) -> str | None:
-        """Return the single ordered graph edge predecessor, not necessarily a blocker."""
-        return next((r["feature"] for r in reversed(self.references) if r["kind"] == "feature"), None)
 
 
 class RecordedPlan(TypedDict):
@@ -151,6 +146,7 @@ class RecordedPlan(TypedDict):
     deferred: list[RecordedDeferral]
     summary: str
     order: list[str]
+    waves: list[list[str]]  # the same order, grouped by what runs together
     predecessors: dict[str, list[str]]
     references: dict[str, list[ReferenceRequest]]
 
@@ -167,6 +163,7 @@ class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
     directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
+    notes: NotRequired[dict[str, list[dict]]]  # low items of features that have no other open item
     directive_features: NotRequired[dict[str, list[str]]]  # features that an item names itself
     story_features: NotRequired[dict[str, list[str]]]  # whom a story concerns; not an assignment
 
@@ -342,7 +339,7 @@ def cycle_inbox(cycle: int, pending: Sequence[InboxItem], outputs: Mapping[str, 
 
 def rejected_inbox(cycle: dict) -> list[dict]:
     reasons = {row["id"]: row["reason"] for row in cycle.get("inbox_rulings", ()) if not row["direction"]}
-    return [{"feature": row["feature"], "level": "detail", "severity": "medium", "requirement": "none",
+    return [{"feature": row["feature"], "level": "detail", "severity": "low", "requirement": "none",
              "text": f"{row['text']} — 통합 검토 답변: {reasons[row['id']]}"}
             for row in cycle.get("inbox", ()) if row["id"] in reasons]
 
@@ -503,9 +500,17 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
     opened = open_directions(records) if opened is None else opened
     linked = {direction["question_id"] for rec in records for direction in review_packet(rec).get("directions", [])
               if "question_id" in direction}
-    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
-            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
-                                           ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))}
+    own = feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
+                            ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))
+    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records), "own_items": own}
+
+
+def set_aside_notes(rework: ReworkItems) -> ReworkItems:
+    """Keep low findings from opening work by themselves; an assigned feature still receives them."""
+    due = {fid for row in rework["directions"].values() for fid in affected_features(row)}
+    notes = {fid: items for fid, items in rework["own_items"].items()
+             if fid not in due and all(item.get("severity") == "low" for item in items)}
+    return {**rework, "own_items": {fid: items for fid, items in rework["own_items"].items() if fid not in notes}, "notes": notes}
 
 
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
@@ -598,7 +603,7 @@ def _cyclic(links: Mapping[str, Iterable[str]]) -> bool:
     return False
 
 
-def derive_chains(
+def derive_waves(
     plan: Plan,
     directions: Mapping[str, Direction],
     features: Sequence[str],
@@ -606,106 +611,123 @@ def derive_chains(
     *,
     layout: spec_layout.SpecLayout | None = None,
     feature_dirs: Mapping[str, str] | None = None,
-) -> list[ChainStep]:
-    """Give graph composition ordered rows, direct blockers and reference selectors from a checked plan.
+) -> list[WaveStep]:
+    """Group a checked plan into waves that run one after another, with blockers and reference selectors.
 
-    Features run in parallel unless they share a direction or a reference, both use a name that no 기준
-    defines yet, or the Manager ordered them. Sharing an owner adjustment is not a reason to wait.
-
-    Earlier feature selectors use verified files on pass, otherwise base files;
-    exact spec paths with no earlier owner use the base. Contract paths are ids.
+    A feature waits only for text that changes in this Cycle: a direction's authority file that an assigned
+    direction edits in another feature, or a feature the Manager named in `after`. A name that no 기준 defines
+    yet waits for its definer, or keeps its users apart when there is none. Other citations do not wait;
+    the integrated review reads the merged result.
     """
     rows = {row["feature"]: row for row in plan["assignments"]}
     index = {fid: i for i, fid in enumerate(features)}
-    ordered = sorted(rows, key=index.__getitem__)
-    related: dict[str, set[str]] = {fid: set() for fid in rows}
     blocking: dict[str, set[str]] = {fid: set() for fid in rows}
-    users: dict[str, set[str]] = defaultdict(set)
+    after = {fid: set(row.get("after", [])) & rows.keys() - {fid} for fid, row in rows.items()}
+    apart: dict[str, set[str]] = {fid: set() for fid in rows}
     references: dict[str, set[tuple[str, str]]] = defaultdict(set)
     votes: Counter[str] = Counter()
 
-    def relate(a: str, b: str, links: dict[str, set[str]]) -> None:
-        if a != b and b in rows:
-            links[a].add(b)
-            links[b].add(a)
+    def owner_of(path: str) -> str | None:
+        return _feature_path(path, layout=layout, feature_dirs=feature_dirs)
 
-    for fid, assignment in rows.items():
-        for did in assignment["directions"]:
+    taken = {did for row in rows.values() for did in row["directions"]}
+    changing = {change["path"] for did in taken for change in directions[did]["changes"]}
+    votes.update(owner for did in taken if (owner := owner_of(directions[did]["authority"]["path"])) in rows)
+    for fid, row in rows.items():
+        for did in row["directions"]:
             direction = directions[did]
-            users[did].update(rows.keys() & set(affected_features(direction)))
             authority = direction["authority"]
             citations = [("contract" if authority["kind"] == "external" else "spec", authority["path"])]
             citations.extend(("contract" if re.fullmatch(FEATURE_ID, ref["path"]) else "spec", ref["path"])
                              for ref in direction["references"])
-            for kind, path in citations:
-                if path:
-                    references[fid].add((kind, path))
-                    if owner := _feature_path(path, layout=layout, feature_dirs=feature_dirs):
-                        relate(fid, owner, blocking)
-    for did, fids in users.items():
-        for a, b in combinations(fids, 2):
-            relate(a, b, blocking)
-        authority = directions[did]["authority"]
-        if authority["kind"] == "feature" and (owner := _feature_path(authority["path"], layout=layout, feature_dirs=feature_dirs)):
-            votes[owner] += 1
+            references[fid].update((kind, path) for kind, path in citations if path)
+            owner = owner_of(authority["path"])
+            if owner in rows and owner != fid and authority["path"] in changing:
+                blocking[fid].add(owner)
     definer = {name: fid for fid, row in rows.items() for name in row.get("defines", [])}
-    # These two only order features, so a later one sees the earlier result without being blocked by it.
     for name, uses in shared_names.items():
-        together = rows.keys() & {*uses, definer.get(name)}
-        for a, b in combinations(sorted(together), 2):
-            relate(a, b, related)
-        if len(together) > 1 and name in definer:
-            votes[definer[name]] += 1
-    for fid, row in rows.items():
-        for other in row.get("after", []):
-            relate(fid, other, related)
+        users = rows.keys() & uses.keys()
+        if first := definer.get(name):
+            votes[first] += bool(users - {first})
+            for fid in users - {first}:
+                after[fid].add(first)
+        else:
+            for fid in users:
+                apart[fid] |= users - {fid}
 
-    for fid, peers in blocking.items():
-        related[fid] |= peers
+    def waited_for(fid: str, done: Iterable[str]) -> set[str]:
+        seen: set[str] = set()
+        todo = [fid]
+        while todo:
+            new = (after[node := todo.pop()] | blocking[node]) - set(done) - seen
+            seen |= new
+            todo.extend(new)
+        return seen
 
-    result: list[ChainStep] = []
-    remaining = set(rows)
-    for start in ordered:
-        if start not in remaining:
-            continue
-        component = {start}
-        pending = [start]
-        while pending:
-            new = related[pending.pop()] - component
-            component.update(new)
-            pending.extend(new)
-        remaining.difference_update(component)
-        ranked = sorted(component, key=lambda f: (-votes[f], index[f]))
-        hints: dict[str, set[str]] = {fid: set() for fid in ranked}
-        # Drop the edge that would close a hint cycle, deterministically in feature-table order.
-        for fid in sorted(component, key=index.__getitem__):
-            for other in sorted(component.intersection(rows[fid].get("after", [])), key=index.__getitem__):
-                seen = set()
-                stack = [other]
-                while stack:
-                    node = stack.pop()
-                    if node not in seen:
-                        seen.add(node)
-                        stack.extend(hints[node])
-                if fid not in seen:
-                    hints[fid].add(other)
-        earlier: list[str] = []
-        while ranked:
-            fid = next(f for f in ranked if not hints[f].difference(earlier))
-            ranked.remove(fid)
-            refs: list[ReferenceRequest] = [{"kind": "feature", "feature": peer} for peer in earlier]
-            for kind, path in sorted(references[fid]):
-                owner = _feature_path(path, layout=layout, feature_dirs=feature_dirs)
-                refs.append({"kind": kind, "path": path, **({"feature": owner} if owner in earlier else {})})
-            result.append(ChainStep(fid, [peer for peer in earlier if peer in blocking[fid]], refs))
-            earlier.append(fid)
+    waves: dict[str, int] = {}
+    while len(waves) < len(rows):
+        left = sorted(rows.keys() - waves.keys(), key=lambda fid: (-votes[fid], index[fid]))
+        if not (free := [fid for fid in left if not (after[fid] | blocking[fid]) - waves.keys()]):
+            # Some features wait for each other. Only one of them may go early, never a feature that waits for them.
+            reach = {fid: waited_for(fid, waves.keys()) for fid in left}
+            circle = [fid for fid in left if all(fid in reach[peer] for peer in reach[fid])]
+            free = [min(circle, key=lambda fid: (len(after[fid] - waves.keys()), len(blocking[fid] - waves.keys())))]
+        fid = free[0]
+        waves[fid] = 1 + max((waves[peer] for peer in (after[fid] | blocking[fid] | apart[fid]) & waves.keys()), default=0)
+    order = sorted(rows, key=lambda fid: (waves[fid], -votes[fid], index[fid]))
+
+    result: list[WaveStep] = []
+    for fid in order:
+        earlier = [peer for peer in order if waves[peer] < waves[fid]]
+        refs: list[ReferenceRequest] = [{"kind": "feature", "feature": peer} for peer in earlier
+                                        if peer in after[fid] | blocking[fid] | apart[fid]]
+        for kind, path in sorted(references[fid]):
+            owner = owner_of(path)
+            refs.append({"kind": kind, "path": path, **({"feature": owner} if owner in earlier else {})})
+        result.append(WaveStep(fid, waves[fid], [peer for peer in earlier if peer in blocking[fid]], refs))
     return result
 
 
-def record_plan(plan: Plan, chains: Iterable[ChainStep], own_items: Mapping[str, list[dict]]) -> RecordedPlan:
+def feature_label(feature_dirs: Mapping[str, str], fid: str) -> str:
+    """The number and Korean name the owner knows, from the feature's folder name."""
+    return feature_dirs[fid].rsplit("/", 1)[-1].replace("-", " ") if fid in feature_dirs else fid
+
+
+def wave_groups(steps: Iterable[WaveStep]) -> list[list[str]]:
+    groups: dict[int, list[str]] = defaultdict(list)
+    for step in steps:
+        groups[step.wave].append(step.feature)
+    return [groups[wave] for wave in sorted(groups)]
+
+
+def wave_graph(groups: Sequence[Sequence[str]], source: str, sink: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return the extra (node, kind) rows and the links that run groups of nodes one after another.
+
+    Only a start or task node may fork, so a closed wave opens the next one through a task without a handler.
+    """
+    extra, links = [], []
+    for number, group in enumerate(groups, 1):
+        links.extend((source, node) for node in group)
+        if number == len(groups):
+            links.extend((node, sink) for node in group)
+        elif len(group) == 1:
+            [source] = group
+        else:
+            done = f"wave{number}.done"
+            extra.append((done, "join"))
+            links.extend((node, done) for node in group)
+            source = done
+            if len(groups[number]) > 1:
+                source = f"wave{number + 1}.open"
+                extra.append((source, "task"))
+                links.append((done, source))
+    return extra, links
+
+
+def record_plan(plan: Plan, waves: Iterable[WaveStep], own_items: Mapping[str, list[dict]]) -> RecordedPlan:
     """Build the C-record/State plan from checked Manager output and compose-time selectors."""
-    steps = list(chains)
-    return {**plan, "order": [row.feature for row in steps],
+    steps = list(waves)
+    return {**plan, "order": [row.feature for row in steps], "waves": wave_groups(steps),
             "predecessors": {row.feature: row.predecessors for row in steps},
             "references": {row.feature: row.references for row in steps},
             "deferred": [{**row, **({"findings": own_items[row["item"]]} if row["item"] in own_items else {})}

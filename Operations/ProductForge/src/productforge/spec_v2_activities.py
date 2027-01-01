@@ -1797,7 +1797,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 shared, feature = integration_plan.split_directions(
                     dispatchable, answered_questions=answered_questions, layout=layout,
                 )
-                rework["directions"] = feature
+                rework = integration_plan.set_aside_notes({**rework, "directions": feature})
                 if named := {item: fids for item, fids in directive_features.items() if item in rework["directives"]}:
                     rework["directive_features"] = named
                 if story_features:
@@ -2095,12 +2095,15 @@ async def merge_passed_features_activity(
             conflicts[fid] = conflicted_files
 
     head = await head_commit(wt)
+    current: dict[str, str] = {}
     stale = []
     if expected := {**params.prior_bases, **{fid: basis for fid, basis in bases.items() if basis}}:
         files, decisions = await asyncio.to_thread(spec_graph_inputs.committed, wt, project, head)
         graph = (await asyncio.to_thread(spec_graph_inputs.inputs, files, decisions, project, params.contract_references)).build()
-        stale = sorted(fid for fid, basis in expected.items() if basis != pass_basis(graph, fid))
-    return {"merged": merged, "conflicts": conflicts, "bases": bases, "commit": head, "stale_passes": stale}
+        current = {fid: pass_basis(graph, fid) for fid in expected}
+        stale = sorted(fid for fid, basis in expected.items() if basis != current[fid])
+    return {"merged": merged, "conflicts": conflicts, "bases": bases, "commit": head, "stale_passes": stale,
+            "merged_bases": {fid: current[fid] for fid in stale}}
 
 
 @activity.defn(name="v2_write_questions")

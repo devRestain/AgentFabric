@@ -27,9 +27,9 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         own_items[fid] = rows
     data = {
         "project": params.project, "cycle": params.cycle, "remaining_segments": params.remaining_segments,
-        "features": params.feature_summaries, "relation_groups": params.relation_groups,
+        "features": params.feature_summaries,
         "file_sizes_bytes": params.file_sizes, "answered_questions": params.answered_questions,
-        "rework": {**params.rework, "own_items": own_items},
+        "rework": {**{key: rows for key, rows in params.rework.items() if key != "notes"}, "own_items": own_items},
         "shared_names": params.shared_names, "feature_links": params.feature_links,
     }
     return (
@@ -47,9 +47,10 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "not listed as a user, and assign that feature in this round. An owner directive about who defines names comes first. Skip ordinary words and tool names.\n"
         "Give each feature one short outcome and keep the cited definition owner. "
         "A direction's owner answer takes precedence over its rule, and both override the goal. "
-        "Code runs features one after another when they share a direction, a reference or an undefined name; `relation_groups` "
-        "shows those groups if everything were assigned. Use `after` with `after_reason` only when a feature must read "
-        "text that another one changes in this round; `feature_links` shows who reads whom.\n"
+        "Code already lets the feature that edits a direction's authority file, or defines a shared name, go before the features that follow it; "
+        "features that use a listed name nobody defines run one after another, and all others run at the same time. Use `after` with `after_reason` only for a feature that cannot be written "
+        "without text that another one changes in this round and that no direction cites as its authority; every extra wait makes "
+        "the round longer. `feature_links` shows who reads whom.\n"
         "`directive_features` lists the features that an adjustment directive names: assign it to all of them and no other, or defer it. "
         "`story_features` says whom a story concerns; you still decide where each of its other directives goes.\n"
         "Never ask questions, add or change rules, or edit other files. Return only the plan JSON with a short "

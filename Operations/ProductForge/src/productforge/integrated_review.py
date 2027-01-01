@@ -473,6 +473,11 @@ async def run_integrated_review(
     def feature_packet(features):
         return next((i for i, packet in enumerate(bundles) if set(features) & set(packet.features)), 0)
 
+    # Which changed nodes a feature with an unconfirmed pass reads; empty when only a decision or a cited chapter changed.
+    words = {id for id, gnode in head.nodes.items() if gnode.path == spec_layout.TERMS_PATH}
+    rechecks = {fid: ({gnode.id for gnode in spec_graph.feature_dependencies(head, fid)} | words) & changed.keys()
+                for fid in params.rechecks}
+
     terms = await asyncio.to_thread(project_terms.read, worktree, project, params.terms_commit or params.commit)
 
     async def review_packet(i, packet):
@@ -530,6 +535,9 @@ async def run_integrated_review(
                                               if i == feature_packet([row["feature"]])])
             if not sliced and source:
                 data["source"] = {"snapshot": str(source_snapshot), "commit": source["commit"], "paths": source["paths"]}
+            if rows := {fid: sorted(ids & set(packet.ids)) for fid, ids in rechecks.items()
+                        if ids & set(packet.ids) or (not ids and i == feature_packet([fid]))}:
+                data["rechecks"] = rows
         if sliced:
             evidence_dir = cwd / "evidence"
             await asyncio.to_thread(source_pin.stage_slice_evidence, source, manifest, evidence_dir)
@@ -631,9 +639,10 @@ async def run_integrated_review(
                           "rejection": " ".join(error.validation_error.split())[:1000]}
         finally:
             schemas.result_validator.reset(hook)
-        if loop and (result["directions"] or any(row["status"] in ("partial", "unresolved") for row in result.get("previous", ()))
-                     or any(not row["direction"] for row in result.get("inbox_rulings", ()))):
+        if loop and (result["directions"] or any(row["status"] in ("partial", "unresolved") for row in result.get("previous", ()))):
             result["verdict"] = "fail"
+        elif not final and not result.get("stop_reason") and all(row["severity"] == "low" for row in result["findings"]):
+            result["verdict"] = "pass"  # notes alone leave nothing to repair, so a failure could never be resolved
         if loop or final:
             result = {**result, "findings": [{**row, "feature": row["feature"] if row["feature"] in features else ""}
                                              for row in result["findings"]]}

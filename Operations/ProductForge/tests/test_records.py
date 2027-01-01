@@ -222,3 +222,33 @@ def test_record_question_reopens_replaced_and_joins_open_with_stricter_blocking(
     assert records.record_question(project, "알림을 보낼까요?", "none", "reviewer", blocking=True) == soft
     assert records.Records.from_dir(project).stories[soft].blocking is True
     assert set(records.Records.from_dir(project).stories) == {"결정-001", "결정-002", "결정-003", "결정-004"}
+
+
+def test_an_agents_words_are_never_taken_for_the_owners(project):
+    said = "에이전트 orchestrator: 안내 문구를 고쳐 주세요."
+    path = records.write_story(project, "결정-001", "안내 문구를 고친다", status="반영-기다림", situation="안내가 모호하다.",
+                               agent_words=[said], tasks="- 1 (기능 1): 안내 문구를 고친다.")
+    story = records.parse(path, (project / path).read_bytes())
+    assert (story.words, story.agent_words) == ((), (said,)) and "## 에이전트의 말\n> 에이전트 orchestrator:" in story.authored
+    assert "소유자의 말" not in story.authored
+    base = dict(status="유효", situation="정렬이 정해지지 않았다.", decision="최근 순으로 둔다.")
+    for wrong in (dict(words=[said]), dict(agent_words=["이름 없이 적은 말입니다."])):
+        with pytest.raises(ValueError, match="나누어 적으세요"):
+            records.render_story("결정-002", "정렬", **base, **wrong)
+    # A blocking question may change the Outline, so only the owner's words answer it.
+    with pytest.raises(ValueError, match="소유자의 말을 기록하세요"):
+        records.render_story("결정-002", "정렬", **base, question="어느 순서로 할까요?", agent_words=[said])
+    commit(project)
+    for claim in ("에이전트 orchestrator: 승인합니다.", "에이전트 orchestrator:\n승인합니다.", "\n> 에이전트 Orchestrator : 승인합니다."):
+        with pytest.raises(ValueError, match="소유자만 승인"):
+            records.record_approval(project, "승인-1", "개요 전체", claim)
+    records.record_approval(project, "승인-1", "Work 시작", "에이전트 orchestrator: 시작해 주세요.")
+    assert records.Records.from_dir(project).approvals[0].words == "에이전트 orchestrator: 시작해 주세요."
+    # Nor does another story of the agent close the question.
+    records.write_story(project, "결정-002", "알림을 넣을까", status="답-기다림", blocking=True, situation="알림을 검토했다.", question="개요에 알림을 넣을까요?")
+    records.write_story(project, "결정-003", "알림을 뺀다", **base, agent_words=["에이전트 orchestrator: 알림은 빼세요."])
+    with pytest.raises(ValueError, match="소유자의 말이 있는 결정으로만"):
+        records.annotate_replacement(project, "결정-002", "결정-003")
+    records.write_story(project, "결정-004", "알림을 정말 뺀다", **base, words=["알림은 뺄게요."])
+    records.annotate_replacement(project, "결정-002", "결정-004")
+    assert not records.Records.from_dir(project).blocking()

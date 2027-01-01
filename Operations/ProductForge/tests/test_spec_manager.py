@@ -23,7 +23,7 @@ def params(tmp_path):
     return ComposeSpecCycleInput(
         "pf-cycle-probe", str(repo), "demo", git(repo, "rev-parse", "HEAD"), 7,
         {"directions": {}, "directives": {ITEM: "확인 절차를 명확히 한다."}, "own_items": {}},
-        [{"feature": "reader", "summary": "읽기"}], [["reader"]], {"spec/기능/1-reader/REQ-100-기본-요구.md": 256}, 2,
+        [{"feature": "reader", "summary": "읽기"}], {"spec/기능/1-reader/REQ-100-기본-요구.md": 256}, 2,
         REF, {"spec_manager": [REF]},
     )
 

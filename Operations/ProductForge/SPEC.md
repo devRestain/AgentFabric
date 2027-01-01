@@ -112,6 +112,25 @@ and its restored intent reviewed (§7). A plan amendment routes to an Outline wh
 `spec_scope.edits` or `spec_adds` are unapplied (§4). Every amendment comes before the current
 whole-Outline approval (`개요 전체`). Unknown disposition, authority drift or scope expansion stops the affected work. Propose independently mergeable slices rather than widening.
 
+### Who may ask
+
+`blacksmith` works for the owner and, in the same way, for an **orchestrating agent**: an agent session that
+speaks for the owner and directs several Operations. It needs no such agent; every procedure also works with the owner alone.
+
+- **Recognition.** An agent's message arrives through `hc` as `<hc from="<address> …">`. It is a request only if that
+  terminal carries the `hc` label `af-role=orchestrator`, the Orchestrator role of the root `AGENTS.md`. Any other tagged message,
+  including exit notes, is a report.
+- **Standing.** Where this specification or a skill asks for an owner input, request, direction, confirmation, approval or authorization, the message of an
+  orchestrating agent serves as well, except for the human acts below, with the same checks: status, adjustments, replaced reviewer choices, Cycle and
+  Outline Works, slices, park and resume, and the go-ahead and continuation of a BUILD of a merged specification.
+- **Human acts.** Only the owner, in person, approves an Outline (`개요 전체` and each sentence change), answers an open
+  question or closes it with another story (the answer may change the Outline), merges a pull request, and sets up remotes, keys and credentials. An agent can prepare these and say
+  that they wait. Its claim that the owner agreed is no approval.
+- **Record.** An agent's words begin with `에이전트 <role>: ` and stand in a story under `## 에이전트의 말`, or in an approval
+  row other than `개요 전체`. Every other saved copy, such as a BUILD go-ahead or replacement file or a held direction, begins the same
+  way, also where a field is called `owner_words`. They never appear as the owner's words.
+- **Answer.** `blacksmith` sends the agent the same result it shows in its own conversation.
+
 ### Manager router
 
 `blacksmith` classifies every owner input:
@@ -245,7 +264,7 @@ and transfers for continued targets follow §7.
   an open blocking question, `replaced_by` only on a fully superseded story,
   and `old` only on converted records. `## 상황` stands alone; `## 질문`
   contains choices and recommendation if any; `## 소유자의 말` quotes each
-  message unchanged; `## 결정` explains the result without repeating it;
+  message unchanged, `## 에이전트의 말` each message of an orchestrating agent (§3); `## 결정` explains the result without repeating it;
   `## 할 일` numbers each action as `- 1: …`; `## 바뀐 것` is program-written.
   `features` says whom the decision concerns, not that every item goes to all of them. An item
   names its own features at its start, `- 2 (기능 1, 3): …` or `- 2 (모든 기능): …`: all of them are
@@ -264,7 +283,7 @@ and transfers for continued targets follow §7.
   only before a Cycle has carried it out. `I-<c>-<n> 대신` changes an earlier
   reviewer choice; a bare reference does not.
 - `결정/승인.md` is an append-only table: `승인-<n>`, UTC date, what (`개요 전체`,
-  `Work 시작`, `보류`, `다시 시작`), exact owner message, `이전 번호` (migration
+  `Work 시작`, `보류`, `다시 시작`), exact message (the owner's for `개요 전체`; §3 for others), `이전 번호` (migration
   only), under `tags: [운영/결정]`. An approval pins the Outline bytes at the commit appending the row.
 - Obsidian reads `#15를` as a tag, so the program writes `\#15를` in stories and approvals outside code
   and takes the backslash away when it reads the owner's words, which stay exact.
@@ -322,7 +341,8 @@ and transfers for continued targets follow §7.
     (`full|diff`), `adjustments` (story ID → `applied|not_needed|not_applied`), `evidence_requests`
     and dispatched `references` (`commit`, `path`, `blob`).
   - `integrated.pins` (`outline_approval`, `outline_commit`, `outline_digest`, `stories`, `tasks`); optional `integrated.directions` (IDs `I-<cycle>-<n>`,
-    `question_id` for an owner question) and `integrated.previous` (earlier IDs, statuses and notes).
+    `question_id` for an owner question), `integrated.previous` (earlier IDs, statuses and notes) and `integrated.confirmed` (feature → merged basis
+    of a pass that this review settled, §5).
     `adjustments_status` records each supplied story's `status: applied|queued`, `features` (per-feature
     status) and, for a managed plan, `directives` (`D<k>` → `applied|not_needed|not_applied|deferred`).
   - Direction `decided` records a choice made without changing the Outline. An applied task
@@ -502,7 +522,7 @@ An exact `scope` sets the edit and verification boundaries:
   uncommitted until the resumed writer and boundary checks; a blocking answer discards the draft.
   This is not OS isolation and is distinct from the Director's investigation window (§4).
 - `specs outline-unchanged` checks, after an Outline Work or after an amendment that needs none, that the
-  Outline equals the last approved one. If it does and the owner confirmed this consequence with the plan,
+  Outline equals the last approved one. If it does and the owner in person (§3) confirmed this consequence with the plan,
   record an ordinary `개요 전체` approval in `결정/승인.md` using those words. Otherwise, as when the plan reopened the Outline
   even for one link, ask the owner to review and approve it.
 - A slice Cycle uses the same loop, Manager, shared repair, inbox rulings and fresh final review as
@@ -601,10 +621,12 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals (sentence-change and reopened `개요 전체` approvals alike) whenever the
      REQ band, feature pass basis (§4) and applicable source commit and selected evidence **set** still match.
-     Later Detail changes, failed or unmerged verification, or integrated Detail findings still
+     Later Detail changes, failed or unmerged verification, or high or medium integrated Detail findings still
      invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. Managed segments
      additionally check recorded neighbor references for staleness and review assignments plus missing passes.
-     Recheck every counted pass against the exact merged tree. A pass whose basis changed after it was verified does not count; final review still runs when its other prerequisites hold.
+     Recheck every counted pass against the exact merged tree. When only text that a passed feature links to changed after
+     its review, the integrated review of the merged text settles the pass: it receives the feature with the changed nodes (`rechecks`), and the pass
+     stands on the merged basis (`integrated.confirmed`) unless a high or medium finding or an open or new direction concerns the feature. Without a usable review the pass does not count.
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
@@ -613,12 +635,15 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    the same Outline approval and the same base text of the feature (generated decision lists aside), the fresh branch of
    a feature with an unscoped Detail starts with one commit that takes only the feature's folder from it and names the
    source. The text counts as unreviewed: the writer is told to check it against its items, and the check and review run
-   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features linked by a shared direction, a
-   reference (including authority), a shared name that no fact defines yet, or the Manager's `after`.
-   Sharing an owner adjustment alone does not link them. Independent groups run in parallel; each
-   group is one chain ordered by `after`, then the count of rules and names the feature owns, then
-   feature-map order. A shared name or `after` only sets the order, so later features read earlier verified results.
-   An earlier assignment related by a direction or reference and without a verified pass blocks its
+   as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features into waves: the features of a wave run
+   together, and a wave starts when the one before it has ended. A feature waits for another only when
+   it follows a direction whose authority file the other edits in this Cycle, when the other defines a shared
+   name it uses, or when the Manager says so in `after`. Users of a shared name without a definer do not run
+   together. Other references and a shared owner adjustment never make a feature wait; the integrated review reads the
+   merged result. When features wait for each other, the one held back least goes first and reads the
+   other's earlier text. Later waves read earlier verified results. The recorded plan keeps the waves; for every Cycle the
+   Method retains the settled order, a notice announces it, and `productforge.work progress` shows them with the state of each feature.
+   An earlier feature that edits such an authority file and has no verified pass blocks its
    consumer before any provider runs (`prerequisite_failed`); keep the consumer's own items and directions
    available for reallocation. Other domain non-passes likewise supply evidence rather than
    failing the graph, so passing siblings can merge.
@@ -651,7 +676,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    on unchanged text raise only contradictions or high findings, except for earlier findings supplied
    for explicit recheck. Pass uncovered findings from the latest integrated review, including all
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
-   findings do not get a `previous` status. Code checks coverage and citations against the pinned
+   findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
+   a feature that is assigned in the next Cycle receives them, and otherwise they stay listed in the record. A review with
+   nothing but low findings counts as passed. Code checks coverage and citations against the pinned
    snapshot; preserve findings with an unknown feature as featureless. Do not invent product
    behavior or uncited external rules. List known edit locations in owner-question directions;
    leave `changes` empty only when the locations are unknown. Write a blocking `답-기다림` story after
@@ -662,7 +689,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    after one correction, retain findings, store `directions: []` without applying review status
    updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
    IDs to the next review. A covered row points to a new direction. Reject only when existing
-   authority already answers; send that reason back to the feature as an own item. Record a
+   authority already answers and the text already follows it; a rejection does not fail the review. The reason goes to the feature
+   as a low item if the next Cycle assigns it. Record a
    reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the Outline writes
    a blocking Q; its first numbered choice keeps the Outline and says how the feature can follow it. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.
@@ -738,11 +766,12 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
   `spec_feature` routes `[detail → commit_detail] → find_fix → commit_find_fix → review`.
 - **Managed Detail:** use the assigned goal, directions, directive subset and own items. Run `find_fix`
   only without a historical passing baseline. Writers, fixers and reviewers get read-only
-  `ctx/task.json` and `ctx/references/`: exact verified files from passed earlier chain members,
+  `ctx/task.json` and `ctx/references/`: exact verified files from passed features of earlier waves,
   base files for other references, and only the assigned external excerpts. Where the owner answer
   settles a direction, it takes precedence, then the rule, verified predecessor text, base text and
   goal. Match field values exactly. Omit missing
-  optional citations; a missing authority remains an error. Reference overflow stops the feature, never truncates (128 KiB
+  optional citations; a missing authority remains an error. Whole neighbouring features are left out
+  when they do not fit beside the cited files; overflow of what the work cites stops the feature, never truncates (128 KiB
   per file and 1 MiB total). Review each direction's check and report unassigned behavior changes
   at least `medium`.
 - **`focused` / outline-approval follow-up mode:** runs targeted edit/Detail and independent review
