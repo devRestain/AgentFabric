@@ -664,7 +664,7 @@ async def test_admitted_cycle_persists_collectable_work_and_keeps_feature_branch
             from stub_spec_review import final_pass
 
             return final_pass(params.digest, base_commit=params.base_commit)
-        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "low",
+        findings = ([{"feature": "f1", "requirement": "REQ-1", "level": "detail", "severity": "medium",
                       "text": "검증 기준을 보완합니다."}] if needs_continuation and params.cycle == 1 else [])
         return {"digest": params.digest, "verdict": "fail" if findings else "pass", "pins": params.pins,
                 "findings": findings, "summary": "검토 완료", "directions": [], "previous": []}

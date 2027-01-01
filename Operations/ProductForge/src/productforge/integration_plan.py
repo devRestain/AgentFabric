@@ -163,6 +163,7 @@ class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
     directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
+    notes: NotRequired[dict[str, list[dict]]]  # low items of features that have no other open item
     directive_features: NotRequired[dict[str, list[str]]]  # features that an item names itself
     story_features: NotRequired[dict[str, list[str]]]  # whom a story concerns; not an assignment
 
@@ -338,7 +339,7 @@ def cycle_inbox(cycle: int, pending: Sequence[InboxItem], outputs: Mapping[str, 
 
 def rejected_inbox(cycle: dict) -> list[dict]:
     reasons = {row["id"]: row["reason"] for row in cycle.get("inbox_rulings", ()) if not row["direction"]}
-    return [{"feature": row["feature"], "level": "detail", "severity": "medium", "requirement": "none",
+    return [{"feature": row["feature"], "level": "detail", "severity": "low", "requirement": "none",
              "text": f"{row['text']} — 통합 검토 답변: {reasons[row['id']]}"}
             for row in cycle.get("inbox", ()) if row["id"] in reasons]
 
@@ -499,9 +500,17 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
     opened = open_directions(records) if opened is None else opened
     linked = {direction["question_id"] for rec in records for direction in review_packet(rec).get("directions", [])
               if "question_id" in direction}
-    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
-            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
-                                           ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))}
+    own = feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
+                            ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))
+    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records), "own_items": own}
+
+
+def set_aside_notes(rework: ReworkItems) -> ReworkItems:
+    """Keep low findings from opening work by themselves; an assigned feature still receives them."""
+    due = {fid for row in rework["directions"].values() for fid in affected_features(row)}
+    notes = {fid: items for fid, items in rework["own_items"].items()
+             if fid not in due and all(item.get("severity") == "low" for item in items)}
+    return {**rework, "own_items": {fid: items for fid, items in rework["own_items"].items() if fid not in notes}, "notes": notes}
 
 
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,

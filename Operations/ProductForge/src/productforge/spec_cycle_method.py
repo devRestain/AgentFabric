@@ -243,7 +243,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     task = {}
     if row := plan.get("managed_assignments", {}).get(fid):
         rework = plan["rework"]
-        own = rework["own_items"].get(fid, [])
+        own = rework["own_items"].get(fid) or rework.get("notes", {}).get(fid, [])
         blocked = [peer for peer in plan["allocation"]["predecessors"][fid]
                    if not _verified_pass(segment.results[f"feature.{peer}"])]
         references, contracts = ([], None) if blocked else _assignment_references(segment, fid)
@@ -352,14 +352,9 @@ async def _merge_settled(segment, _nid, _eid, result, success):
     _require_success("merge", success)
     segment.run.head = result["commit"]
     features = segment.data["features"]
-    stale = set(result.get("stale_passes", ()))
+    # A pass whose linked text changed in the merge waits for the integrated review, which reads the merged text.
     for fid, basis in result["bases"].items():
-        if fid in stale:
-            features[fid]["result"] = "budget_exhausted"
-            features[fid]["findings"].append({"severity": "high", "requirement": fid,
-                                              "text": "병합 뒤 검증 근거가 바뀌어 다시 확인해야 합니다."})
-        else:
-            features[fid]["basis"] = basis
+        features[fid]["basis"] = basis
     for fid, paths in result["conflicts"].items():
         row = features[fid]
         row["result"] = "conflict"
@@ -449,7 +444,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
     plan["managed_rework"] = True
     allocation = None
     waves = None
-    if not plan.get("bootstrap") and any(plan["rework"].values()):
+    if not plan.get("bootstrap") and any(plan["rework"][key] for key in ("directions", "directives", "own_items")):
         executor = run.definition["method_manager_executor_id"]
         role = run.definition["method_manager_role"]
         run.require_profile_budget()
@@ -748,7 +743,8 @@ class CycleMethod:
              "raised_by": q.get("raised_by") or "productforge"} for out in outputs.values() for q in out["questions"]
         ])
         written = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=questions), "questions") if questions else {}
-        reused = set(plan["valid_passed_features"]) - set(merge.get("stale_passes", ()))
+        rechecks = {fid for fid in merge["stale_passes"] if fid not in features or features[fid]["result"] == "pass"}
+        reused = set(plan["valid_passed_features"])
         effective = {fid: features[fid]["result"] if fid in features else ("pass" if fid in reused else "not_run")
                      for fid in plan["all_features"]}
         proposals = [] if inbox_mode else list(dict.fromkeys(p for out in outputs.values() for p in out["outline_proposals"]))
@@ -835,7 +831,7 @@ class CycleMethod:
             summary = "필수 기능 통과가 부족하거나 중단 사유가 있어 통합 검토를 생략했습니다."
         else:
             review = await call_reviewer(dict(
-                feature_summary=features, merged=merged, scope=plan["scope"], inbox=inbox,
+                **({"rechecks": sorted(rechecks)} if rechecks else {}), feature_summary=features, merged=merged, scope=plan["scope"], inbox=inbox,
                 assessment_context={"work_id": run.spec["work_id"], "work_spec_digest": run.spec["spec_digest"],
                                     "acceptance_criteria": run.spec["acceptance_criteria"],
                                     "checkpoint_digest": checkpoint["checkpoint_digest"], "snapshot": snapshot_ref},
@@ -862,6 +858,20 @@ class CycleMethod:
                     row["needs_owner"] and row.get("question_id") not in plan["answered_questions"]
                     for did, row in plan["open_directions"].items() if did in open_ids
                 )
+        # Silence on a named feature confirms its pass; a blocking finding or an open direction keeps it unconfirmed.
+        named = {row["feature"] for row in integrated["findings"] if row["severity"] != "low"}
+        for row in [*(plan["open_directions"][did] for did in open_ids), *integrated.get("directions", ())]:
+            named.update(affected_features(row, integrated["findings"]))
+        for fid in sorted(rechecks):
+            if not (skipped or invalid or fid in named):
+                integrated.setdefault("confirmed", {})[fid] = merge["merged_bases"][fid]
+                continue
+            effective[fid] = "budget_exhausted"
+            if fid in features:
+                stale = {"severity": "high", "requirement": fid, "text": "병합 뒤 검증 근거가 바뀌어 다시 확인해야 합니다."}
+                features[fid].update(result="budget_exhausted", findings=[*features[fid]["findings"], stale])
+                feature_findings.append(stale)
+                high += 1
         rulings = None
         if inbox and not invalid:
             rulings = [{**row, "direction": direction_id(cycle, row["direction"]) if row["direction"] else ""}

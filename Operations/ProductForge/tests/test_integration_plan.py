@@ -10,7 +10,7 @@ from productforge import config, registry, schemas, specs, work_records as recor
 from productforge.integration_plan import (
     adjustment_completed, carry_deferred_own_items, derive_waves, direction_id, directive_progress,
     earlier_review_findings, feature_own_items, is_bootstrap, obsolete_directions, applied_replacements, open_adjust_directives, replaced_choices, open_directions,
-    open_rework_items, record_plan, validate_plan, WaveStep, wave_graph, wave_groups,
+    open_rework_items, record_plan, set_aside_notes, validate_plan, WaveStep, wave_graph, wave_groups,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
 from productforge.spec_cycle_method import CAPABILITIES as CYCLE_CAPABILITIES
@@ -547,3 +547,17 @@ def test_neighbouring_features_join_the_references_only_while_they_fit():
     assert supplied() == {"1-x", "2-x"}
     plan["reference_inventory"] = sized(1024, 129 * 1024)  # one file above the writer's limit
     assert supplied() == set()
+
+
+def test_low_notes_open_no_work_but_travel_with_it():
+    def note(fid, severity):
+        return {"feature": fid, "level": "detail", "severity": severity, "requirement": "none", "text": f"{fid} {severity}"}
+
+    d = direction("bravo", authority="bravo")
+    found = [note("alpha", "low"), note("bravo", "low"), note("charlie", "low"), note("charlie", "medium")]
+    opened = {d["id"]: {**d, "affected_features": ["bravo"]}}
+    rework = set_aside_notes(open_rework_items([], [], ["alpha", "bravo", "charlie"], found, opened=opened))
+    assert rework["own_items"] == {"bravo": [found[1]], "charlie": found[2:]} and rework["notes"] == {"alpha": [found[0]]}
+    # A direction that is not dispatched leaves only the note, which the Manager need not assign or defer.
+    rework = set_aside_notes({**open_rework_items([], [], ["bravo"], found, opened=opened), "directions": {}})
+    assert rework["own_items"] == {} and validate_plan(plan(), rework, ["bravo"]) == []

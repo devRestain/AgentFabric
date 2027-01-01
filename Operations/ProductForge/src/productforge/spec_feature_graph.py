@@ -285,6 +285,7 @@ class IntegratedReviewActivityInput:
     owner_can_supersede: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     goals: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     inbox: list[InboxItem] = field(default_factory=list, metadata={"omit_empty": True})
+    rechecks: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     contract_references: ContractReferences | None = field(default=None, metadata={"omit_empty": True})
     base_commit: str = field(default="", metadata={"omit_empty": True})
     base_contract_commit: str = field(default="", metadata={"omit_empty": True})

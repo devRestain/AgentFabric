@@ -29,7 +29,7 @@ def _prompt(params: ComposeSpecCycleInput) -> str:
         "project": params.project, "cycle": params.cycle, "remaining_segments": params.remaining_segments,
         "features": params.feature_summaries,
         "file_sizes_bytes": params.file_sizes, "answered_questions": params.answered_questions,
-        "rework": {**params.rework, "own_items": own_items},
+        "rework": {**{key: rows for key, rows in params.rework.items() if key != "notes"}, "own_items": own_items},
         "shared_names": params.shared_names, "feature_links": params.feature_links,
     }
     return (

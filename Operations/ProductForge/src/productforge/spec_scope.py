@@ -73,8 +73,11 @@ def summarize_prior_cycles(all_features: Sequence[str], cycles: Iterable[dict], 
                                "verified_commit": state.get("verified_commit", "")}
             else:
                 passes.pop(fid, None)
+        for fid, basis in rec["integrated"].get("confirmed", {}).items():
+            if fid in passes:
+                passes[fid] = {**passes[fid], "basis": basis}
         for finding in review_packet(rec)["findings"]:
-            if finding["level"] == "detail":
+            if finding["level"] == "detail" and finding["severity"] != "low":
                 passes.pop(finding["feature"], None)
 
     integrated_cycles = [rec for rec in prior if rec["integrated"]["verdict"] != "skipped"]
@@ -206,8 +209,11 @@ def replay_historical_passes(all_features: Sequence[str], cycles: Iterable[dict]
                 merged_baselines[fid] = entry
             else:
                 valid_candidates.pop(fid, None)
+        for fid, basis in rec["integrated"].get("confirmed", {}).items():
+            if fid in valid_candidates:
+                valid_candidates[fid] = {**valid_candidates[fid], "basis": basis}
         for finding in review_packet(rec)["findings"]:
-            if finding["level"] == "detail":
+            if finding["level"] == "detail" and finding["severity"] != "low":
                 valid_candidates.pop(finding["feature"], None)
     return {
         "valid_candidates": {fid: valid_candidates[fid] for fid in all_features if fid in valid_candidates},
