@@ -141,7 +141,7 @@ def test_invalid_inbox_stays_pending_and_rejection_goes_to_feature():
         {"id": inbox[0]["id"], "direction": "", "reason": "승인한 방식을 사용합니다."}]}
     assert not pending_inbox([{"cycle": 1, "inbox": inbox}, ruled])
     [item] = rejected_inbox(ruled)
-    assert item["feature"] == "alpha" and "승인한 방식을 사용합니다." in item["text"]
+    assert item["severity"] == "low" and item["feature"] == "alpha" and "승인한 방식을 사용합니다." in item["text"]
 
 
 def test_first_failed_final_waives_only_charge_not_adjust_attempt_and_slice_key():

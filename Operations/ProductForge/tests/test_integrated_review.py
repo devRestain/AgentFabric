@@ -301,6 +301,17 @@ async def test_integrated_review_rules_once_on_each_feature_inbox_entry(review, 
     assert result["inbox_rulings"] == good["inbox_rulings"] and result["directions"] == good["directions"]
 
 
+@pytest.mark.asyncio
+async def test_a_proposal_that_needs_no_change_does_not_fail_the_review(review, fake_hc_cls):
+    _, _, params, good = review
+    params.inbox = [{"id": "C7-inbox-1", "feature": "release-review", "kind": "outline_proposal", "text": "링크를 더할까요?"}]
+    done = {**good, "verdict": "pass", "directions": [],
+            "findings": [{**row, "severity": "low"} for row in good["findings"]],
+            "inbox_rulings": [{"id": "C7-inbox-1", "direction": 0, "reason": "이미 링크되어 있어 더 고칠 것이 없습니다."}]}
+    _, run = _run(review, fake_hc_cls, done)
+    assert (await run)["verdict"] == "pass"
+
+
 @pytest.mark.parametrize(("variant", "finding_count"), [("B", 27), ("C", 24), ("D", 27)])
 def test_normalized_experiment_packets(variant, finding_count):
     recorded = json.loads((FIXTURES / f"{variant}-directions.json").read_bytes())

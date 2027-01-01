@@ -1076,7 +1076,10 @@ def _validate_cycle(record: object) -> dict:
         _validate_feature_extensions(feature, where)
     _strings(record["merged"], "merged", _FEATURE_ID)
     integrated = _mapping(record["integrated"], ("verdict", "digest", "findings"), "integrated",
-                          optional=("pins", "directions", "previous", "preservation"))
+                          optional=("pins", "directions", "previous", "preservation", "confirmed"))
+    for fid, basis in _keyed(integrated.get("confirmed", {}), "integrated.confirmed", _FEATURE_ID).items():
+        _digest_or_empty(basis, f"integrated.confirmed.{fid}")
+
     _require(integrated["verdict"] in INTEGRATED_VERDICTS,
              f"integrated.verdict must be one of {', '.join(INTEGRATED_VERDICTS)}")
     _digest_or_empty(integrated["digest"], "integrated.digest")

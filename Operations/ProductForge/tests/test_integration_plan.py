@@ -547,3 +547,13 @@ def test_neighbouring_features_join_the_references_only_while_they_fit():
     assert supplied() == {"1-x", "2-x"}
     plan["reference_inventory"] = sized(1024, 129 * 1024)  # one file above the writer's limit
     assert supplied() == set()
+
+
+def test_low_notes_open_no_work_but_travel_with_it():
+    def note(fid, severity):
+        return {"feature": fid, "level": "detail", "severity": severity, "requirement": "none", "text": f"{fid} {severity}"}
+
+    d = direction("bravo", authority="bravo")
+    found = [note("alpha", "low"), note("bravo", "low"), note("charlie", "low"), note("charlie", "medium")]
+    own = open_rework_items([], [], ["alpha", "bravo", "charlie"], found, opened={d["id"]: {**d, "affected_features": ["bravo"]}})["own_items"]
+    assert own == {"bravo": [found[1]], "charlie": found[2:]}

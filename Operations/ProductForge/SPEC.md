@@ -322,7 +322,8 @@ and transfers for continued targets follow §7.
     (`full|diff`), `adjustments` (story ID → `applied|not_needed|not_applied`), `evidence_requests`
     and dispatched `references` (`commit`, `path`, `blob`).
   - `integrated.pins` (`outline_approval`, `outline_commit`, `outline_digest`, `stories`, `tasks`); optional `integrated.directions` (IDs `I-<cycle>-<n>`,
-    `question_id` for an owner question) and `integrated.previous` (earlier IDs, statuses and notes).
+    `question_id` for an owner question), `integrated.previous` (earlier IDs, statuses and notes) and `integrated.confirmed` (feature → merged basis
+    of a pass that this review settled, §5).
     `adjustments_status` records each supplied story's `status: applied|queued`, `features` (per-feature
     status) and, for a managed plan, `directives` (`D<k>` → `applied|not_needed|not_applied|deferred`).
   - Direction `decided` records a choice made without changing the Outline. An applied task
@@ -604,7 +605,9 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      Later Detail changes, failed or unmerged verification, or integrated Detail findings still
      invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. Managed segments
      additionally check recorded neighbor references for staleness and review assignments plus missing passes.
-     Recheck every counted pass against the exact merged tree. A pass whose basis changed after it was verified does not count; final review still runs when its other prerequisites hold.
+     Recheck every counted pass against the exact merged tree. When only text that a passed feature links to changed after
+     its review, the integrated review of the merged text settles the pass: it receives the feature with the changed nodes (`rechecks`), and the pass
+     stands on the merged basis (`integrated.confirmed`) unless a high or medium finding or an open or new direction concerns the feature. Without a usable review the pass does not count.
 3. **Composite features:** each assigned feature node invokes one internal `SpecFeatureWorkflow`
    through the composite handler. The interpreter admits no more than **4** concurrent branches
    (independent of provider slots, §8). Activities create task worktrees serially, and move a
@@ -654,7 +657,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    on unchanged text raise only contradictions or high findings, except for earlier findings supplied
    for explicit recheck. Pass uncovered findings from the latest integrated review, including all
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
-   findings do not get a `previous` status. Code checks coverage and citations against the pinned
+   findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
+   they go along when their feature has a direction or a higher item, and otherwise stay listed in the record. Code checks coverage and citations against the pinned
    snapshot; preserve findings with an unknown feature as featureless. Do not invent product
    behavior or uncited external rules. List known edit locations in owner-question directions;
    leave `changes` empty only when the locations are unknown. Write a blocking `답-기다림` story after
@@ -665,7 +669,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    after one correction, retain findings, store `directions: []` without applying review status
    updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
    IDs to the next review. A covered row points to a new direction. Reject only when existing
-   authority already answers; send that reason back to the feature as an own item. Record a
+   authority already answers and the text already follows it; a rejection does not fail the review. The reason goes to the feature
+   as a low item the next time it is assigned. Record a
    reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the Outline writes
    a blocking Q; its first numbered choice keeps the Outline and says how the feature can follow it. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.

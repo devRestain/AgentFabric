@@ -338,7 +338,7 @@ def cycle_inbox(cycle: int, pending: Sequence[InboxItem], outputs: Mapping[str, 
 
 def rejected_inbox(cycle: dict) -> list[dict]:
     reasons = {row["id"]: row["reason"] for row in cycle.get("inbox_rulings", ()) if not row["direction"]}
-    return [{"feature": row["feature"], "level": "detail", "severity": "medium", "requirement": "none",
+    return [{"feature": row["feature"], "level": "detail", "severity": "low", "requirement": "none",
              "text": f"{row['text']} — 통합 검토 답변: {reasons[row['id']]}"}
             for row in cycle.get("inbox", ()) if row["id"] in reasons]
 
@@ -499,9 +499,13 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
     opened = open_directions(records) if opened is None else opened
     linked = {direction["question_id"] for rec in records for direction in review_packet(rec).get("directions", [])
               if "question_id" in direction}
+    own = feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
+                            ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))
+    due = {fid for row in opened.values() for fid in affected_features(row)}
+    # A low finding is a note: it travels with other work on its feature and never opens work by itself.
     return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
-            "own_items": feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
-                                           ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))}
+            "own_items": {fid: items for fid, items in own.items()
+                          if fid in due or any(item.get("severity") != "low" for item in items)}}
 
 
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,

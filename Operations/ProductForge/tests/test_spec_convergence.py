@@ -521,6 +521,46 @@ async def test_an_answered_outline_direction_with_work_left_does_not_stop_for_th
     assert result["outcome"] == "complete" and len(run.cycles()) == 3
 
 
+@pytest.mark.parametrize("fits", [True, False])
+async def test_the_integrated_review_settles_a_pass_whose_linked_text_changed(example, monkeypatch, fake_hc_cls, temporal_env, fits):
+    """2027-01-01, C-26 and C-27: only low notes were left, yet every small edit made its neighbours unverified again."""
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, f"recheck-{fits}")
+    rule = "spec/기능/1-alpha/기준/기준-1-09-한도.md"
+    put(run.directory, rule, rule_doc("기준-1-09", "한도", "한도는 열 개입니다."))
+    for name, link in (("1-alpha/1-alpha.md", "기준/기준-1-09-한도.md"),
+                       ("2-bravo/REQ-200-기본-요구.md", "../1-alpha/기준/기준-1-09-한도.md")):
+        path = run.directory / "spec/기능" / name
+        path.write_text(path.read_text() + f"\n- [기준-1-09: 한도]({link})\n")
+    commit(run.checkout, "demo/spec")
+
+    def feature(_wf, fid, node, cwd, _task):
+        if fid == "alpha" and node == "detail":
+            path = cwd / "work/기준/기준-1-09-한도.md"
+            path.write_text(path.read_text().replace("열 개", "스무 개"))
+
+    run.feature = feature
+    note = finding("charlie", "참고 사항입니다.", "low")
+    bravo = "spec/기능/2-bravo/REQ-200-기본-요구.md"
+    run.reviews[1] = lambda: ({**review(), "findings": [note]} if fits else review(
+        [finding("bravo", "한도가 아직 열 개라고 읽힙니다.")], [row(1, "bravo", bravo, authority=rule)]))
+    run.allocations[2] = lambda _: allocation(("bravo", ["I-1-1"]))
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", "resolved")])
+    result = await run.execute(1)
+    first = run.cycles()[0]
+    assert json.loads(run.review_prompts[1].split("```json\n")[1].split("\n```")[0])["rechecks"] == {"bravo": ["기준-1-09"]}
+    assert result["outcome"] == "complete", first["gate"]
+    if fits:
+        assert len(run.cycles()) == 1 and first["integrated"]["findings"] == [note]
+        assert first["features"]["bravo"]["result"] == "pass" and first["integrated"]["confirmed"].keys() == {"bravo"}
+        passes = spec_scope.summarize_prior_cycles(["alpha", "bravo", "charlie"], run.cycles(), current_cycle=2)["prior_pass_records"]
+        assert passes.keys() == {"alpha", "bravo", "charlie"}  # a low note does not undo a pass
+        assert passes["bravo"]["basis"] == first["integrated"]["confirmed"]["bravo"] != first["features"]["bravo"]["basis"]
+    else:
+        assert "confirmed" not in first["integrated"] and first["features"]["bravo"]["result"] == "budget_exhausted"
+        assert "다시 확인" in first["features"]["bravo"]["findings"][-1]["text"]
+        assert len(run.cycles()) == 2
+
+
 async def test_deleted_direction_path_keeps_finding_for_allocation_and_review(example, monkeypatch, fake_hc_cls, temporal_env):
     run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "obsolete-path")
     path = "spec/기능/2-bravo/기준/기준-2-09-추가.md"
