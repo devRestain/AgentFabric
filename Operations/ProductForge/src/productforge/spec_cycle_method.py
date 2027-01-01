@@ -845,7 +845,9 @@ class CycleMethod:
                 )
                 await write_review_questions(integrated["directions"])
                 blocking = blocking or bool(questions)
-                outline = (any(plan["open_directions"][did]["outline"] for did in open_ids)
+                # The owner's answer settled the Outline part; what is still open is work for the features.
+                outline = (any(row["outline"] and row.get("question_id") not in plan["answered_questions"]
+                               for did, row in plan["open_directions"].items() if did in open_ids)
                            or any(outline_direction(row) for row in integrated["directions"]))
                 blocking = blocking or any(
                     row["needs_owner"] and row.get("question_id") not in plan["answered_questions"]
