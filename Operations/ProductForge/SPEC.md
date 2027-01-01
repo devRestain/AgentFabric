@@ -602,7 +602,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    - **Verify:** with an exact `scope`, use exactly `scope.verify`. For other features, reuse passing
      merged evidence across approvals (sentence-change and reopened `개요 전체` approvals alike) whenever the
      REQ band, feature pass basis (§4) and applicable source commit and selected evidence **set** still match.
-     Later Detail changes, failed or unmerged verification, or integrated Detail findings still
+     Later Detail changes, failed or unmerged verification, or high or medium integrated Detail findings still
      invalidate a pass. Missing basis is not reusable in a scoped or source-pinned run. Managed segments
      additionally check recorded neighbor references for staleness and review assignments plus missing passes.
      Recheck every counted pass against the exact merged tree. When only text that a passed feature links to changed after
@@ -658,7 +658,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    for explicit recheck. Pass uncovered findings from the latest integrated review, including all
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
    findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
-   they go along when their feature has a direction or a higher item, and otherwise stay listed in the record. Code checks coverage and citations against the pinned
+   a feature that is assigned in the next Cycle receives them, and otherwise they stay listed in the record. A review with
+   nothing but low findings counts as passed. Code checks coverage and citations against the pinned
    snapshot; preserve findings with an unknown feature as featureless. Do not invent product
    behavior or uncited external rules. List known edit locations in owner-question directions;
    leave `changes` empty only when the locations are unknown. Write a blocking `답-기다림` story after
@@ -670,7 +671,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    updates or inbox rulings, and stop with `invalid_directions`. Carry pending entries with the same
    IDs to the next review. A covered row points to a new direction. Reject only when existing
    authority already answers and the text already follows it; a rejection does not fail the review. The reason goes to the feature
-   as a low item the next time it is assigned. Record a
+   as a low item if the next Cycle assigns it. Record a
    reviewer-made choice in a covering direction's `decided`. Only a direction needing a change to the Outline writes
    a blocking Q; its first numbered choice keeps the Outline and says how the feature can follow it. A failed review never turns raw inbox entries into owner questions.
    A valid integrated `resolved` closes a direction irrespective of its allocation or merge results.

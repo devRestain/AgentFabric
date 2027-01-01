@@ -308,8 +308,24 @@ async def test_a_proposal_that_needs_no_change_does_not_fail_the_review(review, 
     done = {**good, "verdict": "pass", "directions": [],
             "findings": [{**row, "severity": "low"} for row in good["findings"]],
             "inbox_rulings": [{"id": "C7-inbox-1", "direction": 0, "reason": "이미 링크되어 있어 더 고칠 것이 없습니다."}]}
-    _, run = _run(review, fake_hc_cls, done)
-    assert (await run)["verdict"] == "pass"
+    _, run = _run(review, fake_hc_cls, {**done, "verdict": "fail"})
+    assert (await run)["verdict"] == "pass"  # notes alone leave nothing to repair
+
+
+@pytest.mark.asyncio
+async def test_a_changed_term_reaches_the_reviewer_of_an_unconfirmed_pass(review, fake_hc_cls):
+    from stub_spec_review import review_data
+
+    _, checkout, params, good = review
+    terms = checkout / "demo/spec/용어.md"
+    params.base_commit = params.commit
+    terms.write_text(terms.read_text() + "\n한 줄을 더합니다.\n")
+    params.commit = commit(checkout, "demo/spec")
+    params.digest = gate.spec_digest(checkout / "demo")
+    params.rechecks = ["release-review"]
+    _, run = _run(review, fake_hc_cls, {**good, "digest": params.digest})
+    await run
+    assert review_data(_prompt(review))["rechecks"] == {"release-review": ["용어.md"]}
 
 
 @pytest.mark.parametrize(("variant", "finding_count"), [("B", 27), ("C", 24), ("D", 27)])

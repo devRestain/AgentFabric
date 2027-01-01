@@ -1797,7 +1797,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 shared, feature = integration_plan.split_directions(
                     dispatchable, answered_questions=answered_questions, layout=layout,
                 )
-                rework["directions"] = feature
+                rework = integration_plan.set_aside_notes({**rework, "directions": feature})
                 if named := {item: fids for item, fids in directive_features.items() if item in rework["directives"]}:
                     rework["directive_features"] = named
                 if story_features:

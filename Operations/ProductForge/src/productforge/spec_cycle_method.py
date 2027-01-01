@@ -243,7 +243,7 @@ def _feature_inputs(segment, nid, _assignment, _eid):
     task = {}
     if row := plan.get("managed_assignments", {}).get(fid):
         rework = plan["rework"]
-        own = rework["own_items"].get(fid, [])
+        own = rework["own_items"].get(fid) or rework.get("notes", {}).get(fid, [])
         blocked = [peer for peer in plan["allocation"]["predecessors"][fid]
                    if not _verified_pass(segment.results[f"feature.{peer}"])]
         references, contracts = ([], None) if blocked else _assignment_references(segment, fid)
@@ -444,7 +444,7 @@ async def _manage_segment(run, plan, cycle, graph_id, ref):
     plan["managed_rework"] = True
     allocation = None
     waves = None
-    if not plan.get("bootstrap") and any(plan["rework"].values()):
+    if not plan.get("bootstrap") and any(plan["rework"][key] for key in ("directions", "directives", "own_items")):
         executor = run.definition["method_manager_executor_id"]
         role = run.definition["method_manager_role"]
         run.require_profile_budget()
@@ -743,7 +743,7 @@ class CycleMethod:
              "raised_by": q.get("raised_by") or "productforge"} for out in outputs.values() for q in out["questions"]
         ])
         written = await mechanical("v2_write_questions", WriteQuestionsInput(**project, questions=questions), "questions") if questions else {}
-        rechecks = set(merge["stale_passes"])
+        rechecks = {fid for fid in merge["stale_passes"] if fid not in features or features[fid]["result"] == "pass"}
         reused = set(plan["valid_passed_features"])
         effective = {fid: features[fid]["result"] if fid in features else ("pass" if fid in reused else "not_run")
                      for fid in plan["all_features"]}

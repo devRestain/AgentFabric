@@ -163,6 +163,7 @@ class ReworkItems(TypedDict):
     directions: dict[str, OpenDirection]
     directives: dict[str, str]  # full <story-id>/D<k> (or legacy D-<n>/D<k>) id -> restated text
     own_items: dict[str, list[dict]]
+    notes: NotRequired[dict[str, list[dict]]]  # low items of features that have no other open item
     directive_features: NotRequired[dict[str, list[str]]]  # features that an item names itself
     story_features: NotRequired[dict[str, list[str]]]  # whom a story concerns; not an assignment
 
@@ -501,11 +502,15 @@ def open_rework_items(cycles: Iterable[dict], owner_directions: Iterable[dict], 
               if "question_id" in direction}
     own = feature_own_items(features, carry_deferred_own_items(records, findings, opened=opened, current=current),
                             ac_gaps=ac_gaps, answers=(a for a in answers if a["question"] not in linked))
-    due = {fid for row in opened.values() for fid in affected_features(row)}
-    # A low finding is a note: it travels with other work on its feature and never opens work by itself.
-    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records),
-            "own_items": {fid: items for fid, items in own.items()
-                          if fid in due or any(item.get("severity") != "low" for item in items)}}
+    return {"directions": opened, "directives": open_adjust_directives(owner_directions, records), "own_items": own}
+
+
+def set_aside_notes(rework: ReworkItems) -> ReworkItems:
+    """Keep low findings from opening work by themselves; an assigned feature still receives them."""
+    due = {fid for row in rework["directions"].values() for fid in affected_features(row)}
+    notes = {fid: items for fid, items in rework["own_items"].items()
+             if fid not in due and all(item.get("severity") == "low" for item in items)}
+    return {**rework, "own_items": {fid: items for fid, items in rework["own_items"].items() if fid not in notes}, "notes": notes}
 
 
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
