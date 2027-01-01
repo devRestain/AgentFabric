@@ -59,6 +59,8 @@ Skills are procedures; policy and authority stay in the AGENTS files. Each lives
 
 - Default harness: development and everyday sessions from the repository root.
 - Orchestrator harness: holds owner conversations, starts registered workflows, never runs work loops itself.
+- Orchestrating agent: an orchestrator session that speaks for the owner to the Directors of several Operations. Its terminal carries the `hc` label `af-role=orchestrator`; a request from one Operation to another uses Core's `interop` profile.
+- Every Operation's Director takes requests from the owner and from an orchestrating agent, and stays complete without one. It records an agent's words as the agent's. Product approvals and pull request merges stay with the owner in person; each Operation's specification names its own human acts.
 - Investigation window: a helper that the session holding the owner conversation starts directly. It shares that session's purpose with a separate context, has no authority and writes only its own folder; each Operation owns how a conclusion is adopted.
 - Worker harness: started by a workflow with an isolated configuration directory and only its role's skills.
 - No harness runs autonomous self-improvement or memory extensions; growth belongs to LemnosIsland.
