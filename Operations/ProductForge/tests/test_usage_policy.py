@@ -201,6 +201,7 @@ def test_forecast_counts_the_final_review_and_names_the_reset():
     assert policy.forecast({**later, "features": 1}, used, "antigravity")["providers"]["antigravity"]["fits"]
     used["antigravity"]["five_hour"]["used_percent"] = 90
     assert policy.forecast({**later, "features": 1}, used, "antigravity")["providers"]["antigravity"]["fits"] is False
+    assert "antigravity" not in policy.forecast({**later, "features": 0}, used, "antigravity")["providers"]
     assert policy.forecast(later, {}, "anthropic")["providers"]["anthropic"]["fits"] is None
 
 

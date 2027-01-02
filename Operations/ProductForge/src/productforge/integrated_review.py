@@ -208,24 +208,25 @@ def _selected_requirements_for_scope(
     return selected
 
 
-def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories, contracts=()) -> set[str] | None:
+def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories, staged=()) -> set[str] | None:
     """Current nodes to read although their text is the same: what the last failure points at and the users of an edited story.
 
-    `contracts` and `stories` are staged for every packet. Return None when the failure points at something that is not
-    there, so the whole specification has to be read.
+    `staged` are the stories and contracts that every packet gets. Return None when the failure points at something that
+    the reviewer would not have, so the whole specification has to be read.
     """
     def users(sid: str) -> set[str]:
         return {id for id, node in head.nodes.items() if re.search(rf"{sid}(?!\d)", unquote(node.text))}
 
     old, new = records.Records(base_stories).stories, records.Records(stories).stories
-    result = {id for sid, story in new.items() if sid in old and old[sid].digest != story.digest for id in users(sid)}
+    result = {id for sid, story in new.items() if sid in old and (old[sid].digest, old[sid].status == "바뀜")
+              != (story.digest, story.status == "바뀜") for id in users(sid)}
     for target in recheck:
         found = {id for id, node in head.nodes.items() if target in (id, node.path, f"spec/{node.path}")
                  or head.pointers.get(id, "").partition("/")[0] == target}
         if target.startswith(f"{records.DIRECTORY}/") and (match := re.search(records.STORY_ID, target)):
             found |= users(match[0])
-        if not (found or target in contracts or target in stories
-                or any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items())):
+        if target.startswith(f"{records.DIRECTORY}/") and target not in staged or not (
+                found or target in staged or any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items())):
             return None
         result |= found
     return result
@@ -475,7 +476,7 @@ async def run_integrated_review(
                                                       commit=params.base_contract_commit)
         base = (await asyncio.to_thread(spec_graph_inputs.inputs, old, old_adrs, project, base_contracts, root=root)).build()
         recheck = await asyncio.to_thread(_recheck_nodes, base, head, params.recheck if final else (), old_adrs, story_files,
-                                          {row["id"] for row in (params.contract_references or {}).get("items", ())})
+                                          {*files, *(row["id"] for row in (params.contract_references or {}).get("items", ()))})
         if recheck is None:
             base, base_contracts, base_commit, prior_items, recheck = None, None, "", {}, set()
     changed = spec_graph.changed(base, head) if base is not None else dict.fromkeys(head.nodes, "added")
@@ -582,6 +583,9 @@ async def run_integrated_review(
         target_documents = None
         if final:
             data.update(items=list(assigned.values()), decided=params.decided)
+            if base is not None and (sources := [path for path in params.recheck if path.startswith(f"{records.DIRECTORY}/")
+                                                 or path in contracts]):
+                data["recheck_sources"] = sources
             if sliced:
                 prefix = slice_plan["source"]["component_root"] + "/"
                 target_documents = {str(contracts[row["id"]].relative_to(cwd))

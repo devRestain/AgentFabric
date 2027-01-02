@@ -173,6 +173,7 @@ def _assignment_references(segment, fid):
     # What the work cites comes first; a whole neighbouring feature is extra reading and joins only while it fits.
     selectors = sorted(plan["allocation"]["references"][fid], key=lambda ref: ref["kind"] == "feature")
     references, contracts = {}, []
+    writers = {group["feature"] for group in plan["allocation"].get("same_cause", ())}
     admitted = segment.run.admitted["context"]["method_inputs"].get("contract_references")
     by_id = {item["id"]: item for item in admitted["items"]} if admitted else {}
     size = sum(plan["contract_inventory"][item["path"]]["size"] for ref in selectors if ref["kind"] == "contract"
@@ -199,7 +200,15 @@ def _assignment_references(segment, fid):
         added = sum(meta["size"] for meta in found.values())
         if kind == "feature" and (size + added > _NEIGHBOUR_BYTES
                                   or any(meta["size"] > WRITER_REFERENCE_FILE_BYTES for meta in found.values())):
-            continue
+            if source not in writers:
+                continue
+            # The feature that writes this one's rule is needed reading: keep the small files, where a rule is, first.
+            found, added = dict(sorted(found.items(), key=lambda item: item[1]["size"])), 0
+            for path, meta in list(found.items()):
+                if meta["size"] > WRITER_REFERENCE_FILE_BYTES or size + added + meta["size"] > _NEIGHBOUR_BYTES:
+                    del found[path]
+                else:
+                    added += meta["size"]
         size += added
         references.update({("spec", path): {"commit": commit, "path": path, "blob": meta["blob"]} for path, meta in found.items()})
     return list(references.values()), {"commit": admitted["commit"], "items": contracts} if contracts else None

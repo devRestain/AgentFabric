@@ -173,7 +173,7 @@ def forecast(load: Mapping[str, int], usage: Mapping[str, Mapping[str, Mapping[s
     """Say whether one Cycle with a final review fits the current five-hour windows, and until when it would pause."""
     claude = (load["features"] * (FEATURE_REVIEW_SHARE + (FEATURE_WRITE_SHARE if writer == "anthropic" else 0))
               + load["integrated_packets"] * INTEGRATED_PACKET_SHARE + load["final_packets"] * FINAL_PACKET_SHARE)
-    need = {"anthropic": claude, **({"antigravity": load["features"] * DRAFT_SHARE} if writer == "antigravity" else {})}
+    need = {"anthropic": claude, **({"antigravity": load["features"] * DRAFT_SHARE} if writer == "antigravity" and load["features"] else {})}
     result = {}
     for provider, percent in need.items():
         window = usage.get(provider, {}).get("five_hour")

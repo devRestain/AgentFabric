@@ -261,6 +261,8 @@ def final_baseline(cycles: Iterable[dict]) -> tuple[dict | None, dict]:
     for n, finding in enumerate(final["findings"], 1):
         if finding["severity"] != "low":
             named = note_nodes(finding)
+            if finding.get("feature"):
+                recheck.add(f"feature:{finding['feature']}")
             if not (named or n in directed or finding["requirement"] in unmet):
                 return None, {}
             recheck |= named
@@ -761,9 +763,6 @@ def derive_waves(
             if fid != group["feature"] and set(row["directions"]) & set(group["directions"]):
                 writers[fid].add(group["feature"])
                 blocking[fid].add(group["feature"])
-                # The files of the one rule come first, whatever else of that feature still fits.
-                references[fid].update(("spec", change["path"]) for did in group["directions"]
-                                       for change in directions[did]["changes"] if change["feature"] == group["feature"])
 
     def waited_for(fid: str, done: Iterable[str]) -> set[str]:
         seen: set[str] = set()

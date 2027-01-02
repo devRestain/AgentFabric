@@ -547,6 +547,10 @@ def test_neighbouring_features_join_the_references_only_while_they_fit():
     assert supplied() == {"1-x", "2-x"}
     plan["reference_inventory"] = sized(1024, 129 * 1024)  # one file above the writer's limit
     assert supplied() == set()
+    plan["allocation"]["same_cause"] = [{"directions": ["I-1-1", "I-1-2"], "feature": "f1"}]
+    assert supplied() == {"1-x"}  # the feature that writes the rule still gives every file that fits
+    found, _ = _assignment_references(segment, "f4")
+    assert "spec/기능/1-x/1-1.md" not in {row["path"] for row in found}
 
 
 def test_directions_with_one_cause_wait_for_the_feature_that_writes_the_rule():
@@ -569,7 +573,6 @@ def test_directions_with_one_cause_wait_for_the_feature_that_writes_the_rule():
         "same_cause I-7-2, I-9-9: group only directions assigned in this round, not I-9-9",
         "same_cause I-7-2, I-9-9: a direction may be in only one group"]
     assert steps[-1].predecessors == [a]  # no pass of the writer, no run of the others
-    assert {"kind": "spec", "path": opened["I-7-1"]["changes"][0]["path"], "feature": a} in steps[-1].references
     early = {**record_plan(checked, steps, {}), "same_cause": [{"directions": ["I-7-1", "I-7-2"], "feature": a}]}
     specs._validate_recorded_plan(early)
     early["predecessors"] = {**early["predecessors"], b: []}
@@ -604,11 +607,11 @@ def test_final_reviews_build_on_each_other_and_keep_one_list_of_notes():
     assert final_baseline([skipped]) == (None, {})
     record, taken = final_baseline([first, skipped])
     assert record is first and [(row["id"], row["cycle"]) for row in taken["prior_items"]] == [("page:a", 1)]
-    assert taken["recheck"] == ["spec/기능/1-alpha/1-alpha.md"]  # the direction covers the blocking finding
+    assert taken["recheck"] == ["feature:alpha", "spec/기능/1-alpha/1-alpha.md"]  # the direction covers the blocking finding
     undirected = final(5, findings=[low("REQ-10의 빈틈", severity="medium")])
-    assert final_baseline([undirected])[1]["recheck"] == ["REQ-10"]
+    assert final_baseline([undirected])[1]["recheck"] == ["REQ-10", "feature:alpha"]
     elsewhere = final(5, findings=[low("REQ-20의 빈틈", severity="medium")], directions=[direction("alpha")])
-    assert final_baseline([elsewhere])[1]["recheck"] == ["REQ-20", "spec/기능/1-alpha/1-alpha.md"]
+    assert final_baseline([elsewhere])[1]["recheck"] == ["REQ-20", "feature:alpha", "spec/기능/1-alpha/1-alpha.md"]
     assert final_baseline([final(5, findings=[low("어디인지 모르는 빈틈", severity="medium")])]) == (None, {})
     assert {row["id"]: row["cycle"] for row in final_baseline([first, second])[1]["prior_items"]} == {"page:a": 1, "page:b": 3}
     assert [(row["cycle"], row["text"]) for row in open_notes([second, first, skipped])] == [

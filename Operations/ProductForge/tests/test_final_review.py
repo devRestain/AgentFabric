@@ -173,6 +173,11 @@ async def test_a_repeat_final_carries_only_judgements_whose_ground_is_unchanged(
     later = commit(checkout, "demo")
     await run(6, later, head)
     assert seen["nodes"] == {"REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
+    fixtures.story(demo, 2, title="새 일", decision="더는 허용하지 않습니다.")
+    fixtures.story(demo, 1, title="맞춘 일", status="바뀜", tasks=["금지합니다."], words=["맞춰 주세요."], replaced_by="결정-002")
+    replaced = commit(checkout, "demo")
+    await run(8, replaced, later)
+    assert seen["nodes"]["REQ-300"] == "recheck" and "page:charlie" in {row["id"] for row in seen["items"]}
 
 
 def test_contract_evidence_stands_only_while_the_staged_text_is_the_same():
@@ -184,6 +189,9 @@ def test_contract_evidence_stands_only_while_the_staged_text_is_the_same():
     assert not stands({"evidence": ["contracts/edited.md#기준"]}, graph, {}, same)
     nodes = integrated_review._recheck_nodes
     assert nodes(graph, graph, ["policy"], {}, {}, {"policy"}) == set() and nodes(graph, graph, ["gone"], {}, {}, {"policy"}) is None
+    # A decision that the failure pointed at but that is no longer staged cannot be compared, so everything is read.
+    story = "결정/결정-001-일.md"
+    assert nodes(graph, graph, [story], {}, {}, {story}) == set() and nodes(graph, graph, [story], {}, {}) is None
 
 
 def test_final_items_require_current_evidence_and_a_finding_for_each_gap():
