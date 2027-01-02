@@ -249,3 +249,34 @@ def test_a_new_base_may_not_carry_any_merge_of_a_stopped_work(tmp_path):
     assert build_plan.carries(tmp_path, start, last, synced)
     assert build_plan.carries(tmp_path, start, last, task)  # the task's own commit, merged without the Work
     assert not build_plan.carries(tmp_path, start, last, clean)
+
+
+def test_later_work_names_what_it_needs_and_follows_every_move(monkeypatch, tmp_path):
+    first, second = task(1), task(2, ["w1"])
+    second["verify"][0]["provider"] = {"work": "w1"}
+    plan = {"results": [{"title": t, "criteria": []} for t in ("앞 결과", "이번 결과", "뒤 결과")]}
+    now = dict(result=2, works=[first, second], detail="sha256:d", allocation=[[], ["AC-1-1", "AC-1-2"], ["AC-9-9"]])
+    monkeypatch.setattr(build_plan, "load", lambda *_: ("sha256:o", plan))
+    monkeypatch.setattr(build_plan, "position", lambda *_: now)
+    planned = {"digest": "sha256:o", "detail": "sha256:d", "id": "r2-w1"}
+    text = build_plan.later_work(tmp_path, "example", planned)
+    assert '"observes": "출력을 확인"' in text  # the later Work's check relies on what w1 builds
+    assert "AC-9-9" in text and "앞 결과" not in text  # moved there by an earlier result
+    with pytest.raises(ValueError, match="현재 위치"):
+        build_plan.later_work(tmp_path, "example", dict(planned, detail="sha256:x"))
+    now.update(result=3, works=[first])
+    assert build_plan.later_work(tmp_path, "example", dict(planned, id="r3-w1")) == ""
+
+
+@pytest.mark.parametrize("verdict,severity,valid", [
+    ("fail", "low", False), ("fail", "medium", True), ("pass", "low", True), ("pass", "high", False)])
+def test_only_high_and_medium_findings_fail_a_build_review(verdict, severity, valid):
+    from productforge.schemas import validate_node_result
+
+    row = dict(summary="검토", verdict=verdict, needs_spec=False, questions=[],
+               findings=[dict(severity=severity, requirement="REQ-1", text="지적")])
+    if valid:
+        validate_node_result("build_review", row)
+    else:
+        with pytest.raises(ValueError, match="high or medium"):
+            validate_node_result("build_review", row)

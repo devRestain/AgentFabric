@@ -521,6 +521,7 @@ async def exercise_replacements(e, client, fake_hc_cls, monkeypatch):
                         config.run_dir("pf.example.b6.r1.s1.review1.n2", e.root) / "prompts"):
             prompt = "".join(path.read_text() for path in prompts.glob("*.md"))
             assert "## Owned by later Works" in prompt and "w2" in prompt and "다음 결과" in prompt
+            assert '"needs_from_this_work": []' in prompt.replace('\\"', '"')
         folder = config.work_dir("pf.example.b6", e.root) / "artifacts"
         journal = json.loads((folder / "pf.example.b6.r1.s1.progress.r1.json").read_text())
         last = [row for row in journal["effects"] if row["handler"] == "review"][-1]

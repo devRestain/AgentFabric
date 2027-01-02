@@ -973,7 +973,7 @@ not an Officer. `productforge-build` supplies the Director procedure.
    compares its full resolved definition with the Admission copy.
 3. **Method `build` v1:** at most 12 scoped implement nodes, each followed by exactly one
    independent review of its exact output. A review node has one graph attempt; rework is only
-   via a failure edge back to its implementation. Code adds that edge to every review, for up to four reworks, each on the same branch. Review success
+   via a failure edge back to its implementation. Code adds that edge to every review, for up to four reworks, each on top of the last commit. Review success
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
    scopes and criteria must cover the segment's admitted work without widening it.
    A read-only review limitation is neither a product defect nor a passing test. A single
