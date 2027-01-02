@@ -38,6 +38,7 @@ class Criterion(TypedDict):
 
 # The heading, or the opening words, of the part of a Verify that waits for the real environment.
 _LIVE_PART = re.compile(r"(?:\*\*)?운영 승인 뒤 실제 (?:(?:운영 )?환경|확인)(?:(?:\*\*)?:(?:\*\*)?|에서는(?:\*\*)?)")
+_QUOTED = re.compile(r'"[^"]*"|“[^”]*”|‘[^’]*’|\([^()]*\)')
 _TEST_LABEL = re.compile(r"(?:\*\*)?시험 환경(?: 확인)?(?:\*\*)?:(?:\*\*)?")
 LIVE_RULE = ("A Verify can end with a part for the real environment, which starts with `운영 승인 뒤 실제`. That part is checked with the "
              "owner after rollout and is outside this BUILD: build, test and judge the part before it, and report no finding or "
@@ -47,12 +48,15 @@ LIVE_RULE = ("A Verify can end with a part for the real environment, which start
 def live_part(verify: str) -> tuple[str, str]:
     """Split a Verify into what the test environment shows and what waits for the real one, if it has both.
 
-    The heading opens a sentence; the same words inside a sentence or a code span are ordinary text.
+    The heading follows the end of a sentence or a whole leading command. The same words inside a sentence, a code span,
+    quotes or parentheses are ordinary text.
     """
-    visible = _INLINE_CODE.sub(lambda span: "`" * len(span[0]), verify)
+    visible = _QUOTED.sub(lambda span: "_" * len(span[0]), _LITERAL.sub(lambda span: "_" * len(span[0]), verify))
     for match in _LIVE_PART.finditer(visible):
         test, live = verify[:match.start()].strip(), verify[match.end():].strip()
-        if test.endswith((".", "!", "?", ")", "`")) and _TEST_LABEL.sub("", test, count=1).strip() and live:
+        ended = visible[:match.start()].rstrip().removesuffix("**").endswith((".", "!", "?")) or (
+            (span := _INLINE_CODE.match(test)) is not None and span.end() == len(test))
+        if ended and _TEST_LABEL.sub("", test, count=1).strip("* ") and live.strip("* "):
             return test, live
     return verify, ""
 
