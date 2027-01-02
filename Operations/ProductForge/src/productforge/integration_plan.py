@@ -243,28 +243,40 @@ def review_packet(cycle: dict) -> dict:
 def final_baseline(cycles: Iterable[dict]) -> tuple[dict | None, dict]:
     """The last final review, passed or not, and what the next one takes over from it.
 
-    Together the final reviews have read every node, so the next one reads what changed since, what this one
-    found wrong and the Outline items that no review has judged met. `prior_items` keep the Cycle that judged them.
+    Together the final reviews have read every node, so the next one reads what changed since, everything that the
+    findings of this one point at (`recheck`: paths, node, story and contract IDs) and the Outline items that no review
+    has judged met. `prior_items` keep the Cycle that judged them. A blocking finding that points at nothing leaves no
+    baseline, so the next review reads everything.
     """
     record = max((row for row in cycles if row.get("final")), key=lambda row: row["cycle"], default=None)
     if record is None:
         return None, {}
     final = record["final"]
     carried = final.get("carried", {})
+    recheck = {path for row in final["directions"] for path in
+               (row["authority"]["path"], *(ref["path"] for ref in row["references"]), *(change["path"] for change in row["changes"]))
+               if path}
+    unmet = {row["id"] for row in final["items"] if row["status"] != "met"}
+    directed = {n for row in final["directions"] for n in row["resolves"]}
+    for n, finding in enumerate(final["findings"], 1):
+        if finding["severity"] != "low" and finding["requirement"] not in unmet and n not in directed:
+            if not (named := note_nodes(finding)):
+                return None, {}
+            recheck |= named
     return record, {
         "prior_items": [{**row, "cycle": carried.get(row["id"], record["cycle"])}
                         for row in final["items"] if row["status"] == "met"],
-        "recheck_paths": sorted({path for row in final["directions"] for path in
-                                 (row["authority"]["path"], *(change["path"] for change in row["changes"])) if path}),
+        "recheck": sorted(recheck),
     }
 
 
-_NODE_ID = re.compile(r"(?<![A-Za-z0-9-])(?:AC-(\d+)-\d+|(REQ-\d+|기준-\d+-\d+|X-\d+))(?!\d)")
+_NODE_ID = re.compile(rf"(?<![A-Za-z0-9-])(?:AC-(\d+)-\d+|(REQ-\d+|기준-\d+-\d+|X-\d+|feature:{FEATURE_ID}))(?!\d)"
+                      r"|((?:개요|용어|외부-규칙)\.md)")
 
 
 def note_nodes(note: Mapping) -> set[str]:
     """The specification nodes that a finding names."""
-    return {match[2] or f"REQ-{match[1]}" for match in _NODE_ID.finditer(f"{note['requirement']} {note['text']}")}
+    return {match[2] or match[3] or f"REQ-{match[1]}" for match in _NODE_ID.finditer(f"{note['requirement']} {note['text']}")}
 
 
 def open_notes(cycles: Iterable[dict]) -> list[dict]:
@@ -278,9 +290,9 @@ def open_notes(cycles: Iterable[dict]) -> list[dict]:
         if final := record.get("final"):
             read = set(final["changed_nodes"])
             notes = [note for note in notes if final["base_commit"] and not note_nodes(note) & read]
-            known = {note["text"] for note in notes}
+            known = {(note["feature"], note["requirement"], note["text"]) for note in notes}
             notes.extend({**row, "cycle": record["cycle"]} for row in final["findings"]
-                         if row["severity"] == "low" and row["text"] not in known)
+                         if row["severity"] == "low" and (row["feature"], row["requirement"], row["text"]) not in known)
     return notes
 
 
@@ -572,6 +584,31 @@ def set_aside_notes(rework: ReworkItems, standing: Iterable[dict] = ()) -> Rewor
     return {**rework, "own_items": {fid: items for fid, items in rework["own_items"].items() if fid not in notes}, "notes": notes}
 
 
+def same_cause_errors(plan: Mapping) -> list[str]:
+    """Check the groups against the assignments of the same plan, live or recorded."""
+    taken = {row["feature"]: set(row["directions"]) for row in plan["assignments"]}
+    assigned = set().union(*taken.values()) if taken else set()
+    errors: list[str] = []
+    grouped: set[str] = set()
+    waits: dict[str, set[str]] = defaultdict(set)
+    for group in plan.get("same_cause", []):
+        ids, writer = set(group["directions"]), group["feature"]
+        name = ", ".join(group["directions"])
+        if outside := sorted(ids - assigned):
+            errors.append(f"same_cause {name}: group only directions assigned in this round, not {', '.join(outside)}")
+        elif not ids & taken.get(writer, set()):
+            errors.append(f"same_cause {name}: {writer} must be a feature assigned one of these directions")
+        if ids & grouped:
+            errors.append(f"same_cause {name}: a direction may be in only one group")
+        grouped |= ids
+        for fid, dids in taken.items():
+            if fid != writer and dids & ids:
+                waits[fid].add(writer)
+    if _cyclic(waits):
+        errors.append("same_cause: features must not wait for each other's rule; name one writer for these groups")
+    return errors
+
+
 def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
                   answered_questions: Iterable[str] = (), shared_names: SharedNames = {}) -> list[str]:
     """Return deterministic refusal messages to the Manager's one corrective turn; empty means valid."""
@@ -629,17 +666,7 @@ def validate_plan(plan: object, rework: ReworkItems, features: Sequence[str], *,
         if item in taken or item in assigned:
             errors.append(f"{item}: cannot be assigned and deferred")
         deferred.add(item)
-    grouped: set[str] = set()
-    for group in plan.get("same_cause", []):
-        ids, fid = set(group["directions"]), group["feature"]
-        name = ", ".join(group["directions"])
-        if outside := sorted(did for did in ids if did not in directions or did not in taken):
-            errors.append(f"same_cause {name}: group only directions assigned in this round, not {', '.join(outside)}")
-        elif fid not in assigned or not any(fid in taken[did] for did in ids):
-            errors.append(f"same_cause {name}: {fid} must be a feature assigned one of these directions")
-        if ids & grouped:
-            errors.append(f"same_cause {name}: a direction may be in only one group")
-        grouped |= ids
+    errors.extend(same_cause_errors(plan))
     for did, direction in sorted(directions.items()):
         if did in deferred:
             continue
@@ -726,10 +753,12 @@ def derive_waves(
             for fid in users:
                 apart[fid] |= users - {fid}
 
+    writers: dict[str, set[str]] = defaultdict(set)  # never broken: a consumer without the verified rule does not run
     for group in plan.get("same_cause", []):
         for fid, row in rows.items():
             if fid != group["feature"] and set(row["directions"]) & set(group["directions"]):
-                after[fid].add(group["feature"])
+                writers[fid].add(group["feature"])
+                blocking[fid].add(group["feature"])
 
     def waited_for(fid: str, done: Iterable[str]) -> set[str]:
         seen: set[str] = set()
@@ -747,7 +776,8 @@ def derive_waves(
             # Some features wait for each other. Only one of them may go early, never a feature that waits for them.
             reach = {fid: waited_for(fid, waves.keys()) for fid in left}
             circle = [fid for fid in left if all(fid in reach[peer] for peer in reach[fid])]
-            free = [min(circle, key=lambda fid: (len(after[fid] - waves.keys()), len(blocking[fid] - waves.keys())))]
+            free = [min(circle, key=lambda fid: (len(writers[fid] - waves.keys()), len(after[fid] - waves.keys()),
+                                                 len(blocking[fid] - waves.keys())))]
         fid = free[0]
         waves[fid] = 1 + max((waves[peer] for peer in (after[fid] | blocking[fid] | apart[fid]) & waves.keys()), default=0)
     order = sorted(rows, key=lambda fid: (waves[fid], -votes[fid], index[fid]))

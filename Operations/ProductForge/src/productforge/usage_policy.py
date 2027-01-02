@@ -143,7 +143,7 @@ def readings(*, auth_path: Path | None = None) -> dict[str, dict[str, dict[str, 
             for provider in ("anthropic", "openai-codex", "antigravity")}
 
 
-def round_load(worktree: Path, project: str) -> dict[str, int]:
+def round_load(worktree: Path, project: str, *, full_read: bool = False) -> dict[str, int]:
     """What the next full Cycle has to write and review at the checkout's HEAD, before its edits are known."""
     from productforge import integration_plan, records, spec_graph, spec_graph_inputs, spec_layout, specs
 
@@ -166,7 +166,7 @@ def round_load(worktree: Path, project: str) -> dict[str, int]:
     full = len(spec_graph.bundle(None, graph, graph.nodes.keys(), max_chars=size))
     changed = min(full, max(1, len(due & every)))
     return {"features": len(due & every), "integrated_packets": changed,
-            "final_packets": changed if integration_plan.final_baseline(cycles)[0] else full}
+            "final_packets": full if full_read or integration_plan.final_baseline(cycles)[0] is None else changed}
 
 
 def forecast(load: Mapping[str, int], usage: Mapping[str, Mapping[str, Mapping[str, Any]]], writer: str) -> dict[str, Any]:
@@ -177,7 +177,8 @@ def forecast(load: Mapping[str, int], usage: Mapping[str, Mapping[str, Mapping[s
     result = {}
     for provider, percent in need.items():
         window = usage.get(provider, {}).get("five_hour")
-        room = None if window is None else max(0, _ANTHROPIC_CEILING - window["used_percent"])
+        ceiling = _ANTHROPIC_CEILING if provider == "anthropic" else 100
+        room = None if window is None else max(0, ceiling - window["used_percent"])
         fits = None if room is None else percent <= room
         result[provider] = {"needs_percent": percent, "room_percent": room, "fits": fits,
                             "pauses_until": window["resets_at"] if fits is False else None}
@@ -215,12 +216,14 @@ def main(argv: list[str] | None = None) -> None:
     ahead = commands.add_parser("forecast", help="Estimate one full Cycle of a project against the five-hour windows")
     ahead.add_argument("project")
     ahead.add_argument("--specs-root", type=Path, required=True, help="Specs checkout holding <project>/")
+    ahead.add_argument("--final-scope", choices=["full"], help="The requester asked for a full final read")
     ahead.add_argument("--auth-path", type=Path, help="Explicit pi auth.json path for Codex account metadata")
     args = parser.parse_args(argv)
     configured = registry.load_registry()
     if args.project:
         writer = _provider(configured.roles["spec_draft_full"].executors[0].ref, configured)
-        print(json.dumps(forecast(round_load(args.specs_root, args.project), readings(auth_path=args.auth_path), writer), indent=2))
+        print(json.dumps(forecast(round_load(args.specs_root, args.project, full_read=args.final_scope == "full"),
+                                  readings(auth_path=args.auth_path), writer), indent=2))
         return
     refs = {executor.ref for role in configured.roles.values() for executor in role.executors}
     _, decisions = _assess(sorted(refs), auth_path=args.auth_path, configured=configured)

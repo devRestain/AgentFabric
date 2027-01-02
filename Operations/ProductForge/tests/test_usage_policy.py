@@ -197,6 +197,8 @@ def test_forecast_counts_the_final_review_and_names_the_reset():
     changed = policy.forecast(later, used, "antigravity")["providers"]
     assert changed["anthropic"] == {"needs_percent": 17, "room_percent": 35, "fits": True, "pauses_until": None}
     assert changed["antigravity"]["needs_percent"] == 2 * policy.DRAFT_SHARE and changed["antigravity"]["fits"]
+    used["antigravity"]["five_hour"]["used_percent"] = 87  # Claude's reserve is not Antigravity's
+    assert policy.forecast({**later, "features": 1}, used, "antigravity")["providers"]["antigravity"]["fits"]
     assert policy.forecast(later, {}, "anthropic")["providers"]["anthropic"]["fits"] is None
 
 
@@ -209,6 +211,10 @@ def test_round_load_follows_open_work_and_earlier_final_reviews(tmp_path, monkey
     assert policy.round_load(repo, "demo")["features"] == 2
     inspected(repo / "demo", 1, "converged")
     assert policy.round_load(repo, "demo") == {"features": 0, "integrated_packets": 1, "final_packets": 1}
+    monkeypatch.setattr(policy.registry, "operation_root", lambda: tmp_path)
+    write(tmp_path, "config/spec-review.json", '{"packet_max_chars": 1}')
+    assert policy.round_load(repo, "demo", full_read=True)["final_packets"] > policy.round_load(repo, "demo")["final_packets"]
+    monkeypatch.undo()
     record_tree.story(repo / "demo", 1, status="반영-기다림", tasks=["(기능 2) 말을 고칩니다."], words=["고쳐 주세요."], features=[2])
     assert policy.round_load(repo, "demo")["features"] == 1
     monkeypatch.setattr(policy, "readings", lambda **_: {})

@@ -19,7 +19,7 @@ import sys
 from typing import Iterable, Iterator, Mapping
 from urllib.parse import unquote
 
-from productforge import records, spec_layout
+from productforge import integration_plan, records, spec_layout
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_specs, _files, _text_scalar, spec_digest
 from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED
@@ -810,6 +810,7 @@ def _validate_recorded_plan(value: object) -> None:
                              **({"same_cause": plan["same_cause"]} if "same_cause" in plan else {})})
     except ValueError as error:
         raise ValueError(f"cycle record: {where}: {error}") from None
+    _require(not (errors := integration_plan.same_cause_errors(plan)), f"{where}: {'; '.join(errors)}")
     order = _strings(plan["order"], f"{where}.order", _FEATURE_ID)
     assigned = {row["feature"] for row in plan["assignments"]}
     _require(set(order) == assigned and len(order) == len(assigned) == len(plan["assignments"]),

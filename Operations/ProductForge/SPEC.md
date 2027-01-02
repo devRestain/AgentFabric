@@ -609,7 +609,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      The Manager provides goals, assigns each feature half to all its affected features and covers each
      adjust directive, or defers items with a reason and a cause (`dependency`, `owner_decision` or `limit`).
      It groups directions that describe one gap (`same_cause`) and names the one feature that writes their rule; the other
-     features of the group wait for it and link to it.
+     features of the group wait for its verified text, link to it, and do not run if it has no pass.
      It may name the one feature that `defines` a shared name; the writers receive that decision. A feature that
      runs before the definer may pass with the name undefined; the check of the merged spec then asks for its link. Code derives affected features from `changes`, or from the named features of
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
@@ -680,7 +680,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
    findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
    a feature that is assigned in the next Cycle receives them, and otherwise they stay listed in the record. A review with
-   nothing but low findings counts as passed. A writer settles a low item only by correcting wording, a link or a number in
+   nothing but low findings counts as passed. The writer in a full Cycle settles a low item only by correcting wording, a link or a number in
    text it already edits, never with a new rule. The low findings of the final reviews form one list: a later final review that read a node
    named by a note replaces it. The PR body shows the list and BUILD planning receives it. A gap in a flow is reported once for the
    whole flow, with every interruption, failure and repeat of its steps. Code checks coverage and citations against the pinned
@@ -728,10 +728,11 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    gives a usable result, stop with `error`, record no final verdict and charge neither the cycle
    allowance nor the approval's free failure. Provider limits and unknown outcomes follow the shared
    Work rules above. Read every node if the project has no final review yet or the
-   owner requested a full read. Otherwise compare to the last final review, passed or failed, and read the nodes changed since, and the nodes
-   that the directions of a failed one name. Judge current Outline items with changed requirements or dependencies, including changed Outline rows, and
-   items that no final review has judged met, or all items in a full read. The record takes over the other met items with
-   the Cycle that judged them (`final.carried`). Check the result's citations and bind it to the exact checked digest.
+   owner requested a full read. Otherwise compare to the last final review, passed or failed, and read the nodes changed since, the
+   users of a decision edited since, and everything that the findings of a failed one point at; if something cannot be located, read every node.
+   Judge current Outline items with changed requirements or dependencies and items that no final review has judged met, or all
+   items in a full read or after any edit of the Outline. The record takes over another met item, with the Cycle that judged
+   it (`final.carried`), only while all its evidence is unchanged. Check the result's citations and bind it to the exact checked digest.
    Both reviews use one graph bundle: changed nodes, their edited lines, deleted nodes, direct-neighbour
    excerpts, applied stories that the specification cites, an index of those nodes, and a searchable full index with node files for further layers. A repeated integrated review compares to the
    last integrated review's reviewed commit. Changed external text and valid stories also count.

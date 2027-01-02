@@ -294,7 +294,7 @@ class IntegratedReviewActivityInput:
     terms_commit: str = field(default="", metadata={"omit_empty": True})
     decided: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     prior_items: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})  # final: met earlier
-    recheck_paths: list[str] = field(default_factory=list, metadata={"omit_empty": True})  # final: named by the last failure
+    recheck: list[str] = field(default_factory=list, metadata={"omit_empty": True})  # final: what the last failure points at
 
 
 class IntegratedReviewOutput(TypedDict):

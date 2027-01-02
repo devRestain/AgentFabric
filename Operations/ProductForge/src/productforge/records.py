@@ -462,6 +462,11 @@ class Records:
             story.valid or story.status == "반영-기다림" and story.id in pinned
             or story.status == "반영됨" and story.id in delivered)]
 
+    def cited(self, texts: Iterable[bytes]) -> set[str]:
+        """Applied stories that the specification names as a source, also those without a `결정` section."""
+        named = {sid for text in texts for sid in re.findall(rf"(?<![A-Za-z0-9_-]){STORY_ID}(?!\d)", text.decode("utf-8"))}
+        return {sid for sid in named if sid in self.stories and self.stories[sid].status == "반영됨"}
+
     def blocking(self, features: set[int] | None = None) -> list[Story]:
         return [story for story in self.waiting() if story.blocking and
                 (features is None or not story.features or features.intersection(story.features))]

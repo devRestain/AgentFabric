@@ -40,19 +40,13 @@ def _pinned_stories(worktree: Path, params: IntegratedReviewActivityInput) -> re
     return data
 
 
-def _cited_stories(texts) -> set[str]:
-    """Stories that the specification names as a source; an applied one without a `결정` section is not in the pins."""
-    return {match for text in texts for match in re.findall(rf"{records.STORY_ID}(?!\d)", text.decode("utf-8"))}
-
-
 async def _direction_review_files(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> dict[str, bytes]:
     snapshot = gate._files(worktree / project / "spec")
     if gate._digest(snapshot) != params.digest:
         raise ValueError("Integration spec digest no longer matches the review digest")
     data = await asyncio.to_thread(_pinned_stories, worktree, params)
     chosen = set(params.pins.get("stories", {})) | set(params.pins.get("tasks", {}))
-    chosen |= {sid for sid in _cited_stories(text for _, text in snapshot)
-               if sid in data.stories and data.stories[sid].status == "반영됨"}
+    chosen |= data.cited(text for _, text in snapshot)
     return {**{f"spec/{name}": text for name, text in snapshot},
             **{data.stories[sid].path: data.stories[sid].authored.encode() for sid in chosen}}
 
@@ -211,6 +205,37 @@ def _selected_requirements_for_scope(
             "all_requirements": all_reqs,
         }
     return selected
+
+
+def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories) -> set[str] | None:
+    """Current nodes to read although their text is the same: what the last failure points at and the users of an edited story.
+
+    Return None when something it points at cannot be found, so the whole specification has to be read.
+    """
+    def users(sid: str) -> set[str]:
+        return {id for id, node in head.nodes.items() if re.search(rf"{sid}(?!\d)", node.text)}
+
+    old, new = records.Records(base_stories).stories, records.Records(stories).stories
+    result = {id for sid, story in new.items() if sid in old and old[sid].digest != story.digest for id in users(sid)}
+    for target in recheck:
+        found = {id for id, node in head.nodes.items() if target in (id, node.path, f"spec/{node.path}")
+                 or head.pointers.get(id, "").partition("/")[0] == target}
+        if target.startswith(f"{records.DIRECTORY}/") and (match := re.search(records.STORY_ID, target)):
+            found |= users(match[0])
+        if not found and not any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items()):
+            return None
+        result |= found
+    return result
+
+
+def _evidence_stands(row: dict, head: spec_graph.Graph, changed: Mapping[str, str], same_contracts: bool) -> bool:
+    """Whether every citation of an earlier `met` still names text that nobody has changed since."""
+    for cite in row["evidence"]:
+        path = cite.partition("#")[0]
+        ids = {cite} & head.nodes.keys() or {id for id, node in head.nodes.items() if path in (node.path, f"spec/{node.path}")}
+        if ids & changed.keys() or not (ids or path.startswith("contracts/") and same_contracts and "#" in cite):
+            return False
+    return True
 
 
 async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:
@@ -442,6 +467,9 @@ async def run_integrated_review(
             base_contracts = await asyncio.to_thread(spec_references.pin_contract_references, root, project,
                                                       commit=params.base_contract_commit)
         base = (await asyncio.to_thread(spec_graph_inputs.inputs, old, old_adrs, project, base_contracts, root=root)).build()
+        recheck = await asyncio.to_thread(_recheck_nodes, base, head, params.recheck if final else (), old_adrs, story_files)
+        if recheck is None:
+            base, base_contracts, base_commit, prior_items, recheck = None, None, "", {}, set()
     changed = spec_graph.changed(base, head) if base is not None else dict.fromkeys(head.nodes, "added")
     previous_contracts = {}
     if base is not None and base_contracts != params.contract_references:
@@ -459,10 +487,9 @@ async def run_integrated_review(
             if sliced and final:
                 changed.setdefault(spec_layout.OUTLINE_PATH, "changed")
             previous_contracts = {id: before[id] for id in edited & before.keys()}
-    if final and base is not None:
-        for id, gnode in head.nodes.items():
-            if f"spec/{gnode.path}" in params.recheck_paths:
-                changed.setdefault(id, "recheck")
+    if base is not None:
+        for id in sorted(recheck):
+            changed.setdefault(id, "recheck")
     if scope:
         changed = {id: status for id, status in changed.items()
                    if not (feat := (head.nodes.get(id) or base.nodes[id]).feature) or feat in scope["verify"]}
@@ -476,9 +503,10 @@ async def run_integrated_review(
         for item in spec_graph.page_items(spec):
             if (id := f"page:{item.key}") in targets:
                 continue
-            if id in prior_items:
+            if (id in prior_items and spec_layout.OUTLINE_PATH not in changed
+                    and _evidence_stands(prior_items[id], head, changed, base_contracts == params.contract_references)):
                 carried[id] = prior_items[id]
-            else:  # no final review has judged it met
+            else:  # never judged met, or something that the judgement rests on may have changed
                 targets[id] = ({"id": id, "table": item.table, "name": item.name, "feature": item.feature}, set())
     scope_data = ({**scope, "selected_requirements": _selected_requirements_for_scope(worktree / project, scope)}
                   if scope else {})
@@ -499,6 +527,9 @@ async def run_integrated_review(
     rechecks = {fid: ({gnode.id for gnode in spec_graph.feature_dependencies(head, fid)} | words) & changed.keys()
                 for fid in params.rechecks}
 
+    pinned = {**params.pins.get("stories", {}), **params.pins.get("tasks", {})}
+    cited_stories = sorted(path for path in files if path.startswith(f"{records.DIRECTORY}/")
+                           and re.search(records.STORY_ID, path)[0] not in pinned and path not in {row["path"] for row in answers.values()})
     terms = await asyncio.to_thread(project_terms.read, worktree, project, params.terms_commit or params.commit)
 
     async def review_packet(i, packet):
@@ -528,6 +559,7 @@ async def run_integrated_review(
                 "nodes": {id: changed[id] for id in packet.ids}, "outline": "outline.md", "index": "nodes.tsv",
                 "full_index": "all-nodes.tsv",
                 "intent_pins": params.pins,
+                "cited_stories": cited_stories,
                 "external_contracts": {id: str(path.relative_to(cwd)) for id, path in contracts.items()},
                 "earlier_contract_text": {id: f"before-contracts/{name}" for id, (name, _) in previous_contracts.items()}}
         assigned = {id: row for id, (row, ids) in targets.items()

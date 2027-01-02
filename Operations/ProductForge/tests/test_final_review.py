@@ -102,11 +102,9 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
     output = await integrated_review.run_integrated_review(params, root=root)
     assert output["base_commit"] == base and output["verdict"] == "pass"
     assert {"REQ-100", "REQ-200", "기준-2-01", "X-1", "결정-001", "개요.md"} <= set(output["changed_nodes"])
-    # Changed items and the one no review has judged met are read; the others keep their earlier judgement.
-    assert {row["id"] for data, _ in views for row in data["items"]} == {"page:alpha", "page:bravo", "page:그 밖의 일"}
-    assert output["carried"] == {"page:charlie": 1, "page:전체 과정": 1}
-    assert {row["id"]: row["note"] for row in output["items"]}["page:charlie"] == "전에 확인했습니다."
-    assert all(row.keys() == {"id", "status", "evidence", "note"} for row in output["items"])
+    # An edited Outline leaves no earlier judgement standing.
+    assert "carried" not in output and {"page:charlie", "page:alpha", "page:그 밖의 일"} <= {row["id"] for row in output["items"]}
+    assert all(data["cited_stories"] == ["결정/결정-002-맞춘-일.md"] for data, _ in views)
     assert len(views) == 3 and len({staged["outline.md"] for _, staged in views}) == 1
     assert all("nodes/REQ-300.md" in staged and "REQ-300" not in data["nodes"] for data, staged in views)
     assert any("before/기준-2-01.md" in staged for _, staged in views)
@@ -114,14 +112,65 @@ async def test_final_packets_use_only_fresh_staged_evidence_and_join_by_feature(
     assert not any("before/REQ-200.md" in staged for _, staged in views)
     assert any("-" in staged["changes.diff"] and "빠짐없이 처리합니다." in staged["changes.diff"] and "+++ REQ-200" in staged["changes.diff"]
                for _, staged in views if "changed/REQ-200.md" in staged)
-    views.clear()
-    await integrated_review.run_integrated_review(
-        replace(params, cycle=4, recheck_paths=["spec/기능/3-charlie/REQ-300-기본-요구.md"]), root=root)
-    assert {data["nodes"]["REQ-300"] for data, _ in views if "REQ-300" in data["nodes"]} == {"recheck"}
     full = await integrated_review.run_integrated_review(replace(params, cycle=3, full_read=True), root=root)
     assert full["base_commit"] == "" and "기준-2-01" not in full["changed_nodes"]
     assert len(full["changed_nodes"]) > len(output["changed_nodes"])
     assert "page:charlie" in {row["id"] for row in full["items"]} and "carried" not in full
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_final_carries_only_judgements_whose_ground_is_unchanged(tmp_path, monkeypatch):
+    checkout = project(tmp_path, ["alpha", "bravo", "charlie"])
+    demo = checkout / "demo"
+    req = {n: f"spec/기능/{n}-{fid}/REQ-{n}00-기본-요구.md" for n, fid in ((1, "alpha"), (2, "bravo"), (3, "charlie"))}
+    fixtures.story(demo, 1, title="맞춘 일", status="반영됨", tasks=["허용합니다."], words=["맞춰 주세요."])
+    path = demo / req[3]
+    path.write_text(path.read_text() + "\n이유는 결정-001에 있습니다.\n")
+    base = commit(checkout, "demo")
+    path = demo / req[2]
+    path.write_text(path.read_text().replace("정상입니다.", "빠짐없이 처리합니다."))
+    head = commit(checkout, "demo")
+    monkeypatch.setattr(integrated_review, "operation_root", lambda: tmp_path)
+    put(tmp_path, "config/spec-review.json", '{"packet_max_chars": 100000}')
+    seen = {}
+
+    async def pane(*, prompt, cwd, expected_digest, **_):
+        seen.update(review_data(prompt))
+        return final_pass(expected_digest, data=seen, cwd=cwd)
+
+    monkeypatch.setattr(integrated_review, "run_interactive_node", pane)
+    evidence = {"alpha": "REQ-100", "bravo": "REQ-200", "charlie": "REQ-300", "전체 과정": "REQ-300", "그 밖의 일": "REQ-300"}
+
+    async def run(cycle, commit_id=head, start=base, prior=evidence, **changes):
+        params = IntegratedReviewActivityInput(
+            f"repeat-{cycle}", "demo", str(checkout), cycle, gate.spec_digest(demo), commit_id, final_review=True, base_commit=start,
+            pins=fixtures.review_pins(demo, commit=commit_id), prior_items=[
+                {"id": f"page:{key}", "status": "met", "evidence": [cite], "note": "전에 확인했습니다.", "cycle": 1}
+                for key, cite in prior.items()], **changes)
+        return await integrated_review.run_integrated_review(params, root=tmp_path)
+
+    output = await run(2)
+    assert seen["nodes"] == {"REQ-200": "changed"} and {row["id"] for row in seen["items"]} == {"page:bravo"}
+    assert output["carried"] == {f"page:{key}": 1 for key in evidence if key != "bravo"}
+    assert {row["id"]: row["note"] for row in output["items"]}["page:charlie"] == "전에 확인했습니다."
+    assert all(row.keys() == {"id", "status", "evidence", "note"} for row in output["items"])
+
+    # Evidence in an edited or missing requirement, or no earlier judgement at all, is judged again.
+    output = await run(3, prior={**{key: evidence[key] for key in ("charlie", "전체 과정")}, "alpha": "REQ-200", "그 밖의 일": "REQ-999"})
+    assert {row["id"] for row in seen["items"]} == {"page:alpha", "page:bravo", "page:그 밖의 일"}
+    assert output["carried"].keys() == {"page:charlie", "page:전체 과정"}
+
+    # Whatever the last failure points at is read again; a target that cannot be found means a full read.
+    output = await run(4, recheck=[req[3]])
+    assert seen["nodes"] == {"REQ-200": "changed", "REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
+    output = await run(5, recheck=["spec/없는-문서.md"])
+    assert output["base_commit"] == "" and seen["scope"] == "full" and "carried" not in output
+
+    # An edited decision without a `결정` section reaches the requirement that cites it.
+    fixtures.story(demo, 1, title="맞춘 일", status="반영됨", tasks=["금지합니다."], words=["맞춰 주세요."])
+    later = commit(checkout, "demo")
+    await run(6, later, head)
+    assert seen["nodes"] == {"REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
 
 
 def test_final_items_require_current_evidence_and_a_finding_for_each_gap():

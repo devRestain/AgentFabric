@@ -9,7 +9,7 @@ from temporalio.converter import default
 from productforge import config, registry, schemas, specs, work_records as records
 from productforge.integration_plan import (
     adjustment_completed, carry_deferred_own_items, derive_waves, direction_id, directive_progress,
-    earlier_review_findings, feature_own_items, final_baseline, open_notes, is_bootstrap, obsolete_directions, applied_replacements, open_adjust_directives, replaced_choices, open_directions,
+    earlier_review_findings, feature_own_items, final_baseline, open_notes, is_bootstrap, obsolete_directions, applied_replacements, open_adjust_directives, replaced_choices, open_directions, same_cause_errors,
     open_rework_items, record_plan, set_aside_notes, validate_plan, WaveStep, wave_graph, wave_groups,
 )
 from productforge.models import SpecFeatureInput, cycle_payload
@@ -568,6 +568,17 @@ def test_directions_with_one_cause_wait_for_the_feature_that_writes_the_rule():
         "same_cause I-7-1, I-7-2: charlie must be a feature assigned one of these directions",
         "same_cause I-7-2, I-9-9: group only directions assigned in this round, not I-9-9",
         "same_cause I-7-2, I-9-9: a direction may be in only one group"]
+    assert steps[-1].predecessors == [a]  # no pass of the writer, no run of the others
+
+    opened["I-7-3"] = {**direction(a, b, n=3), "affected_features": [a, b]}
+    opened["I-7-4"] = {**direction(a, b, n=4), "affected_features": [a, b]}
+    both = plan([assignment(fid, directions=[f"I-7-{n}" for n in (1, 2, 3, 4)]) for fid in (a, b)])
+    both["same_cause"] = [{"directions": ["I-7-1", "I-7-2"], "feature": a}, {"directions": ["I-7-3", "I-7-4"], "feature": b}]
+    assert same_cause_errors(both) == ["same_cause: features must not wait for each other's rule; name one writer for these groups"]
+    recorded = {**checked, "same_cause": [{"directions": ["I-7-1", "I-99-1"], "feature": c}], "order": [a, c, b],
+                "predecessors": {}, "references": {}}
+    with pytest.raises(ValueError, match="group only directions assigned in this round"):
+        specs._validate_recorded_plan(recorded)
 
 
 def test_final_reviews_build_on_each_other_and_keep_one_list_of_notes():
@@ -580,17 +591,23 @@ def test_final_reviews_build_on_each_other_and_keep_one_list_of_notes():
                 "directions": list(directions), **({"carried": carried} if carried else {})}}
 
     first = final(1, base="", findings=[low("REQ-1의 말"), low("AC-2-3 링크"), low("이름 없는 메모"), low("막는 지적", severity="medium")],
-                  items=[("page:a", "met"), ("page:b", "missing")], directions=[direction("alpha")])
+                  items=[("page:a", "met"), ("page:b", "missing")], directions=[{**direction("alpha"), "resolves": [4]}])
     skipped = {"cycle": 2}
     second = final(3, nodes=["REQ-2", "REQ-30"], findings=[low("새 메모", "REQ-2"), low("REQ-1의 말")],
                    items=[("page:b", "met"), ("page:a", "met")], carried={"page:a": 1})
     assert final_baseline([skipped]) == (None, {})
     record, taken = final_baseline([first, skipped])
     assert record is first and [(row["id"], row["cycle"]) for row in taken["prior_items"]] == [("page:a", 1)]
-    assert taken["recheck_paths"] == ["spec/기능/1-alpha/1-alpha.md"]
+    assert taken["recheck"] == ["spec/기능/1-alpha/1-alpha.md"]  # the direction covers the blocking finding
+    undirected = final(5, findings=[low("REQ-10의 빈틈", severity="medium")])
+    assert final_baseline([undirected])[1]["recheck"] == ["REQ-10"]
+    assert final_baseline([final(5, findings=[low("어디인지 모르는 빈틈", severity="medium")])]) == (None, {})
     assert {row["id"]: row["cycle"] for row in final_baseline([first, second])[1]["prior_items"]} == {"page:a": 1, "page:b": 3}
     assert [(row["cycle"], row["text"]) for row in open_notes([second, first, skipped])] == [
         (1, "REQ-1의 말"), (1, "이름 없는 메모"), (3, "새 메모")]
+    same_words = [final(1, base="", findings=[low("이름을 맞춥니다", "REQ-1")]), final(2, findings=[low("이름을 맞춥니다", "REQ-10")])]
+    assert [row["requirement"] for row in open_notes([*same_words, final(3, nodes=["REQ-1"])])] == ["REQ-10"]
+    assert open_notes([final(1, base="", findings=[low("용어.md의 말")]), final(2, nodes=["용어.md"])]) == []
     assert [row["text"] for row in open_notes([first, final(4, base="", findings=[low("전체를 다시 읽은 메모")])])] == ["전체를 다시 읽은 메모"]
 
 

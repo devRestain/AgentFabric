@@ -24,7 +24,8 @@ for a full final read, add `"final_scope": "full"` to the Cycle constraints; exp
 read request, not permission to edit more files.
 
 Before asking for confirmation of a full Cycle on an existing specification, run
-`"$PY" -m productforge.usage_policy forecast "$PROJECT" --specs-root "$PW"`. It estimates one round including its
+`"$PY" -m productforge.usage_policy forecast "$PROJECT" --specs-root "$PW"`,
+with `--final-scope full` when a full final read was asked for. It estimates one round including its
 final review. When a provider does not fit, say that the Work would pause until `pauses_until` and offer to start
 after that reset; start at once only if the requester accepts the pause. Further rounds need more.
 For any Work run `"$PY" -m productforge.usage_policy show` as well. Report each

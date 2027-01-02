@@ -791,7 +791,7 @@ def _analyse(
                 inline = list(_links(line))
                 for start, end, target, label in inline:
                     if targets := destination(node, target, n):
-                        block_refs.append(_Ref(n, start, end, targets, label if node.kind == "outline" else ""))
+                        block_refs.append(_Ref(n, start, end, targets, label))
                         if node.kind == "external" and any(
                             nodes[t].path in files and nodes[t].path != spec_layout.EXTERNAL_PATH for t in targets
                         ):
@@ -957,7 +957,10 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str]) -> tuple:
         parts = []
         for ref in sorted(edits, key=lambda r: (r.start, -r.end)):
             if ref.start >= last:
-                parts.extend((line[last:ref.start], ref.label, tuple(targets.get(t, t) for t in ref.targets)))
+                titles = {name for t in ref.targets if t in graph.nodes
+                          for name in (graph.nodes[t].title, f"{t}: {graph.nodes[t].title}")}
+                label = "" if node.kind != "outline" and ref.label in titles else ref.label  # a renamed title is no edit
+                parts.extend((line[last:ref.start], label, tuple(targets.get(t, t) for t in ref.targets)))
                 last = ref.end
         result.append((*parts, line[last:]))
     while result and result[-1] == ("",):
@@ -965,11 +968,12 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str]) -> tuple:
     return node.kind, node.feature, record.chapters, result, record.pinned, record.delegation
 
 
+def _authored(node: Node) -> str:
+    return records.authored_spec(node.path, node.text.encode("utf-8")).decode("utf-8")
+
+
 def changed(base: Graph, head: Graph) -> dict[str, str]:
     """Nodes whose authored text or pinned contract differs; the decision list that code writes into a feature is no edit."""
-    def authored(graph: Graph, path: str) -> bytes:
-        return records.authored_spec(path, graph._files[path])
-
     changes: dict[str, str] = {}
     for id in sorted(base.nodes.keys() | head.nodes.keys()):
         if id not in head.nodes:
@@ -977,9 +981,7 @@ def changed(base: Graph, head: Graph) -> dict[str, str]:
         elif id not in base.nodes:
             changes[id] = "added"
         elif _comparison(base, id, {}) != _comparison(head, id, {}):
-            path = head.nodes[id].path
-            if (head.nodes[id].kind == "feature" and base.nodes[id].path == path
-                    and authored(base, path) == authored(head, path)):
+            if head.nodes[id].kind == "feature" and _authored(base.nodes[id]) == _authored(head.nodes[id]):
                 continue
             changes[id] = "changed"
     return changes
@@ -1061,7 +1063,7 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                 continue
             add_file("changed", head.nodes[id])
             if id in old.nodes:
-                edits.extend(difflib.unified_diff(old.nodes[id].text.splitlines(), head.nodes[id].text.splitlines(),
+                edits.extend(difflib.unified_diff(_authored(old.nodes[id]).splitlines(), _authored(head.nodes[id]).splitlines(),
                                                   f"{id} (before)", id, lineterm="", n=0))
         if edits:
             files["changes.diff"] = "\n".join(edits) + "\n"
