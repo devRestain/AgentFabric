@@ -215,6 +215,12 @@ class _Run:
             await _wait_for_reset(gate.defer(executor, value if action == "wait" else None), can_start)
         return None
 
+    async def observe_plan(self) -> None:
+        """The approved pin and our own head must still stand when a planned Work continues, maybe hours later."""
+        if self.segment > 1 and "plan_pin" in self.admitted["target"]:
+            await workflow.execute_activity("work_integration_head", {
+                "target": self.admitted["target"], "target_base": self.head}, **_OBSERVE_PIN)
+
     def require_profile_budget(self) -> None:
         if self.max_profiles is not None and self.profile_invocations >= self.max_profiles:
             raise _DirectorStop("승인된 실행 횟수 한도에 도달했습니다.")

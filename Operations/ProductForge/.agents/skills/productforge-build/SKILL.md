@@ -93,7 +93,8 @@ If a code Work stops, show the owner what failed, the relevant planned paths or
 order, and which Works of this result have already completed. If none has completed,
 the owner can ask to redo the details for just this result and say what to change.
 Otherwise the owner can leave it stopped or retry the stopped Work with its existing
-details. Neither choice changes the outline or merged results. Save the exact
+details. The new Work or plan receives the remaining
+gaps, the last failed reviews and the words, so say only what those do not. Neither choice changes the outline or merged results. Save the exact
 replacement instruction in `WORDS_FILE`, an agent's with its prefix. Unresolved code effects block both forms
 of replacement: report them and ask for a new plan.
 
