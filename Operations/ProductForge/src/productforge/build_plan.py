@@ -411,6 +411,28 @@ def position(root: Path, digest: str, plan: dict) -> dict:
     return dict(current, action="done")
 
 
+def later_work(root: Path, project: str, planned: dict) -> str:
+    """What the plan gives to later Works, for those who build and review this one; empty for the last Work."""
+    if "detail" not in planned:
+        return ""
+    _, outline = load(root, project, planned["digest"])
+    detail = admission._read(plan_path(root, project, planned["detail"], detail=True))
+    ids, n = [row["id"] for row in detail["works"]], detail["result"]
+    rows = [dict(work=row["id"], goal=row["goal"], criteria=[v["criterion"] for v in row["verify"]])
+            for row in detail["works"][ids.index(planned["id"].removeprefix(f"r{n}-")) + 1:]]
+    rows += [dict(result=k, title=row["title"], criteria=[*row["criteria"], *(m["criterion"] for m in detail["moves"] if m["to"] == k)])
+             for k, row in enumerate(outline["results"][n:], n + 1)]
+    if not rows:
+        return ""
+    return f"""
+
+## Owned by later Works
+{json.dumps(rows, ensure_ascii=False, indent=1)}
+This Work proves only its own cited criteria. Do not build what these rows own, even where a shared requirement text describes it.
+What is missing or coarse there is a `low` finding that names the later row, never a reason to fail. In what this Work itself does,
+a wrong acceptance, a blocked or lost valid input, a wrong write or a false record still fails."""
+
+
 def move_notice(root: Path, plan: dict, state: dict) -> Path:
     return plan_path(root, plan["project"], state["detail"], detail=True).with_suffix(".announced.json")
 
