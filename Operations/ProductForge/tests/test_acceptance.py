@@ -114,6 +114,13 @@ def test_verify_forms(verify, command, expected):
     ("모의로 본다. 운영 승인 뒤 실제 운영 환경에서는 저장소로 본다.", "모의로 본다.", "저장소로 본다.", None),
     ("`$ true` passes. **운영 승인 뒤 실제 환경:** 실물로 확인.", "`$ true` passes.", "실물로 확인.", "true"),
     ("**운영 승인 뒤 실제 환경:** 실물로만 확인.", "**운영 승인 뒤 실제 환경:** 실물로만 확인.", None, None),
+    ("시험 통과. **운영 승인 뒤 실제 확인**: 실물 확인.", "시험 통과.", "실물 확인.", None),
+    ("시험 통과. **운영 승인 뒤 실제 운영 환경에서는** 실물 확인.", "시험 통과.", "실물 확인.", None),
+    ("시험 통과. 운영 승인 뒤 실제 환경:", "시험 통과. 운영 승인 뒤 실제 환경:", None, None),
+    ("**시험 환경:** **운영 승인 뒤 실제 환경:** 실물 확인.", "**시험 환경:** **운영 승인 뒤 실제 환경:** 실물 확인.", None, None),
+    ("출력에 운영 승인 뒤 실제 환경: 미설정이 보인다.", "출력에 운영 승인 뒤 실제 환경: 미설정이 보인다.", None, None),
+    ("`$ echo '끝. 운영 승인 뒤 실제 환경: 없음'` passes. 운영 승인 뒤 실제 환경: 실물 확인.",
+     "`$ echo '끝. 운영 승인 뒤 실제 환경: 없음'` passes.", "실물 확인.", "echo '끝. 운영 승인 뒤 실제 환경: 없음'"),
     ("실제 환경과 같은 설정으로 시험한다.", "실제 환경과 같은 설정으로 시험한다.", None, None),
 ])
 def test_the_real_part_of_a_verify_is_kept_apart(verify, test, live, command):
@@ -476,3 +483,5 @@ def test_build_prompts_leave_the_real_part_out_only_where_there_is_one(tmp_path)
     sections = {"REQ-1": "- AC-1-1: 가\n  - Verify: 시험으로 본다. 운영 승인 뒤 실제 확인: 실물로 본다.", "REQ-2": "- AC-2-1: 나\n  - Verify: 본다."}
     assert LIVE_RULE in _requirement_context(sections, ["REQ-1", "REQ-2"], "a" * 40, tmp_path, "implement", 1)
     assert LIVE_RULE not in _requirement_context(sections, ["REQ-2"], "a" * 40, tmp_path, "implement", 1)
+    linked = {"1.md": sections["REQ-1"], "index.tsv": "REQ-1\t1.md\n"}
+    assert LIVE_RULE in _requirement_context(sections, ["REQ-2"], "a" * 40, tmp_path, "review", 1, references=linked)

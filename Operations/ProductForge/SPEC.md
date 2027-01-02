@@ -849,7 +849,7 @@ Adding, removing or replacing a file still changes the basis.
 It lists ordered results (one PR each) with a title, owner deliverable and the criteria proved there, plus
 held criteria and reasons. It has no Works, paths or providers. Allocate every approved criterion exactly
 once, to the first result where the whole Verify can pass, not where its first code appears. A Verify can keep what only the real environment
-shows in a last part that starts with `운영 승인 뒤 실제 환경:` (or `확인:`). Code splits it there: the criterion is always allocated by its test part, and
+shows in a last part whose sentence starts with `운영 승인 뒤 실제 환경:`, `… 확인:` or `… 운영 환경에서는`, bold or not. With text on both sides code splits it there: the criterion is always allocated by its test part, and
 BUILD plans, implements and judges that part alone (the admitted description covers exactly it). The plan lists the real parts as `live`;
 `show` keeps them as open checks, and no Work, merge or finished plan closes them. In any other criterion, if a clause
 requires the real private network, real accounts or devices, or the actual owner, hold the whole criterion.

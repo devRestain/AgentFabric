@@ -390,6 +390,8 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     # The test part of AC-1-3 is met by a Work; its real part stays open beside the held criterion.
     assert "기준 4/5 시험 환경에서 충족 · 2 병합 · 1 보류 · 1 실제 확인 남음" in shown
     assert "- 실제 확인 AC-1-3: 저장소에서 확인." in shown
+    ended = [row.summary for row in scenario.notices if row.node == "workflow" and "남아 있습니다" in (row.summary or "")]
+    assert ended and all("실제 환경 확인 1건" in row for row in ended)
     record_property("show", shown)
 
     req = e.specs / PROJECT / REQUIREMENTS

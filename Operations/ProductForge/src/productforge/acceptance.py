@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 import hashlib
 import json
 from pathlib import Path
@@ -37,17 +37,30 @@ class Criterion(TypedDict):
 
 
 # The heading, or the opening words, of the part of a Verify that waits for the real environment.
-LIVE_PART = re.compile(r"(?:\*\*)?운영 승인 뒤 실제 (?:(?:운영 )?환경|확인)(?::(?:\*\*)?|에서는)")
+_LIVE_PART = re.compile(r"(?:\*\*)?운영 승인 뒤 실제 (?:(?:운영 )?환경|확인)(?:(?:\*\*)?:(?:\*\*)?|에서는(?:\*\*)?)")
+_TEST_LABEL = re.compile(r"(?:\*\*)?시험 환경(?: 확인)?(?:\*\*)?:(?:\*\*)?")
 LIVE_RULE = ("A Verify can end with a part for the real environment, which starts with `운영 승인 뒤 실제`. That part is checked with the "
              "owner after rollout and is outside this BUILD: build, test and judge the part before it, and report no finding or "
              "missing evidence for the real part. Never use real accounts, keys, services or devices for it.\n\n")
 
 
 def live_part(verify: str) -> tuple[str, str]:
-    """Split a Verify into what the test environment shows and what waits for the real one, if it has both."""
-    match = LIVE_PART.search(verify)
-    test = verify[:match.start()].strip() if match else ""
-    return (test, verify[match.end():].strip()) if test else (verify, "")
+    """Split a Verify into what the test environment shows and what waits for the real one, if it has both.
+
+    The heading opens a sentence; the same words inside a sentence or a code span are ordinary text.
+    """
+    visible = _INLINE_CODE.sub(lambda span: "`" * len(span[0]), verify)
+    for match in _LIVE_PART.finditer(visible):
+        test, live = verify[:match.start()].strip(), verify[match.end():].strip()
+        if test.endswith((".", "!", "?", ")", "`")) and _TEST_LABEL.sub("", test, count=1).strip() and live:
+            return test, live
+    return verify, ""
+
+
+def live_rule(texts: Iterable[str]) -> str:
+    """The rule for a prompt whose requirement text holds such a part."""
+    return LIVE_RULE if any((match := _VERIFY.fullmatch(line)) and live_part(match[1].strip())[1]
+                            for text in texts for line in text.splitlines()) else ""
 
 
 def description(ac: Criterion) -> str:
