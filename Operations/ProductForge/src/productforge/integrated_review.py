@@ -40,12 +40,19 @@ def _pinned_stories(worktree: Path, params: IntegratedReviewActivityInput) -> re
     return data
 
 
+def _cited_stories(texts) -> set[str]:
+    """Stories that the specification names as a source; an applied one without a `결정` section is not in the pins."""
+    return {match for text in texts for match in re.findall(rf"{records.STORY_ID}(?!\d)", text.decode("utf-8"))}
+
+
 async def _direction_review_files(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> dict[str, bytes]:
     snapshot = gate._files(worktree / project / "spec")
     if gate._digest(snapshot) != params.digest:
         raise ValueError("Integration spec digest no longer matches the review digest")
     data = await asyncio.to_thread(_pinned_stories, worktree, params)
     chosen = set(params.pins.get("stories", {})) | set(params.pins.get("tasks", {}))
+    chosen |= {sid for sid in _cited_stories(text for _, text in snapshot)
+               if sid in data.stories and data.stories[sid].status == "반영됨"}
     return {**{f"spec/{name}": text for name, text in snapshot},
             **{data.stories[sid].path: data.stories[sid].authored.encode() for sid in chosen}}
 
@@ -428,6 +435,7 @@ async def run_integrated_review(
     base = None
     base_contracts = None
     base_commit = "" if final and params.full_read else params.base_commit
+    prior_items = {row["id"]: row for row in params.prior_items} if final and base_commit else {}
     if base_commit:
         old, old_adrs = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, base_commit)
         if params.base_contract_commit:
@@ -451,6 +459,10 @@ async def run_integrated_review(
             if sliced and final:
                 changed.setdefault(spec_layout.OUTLINE_PATH, "changed")
             previous_contracts = {id: before[id] for id in edited & before.keys()}
+    if final and base is not None:
+        for id, gnode in head.nodes.items():
+            if f"spec/{gnode.path}" in params.recheck_paths:
+                changed.setdefault(id, "recheck")
     if scope:
         changed = {id: status for id, status in changed.items()
                    if not (feat := (head.nodes.get(id) or base.nodes[id]).feature) or feat in scope["verify"]}
@@ -459,6 +471,15 @@ async def run_integrated_review(
         raise ValueError("packet_max_chars must be a positive integer")
     bundles = spec_graph.bundle(base, head, changed, max_chars=size)
     targets = _page_targets(base, head, changed.keys(), spec) if final else {}
+    carried = {}
+    if final and base is not None:
+        for item in spec_graph.page_items(spec):
+            if (id := f"page:{item.key}") in targets:
+                continue
+            if id in prior_items:
+                carried[id] = prior_items[id]
+            else:  # no final review has judged it met
+                targets[id] = ({"id": id, "table": item.table, "name": item.name, "feature": item.feature}, set())
     scope_data = ({**scope, "selected_requirements": _selected_requirements_for_scope(worktree / project, scope)}
                   if scope else {})
     if sliced:
@@ -664,6 +685,10 @@ async def run_integrated_review(
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))
     joined = _join_packets(packets)
     if final:
+        if carried:
+            joined["items"] = [*joined["items"], *({key: value for key, value in row.items() if key != "cycle"}
+                                                   for row in carried.values())]
+            joined["carried"] = {id: row["cycle"] for id, row in carried.items()}
         return {**joined, "terms": terms.digest, "base_commit": base_commit, "changed_nodes": sorted(changed),
                 **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []

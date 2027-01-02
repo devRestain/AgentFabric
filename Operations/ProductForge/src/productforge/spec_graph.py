@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+import difflib
 import hashlib
 import posixpath
 import re
@@ -965,6 +966,10 @@ def _comparison(graph: Graph, id: str, targets: Mapping[str, str]) -> tuple:
 
 
 def changed(base: Graph, head: Graph) -> dict[str, str]:
+    """Nodes whose authored text or pinned contract differs; the decision list that code writes into a feature is no edit."""
+    def authored(graph: Graph, path: str) -> bytes:
+        return records.authored_spec(path, graph._files[path])
+
     changes: dict[str, str] = {}
     for id in sorted(base.nodes.keys() | head.nodes.keys()):
         if id not in head.nodes:
@@ -972,6 +977,10 @@ def changed(base: Graph, head: Graph) -> dict[str, str]:
         elif id not in base.nodes:
             changes[id] = "added"
         elif _comparison(base, id, {}) != _comparison(head, id, {}):
+            path = head.nodes[id].path
+            if (head.nodes[id].kind == "feature" and base.nodes[id].path == path
+                    and authored(base, path) == authored(head, path)):
+                continue
             changes[id] = "changed"
     return changes
 
@@ -1045,11 +1054,17 @@ def bundle(base: Graph | None, head: Graph, ids: Iterable[str], *, max_chars: in
                             context.append(f"{side}:\n\n{text}")
         if context:
             files["neighbours.md"] = "\n".join(context)
+        edits = []
         for id in sorted(group_ids):
-            if id in old.nodes:
+            if id not in head.nodes:
                 add_file("before", old.nodes[id])
-            if id in head.nodes:
-                add_file("changed", head.nodes[id])
+                continue
+            add_file("changed", head.nodes[id])
+            if id in old.nodes:
+                edits.extend(difflib.unified_diff(old.nodes[id].text.splitlines(), head.nodes[id].text.splitlines(),
+                                                  f"{id} (before)", id, lineterm="", n=0))
+        if edits:
+            files["changes.diff"] = "\n".join(edits) + "\n"
         # Stage only linked neighbours and on-demand index; full node copies stay under nodes/.
         for id in sorted((head.nodes.keys() | old.nodes.keys()) - group_ids):
             add_file("nodes" if id in head.nodes else "before", head.nodes.get(id) or old.nodes[id])

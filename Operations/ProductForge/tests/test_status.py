@@ -83,6 +83,8 @@ def test_pr_requires_clean_pushed_head_and_current_owner_records(tmp_path, capsy
     row = specs.parse_cycles(project)[0]
     page_item = spec_graph.page_items(dict((name, raw) for name, raw in specs._snapshot(project)))[0]
     row["final"]["items"] = [{"id": f"page:{page_item.key}", "status": "met", "evidence": ["REQ-100"], "note": "검색 확인"}]
+    row["final"]["findings"] = [{"feature": "search", "level": "detail", "severity": "low", "requirement": "REQ-100",
+                                 "text": "링크 이름이\n옛말입니다."}]
     write(project, "cycles/C-1.md", specs.render_cycle_record(row, date=STAMP))
     head = commit(repo, "demo")
     git(repo, "remote", "add", "origin", "not-contacted")
@@ -98,6 +100,7 @@ def test_pr_requires_clean_pushed_head_and_current_owner_records(tmp_path, capsy
     body = capsys.readouterr().out
     assert f"Specs@{head}" in body and "승인 요청 조건: 충족" in body
     assert "## 최종 검토" in body and f"| {page_item.name} | 충족 | REQ-100 | 검색 확인 |" in body
+    assert "## 남은 참고 사항" in body and ": 링크 이름이 옛말입니다.\n" in body
     dirty = write(checkout / "demo", "draft.txt", "dirty")
     assert status.main(["pr-body", "demo"]) == 1 and not capsys.readouterr().out
     dirty.unlink()

@@ -256,7 +256,11 @@ def _feature_inputs(segment, nid, _assignment, _eid):
                 "defines": row.get("defines", []),
                 "defined_elsewhere": {name: other["feature"] for other in plan["allocation"]["assignments"]
                                       for name in other.get("defines", [])
-                                      if other["feature"] != fid and fid in plan["shared_names"][name]}}
+                                      if other["feature"] != fid and fid in plan["shared_names"][name]},
+                "same_cause": [{**group, "other_rules": {did: {key: rework["directions"][did][key] for key in ("rule", "check")}
+                                                         for did in group["directions"] if did not in row["directions"]}}
+                               for group in plan["allocation"].get("same_cause", ())
+                               if set(group["directions"]) & set(row["directions"])]}
         if not baseline and fid in plan["passing_baselines"]:
             # Historical pass suppresses issue hunting, but the new Detail is still reviewed in full.
             baseline = _candidate(segment)

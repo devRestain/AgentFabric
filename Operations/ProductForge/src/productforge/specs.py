@@ -792,7 +792,7 @@ def _validate_recorded_plan(value: object) -> None:
 
     where = "inputs.plan"
     plan = _mapping(value, ("summary", "assignments", "deferred", "order", "predecessors", "references"), where,
-                    optional=("waves",))
+                    optional=("waves", "same_cause"))
     _require(isinstance(plan["deferred"], list), f"{where}.deferred must be a list")
     deferred = []
     for item in plan["deferred"]:
@@ -806,7 +806,8 @@ def _validate_recorded_plan(value: object) -> None:
                      f"{where}.deferred.findings must contain the deferred feature's own items")
         deferred.append({key: value for key, value in row.items() if key != "findings"})
     try:
-        validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred})
+        validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred,
+                             **({"same_cause": plan["same_cause"]} if "same_cause" in plan else {})})
     except ValueError as error:
         raise ValueError(f"cycle record: {where}: {error}") from None
     order = _strings(plan["order"], f"{where}.order", _FEATURE_ID)
@@ -1001,7 +1002,7 @@ def _validate_cycle_reviews(record: dict) -> None:
     if "final" not in record:
         return
     final = _mapping(record["final"], ("base_commit", "changed_nodes", "verdict", "digest", "summary", "items",
-                                       "findings", "directions"), "final", optional=("preservation",))
+                                       "findings", "directions"), "final", optional=("preservation", "carried"))
     if "preservation" in final:
         validate_recorded_preservation(final["preservation"])
     _string_fields(final, ("base_commit", "summary"), "final")
@@ -1020,6 +1021,10 @@ def _validate_cycle_reviews(record: dict) -> None:
         _require(item["id"].startswith("page:") and item["id"] not in items
                  and item["status"] in ("met", "partial", "missing"), "invalid or duplicate final item")
         items.add(item["id"])
+    if "carried" in final:  # items taken over from an earlier final review, with its Cycle number
+        carried = final["carried"]
+        _require(isinstance(carried, dict) and carried.keys() <= items
+                 and all(type(n) is int and 0 < n < record["cycle"] for n in carried.values()), "invalid final.carried")
     validate_recorded_review(final, record["cycle"], direction_offset=len(directions))
     if final["verdict"] == "pass":
         _require(not final["directions"] and all(row["status"] == "met" for row in final["items"])

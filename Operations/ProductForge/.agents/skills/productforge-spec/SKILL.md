@@ -23,7 +23,11 @@ or write a plan record; the Manager's checked allocation belongs to the Work. Wh
 for a full final read, add `"final_scope": "full"` to the Cycle constraints; explain that it is a
 read request, not permission to edit more files.
 
-Before asking the owner to confirm a Work, run `"$PY" -m productforge.usage_policy show`. Report each
+Before asking for confirmation of a full Cycle on an existing specification, run
+`"$PY" -m productforge.usage_policy forecast "$PROJECT" --specs-root "$PW"`. It estimates one round including its
+final review. When a provider does not fit, say that the Work would pause until `pauses_until` and offer to start
+after that reset; start at once only if the requester accepts the pause. Further rounds need more.
+For any Work run `"$PY" -m productforge.usage_policy show` as well. Report each
 provider's used percentage and reset time. If `spec_draft_full` in `config/role-bindings.json` is an `antigravity`
 executor, add for a Cycle the likely Antigravity five-hour use: the number of
 features to write times `antigravity_percent_per_draft`. This is an estimate for one segment; a later segment

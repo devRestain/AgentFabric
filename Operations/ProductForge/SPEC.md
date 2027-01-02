@@ -608,6 +608,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
      only the shared half goes to `shared` and only the feature half goes to the Manager, with the same ID.
      The Manager provides goals, assigns each feature half to all its affected features and covers each
      adjust directive, or defers items with a reason and a cause (`dependency`, `owner_decision` or `limit`).
+     It groups directions that describe one gap (`same_cause`) and names the one feature that writes their rule; the other
+     features of the group wait for it and link to it.
      It may name the one feature that `defines` a shared name; the writers receive that decision. A feature that
      runs before the definer may pass with the name undefined; the check of the merged spec then asks for its link. Code derives affected features from `changes`, or from the named features of
      the findings a direction resolves if `changes` is empty. Own items attach to the feature, or
@@ -637,8 +639,8 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    source. The text counts as unreviewed: the writer is told to check it against its items, and the check and review run
    as usual with this text in the diff. Provider panes use per-node working folders. Code groups assigned features into waves: the features of a wave run
    together, and a wave starts when the one before it has ended. A feature waits for another only when
-   it follows a direction whose authority file the other edits in this Cycle, when the other defines a shared
-   name it uses, or when the Manager says so in `after`. Users of a shared name without a definer do not run
+   it follows a direction whose authority file the other edits in this Cycle, when the other writes the rule of a
+   `same_cause` group or defines a shared name it uses, or when the Manager says so in `after`. Users of a shared name without a definer do not run
    together. Other references and a shared owner adjustment never make a feature wait; the integrated review reads the
    merged result. When features wait for each other, the one held back least goes first and reads the
    other's earlier text. Later waves read earlier verified results. The recorded plan keeps the waves; for every Cycle the
@@ -678,7 +680,10 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
    findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
    a feature that is assigned in the next Cycle receives them, and otherwise they stay listed in the record. A review with
-   nothing but low findings counts as passed. Code checks coverage and citations against the pinned
+   nothing but low findings counts as passed. A writer settles a low item only by correcting wording, a link or a number in
+   text it already edits, never with a new rule. The low findings of the final reviews form one list: a later final review that read a node
+   named by a note replaces it. The PR body shows the list and BUILD planning receives it. A gap in a flow is reported once for the
+   whole flow, with every interruption, failure and repeat of its steps. Code checks coverage and citations against the pinned
    snapshot; preserve findings with an unknown feature as featureless. Do not invent product
    behavior or uncited external rules. List known edit locations in owner-question directions;
    leave `changes` empty only when the locations are unknown. Write a blocking `답-기다림` story after
@@ -722,12 +727,13 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    or is confirmed finished without a result, ask one more fresh pane for that packet. If neither
    gives a usable result, stop with `error`, record no final verdict and charge neither the cycle
    allowance nor the approval's free failure. Provider limits and unknown outcomes follow the shared
-   Work rules above. Compare to the last passing final review
-   of this project, or read every node if none has passed or the owner requested a full read. Judge
-   current Outline items with changed requirements or dependencies, including changed Outline rows, or all
-   items in a full read. Check the result's citations and bind it to the exact checked digest.
-   Both reviews use one graph bundle: changed and deleted nodes with old text, direct-neighbour
-   excerpts, an index of those nodes, and a searchable full index with node files for further layers. A repeated integrated review compares to the
+   Work rules above. Read every node if the project has no final review yet or the
+   owner requested a full read. Otherwise compare to the last final review, passed or failed, and read the nodes changed since, and the nodes
+   that the directions of a failed one name. Judge current Outline items with changed requirements or dependencies, including changed Outline rows, and
+   items that no final review has judged met, or all items in a full read. The record takes over the other met items with
+   the Cycle that judged them (`final.carried`). Check the result's citations and bind it to the exact checked digest.
+   Both reviews use one graph bundle: changed nodes, their edited lines, deleted nodes, direct-neighbour
+   excerpts, applied stories that the specification cites, an index of those nodes, and a searchable full index with node files for further layers. A repeated integrated review compares to the
    last integrated review's reviewed commit. Changed external text and valid stories also count.
    `config/spec-review.json` sets the primary packet threshold at 100,000 characters by default,
    between the graph experiment's roughly 76,000-character rewrite and 150,000-character original

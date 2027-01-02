@@ -193,6 +193,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
             return prompt.read_text(), {name: (directory / "references" / file).read_text() for name, file in index.items()}
 
         prompt, files = supplied(0)
+        assert "spec-notes.json" not in files and "spec-notes.json" not in prompt  # the final review left no note
         assert "기능 1을 제공한다" not in prompt and "기능 1을 제공한다" in files["requirements/REQ-1.md"]
         digest, plan = build_plan.load(root, PROJECT)
         assert await advance() == "소유자 발주를 기다립니다."
