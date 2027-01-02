@@ -507,11 +507,20 @@ async def exercise_replacements(e, client, fake_hc_cls, monkeypatch):
         assert (await collect(5))["outcome"] == "complete"
         packet = observed["pf.example.b5", "build_plan_draft"]
         assert packet["owner_words"] == words and packet["previous"]["works"][0] == old_work
+        assert packet["stop"]["work"] == "pf.example.b4"
         assert build_plan.load(e.root, PROJECT) == (digest, plan)
-        scenario.case = "single"
         assert "b6 시작: w1" in await advance()
         marker = admission.show("pf.example.b6", root=e.root)["receipt"]["resolution"]["planned"]
         assert marker["paths"] == ["src/1.py"] and "replacement" not in marker
-        assert (await collect(6))["outcome"] == "complete"
+        stopped = await collect(6)  # every review fails: three tries, then once more on the remaining gaps
+        assert stopped["outcome"] == "return_to_director" and stopped["segments"] == 2
+        report = build_plan.stop_report(e.root, "pf.example.b6")
+        assert report["findings"] and [gap["criterion_id"] for gap in report["gaps"]] == ["ac-1-1"]
+        scenario.case = "single"
+        words = "검토 지적을 먼저 반영해 주세요."
+        assert "b7 시작: w1" in await advance(words=words)
+        assert (await collect(7))["outcome"] == "complete"
+        prompt = (build_method.segment_dir("pf.example.b7", 1, 1, e.root) / "compose/prompts/build_graph_v1_r1.md").read_text()
+        assert words in prompt and json.dumps(report["findings"][0]["text"], ensure_ascii=False) in prompt
         with pytest.raises(ValueError, match="하나도 완료되지 않은"):
             await advance(words="이 결과를 다시 계획해 주세요.", replan=True)

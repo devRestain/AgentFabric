@@ -55,7 +55,7 @@ def compile_and_validate(graph, method):
 
 def test_parallel_join_and_review_retry_compile(method, tmp_path):
     graph = graph_output(method["definition"], count=2)
-    graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 2})
+    graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 1})
     compiled, plan = compile_and_validate(graph, method)
     reversed_graph = dict(graph, nodes=graph["nodes"][::-1], edges=graph["edges"][::-1])
     assert compile_and_validate(reversed_graph, method)[0] == compiled
@@ -70,8 +70,9 @@ def test_parallel_join_and_review_retry_compile(method, tmp_path):
     fork = plan["tree"]["forks"][plan["start"]]
     assert [branch["nodes"] for branch in fork["branches"]] == [["task1", "review1"], ["task2", "review2"]]
     assert fork["join"] == "pf.join"
-    repair, = [edge for edge in plan["nodes"]["review1"]["edges"] if edge["condition"] == "failure"]
-    assert (repair["target"], repair["max_traversals"]) == ("task1", 2)
+    for n in (1, 2):  # the same reworks for every task, whether or not the Manager drew them
+        repair, = [edge for edge in plan["nodes"][f"review{n}"]["edges"] if edge["condition"] == "failure"]
+        assert (repair["target"], repair["max_traversals"]) == (f"task{n}", 2)
 
 
 def test_review_has_one_attempt_and_method_explains_all_join(method):

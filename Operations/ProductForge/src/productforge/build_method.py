@@ -63,7 +63,7 @@ def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> st
                   f"`{_AGGREGATE}` mechanical check between integrate and your check.\n" if slice_build else "")
     return f"""## Build method v1
 - Use 1–{max_tasks(spec)} implement nodes, each with one independent review node whose `reviews` names that implement node.
-- Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. Rework requires a `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
+- Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. We add the rework edge from each review back to its implement, for up to {_MAX_REWORK} reworks. Do not draw it.
 - Serialize prerequisites with a `success` edge from a review to a dependent implement. Each implement has at most one prerequisite review. A review with no dependent implements must reach integrate directly via `success`. We insert an all-join before integrate: all parallel branches must converge there and must stay disjoint until then (series-parallel). Integration requires every implementation to have passed review.
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
@@ -293,7 +293,10 @@ def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_ru
             continue
         if src == integrator and aggregate:
             src = _AGGREGATE
-        arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], edge.get("max_traversals")))
+        if "max_traversals" not in edge:
+            arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], None))
+    # Every implementation gets the same number of reworks; the Manager does not ration them.
+    arcs.extend((node["node_id"], node["reviews"], "failure", _MAX_REWORK) for node in output["nodes"] if node["handler"] == "review")
     nodes.append(records.graph_node(**graph_key, node_id=_JOIN, node_kind="join", join_policy="all"))
     arcs.append((_JOIN, integrator, "success", None))
     if aggregate:

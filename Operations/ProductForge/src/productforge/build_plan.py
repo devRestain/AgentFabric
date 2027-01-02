@@ -19,6 +19,8 @@ from productforge import acceptance, admission, config, work_records
 
 CRITERION = {"criterion_id": "build-partition", "description": "All approved criteria are assigned to verifiable, ordered results or explicitly held."}
 POLICY = {"max_segments": 3, "max_repeated_gap_assessments": 3, "max_profile_invocations": 6}
+# A code Work may close its remaining gaps once more on its own integrated head before it stops.
+CODE_POLICY = {"max_segments": 2, "max_repeated_gap_assessments": 2, "max_profile_invocations": 4096}
 EVIDENCE = {"repository": "local automated check", "isolated": "isolated browser/container check",
             "review": "independent judgment", "live": "live environment", "owner": "owner-only confirmation"}
 
@@ -50,6 +52,7 @@ def draft(plan: dict, state: dict) -> dict:
     if row is None:
         return request(plan["goal"], spec, target, ref)
     return dict(target_kind="team", target_name="build", objective=row["goal"], constraints='{"change_level":"new"}',
+                continuation_policy=CODE_POLICY,
                 acceptance_criteria=[{"criterion_id": v["criterion"].lower()} for v in row["verify"]],
                 input_references=[spec, target, ref],
                 **({"after_work_ids": [state["done"][f"r{n}-{k}"] for k in row["after"]]} if row["after"] else {}))
@@ -69,9 +72,8 @@ def _evaluator(root: Path) -> str:
 def capacity(root: Path, project: str, spec: dict, criteria: dict) -> int:
     """How many criteria one planned Work can hold, by Admission's own size check."""
     rows = [{"criterion_id": cid.lower()} for cid in sorted(criteria, key=len, reverse=True)]
-    sample = {key: value for key, value in spec.items() if key != "continuation_policy"}
     return work_records.build_assessment_capacity(work_records.load_core(root), dict(
-        sample, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
+        spec, continuation_policy=CODE_POLICY, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
 
 
 def coverage(ids, criteria) -> list[str]:
@@ -189,6 +191,28 @@ def collected(root: Path, work_id: str) -> dict | None:
         raise ValueError(f"{work_id}: missing retained execution identity")
     work_run.verify_result(result, identity)
     return result
+
+
+def stop_report(root: Path, work_id: str) -> dict:
+    """Why a Work stopped, for the one who plans or composes its replacement: what it left open and what its last failed reviews found."""
+    from productforge.work_activities import _latest_run
+
+    proof, run = collected(root, work_id), _latest_run(work_id, root, revision=1)
+    report = dict(work=work_id, summary=proof and proof["summary"], gaps=[], findings=[])
+    if not run or not run["graph_run_ids"]:
+        return report
+    folder = config.work_dir(work_id, root)
+    for path in sorted((folder / "records/RemainingWork").glob("*.json")):
+        row = admission._read(path)
+        if row["assessment_id"] == run.get("latest_assessment_id"):
+            report["gaps"] = row["gaps"]
+    journal = folder / "artifacts" / f"{core.core_id(run['graph_run_ids'][-1] + '.progress', 'pf-artifact')}.r1.json"
+    last = {row["node_id"]: row for row in admission._read(journal)["effects"] if row["handler"] == "review"} if journal.is_file() else {}
+    for row in last.values():
+        if row["receipt"]["outcome"] == "failed" and row.get("result_reference"):
+            result = admission._read(work_records.artifact_path(work_id, row["result_reference"], root))
+            report["findings"] += result.get("findings", [])
+    return report
 
 
 def latest(root: Path, project: str) -> str | None:
