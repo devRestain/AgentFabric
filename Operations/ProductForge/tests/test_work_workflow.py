@@ -78,8 +78,8 @@ class Scenario:
         self.resume_pane = None
         reg = registry.load_registry(op_root=example.op)
         self.definition = registry.resolve_team("build", build_method.CAPABILITIES, registry=reg)
-        self.initial_executor = next(row["executor_id"] for row in reversed(self.definition["candidate_executors"])
-                                     if row["role_id"] == "build_implement")
+        workers = [row["executor_id"] for row in self.definition["candidate_executors"] if row["role_id"] == "build_implement"]
+        self.initial_executor = workers[0] if case == "reroute" else workers[-1]
 
     def fake_pane(self, write_result):
         pane = self.fake_hc_cls(boot_status={"app": "pi", "state": "idle"}, on_send=write_result)
@@ -136,6 +136,8 @@ class Scenario:
         for row in graph["nodes"]:
             task = row["task"]
             if row["handler"] == "implement":
+                if self.case == "reroute":
+                    row["executor_id"] = self.initial_executor
                 task["criterion_ids"] = [f"ac-1-{row['node_id'].removeprefix('task')}"] if self.case == "large" else selected
                 task["check"] = f"test -f {task['scope'][0]}"
             elif row["handler"] == "check":

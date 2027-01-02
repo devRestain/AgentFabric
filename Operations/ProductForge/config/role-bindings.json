@@ -1,13 +1,12 @@
 {
   "roles": {
     "build_eval": [
-      "claude:opus-5.6:high"
+      "antigravity:neon:xhigh"
     ],
     "build_implement": [
       "pi:gpt-6.2-sol:high",
       "claude:opus-5.6:medium",
-      "pi:gpt-6.2-sol:xhigh",
-      "antigravity:helium:high"
+      "pi:gpt-6.2-sol:xhigh"
     ],
     "build_integrate": [
       "pi:gpt-6.2-sol:high"
@@ -16,8 +15,8 @@
       "pi:gpt-6.2-sol:high"
     ],
     "build_review": [
-      "claude:sonnet-5.6:high",
-      "claude:sonnet-5.6:xhigh"
+      "antigravity:helium:high",
+      "antigravity:helium:xhigh"
     ],
     "spec_draft_full": [
       "antigravity:helium:high"
