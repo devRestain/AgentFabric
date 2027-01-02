@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from urllib.parse import unquote
 
 from productforge import records, spec_graph, spec_layout, specs
@@ -33,6 +33,21 @@ class Criterion(TypedDict):
     verify: str
     command: str | None
     expected: str
+    live: NotRequired[str]  # the part of Verify that only the real environment shows; `verify` is then the test part
+
+
+# The heading, or the opening words, of the part of a Verify that waits for the real environment.
+LIVE_PART = re.compile(r"(?:\*\*)?운영 승인 뒤 실제 (?:(?:운영 )?환경|확인)(?::(?:\*\*)?|에서는)")
+LIVE_RULE = ("A Verify can end with a part for the real environment, which starts with `운영 승인 뒤 실제`. That part is checked with the "
+             "owner after rollout and is outside this BUILD: build, test and judge the part before it, and report no finding or "
+             "missing evidence for the real part. Never use real accounts, keys, services or devices for it.\n\n")
+
+
+def live_part(verify: str) -> tuple[str, str]:
+    """Split a Verify into what the test environment shows and what waits for the real one, if it has both."""
+    match = LIVE_PART.search(verify)
+    test = verify[:match.start()].strip() if match else ""
+    return (test, verify[match.end():].strip()) if test else (verify, "")
 
 
 def description(ac: Criterion) -> str:
@@ -146,9 +161,9 @@ def parse_acceptance(files: list[tuple[str, bytes]]) -> dict[str, Criterion]:
                 elif not match[1].strip().strip("` "):
                     problems.append(f"{location}: empty Verify for {criterion}")
                 else:
-                    value = match[1].strip()
+                    value, live = live_part(match[1].strip())
                     command, expected = _verification(value)
-                    criteria[criterion].update(verify=value, command=command, expected=expected)
+                    criteria[criterion].update(verify=value, command=command, expected=expected, **({"live": live} if live else {}))
                 continue
             if re.match(r"\s*#{1,6}\s*REQ-", line):
                 problems.append(f"{location}: malformed REQ heading")

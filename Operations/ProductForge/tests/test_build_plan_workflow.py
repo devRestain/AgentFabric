@@ -17,6 +17,9 @@ from test_work_workflow import Scenario, temporal_env, work_worker
 from test_work_records import copy_core
 
 
+LIVE = " 통과. **운영 승인 뒤 실제 환경:** [저장소](기준/기준-1-01-rules.md)에서 확인."
+
+
 class PlannedBuild(Scenario):
     @activity.defn(name="compose_graph")
     async def compose(self, params: actions.ComposeGraphInput) -> dict:
@@ -36,7 +39,7 @@ def spec_with_works(e):
     req = e.specs / PROJECT / REQUIREMENTS
     req.write_text(
         "---\ntags: [구조/요구사항]\n---\n# REQ-1: A feature\n\n근거: 개요 1장\n" + "".join(
-            f"- AC-1-{n}: 기능 {n}을 제공한다.\n  - Verify: {'실제 환경 확인.' if n == 4 else f'`$ test -f src/{n}.py`'}\n"
+            f"- AC-1-{n}: 기능 {n}을 제공한다.\n  - Verify: {'실제 환경 확인.' if n == 4 else f'`$ test -f src/{n}.py`' + LIVE * (n == 3)}\n"
             for n in range(1, 6)) + "\n[공유 규칙](기준/기준-1-01-rules.md)\n",
         encoding="utf-8",
     )
@@ -281,6 +284,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
 
         prompt, files = supplied(0)
         assert "spec-notes.json" not in files and "spec-notes.json" not in prompt  # the final review left no note
+        assert prompt.count('"live": true') == 1 and '"AC-1-3": {"req": "REQ-1", "command": "test -f src/3.py", "live": true}' in prompt
         assert "기능 1을 제공한다" not in prompt and "기능 1을 제공한다" in files["requirements/REQ-1.md"]
         digest, plan = build_plan.load(root, PROJECT)
         assert await advance() == "소유자 발주를 기다립니다."
@@ -383,7 +387,9 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
     assert build_plan.main(["show", PROJECT]) == 0
     shown = capsys.readouterr().out.strip()
     assert "결과 PR 1/2 병합" in shown and "확정된 구현 Work 4/4 완료" in shown
-    assert "기준 4/5 충족 · 2 병합 · 1 보류" in shown
+    # The test part of AC-1-3 is met by a Work; its real part stays open beside the held criterion.
+    assert "기준 4/5 시험 환경에서 충족 · 2 병합 · 1 보류 · 1 실제 확인 남음" in shown
+    assert "- 실제 확인 AC-1-3: 저장소에서 확인." in shown
     record_property("show", shown)
 
     req = e.specs / PROJECT / REQUIREMENTS

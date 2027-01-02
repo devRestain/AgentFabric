@@ -36,6 +36,16 @@ def test_outline_checks(defect):
     assert bool(build_plan.outline_errors(plan, acs(f"AC-1-{n}" for n in range(1, 6)))) == bool(defect)
 
 
+def test_a_criterion_with_a_test_part_is_allocated_and_never_held():
+    criteria = acs(f"AC-1-{n}" for n in range(1, 6))
+    criteria["AC-1-4"]["live"] = "실물로 확인"
+    plan = outline()
+    assert build_plan.outline_errors(plan, criteria) == [
+        "AC-1-4: 시험 환경에서 확인할 부분이 있으므로 결과에 배정해야 합니다. 실제 환경 부분은 코드가 따로 남깁니다."]
+    plan["results"][1]["criteria"].append(plan["held"].pop()["criterion"])
+    assert build_plan.outline_errors(plan, criteria) == []
+
+
 @pytest.mark.parametrize("defect", [None, "early", "outside", "last", "other", "held", "duplicate", "dependency", "provider", "path", "file", "size"])
 def test_detail_checks(example, defect):
     copy_core(example.root)

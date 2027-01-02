@@ -13,7 +13,7 @@ from operationkit.canonical import canonical
 from temporalio import activity
 
 from productforge import branch_locks, config, spec_layout, specs, work_records
-from productforge.acceptance import authority_layout, load_spec_files, mapped_sections, parse_acceptance
+from productforge.acceptance import LIVE_PART, LIVE_RULE, authority_layout, load_spec_files, mapped_sections, parse_acceptance
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
@@ -62,6 +62,8 @@ def _requirement_context(sections: dict[str, str], req_ids: list[str], sha: str,
     else:
         authority = (f"## Normative Requirement Text\nThis text is the normative spec at `Specs@{sha}`. "
                      "Use this supplied text; do not look for other spec copies.\n\n")
+    if LIVE_PART.search(selected):
+        authority += LIVE_RULE
     authority += stage_references(references or {}, run_dir)
     if len(selected) > REQUIREMENT_PROMPT_MAX_CHARS:
         path = run_dir / "requirements" / f"{node}_s{segment}.md"
