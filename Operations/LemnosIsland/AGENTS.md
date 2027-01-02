@@ -5,16 +5,31 @@
 - Treat this directory as the source and authoring boundary of Operation `lemnosisland`, the foundation Operation that replaces the retired HermesTrace.
 - Follow Core `docs/OPERATION_RULES.md` for the common rules of every Operation and of each adopted profile; this file adds only what is specific to this Operation.
 - Treat LemnosIsland as seeded only: documents and a kernel adoption, with no code, tests, Runtime, State, service, credentials, notice bot or Sites namespace. Leave every behavior below unclaimed until a working slice implements and tests it.
-- Own one domain, growth from work records, with two responsibilities: the Experience authority (admission, review and promotion of candidates from other Operations) and the owner preference layer (lifting implicit preferences in owner decisions into explicit, owner-reviewed preference documents).
+- Own one domain, growth from work records, with two responsibilities: the Experience authority (admission, review and publication of candidates from other Operations) and the owner preference layer (lifting implicit preferences in owner decisions into explicit, owner-reviewed preference documents).
+
+## Shared Git mailbox and execution
+
+- Use one shared private Git repository for all Operations across devices, whether on the same machine or different machines.
+- Under X-1, every mailbox and the hub start from the same owner-signed genesis commit; only the owner creates branches, each sending Operation writes only to its own mailbox, and LemnosIsland writes only to the hub (with no post-genesis owner commits on shared-layout refs).
+- Separate transport authentication keys from signing keys. Under X-25, only LemnosIsland holds the hub signing private key and uses it exclusively to sign receipts, releases and revocation records published to the hub.
+- Grant no stream authority from a signature, GitHub check or mailbox path alone; verify stream authority against local trust pins.
+- Under X-9, when a commit is unsigned, untrusted, a merge commit, structurally invalid, over limit or contains a prohibited Git entry, halt only that mailbox at its last trusted checkpoint and raise a local warning. Do not post a signed rejection receipt to the hub for those commits, continue processing other healthy mailboxes, and report remaining valid work and reason if a batch limit is exceeded.
+- Have sending Operations push immediately to their own mailbox when an experience record is created, with no resident daemon or scheduled task.
+- Run scheduled execution solely in LemnosIsland as a portable, relocatable one-shot job without an always-on batch server. This exclusion applies only to always-on batch servers for scheduled execution; the always-on private-network (`Tailscale`/tailnet) web interface is not excluded and follows the REQ-66 private-network web boundary (static frontend and separate backend API boundary, owner identity check, no separate login).
+- Delegate scheduled execution entrypoints and offline verification details to the owning scheduling and operations specification, and delegate analysis conditions, setting names and `trigger_reason` values to the owning proposal-writing specification; define no duplicate settings or trigger values here.
+- Add no live remote repository activation configuration or instructions until owner operational approval.
 
 ## Experience authority
 
-- Implement the receiver only after Core plan step P3 (record and envelope profile version marking, negotiation and previous-major receipt) is in `main`.
-- Admit only InterOps `experience_submission` (action `submit`, payload `experience.candidate`) under an explicit sender grant and LemnosIsland recipient policy, after envelope, profile range, semantic pin, schema, digest, size, classification, expiry and hop checks.
-- Treat the KnowledgeOS C9 `admit` and `query_admission` requests as compatibility input, not as a Core contract.
-- Resolve producer evidence only through the producer's owner export path.
-- Record review as attributed `SemanticAssertion` and append-only `SemanticAssertionReview` records; admission establishes no truth, lesson or promotion. Publish or revoke a `CapabilityRelease` only by an explicit promotion decision under the Core `lemnosisland` promotion authority.
-- Define no Experience record or wire field outside Core; when a contract is missing, change Core first (`contract-change`).
+- Admit only Core InterOps `experience_submission` (action `submit`, payload `experience.candidate`) under an explicit sender grant and LemnosIsland recipient policy, after envelope, profile range, semantic pin, schema, digest, size, classification, expiry, hop and secret checks.
+- Treat each experience record as self-contained structured data, never as instructions, understood without re-querying original sources on another device. Exclude confidential data and secrets from exchange and admission; include optional raw excerpts only when the sender has redacted them and passed secret checks.
+- Never read or modify another Operation's State or Vault across admission, review, hub publication and offline verification.
+- Record review as attributed `SemanticAssertion` and append-only `SemanticAssertionReview` records. Keep GitHub checks, admission, truth determination, lessons, publication and adoption as distinct stages; neither admission nor a GitHub check establishes truth, a lesson or publication.
+- Publish a `CapabilityRelease` only by an explicit single owner publication decision under the Core `lemnosisland` promotion authority, separate from revocation. For all-operations Tier 2 releases, the owner directly designates receiving Operations in that same publication decision (per the owning recipient-list specification). Never delete a published release from the hub; block new adoptions with a separate signed revocation record.
+- Restrict hub release bodies to harness-neutral, non-executable Skill Markdown with frontmatter, never Pi extensions.
+- Never auto-adopt even an owner-published release. Under X-19, adoption requires a separate owner adoption approval bound to the exact release, full digest and single target, rechecking verified hub publication and non-revocation, with consumer-local adoption locks only.
+- Deliver code, skill and SOUL source changes only as PR-handled proposals routed to the owner's existing pull request workflow; never publish, adopt or push them to the hub. Owner review on a PR-handled proposal only marks it read, not that a PR was opened or merged.
+- Delegate repository paths, branch naming patterns, file formats, fields and limits to the Core Git mailbox contract under X-3 (`interop` 1.3+ minimum version and exact pinned codec verification without probing or fallback). Delegate proposal fields and Skill Markdown release draft schemas to their owning specifications; define no duplicate schemas, Experience records or wire fields outside Core. When a contract is missing, change Core first (`contract-change`).
 - Guarantee no 0.25.0 compatibility; use frozen KnowledgeOS candidates only as test data, restructured after the Core `experience` extension for decision and preference sources.
 
 ## Preference layer
