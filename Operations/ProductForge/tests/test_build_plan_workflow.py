@@ -1,6 +1,7 @@
 """Disposable Temporal, real WorkRun and Git, fake provider panes and GitHub."""
 from dataclasses import replace
 import json
+import shutil
 
 import pytest
 from operationkit.canonical import canonical
@@ -79,6 +80,92 @@ async def test_invalid_draft_reports_all_shape_errors(example, fake_hc_cls):
     pane = PlannedBuild(e, "single", fake_hc_cls).fake_pane(lambda *_: result.write_bytes(canonical(invalid)))
     feedback = await build_plan_method.run_turn(params, root=e.root, hc=pane)
     assert {row.partition(":")[0] for row in feedback["errors"]} == {"results.0.criteria", "results.1.deliverable"}
+
+
+@pytest.mark.asyncio
+async def test_spec_notes_staging(example, fake_hc_cls, monkeypatch):
+    import record_tree as fixtures
+    from productforge import gate, specs
+    from spec_tree import spec_tree, write_spec
+    from stub_spec_review import final_pass
+    from test_specs import STAMP, cycle_record, write
+
+    e = example
+    root = e.root
+    copy_core(root)
+    project_dir = e.specs / PROJECT
+    shutil.rmtree(project_dir / "spec")
+    write_spec(project_dir, spec_tree({"example": (1, 99, "".join(
+        f"# REQ-{n}: Feature {n}\n- AC-{n}-1: 기능 {n}을 제공한다.\n  - Verify: `$ test -f src/{n}.py`\n\n"
+        for n in (1, 2, 3)
+    ))}))
+    notes = [
+        {"severity": "low", "requirement": "REQ-1", "text": "기능 1 메모", "level": "detail", "feature": PROJECT},
+        {"severity": "low", "requirement": "none", "text": "AC-1-1 경계 메모", "level": "detail", "feature": PROJECT},
+        {"severity": "low", "requirement": "REQ-2", "text": "기능 2 메모", "level": "detail", "feature": PROJECT},
+        {"severity": "low", "requirement": "none", "text": "전반 참고 메모", "level": "detail", "feature": PROJECT},
+    ]
+    digest = gate.spec_digest(project_dir)
+    record = cycle_record(1, decision="converged", digest=digest, results={PROJECT: "pass"})
+    record["integrated"]["pins"] = fixtures.review_pins(project_dir, digest=digest)
+    final = {**final_pass(digest), "findings": notes}
+    write(project_dir, "cycles/C-1.md", specs.render_cycle_record(dict(record, final=final), date=STAMP))
+    git(e.specs, "add", "-A", "--", PROJECT)
+    tree = git(e.specs, "write-tree")
+    parent = git(e.specs, "rev-parse", "refs/heads/main")
+    pin = git(e.specs, "commit-tree", tree, "-p", parent, "-m", "Spec with final low notes")
+    merge = git(e.specs, "commit-tree", tree, "-p", parent, "-p", pin, "-m", "Owner merge")
+    git(e.specs, "update-ref", "refs/heads/main", merge)
+    e.gh = FakeGh(pin, merge)
+    git(e.checkout, "remote", "add", "origin", "https://github.com/devRestain/example.git")
+    base = git(e.checkout, "rev-parse", "HEAD")
+    proofs = {}
+    monkeypatch.setattr(build_plan, "collected", lambda _root, wid: proofs.get(wid))
+
+    async def supplied_for(wid):
+        definition = admission.show(wid, root=root)["receipt"]["resolution"]["definition"]
+        executor = definition["candidate_executors"][0]["executor_id"]
+        eid = f"{wid}.turn"
+        params = dict(work_id=wid, work_spec_revision=1, node="build_plan_draft",
+                      effect_id=eid, executor_ref=definition["executor_refs"][executor])
+        directory = config.run_dir(eid, root)
+        pane = PlannedBuild(e, "single", fake_hc_cls).fake_pane(
+            lambda *_: (directory / "answer.json").write_bytes(canonical({"summary": "ok"}))
+        )
+        await build_plan_method.run_turn(params, root=root, hc=pane)
+        index = dict(line.split("\t") for line in (directory / "references/index.tsv").read_text().splitlines())
+        prompt, = (directory / "prompts").glob("*.md")
+        return prompt.read_text(), {name: (directory / "references" / file).read_text() for name, file in index.items()}
+
+    ref_pin = f"Specs@{pin}"
+    outline_wid = admission.admit(
+        build_plan.request("구현해 주세요", {"kind": "specs", "ref": ref_pin},
+                           {"kind": "target", "repo": e.target["repo"], "commit": base}),
+        PROJECT, root=root, target=e.target, gh=e.gh,
+    )["work_id"]
+    prompt, files = await supplied_for(outline_wid)
+    expected = [dict(row, cycle=1) for row in notes]
+    assert "spec-notes.json" in prompt
+    assert json.loads(files["spec-notes.json"]) == expected
+
+    def admit_detail(plan_work, first, rest):
+        plan = dict(
+            results=[{"title": "첫 결과", "deliverable": "d1", "criteria": first},
+                     {"title": "다음 결과", "deliverable": "d2", "criteria": rest}],
+            held=[], notes=[], goal="구현해 주세요", project=PROJECT, pin=ref_pin,
+            target=e.target, github_repo="devrestain/example", base=base, plan_work=plan_work,
+        )
+        plan_digest, proofs[plan_work] = save_plan(root, plan)
+        build_plan.authorize(root, PROJECT, plan_digest, "진행해 주세요.", gh=e.gh)
+        draft = build_plan.draft(plan, build_plan.position(root, plan_digest, plan))
+        return admission.admit(draft, PROJECT, root=root, target=e.target, gh=e.gh)["work_id"]
+
+    prompt, files = await supplied_for(admit_detail("pf.example.b98", ["AC-1-1"], ["AC-2-1", "AC-3-1"]))
+    assert "spec-notes.json" in prompt
+    assert json.loads(files["spec-notes.json"]) == expected[:2]
+
+    prompt, files = await supplied_for(admit_detail("pf.example.b99", ["AC-3-1"], ["AC-1-1", "AC-2-1"]))
+    assert "spec-notes.json" not in files and "spec-notes.json" not in prompt
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -193,6 +280,7 @@ async def test_planned_sequence(example, temporal_env, fake_hc_cls, monkeypatch,
             return prompt.read_text(), {name: (directory / "references" / file).read_text() for name, file in index.items()}
 
         prompt, files = supplied(0)
+        assert "spec-notes.json" not in files and "spec-notes.json" not in prompt  # the final review left no note
         assert "기능 1을 제공한다" not in prompt and "기능 1을 제공한다" in files["requirements/REQ-1.md"]
         digest, plan = build_plan.load(root, PROJECT)
         assert await advance() == "소유자 발주를 기다립니다."

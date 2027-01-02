@@ -371,3 +371,16 @@ def test_staged_node_names_fit_the_file_system():
     names = [node_document(node)[0] for node in (long, replace(long, id="REQ-1", kind="req"), replace(long, id="기준-1-01", kind="rule"))]
     assert len(names[0].encode()) < 40 and names[1:] == ["REQ-1.md", "기준-1-01.md"]
     assert node_document(long)[1].startswith(f"<!-- {long.id} — spec/개요.md:9 -->")
+
+
+def test_a_link_label_counts_as_an_edit_unless_it_is_the_title():
+    def tree(title, label):
+        return build({"개요.md": b"# x\n", "기능/1-a/REQ-1-x.md": f"# REQ-1: 가\n\n[{label}](기준/기준-1-01-x.md)대로 한다.\n".encode(),
+                      "기능/1-a/기준/기준-1-01-x.md": f"# 기준-1-01: {title}\n\n값\n".encode()})
+
+    from productforge.spec_graph import changed
+
+    assert changed(tree("기한", "기한"), tree("기한", "기한을 금지")) == {"REQ-1": "changed"}
+    assert "REQ-1" not in changed(tree("기한", "기한"), tree("반납 기한", "반납 기한"))
+    here, moved = (build({f"기능/1-a/REQ-1-{name}.md": "# REQ-1: 가\n\n값\n".encode()}) for name in ("가", "나"))
+    assert changed(here, moved) == {"REQ-1": "changed"}

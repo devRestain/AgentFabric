@@ -879,7 +879,11 @@ def _task_rules(state: SpecFeatureState, *, review: bool = False) -> str:
         "The temporary link rule of `pf-spec-graph` also holds for directions. "
         "`defines` lists the shared code names this feature must define via `코드 이름:` in a `기준/` file; other features rely on them. "
         "`defined_elsewhere` maps each other name to the feature that defines it: link that 기준 when it is supplied, "
-        "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result."
+        "and never define the name here. If it is not supplied, leave the use unchanged and say so in the result. "
+        "Each `same_cause` group lists directions that describe one gap. Its `feature` writes the one rule that settles all of "
+        "them, including `other_rules`; any other feature links to that rule and never writes a second one. "
+        "A `low` own item is a note: settle it only by correcting wording, a link or a number in text you already edit. "
+        "If it would need a new rule or changed behavior, leave the text as it is and report it `deferred`."
         f"{judgement}\n"
     )
 
@@ -1464,7 +1468,7 @@ def _base_files(ctx: FeatureContext, state: SpecFeatureState) -> dict[str, str]:
                                     "directions": state.get("directions", []), "directives": directives,
                                     "own_items": state.get("carried_findings", []), "base_commit": state["base_commit"],
                                     "references": state.get("references", []),
-                                    **{key: state[key] for key in ("defines", "defined_elsewhere") if state.get(key)},
+                                    **{key: state[key] for key in ("defines", "defined_elsewhere", "same_cause") if state.get(key)},
                                     **({"contract_references": state["contract_references"]} if state.get("contract_references") else {})})
         if directives:
             files["directions.md"] = _story_context(ctx, state)[0]

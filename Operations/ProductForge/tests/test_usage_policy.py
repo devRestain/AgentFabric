@@ -188,6 +188,43 @@ async def test_activity_evidence_records_latest_blocking_reset_and_file_digest(m
     assert json.loads(path.read_bytes()) == evidence
 
 
+def test_forecast_counts_the_final_review_and_names_the_reset():
+    first, later = ({"features": 2, "integrated_packets": 2, "final_packets": n} for n in (8, 2))
+    used = {"anthropic": {"five_hour": {"used_percent": 60, "resets_at": "reset"}},
+            "antigravity": {"five_hour": {"used_percent": 0, "resets_at": "later"}}}
+    full = policy.forecast(first, used, "anthropic")["providers"]
+    assert full == {"anthropic": {"needs_percent": 47, "room_percent": 35, "fits": False, "pauses_until": "reset"}}
+    changed = policy.forecast(later, used, "antigravity")["providers"]
+    assert changed["anthropic"] == {"needs_percent": 17, "room_percent": 35, "fits": True, "pauses_until": None}
+    assert changed["antigravity"]["needs_percent"] == 2 * policy.DRAFT_SHARE and changed["antigravity"]["fits"]
+    used["antigravity"]["five_hour"]["used_percent"] = 87  # Claude's reserve is not Antigravity's
+    assert policy.forecast({**later, "features": 1}, used, "antigravity")["providers"]["antigravity"]["fits"]
+    used["antigravity"]["five_hour"]["used_percent"] = 90
+    assert policy.forecast({**later, "features": 1}, used, "antigravity")["providers"]["antigravity"]["fits"] is False
+    assert "antigravity" not in policy.forecast({**later, "features": 0}, used, "antigravity")["providers"]
+    assert policy.forecast(later, {}, "anthropic")["providers"]["anthropic"]["fits"] is None
+
+
+def test_round_load_follows_open_work_and_earlier_final_reviews(tmp_path, monkeypatch, capsys):
+    from productforge import specs
+    from test_status import init_git_project, inspected, write
+    import record_tree
+
+    repo = init_git_project(tmp_path, ["search", "notice"])
+    assert policy.round_load(repo, "demo")["features"] == 2
+    inspected(repo / "demo", 1, "converged")
+    assert policy.round_load(repo, "demo") == {"features": 0, "integrated_packets": 1, "final_packets": 1}
+    monkeypatch.setattr(policy.registry, "operation_root", lambda: tmp_path)
+    write(tmp_path, "config/spec-review.json", '{"packet_max_chars": 1}')
+    assert policy.round_load(repo, "demo", full_read=True)["final_packets"] > policy.round_load(repo, "demo")["final_packets"]
+    monkeypatch.undo()
+    record_tree.story(repo / "demo", 1, status="반영-기다림", tasks=["(기능 2) 말을 고칩니다."], words=["고쳐 주세요."], features=[2])
+    assert policy.round_load(repo, "demo")["features"] == 1
+    monkeypatch.setattr(policy, "readings", lambda **_: {})
+    policy.main(["forecast", "demo", "--specs-root", str(repo)])
+    assert json.loads(capsys.readouterr().out)["features"] == 1
+
+
 def test_show_prints_usage_and_executor_actions(monkeypatch, capsys):
     monkeypatch.setattr(policy.subprocess, "run", token_runner("anthropic"))
     payload = {"five_hour": usage_window(99, datetime.now(UTC) + timedelta(hours=1))}

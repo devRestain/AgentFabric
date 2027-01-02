@@ -19,7 +19,7 @@ import sys
 from typing import Iterable, Iterator, Mapping
 from urllib.parse import unquote
 
-from productforge import records, spec_layout
+from productforge import integration_plan, records, spec_layout
 from productforge.config import validate_project_id, validate_workflow_id
 from productforge.gate import _REQ, _check_specs, _files, _text_scalar, spec_digest
 from productforge.integration_plan import DIRECTION_ID, DIRECTIVE_STATUSES, INTERRUPTED, PREREQUISITE_FAILED, USAGE_LIMITED
@@ -792,7 +792,7 @@ def _validate_recorded_plan(value: object) -> None:
 
     where = "inputs.plan"
     plan = _mapping(value, ("summary", "assignments", "deferred", "order", "predecessors", "references"), where,
-                    optional=("waves",))
+                    optional=("waves", "same_cause"))
     _require(isinstance(plan["deferred"], list), f"{where}.deferred must be a list")
     deferred = []
     for item in plan["deferred"]:
@@ -806,9 +806,11 @@ def _validate_recorded_plan(value: object) -> None:
                      f"{where}.deferred.findings must contain the deferred feature's own items")
         deferred.append({key: value for key, value in row.items() if key != "findings"})
     try:
-        validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred})
+        validate_plan_shape({"summary": plan["summary"], "assignments": plan["assignments"], "deferred": deferred,
+                             **({"same_cause": plan["same_cause"]} if "same_cause" in plan else {})})
     except ValueError as error:
         raise ValueError(f"cycle record: {where}: {error}") from None
+    _require(not (errors := integration_plan.same_cause_errors(plan)), f"{where}: {'; '.join(errors)}")
     order = _strings(plan["order"], f"{where}.order", _FEATURE_ID)
     assigned = {row["feature"] for row in plan["assignments"]}
     _require(set(order) == assigned and len(order) == len(assigned) == len(plan["assignments"]),
@@ -819,6 +821,11 @@ def _validate_recorded_plan(value: object) -> None:
     for name in ("predecessors", "references"):
         _require(_keyed(plan[name], f"{where}.{name}", _FEATURE_ID).keys() == assigned,
                  f"{where}.{name} must contain exactly the assigned features")
+    for group in plan.get("same_cause", ()):
+        for row in plan["assignments"]:
+            _require(row["feature"] == group["feature"] or not set(row["directions"]) & set(group["directions"])
+                     or group["feature"] in plan["predecessors"][row["feature"]],
+                     f"{where}.{row['feature']}: the writer of a same_cause group must come first")
     for pos, fid in enumerate(order):
         earlier = set(order[:pos])
         deps = _strings(plan["predecessors"][fid], f"{where}.predecessors.{fid}", _FEATURE_ID)
@@ -1001,7 +1008,7 @@ def _validate_cycle_reviews(record: dict) -> None:
     if "final" not in record:
         return
     final = _mapping(record["final"], ("base_commit", "changed_nodes", "verdict", "digest", "summary", "items",
-                                       "findings", "directions"), "final", optional=("preservation",))
+                                       "findings", "directions"), "final", optional=("preservation", "carried"))
     if "preservation" in final:
         validate_recorded_preservation(final["preservation"])
     _string_fields(final, ("base_commit", "summary"), "final")
@@ -1020,6 +1027,10 @@ def _validate_cycle_reviews(record: dict) -> None:
         _require(item["id"].startswith("page:") and item["id"] not in items
                  and item["status"] in ("met", "partial", "missing"), "invalid or duplicate final item")
         items.add(item["id"])
+    if "carried" in final:  # items taken over from an earlier final review, with its Cycle number
+        carried = final["carried"]
+        _require(isinstance(carried, dict) and carried.keys() <= items
+                 and all(type(n) is int and 0 < n < record["cycle"] for n in carried.values()), "invalid final.carried")
     validate_recorded_review(final, record["cycle"], direction_offset=len(directions))
     if final["verdict"] == "pass":
         _require(not final["directions"] and all(row["status"] == "met" for row in final["items"])
