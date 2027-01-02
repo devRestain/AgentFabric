@@ -788,7 +788,7 @@ async def test_first_final_failure_reenters_loop_and_second_stops(example, monke
     # The second final review reads on from the failed one and takes over what that one judged met.
     assert first["final"]["base_commit"] == "" and last["final"]["base_commit"] == first["final_commit"]
     assert set(last["final"]["carried"].values()) == {1} and "page:charlie" in last["final"]["carried"]
-    assert last["final"]["changed_nodes"] == ["REQ-100"]  # not the decision lists that the record step wrote
+    assert last["final"]["changed_nodes"] == ["REQ-100", "feature:alpha"]  # not the decision lists that the record step wrote
     assert "page:alpha" not in last["final"]["carried"]
     assert {row["id"] for row in last["final"]["items"]} == {row["id"] for row in first["final"]["items"]}
     assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "HALTED"

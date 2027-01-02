@@ -547,10 +547,14 @@ def test_neighbouring_features_join_the_references_only_while_they_fit():
     assert supplied() == {"1-x", "2-x"}
     plan["reference_inventory"] = sized(1024, 129 * 1024)  # one file above the writer's limit
     assert supplied() == set()
-    plan["allocation"]["same_cause"] = [{"directions": ["I-1-1", "I-1-2"], "feature": "f1"}]
+    plan["allocation"]["same_cause"] = [{"directions": ["I-1-1"], "feature": "f1"}]
+    plan["rework"] = {"directions": {"I-1-1": {"changes": [{"path": "spec/기능/1-x/1-9.md"}]}}}
     assert supplied() == {"1-x"}  # the feature that writes the rule still gives every file that fits
     found, _ = _assignment_references(segment, "f4")
     assert "spec/기능/1-x/1-1.md" not in {row["path"] for row in found}
+    plan["reference_inventory"] = sized(*[100 * 1024] * 9, 110 * 1024)  # the edited rule comes before smaller files
+    found, _ = _assignment_references(segment, "f4")
+    assert "spec/기능/1-x/1-9.md" in {row["path"] for row in found}
 
 
 def test_directions_with_one_cause_wait_for_the_feature_that_writes_the_rule():

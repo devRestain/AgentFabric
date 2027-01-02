@@ -202,8 +202,10 @@ def _assignment_references(segment, fid):
                                   or any(meta["size"] > WRITER_REFERENCE_FILE_BYTES for meta in found.values())):
             if source not in writers:
                 continue
-            # The feature that writes this one's rule is needed reading: keep the small files, where a rule is, first.
-            found, added = dict(sorted(found.items(), key=lambda item: item[1]["size"])), 0
+            # The feature that writes this one's rule is needed reading: first the files its directions edit, then small ones.
+            edited = {change["path"] for group in plan["allocation"]["same_cause"] if group["feature"] == source
+                      for did in group["directions"] for change in plan["rework"]["directions"][did]["changes"]}
+            found, added = dict(sorted(found.items(), key=lambda item: (item[0] not in edited, item[1]["size"]))), 0
             for path, meta in list(found.items()):
                 if meta["size"] > WRITER_REFERENCE_FILE_BYTES or size + added + meta["size"] > _NEIGHBOUR_BYTES:
                     del found[path]

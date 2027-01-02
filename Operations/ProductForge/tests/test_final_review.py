@@ -173,11 +173,12 @@ async def test_a_repeat_final_carries_only_judgements_whose_ground_is_unchanged(
     later = commit(checkout, "demo")
     await run(6, later, head)
     assert seen["nodes"] == {"REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
-    fixtures.story(demo, 2, title="새 일", decision="더는 허용하지 않습니다.")
+    fixtures.story(demo, 2, title="새 일", status="반영됨", tasks=["더는 허용하지 않습니다."], words=["막아 주세요."])
     fixtures.story(demo, 1, title="맞춘 일", status="바뀜", tasks=["금지합니다."], words=["맞춰 주세요."], replaced_by="결정-002")
     replaced = commit(checkout, "demo")
     await run(8, replaced, later)
     assert seen["nodes"]["REQ-300"] == "recheck" and "page:charlie" in {row["id"] for row in seen["items"]}
+    assert seen["cited_stories"] == ["결정/결정-002-새-일.md"]  # the decision that now holds is there to compare
 
 
 def test_contract_evidence_stands_only_while_the_staged_text_is_the_same():
