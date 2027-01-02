@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import unquote
 
 from operationkit.canonical import canonical
 from productforge import gate, records, spec_admission, schemas, source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
@@ -46,6 +47,7 @@ async def _direction_review_files(worktree: Path, project: str, params: Integrat
         raise ValueError("Integration spec digest no longer matches the review digest")
     data = await asyncio.to_thread(_pinned_stories, worktree, params)
     chosen = set(params.pins.get("stories", {})) | set(params.pins.get("tasks", {}))
+    chosen |= data.cited(text for _, text in snapshot)
     return {**{f"spec/{name}": text for name, text in snapshot},
             **{data.stories[sid].path: data.stories[sid].authored.encode() for sid in chosen}}
 
@@ -204,6 +206,44 @@ def _selected_requirements_for_scope(
             "all_requirements": all_reqs,
         }
     return selected
+
+
+def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories, staged=()) -> set[str] | None:
+    """Current nodes to read although their text is the same: what the last failure points at and the users of an edited story.
+
+    `staged` are the stories and contracts that every packet gets. Return None when the failure points at something that
+    the reviewer would not have, so the whole specification has to be read.
+    """
+    def users(sid: str) -> set[str]:
+        return {id for id, node in head.nodes.items() if re.search(rf"{sid}(?!\d)", unquote(node.text))}
+
+    old, new = records.Records(base_stories).stories, records.Records(stories).stories
+    result = {id for sid, story in new.items() if sid in old and (old[sid].digest, old[sid].status == "바뀜")
+              != (story.digest, story.status == "바뀜") for id in users(sid)}
+    for target in recheck:
+        found = {id for id, node in head.nodes.items() if target in (id, node.path, f"spec/{node.path}")
+                 or head.pointers.get(id, "").partition("/")[0] == target}
+        if target.startswith(f"{records.DIRECTORY}/") and (match := re.search(records.STORY_ID, target)):
+            found |= users(match[0])
+        if target.startswith(f"{records.DIRECTORY}/") and target not in staged or not (
+                found or target in staged or any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items())):
+            return None
+        result |= found
+    return result
+
+
+def _evidence_stands(row: dict, head: spec_graph.Graph, changed: Mapping[str, str], contracts=(), targets=()) -> bool:
+    """Whether every citation of an earlier `met` still names text that nobody has changed since.
+
+    `contracts` are the staged excerpts with the same text as before; of those only `targets` may be cited by line.
+    """
+    for cite in row["evidence"]:
+        path, heading, _ = cite.partition("#")
+        ids = {cite} & head.nodes.keys() or {id for id, node in head.nodes.items() if path in (node.path, f"spec/{node.path}")}
+        if ids & changed.keys() or not (ids or (path in contracts if heading else
+                                                cite.rpartition(":")[0] in set(contracts) & set(targets))):
+            return False
+    return True
 
 
 async def _assert_review_snapshot(worktree: Path, project: str, params: IntegratedReviewActivityInput) -> None:
@@ -428,19 +468,25 @@ async def run_integrated_review(
     base = None
     base_contracts = None
     base_commit = "" if final and params.full_read else params.base_commit
+    prior_items = {row["id"]: row for row in params.prior_items} if final and base_commit else {}
     if base_commit:
         old, old_adrs = await asyncio.to_thread(spec_graph_inputs.committed, worktree, project, base_commit)
         if params.base_contract_commit:
             base_contracts = await asyncio.to_thread(spec_references.pin_contract_references, root, project,
                                                       commit=params.base_contract_commit)
         base = (await asyncio.to_thread(spec_graph_inputs.inputs, old, old_adrs, project, base_contracts, root=root)).build()
+        recheck = await asyncio.to_thread(_recheck_nodes, base, head, params.recheck if final else (), old_adrs, story_files,
+                                          {*files, *(row["id"] for row in (params.contract_references or {}).get("items", ()))})
+        if recheck is None:
+            base, base_contracts, base_commit, prior_items, recheck = None, None, "", {}, set()
     changed = spec_graph.changed(base, head) if base is not None else dict.fromkeys(head.nodes, "added")
-    previous_contracts = {}
-    if base is not None and base_contracts != params.contract_references:
+    previous_contracts, same_contracts = {}, set()
+    if base is not None and (final or base_contracts != params.contract_references):
         async def excerpts(pin):
             return (await asyncio.to_thread(spec_references._pinned_files, root, pin, project=project)) if pin else {}
 
         before, current = await excerpts(base_contracts), await excerpts(params.contract_references)
+        same_contracts = {f"contracts/{name}" for id, (name, _) in current.items() if before.get(id) == current[id]}
         edited = {id for id in before.keys() | current.keys() if before.get(id) != current.get(id)}
         if edited:
             # Mark 외부-규칙.md and affected X rows when pinned contract excerpts change.
@@ -451,6 +497,9 @@ async def run_integrated_review(
             if sliced and final:
                 changed.setdefault(spec_layout.OUTLINE_PATH, "changed")
             previous_contracts = {id: before[id] for id in edited & before.keys()}
+    if base is not None:
+        for id in sorted(recheck):
+            changed.setdefault(id, "recheck")
     if scope:
         changed = {id: status for id, status in changed.items()
                    if not (feat := (head.nodes.get(id) or base.nodes[id]).feature) or feat in scope["verify"]}
@@ -459,6 +508,19 @@ async def run_integrated_review(
         raise ValueError("packet_max_chars must be a positive integer")
     bundles = spec_graph.bundle(base, head, changed, max_chars=size)
     targets = _page_targets(base, head, changed.keys(), spec) if final else {}
+    carried = {}
+    if final and base is not None:
+        prefix = sliced["plan"]["source"]["component_root"] + "/" if sliced else None
+        line_cited = {f"contracts/{current[row['id']][0]}" for row in (params.contract_references or {}).get("items", ())
+                      if prefix and row["path"].startswith(prefix)}
+        for item in spec_graph.page_items(spec):
+            if (id := f"page:{item.key}") in targets:
+                continue
+            if (id in prior_items and changed.get(spec_layout.OUTLINE_PATH) in (None, "recheck")
+                    and _evidence_stands(prior_items[id], head, changed, same_contracts, line_cited)):
+                carried[id] = prior_items[id]
+            else:  # never judged met, or something that the judgement rests on may have changed
+                targets[id] = ({"id": id, "table": item.table, "name": item.name, "feature": item.feature}, set())
     scope_data = ({**scope, "selected_requirements": _selected_requirements_for_scope(worktree / project, scope)}
                   if scope else {})
     if sliced:
@@ -478,6 +540,9 @@ async def run_integrated_review(
     rechecks = {fid: ({gnode.id for gnode in spec_graph.feature_dependencies(head, fid)} | words) & changed.keys()
                 for fid in params.rechecks}
 
+    pinned = {**params.pins.get("stories", {}), **params.pins.get("tasks", {})}
+    cited_stories = sorted(path for path in files if path.startswith(f"{records.DIRECTORY}/")
+                           and re.search(records.STORY_ID, path)[0] not in pinned and path not in {row["path"] for row in answers.values()})
     terms = await asyncio.to_thread(project_terms.read, worktree, project, params.terms_commit or params.commit)
 
     async def review_packet(i, packet):
@@ -507,6 +572,7 @@ async def run_integrated_review(
                 "nodes": {id: changed[id] for id in packet.ids}, "outline": "outline.md", "index": "nodes.tsv",
                 "full_index": "all-nodes.tsv",
                 "intent_pins": params.pins,
+                "cited_stories": cited_stories,
                 "external_contracts": {id: str(path.relative_to(cwd)) for id, path in contracts.items()},
                 "earlier_contract_text": {id: f"before-contracts/{name}" for id, (name, _) in previous_contracts.items()}}
         assigned = {id: row for id, (row, ids) in targets.items()
@@ -517,6 +583,9 @@ async def run_integrated_review(
         target_documents = None
         if final:
             data.update(items=list(assigned.values()), decided=params.decided)
+            if base is not None and (sources := [path for path in params.recheck if path.startswith(f"{records.DIRECTORY}/")
+                                                 or path in contracts]):
+                data["recheck_sources"] = sources
             if sliced:
                 prefix = slice_plan["source"]["component_root"] + "/"
                 target_documents = {str(contracts[row["id"]].relative_to(cwd))
@@ -664,6 +733,10 @@ async def run_integrated_review(
         await _require_clean(worktree, *(f"{project}/{row['path']}" for row in answers.values()))
     joined = _join_packets(packets)
     if final:
+        if carried:
+            joined["items"] = [*joined["items"], *({key: value for key, value in row.items() if key != "cycle"}
+                                                   for row in carried.values())]
+            joined["carried"] = {id: row["cycle"] for id, row in carried.items()}
         return {**joined, "terms": terms.digest, "base_commit": base_commit, "changed_nodes": sorted(changed),
                 **({"slice": sliced["pins"]} if sliced else {})}
     removed = [row["id"] for row in obsolete_directions(params.directions, files)] if loop else []

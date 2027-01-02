@@ -4,11 +4,10 @@
       "claude:opus-5.6:high"
     ],
     "build_implement": [
-      "antigravity:hydrogen:high",
-      "antigravity:neon:medium",
       "pi:gpt-6.2-sol:high",
-      "antigravity:neon:xhigh",
-      "pi:gpt-6.2-sol:xhigh"
+      "claude:opus-5.6:medium",
+      "pi:gpt-6.2-sol:xhigh",
+      "antigravity:helium:high"
     ],
     "build_integrate": [
       "pi:gpt-6.2-sol:high"
@@ -21,7 +20,7 @@
       "claude:sonnet-5.6:xhigh"
     ],
     "spec_draft_full": [
-      "claude:opus-5.6:medium"
+      "antigravity:helium:high"
     ],
     "spec_feature_fixer": [
       "pi:gpt-6.2-sol:high"

@@ -202,13 +202,13 @@ def test_reload_scopes_alias_validation_to_admitted_team(example, removed_alias)
     definitions = json.loads(path.read_bytes())
     definitions["roles"]["new_model_role"] = deepcopy(definitions["roles"]["spec_feature_fixer"])
     if removed_alias == "used":
-        del definitions["harnesses"]["antigravity"]["models"]["hydrogen"]
+        del definitions["harnesses"]["antigravity"]["models"]["helium"]
     else:
         del definitions["harnesses"]["pi"]["models"]["sonnet-5.6"]
     path.write_bytes(canonical(definitions))
     if removed_alias == "used":
         for saved in (resolution, legacy):
-            with pytest.raises(ValueError, match="antigravity:hydrogen:high.*not admitted"):
+            with pytest.raises(ValueError, match="antigravity:helium:high.*not admitted"):
                 admission.registry_from_resolution(saved, example.op, "build")
     else:
         for saved in (resolution, legacy):

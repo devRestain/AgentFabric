@@ -272,9 +272,15 @@ def render_pr_body(repo: Path, project: str, head: str) -> str:
         labels = {"met": "충족", "partial": "일부 충족", "missing": "미충족"}
         names = {f"page:{row.key}": row.name for row in spec_graph.page_items(files)}
         lines.extend(["", "## 최종 검토", "", "| 항목 | 결과 | 근거 | 설명 |", "| --- | --- | --- | --- |"])
+        carried = final.get("carried", {})
         for row in final["items"]:
+            since = f" (C-{carried[row['id']]}에서 확인)" if row["id"] in carried else ""
             lines.append(f"| {_cell(names.get(row['id'], row['id']))} | {labels[row['status']]} | "
-                         f"{_cell(', '.join(row['evidence']))} | {_cell(row['note'])} |")
+                         f"{_cell(', '.join(row['evidence']))} | {_cell(row['note'] + since)} |")
+    if matching and (notes := integration_plan.open_notes(cycles)):
+        titles = {feat.id: feat.title for feat in spec_layout.parse(files).features}
+        lines.extend(["", "## 남은 참고 사항", "", "고치지 않아도 승인할 수 있습니다. BUILD 계획을 세울 때 함께 봅니다.", ""])
+        lines.extend(f"- {titles.get(note['feature'], '공통')}: {specs._inline(note['text'])}" for note in notes)
     lines.extend(["", "## 확인한 것", "", f"- 승인 요청 조건: {'미충족' if gap else '충족'}"])
     if gap:
         lines.extend(["", gap, "아직 초안으로 둡니다."])

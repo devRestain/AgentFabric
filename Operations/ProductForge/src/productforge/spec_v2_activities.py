@@ -1543,7 +1543,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
 
         previous_tip = await cycle_tip(cycles[-1]) if cycles else ""
         integrated_base = integration_plan.latest_integrated_record(cycles)
-        final_base = next((row for row in reversed(cycles) if row.get("final", {}).get("verdict") == "pass"), None)
+        final_base, final_carry = integration_plan.final_baseline(cycles)
 
         async def review_base(record):
             if record is None:
@@ -1759,7 +1759,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             answer_stories = {story.id: story for story in owner_records.stories.values()
                               if story.words and story.sections.get("질문") and story.status != "답-기다림"}
             answered_questions = set(answer_stories) | {old for old, sid in owner_records.old.items() if sid in answer_stories}
-            intent_paths = [owner_records.stories[sid].path for sid in pins["stories"] | pins["tasks"]]
+            cited = owner_records.cited(raw for path, raw in files.items())
+            intent_paths = [owner_records.stories[sid].path for sid in sorted(pins["stories"].keys() | pins["tasks"].keys() | cited)]
             inventory = await _reference_inventory(wt, base_commit, [f"{project}/{path}" for path in ["spec", *intent_paths]],
                                                    prefix=f"{project}/")
             opened = {
@@ -1797,7 +1798,8 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
                 shared, feature = integration_plan.split_directions(
                     dispatchable, answered_questions=answered_questions, layout=layout,
                 )
-                rework = integration_plan.set_aside_notes({**rework, "directions": feature})
+                rework = integration_plan.set_aside_notes({**rework, "directions": feature}, [
+                    note for note in integration_plan.open_notes(cycles) if note["feature"] in writable])
                 if named := {item: fids for item, fids in directive_features.items() if item in rework["directives"]}:
                     rework["directive_features"] = named
                 if story_features:
@@ -1840,7 +1842,7 @@ async def prepare_spec_cycle(params: PrepareCycleInput, *, root: Path | None = N
             "existing_open_blocking_questions": [],
             "consumed_budget": consumed,
             "integrated_base": await review_base(integrated_base),
-            "final_base": await review_base(final_base),
+            "final_base": {**await review_base(final_base), **final_carry},
             "failed_final_before": (slice_id or params.outline_approval) in spec_scope.first_failed_finals(cycles),
             "decided": decided_directions(cycles, directions),
             "decided_replacements": {row["id"]: sorted(integration_plan.replaced_choices([row]))

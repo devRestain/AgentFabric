@@ -165,6 +165,7 @@ class SpecFeatureInput:
     blocked_by: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     defines: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     defined_elsewhere: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    same_cause: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})
     feature_dir: str = field(default="", metadata={"omit_empty": True})
     terms_commit: str = field(default="", metadata={"omit_empty": True})
     started_from: str = field(default="", metadata={"omit_empty": True})  # earlier commit whose text is the start
@@ -232,5 +233,6 @@ class SpecFeatureState(TypedDict):
     blocked_by: NotRequired[list[str]]
     defines: NotRequired[list[str]]
     defined_elsewhere: NotRequired[dict[str, str]]
+    same_cause: NotRequired[list[dict[str, Any]]]
     feature_dir: NotRequired[str]
     started_from: NotRequired[str]

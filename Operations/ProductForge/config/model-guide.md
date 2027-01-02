@@ -21,11 +21,10 @@
 
 | executor | good_for | avoid_for | cost | note |
 |---|---|---|---|---|
-| antigravity:hydrogen:high | small-edit, docs-text | design-judgment, cross-cutting, risky-change | low | 빠르고 가벼움. 범위가 분명할 때만 |
-| antigravity:neon:medium | ordinary-feature, docs-text, test-heavy | risky-change | low | 보통 작업의 기본 선택 |
-| pi:gpt-6.2-sol:high | ordinary-feature, test-heavy, small-edit | - | medium | 정확한 코드 수정과 테스트에 강함. BUILD 계획에서 검증에 필요한 코드와 순서를 나누는 데 적합 |
-| antigravity:neon:xhigh | design-judgment, cross-cutting | small-edit | low | 넓은 맥락과 설계가 필요한 큰 작업 |
+| pi:gpt-6.2-sol:high | ordinary-feature, test-heavy, small-edit | - | medium | 보통 구현의 기본 선택. 정확한 코드 수정과 테스트에 강함. BUILD 계획에서 검증에 필요한 코드와 순서를 나누는 데 적합 |
+| claude:opus-5.6:medium | design-judgment, cross-cutting, ordinary-feature | small-edit, docs-text | high | 넓은 맥락과 설계 판단이 필요한 구현 |
 | pi:gpt-6.2-sol:xhigh | risky-change, cross-cutting, design-judgment | small-edit, docs-text | medium | 틀리면 비싼 변경, 정밀한 추론 |
+| antigravity:helium:high | small-edit, docs-text | ordinary-feature, design-judgment, cross-cutting, risky-change, test-heavy | high | 가벼운 작업에만 씀. 사용량을 명세 쓰기에 남겨 두려고 비용을 높게 적음 |
 | claude:sonnet-5.6:high | review-light | review-deep | high | 작업 검토의 기본 |
 | claude:sonnet-5.6:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |
 

@@ -24,6 +24,8 @@ from productforge import executors as registry
 # Estimated share of the Antigravity five-hour window one feature draft uses
 # (12 finished and 2 unfinished drafts used up one window on 2026-12-28).
 DRAFT_SHARE = 10
+# Estimated shares of the Claude five-hour window, from LemnosIsland Cycles 24 to 31 (2026-12-31 to 2027-01-02).
+FEATURE_WRITE_SHARE, FEATURE_REVIEW_SHARE, INTEGRATED_PACKET_SHARE, FINAL_PACKET_SHARE = 3, 2, 2.5, 4
 _ANTHROPIC_CEILING = 95  # exclusive; leaves a 5% reserve
 POLICY = limits.Policy(
     # The five-hour reading is required; weekly and other windows are gated if present.
@@ -141,6 +143,49 @@ def readings(*, auth_path: Path | None = None) -> dict[str, dict[str, dict[str, 
             for provider in ("anthropic", "openai-codex", "antigravity")}
 
 
+def round_load(worktree: Path, project: str, *, full_read: bool = False) -> dict[str, int]:
+    """What the next full Cycle has to write and review at the checkout's HEAD, before its edits are known."""
+    from productforge import integration_plan, records, spec_graph, spec_graph_inputs, spec_layout, specs
+
+    project_dir = Path(worktree) / project
+    layout = spec_layout.from_project_dir(project_dir)
+    every = {feature.id for feature in layout.features}
+    cycles = specs.parse_cycles(project_dir)
+    data = records.Records.from_dir(project_dir)
+    files = dict(specs._snapshot(project_dir))
+    due = {fid for row in integration_plan.open_directions(cycles).values() for fid in integration_plan.affected_features(row)}
+    queued = data.queued()
+    named, concerned = integration_plan.named_features(queued, {feat.number: feat.id for feat in layout.features}, sorted(every))
+    for row in queued:
+        for text in row["directives"]:
+            due.update(named.get(f"{row['id']}/{text.partition(': ')[0]}") or concerned.get(row["id"], every))
+    if not any(not row["detail"].get("skipped", False) for row in cycles):
+        due = every
+    size = json.loads((registry.operation_root() / "config/spec-review.json").read_bytes())["packet_max_chars"]
+    graph = spec_graph.build(files, story_files=spec_graph_inputs.stories(project_dir))
+    full = len(spec_graph.bundle(None, graph, graph.nodes.keys(), max_chars=size))
+    changed = min(full, max(1, len(due & every)))
+    return {"features": len(due & every), "integrated_packets": changed,
+            "final_packets": full if full_read or integration_plan.final_baseline(cycles)[0] is None else changed}
+
+
+def forecast(load: Mapping[str, int], usage: Mapping[str, Mapping[str, Mapping[str, Any]]], writer: str) -> dict[str, Any]:
+    """Say whether one Cycle with a final review fits the current five-hour windows, and until when it would pause."""
+    claude = (load["features"] * (FEATURE_REVIEW_SHARE + (FEATURE_WRITE_SHARE if writer == "anthropic" else 0))
+              + load["integrated_packets"] * INTEGRATED_PACKET_SHARE + load["final_packets"] * FINAL_PACKET_SHARE)
+    need = {"anthropic": claude, **({"antigravity": load["features"] * DRAFT_SHARE} if writer == "antigravity" and load["features"] else {})}
+    result = {}
+    for provider, percent in need.items():
+        window = usage.get(provider, {}).get("five_hour")
+        ceiling = _ANTHROPIC_CEILING if provider == "anthropic" else 100
+        room = None if window is None else max(0, ceiling - window["used_percent"])
+        # A turn also needs the reading to be below the launch gate.
+        fits = None if room is None else percent <= room and window["used_percent"] < POLICY.max_used_percent[provider]["five_hour"]
+        result[provider] = {"needs_percent": percent, "room_percent": room, "fits": fits,
+                            "pauses_until": window["resets_at"] if fits is False else None}
+    return {**load, "providers": result}
+
+
 @activity.defn(name="observe_usage")
 async def observe_usage(executors: dict[str, str], auth_path: str | None = None) -> UsageEvidence:
     """Read usage off the worker event loop; the caller owns evidence numbering and storage."""
@@ -168,8 +213,19 @@ def main(argv: list[str] | None = None) -> None:
     commands = parser.add_subparsers(required=True)
     show = commands.add_parser("show", help="Print provider usage and decisions for the registered executors")
     show.add_argument("--auth-path", type=Path, help="Explicit pi auth.json path for Codex account metadata")
+    show.set_defaults(project=None)
+    ahead = commands.add_parser("forecast", help="Estimate one full Cycle of a project against the five-hour windows")
+    ahead.add_argument("project")
+    ahead.add_argument("--specs-root", type=Path, required=True, help="Specs checkout holding <project>/")
+    ahead.add_argument("--final-scope", choices=["full"], help="The requester asked for a full final read")
+    ahead.add_argument("--auth-path", type=Path, help="Explicit pi auth.json path for Codex account metadata")
     args = parser.parse_args(argv)
     configured = registry.load_registry()
+    if args.project:
+        writer = _provider(configured.roles["spec_draft_full"].executors[0].ref, configured)
+        print(json.dumps(forecast(round_load(args.specs_root, args.project, full_read=args.final_scope == "full"),
+                                  readings(auth_path=args.auth_path), writer), indent=2))
+        return
     refs = {executor.ref for role in configured.roles.values() for executor in role.executors}
     _, decisions = _assess(sorted(refs), auth_path=args.auth_path, configured=configured)
     print(json.dumps({"usage": readings(auth_path=args.auth_path), "antigravity_percent_per_draft": DRAFT_SHARE,

@@ -785,6 +785,12 @@ async def test_first_final_failure_reenters_loop_and_second_stops(example, monke
     assert first["decision"] == "continue" and first["integrated"]["verdict"] == "pass"
     assert first["final"]["directions"][0]["id"] == "I-1-1" and not first["gate"]["ready"]
     assert last["stop_reason"] == result["stop_reason"] == "final_review" and not last["gate"]["ready"]
+    # The second final review reads on from the failed one and takes over what that one judged met.
+    assert first["final"]["base_commit"] == "" and last["final"]["base_commit"] == first["final_commit"]
+    assert set(last["final"]["carried"].values()) == {1} and "page:charlie" in last["final"]["carried"]
+    assert last["final"]["changed_nodes"] == ["REQ-100", "feature:alpha"]  # not the decision lists that the record step wrote
+    assert "page:alpha" not in last["final"]["carried"]
+    assert {row["id"] for row in last["final"]["items"]} == {row["id"] for row in first["final"]["items"]}
     assert modes.derive_mode(run.checkout, run.project, spec_pr=PR)["mode"] == "HALTED"
     assert spec_scope.cycle_budget_history([first, last], outline_approval=first["outline_approval"], adjustments=[]) == (1, [])
 
@@ -911,3 +917,30 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
     assert review_data(run.review_prompts[3])["owner_can_supersede"] == ["I-1-1"]
     assert review_data(run.review_prompts["final"])["decided"] == {}
+
+
+async def test_same_cause_passes_other_rules_to_assigned_features(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "same-cause")
+    alpha, bravo, charlie = [
+        f"spec/기능/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
+        for i, fid in enumerate(("alpha", "bravo", "charlie"), 1)
+    ]
+    d1 = {**row(1, "alpha", alpha), "rule": "규칙 1", "check": "확인 1"}
+    d2 = {**row(2, "bravo", bravo), "rule": "규칙 2", "check": "확인 2"}
+    d3 = {**row(3, "charlie", charlie), "rule": "규칙 3", "check": "확인 3"}
+    run.reviews[1] = lambda: review([finding("alpha"), finding("bravo"), finding("charlie")], [d1, d2, d3])
+    run.allocations[2] = lambda _: {
+        **allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-2"]), ("charlie", ["I-1-3"])),
+        "same_cause": [{"directions": ["I-1-1", "I-1-2"], "feature": "alpha"}],
+    }
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", "resolved"), judged("I-1-2", "resolved"), judged("I-1-3", "resolved")])
+    result = await run.execute(1)
+    assert result["outcome"] == "complete"
+    tasks = {fid: task for wf, fid, node, task in run.feature_tasks if ".s2." in wf and node == "detail"}
+    assert tasks["alpha"]["same_cause"] == [
+        {"directions": ["I-1-1", "I-1-2"], "feature": "alpha", "other_rules": {"I-1-2": {"rule": "규칙 2", "check": "확인 2"}}}
+    ]
+    assert tasks["bravo"]["same_cause"] == [
+        {"directions": ["I-1-1", "I-1-2"], "feature": "alpha", "other_rules": {"I-1-1": {"rule": "규칙 1", "check": "확인 1"}}}
+    ]
+    assert "same_cause" not in tasks["charlie"]

@@ -425,7 +425,10 @@ NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA] = _closed_object({
     "assignments": {"type": "array", "items": _PLAN_ASSIGNMENT},
     "deferred": {"type": "array", "items": _PLAN_DEFERRAL},
     "summary": _SUMMARY_SCHEMA,
+    "same_cause": {"type": "array", "items": _closed_object({
+        "directions": {**_unique_list(_IID), "minItems": 2}, "feature": _FID})},
 })
+NODE_SCHEMAS[SPEC_CYCLE_PLAN_SCHEMA]["required"].remove("same_cause")
 NODE_SCHEMAS["shared_repair"] = _closed_object({"summary": _SUMMARY_SCHEMA})
 
 _PATH = {"type": "string", "maxLength": 512}

@@ -392,7 +392,7 @@ async def test_first_detail_caps_eight_children_at_four_and_merges_in_index_orde
             expected = legacy_children[payload["feature"]]
             for key in ("slice_rows", "review_only", "goal", "directives", "directions", "references",
                         "contract_references", "graph_contract_references", "blocked_by", "defines", "defined_elsewhere",
-                        "started_from"):
+                        "same_cause", "started_from"):
                 del expected[key]
             assert payload == expected
         if event.HasField("activity_task_scheduled_event_attributes"):

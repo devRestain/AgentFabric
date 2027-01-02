@@ -173,6 +173,7 @@ def _assignment_references(segment, fid):
     # What the work cites comes first; a whole neighbouring feature is extra reading and joins only while it fits.
     selectors = sorted(plan["allocation"]["references"][fid], key=lambda ref: ref["kind"] == "feature")
     references, contracts = {}, []
+    writers = {group["feature"] for group in plan["allocation"].get("same_cause", ())}
     admitted = segment.run.admitted["context"]["method_inputs"].get("contract_references")
     by_id = {item["id"]: item for item in admitted["items"]} if admitted else {}
     size = sum(plan["contract_inventory"][item["path"]]["size"] for ref in selectors if ref["kind"] == "contract"
@@ -199,7 +200,17 @@ def _assignment_references(segment, fid):
         added = sum(meta["size"] for meta in found.values())
         if kind == "feature" and (size + added > _NEIGHBOUR_BYTES
                                   or any(meta["size"] > WRITER_REFERENCE_FILE_BYTES for meta in found.values())):
-            continue
+            if source not in writers:
+                continue
+            # The feature that writes this one's rule is needed reading: first the files its directions edit, then small ones.
+            edited = {change["path"] for group in plan["allocation"]["same_cause"] if group["feature"] == source
+                      for did in group["directions"] for change in plan["rework"]["directions"][did]["changes"]}
+            found, added = dict(sorted(found.items(), key=lambda item: (item[0] not in edited, item[1]["size"]))), 0
+            for path, meta in list(found.items()):
+                if meta["size"] > WRITER_REFERENCE_FILE_BYTES or size + added + meta["size"] > _NEIGHBOUR_BYTES:
+                    del found[path]
+                else:
+                    added += meta["size"]
         size += added
         references.update({("spec", path): {"commit": commit, "path": path, "blob": meta["blob"]} for path, meta in found.items()})
     return list(references.values()), {"commit": admitted["commit"], "items": contracts} if contracts else None
@@ -256,7 +267,11 @@ def _feature_inputs(segment, nid, _assignment, _eid):
                 "defines": row.get("defines", []),
                 "defined_elsewhere": {name: other["feature"] for other in plan["allocation"]["assignments"]
                                       for name in other.get("defines", [])
-                                      if other["feature"] != fid and fid in plan["shared_names"][name]}}
+                                      if other["feature"] != fid and fid in plan["shared_names"][name]},
+                "same_cause": [{**group, "other_rules": {did: {key: rework["directions"][did][key] for key in ("rule", "check")}
+                                                         for did in group["directions"] if did not in row["directions"]}}
+                               for group in plan["allocation"].get("same_cause", ())
+                               if set(group["directions"]) & set(row["directions"])]}
         if not baseline and fid in plan["passing_baselines"]:
             # Historical pass suppresses issue hunting, but the new Detail is still reviewed in full.
             baseline = _candidate(segment)

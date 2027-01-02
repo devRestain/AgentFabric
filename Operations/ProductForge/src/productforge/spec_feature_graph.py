@@ -293,6 +293,8 @@ class IntegratedReviewActivityInput:
     full_read: bool = field(default=False, metadata={"omit_empty": True})
     terms_commit: str = field(default="", metadata={"omit_empty": True})
     decided: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    prior_items: list[dict[str, Any]] = field(default_factory=list, metadata={"omit_empty": True})  # final: met earlier
+    recheck: list[str] = field(default_factory=list, metadata={"omit_empty": True})  # final: what the last failure points at
 
 
 class IntegratedReviewOutput(TypedDict):
@@ -314,6 +316,7 @@ class IntegratedReviewOutput(TypedDict):
     base_commit: NotRequired[str]
     changed_nodes: NotRequired[list[str]]
     items: NotRequired[list[dict[str, Any]]]
+    carried: NotRequired[dict[str, int]]
 
 
 @dataclass

@@ -16,6 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 from textwrap import shorten
 import unicodedata
+from urllib.parse import unquote
 
 DIRECTORY = "결정"
 INTAKE = "결정-000"
@@ -461,6 +462,14 @@ class Records:
         return [story.id for story in sorted(self.stories.values(), key=lambda s: s.number) if concerns(story) and (
             story.valid or story.status == "반영-기다림" and story.id in pinned
             or story.status == "반영됨" and story.id in delivered)]
+
+    def cited(self, texts: Iterable[bytes]) -> set[str]:
+        """Applied stories that the specification names as a source, or that replaced one, also without a `결정` section."""
+        named = {sid for text in texts for sid in re.findall(rf"(?<![A-Za-z0-9_-]){STORY_ID}(?!\d)", unquote(text.decode("utf-8")))}
+        for sid in list(named):
+            while (story := self.stories.get(sid)) and (sid := story.replaced_by) and sid not in named:
+                named.add(sid)
+        return {sid for sid in named if sid in self.stories and self.stories[sid].status == "반영됨"}
 
     def blocking(self, features: set[int] | None = None) -> list[Story]:
         return [story for story in self.waiting() if story.blocking and
