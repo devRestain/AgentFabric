@@ -8,7 +8,7 @@ from operationkit.canonical import canonical
 from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 
-from productforge import admission, build_method, build_plan, build_plan_method, config, work_activities as actions
+from productforge import admission, build_method, build_plan, build_plan_method, config, work_activities as actions, work_records
 from productforge.work import _Work
 from test_admission import FakeGh, PROJECT, REQUIREMENTS, example, git, reviewed
 from test_build_method import graph_output
@@ -521,7 +521,10 @@ async def exercise_replacements(e, client, fake_hc_cls, monkeypatch):
         # Of three failed reviews only the newest is handed on, beside the evaluator's own finding.
         assert [row.get("ac") for row in scenario.compositions[-1].findings] == [None, "AC-1-1"]
         assert not report["unreadable"] and report["findings"] and [gap["criterion_id"] for gap in report["gaps"]] == ["ac-1-1"]
-        artifact = next((config.work_dir("pf.example.b6", e.root) / "artifacts").glob("*.s2.*review1*.json"))
+        folder = config.work_dir("pf.example.b6", e.root) / "artifacts"
+        journal = json.loads((folder / "pf.example.b6.r1.s2.progress.r1.json").read_text())
+        last = [row for row in journal["effects"] if row["handler"] == "review"][-1]
+        artifact = work_records.artifact_path("pf.example.b6", last["result_reference"], e.root)
         kept = artifact.rename(artifact.with_suffix(".kept"))
         partial = build_plan.stop_report(e.root, "pf.example.b6")
         assert partial["unreadable"] and partial["gaps"] == report["gaps"]

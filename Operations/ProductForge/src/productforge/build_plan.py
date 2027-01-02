@@ -219,15 +219,15 @@ def stop_report(root: Path, work_id: str) -> dict:
     def reviews(graph):
         path = folder / "artifacts" / f"{core.core_id(graph + '.progress', 'pf-artifact')}.r1.json"
         rows = admission._read(path)["effects"] if path.is_file() else []
-        return {row["node_id"]: row for row in rows if row["handler"] == "review"}
+        return {row["node_id"]: row for row in rows if row.get("handler") == "review"}
 
     # The newest segment that reviewed anything.
     graphs = reversed(run.get("graph_run_ids", []))
     last = next(filter(None, (read(f"reviews of {graph}", lambda: reviews(graph), {}) for graph in graphs)), {})
     for node, row in last.items():
-        if row["receipt"]["outcome"] == "failed":
-            report["findings"] += read(f"review {node}", lambda: admission._read(
-                work_records.artifact_path(work_id, row["result_reference"], root))["findings"], [])
+        report["findings"] += read(f"review {node}", lambda: admission._read(
+            work_records.artifact_path(work_id, row["result_reference"], root))["findings"]
+            if row["receipt"]["outcome"] == "failed" else [], [])
     return report
 
 
@@ -489,9 +489,9 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
 
 
 def carries(repo: Path, start: str, abandoned: str, head: str) -> bool:
-    """Whether head holds any merge the stopped Work made between start and abandoned, not only its last one."""
-    merged = admission._git_text(repo, "rev-list", "--first-parent", f"{start}..{abandoned}").split()
-    return any(admission._ancestor(repo, commit, head) for commit in merged)
+    """Whether head holds any commit the stopped Work brought in between start and abandoned, not only its last merge."""
+    made = admission._git_text(repo, "rev-list", f"{start}..{abandoned}").split()
+    return any(admission._ancestor(repo, commit, head) for commit in made)
 
 
 def require_replaceable(root: Path, stopped: dict) -> None:

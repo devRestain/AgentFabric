@@ -237,10 +237,15 @@ def test_a_new_base_may_not_carry_any_merge_of_a_stopped_work(tmp_path):
 
     git("init", "-q")
     start = commit("start")
-    first, last = commit("first merge"), commit("last merge")
+    git("checkout", "-q", "-b", "task")
+    task = commit("task")
+    git("checkout", "-q", start)
+    git("merge", "-q", "--no-ff", "-m", "first merge", "task")
+    first, last = git("rev-parse", "HEAD"), commit("last merge")
     git("checkout", "-q", first)
     synced = commit("default branch after only the first merge")
     git("checkout", "-q", start)
     clean = commit("default branch without the Work")
     assert build_plan.carries(tmp_path, start, last, synced)
+    assert build_plan.carries(tmp_path, start, last, task)  # the task's own commit, merged without the Work
     assert not build_plan.carries(tmp_path, start, last, clean)

@@ -466,6 +466,7 @@ class BuildMethod:
         run.require_profile_budget()
         executor, gate = run.definition["manager_executor_id"], run.usage_gate()
         usage = await run.gate_fixed(executor, gate, all_candidates=True)
+        await run.observe_plan()
         inputs = asdict(ComposeGraphInput(run.params.work_id, run.params.work_spec_revision, run.run_id, run.segment,
                                          usage, run.remaining, run.findings, run.usage_index, run.head))
         eid = effect_id(f"{run.run_id}.s{run.segment}.compose")
