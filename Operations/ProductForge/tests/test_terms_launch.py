@@ -42,7 +42,7 @@ def test_every_caller_passes_terms():
 @pytest.mark.parametrize("ref", ["antigravity", "pi", "claude"])
 def test_each_harness_loads_a_brief_of_its_project_and_version(ref, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    role = {"antigravity": "build_implement", "pi": "spec_feature_fixer", "claude": "spec_macro_review"}[ref]
+    role = {"antigravity": "spec_draft_full", "pi": "spec_feature_fixer", "claude": "spec_macro_review"}[ref]
     static = ex.resolve(role, root=tmp_path)
     launches = {terms: ex.resolve(role, root=tmp_path, terms=terms) for terms in (DEMO, NEWER, OTHER)}
     for terms, launch in launches.items():
@@ -67,11 +67,11 @@ def test_each_harness_loads_a_brief_of_its_project_and_version(ref, tmp_path, mo
 @pytest.mark.asyncio
 async def test_old_terms_files_go_once_no_live_pane_uses_them(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    old, live, current = (ex.resolve("build_implement", root=tmp_path, terms=terms) for terms in (OTHER, NEWER, DEMO))
+    old, live, current = (ex.resolve("spec_draft_full", root=tmp_path, terms=terms) for terms in (OTHER, NEWER, DEMO))
     for launch in (old, live):
         ex.materialize(launch)
         os.utime(launch.files[0][0].parent, (0, 0))
-    ex.materialize(ex.resolve("build_implement", root=tmp_path))  # the static brief stays
+    ex.materialize(ex.resolve("spec_draft_full", root=tmp_path))  # the static brief stays
 
     class Hc(HcClient):
         async def exec_hc(self, *args, **kwargs):
@@ -82,9 +82,9 @@ async def test_old_terms_files_go_once_no_live_pane_uses_them(tmp_path, monkeypa
 
     await Hc().prepare_launch(current, tmp_path)
     briefs = tmp_path / ex.BRIEF_DIR
-    assert sorted(path.name for path in briefs.iterdir()) == sorted([DEMO.key, NEWER.key, "build_implement.md"])
+    assert sorted(path.name for path in briefs.iterdir()) == sorted([DEMO.key, NEWER.key, "spec_draft_full.md"])
     agents = {path.name for path in (tmp_path / ".gemini/config/agents").iterdir()}
-    assert agents == {"pf-build-implement.md", f"pf-build-implement-{DEMO.key}.md", f"pf-build-implement-{NEWER.key}.md"}
+    assert agents == {"pf-spec-draft-full.md", f"pf-spec-draft-full-{DEMO.key}.md", f"pf-spec-draft-full-{NEWER.key}.md"}
 
 
 @pytest.mark.asyncio

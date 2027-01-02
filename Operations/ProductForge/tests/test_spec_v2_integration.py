@@ -160,7 +160,7 @@ class ParentHarness:
     async def usage(self, refs: dict) -> dict:
         self.usage_checks.append(refs)
         if "-outline-" in activity.info().workflow_id:
-            assert refs == {"claude.opus-5-6.medium": "claude:opus-5.6:medium"}
+            assert refs == {"antigravity.helium.high": "antigravity:helium:high"}
         return {"decisions": {key: {"kind": "allow"} for key in refs}}
 
     def worker(self) -> Worker:
