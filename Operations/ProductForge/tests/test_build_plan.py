@@ -222,3 +222,25 @@ async def test_detail_requires_owner_go_ahead_and_exact_draft(example, saved_pla
     assert marker["digest"] == digest and marker["planning"]["result"] == 1
     with pytest.raises(ValueError, match="이미 접수"):
         submit(draft)
+
+
+def test_a_new_base_may_not_carry_any_merge_of_a_stopped_work(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=a", "-c", "user.email=a@example.invalid", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(name):
+        git("commit", "-q", "--allow-empty", "-m", name)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    start = commit("start")
+    first, last = commit("first merge"), commit("last merge")
+    git("checkout", "-q", first)
+    synced = commit("default branch after only the first merge")
+    git("checkout", "-q", start)
+    clean = commit("default branch without the Work")
+    assert build_plan.carries(tmp_path, start, last, synced)
+    assert not build_plan.carries(tmp_path, start, last, clean)

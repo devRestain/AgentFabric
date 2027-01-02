@@ -56,6 +56,7 @@ def compile_and_validate(graph, method):
 def test_parallel_join_and_review_retry_compile(method, tmp_path):
     graph = graph_output(method["definition"], count=2)
     graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure", "max_traversals": 1})
+    graph["edges"].append({"source": "review1", "target": "task1", "condition": "failure"})
     compiled, plan = compile_and_validate(graph, method)
     reversed_graph = dict(graph, nodes=graph["nodes"][::-1], edges=graph["edges"][::-1])
     assert compile_and_validate(reversed_graph, method)[0] == compiled

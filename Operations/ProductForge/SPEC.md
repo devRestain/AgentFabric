@@ -885,7 +885,7 @@ head (again after the branch lock); even clean descendants are refused. Planned 
 the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
 only after reconciling terminal status and outstanding effects, with the work branch back at the
 recorded head; it records the words and does not reuse stopped Work commits. Its Manager receives those words with
-the stopped Work's remaining gaps and last failed reviews, and puts them into the goals. The planner of a replanned result receives the same. An unresolved effect
+the stopped Work's remaining gaps and last failed reviews, and puts them into the goals. The planner of a replanned result receives the same. An unreadable record is named there and does not block the replacement. An unresolved effect
 blocks replacement of a code Work, but not read-only planning. Replacing a stopped detail plan uses
 the prior proposal and findings and the owner's exact words. When no code Work of a result has
 completed, the owner may also replace its detail plan instead of retrying a stopped code Work, after
@@ -1017,7 +1017,7 @@ not an Officer. `productforge-build` supplies the Director procedure.
    bytes, including escapes; the evaluation artifact retains the complete reason. A failed write
    leaves the last stored assessment pinned for collection. Without a WorkSpec `continuation_policy`, return to the Director
    after the first incomplete segment. With a policy, continuation targets only the gaps with
-   the same Manager (a planned code Work has one such continuation, on its own integrated head), within admitted bounds and the ceilings in the [Team registry](config/registry.json).
+   the same Manager (a planned code Work has one such continuation, on its own integrated head, after the approved pin and that head are observed again), within admitted bounds and the ceilings in the [Team registry](config/registry.json).
    Reaching a bound, a spec question or an exhausted admitted budget
    returns work to the Director; technical stops can yield `failed`. Return the integration head,
    recorded segment count, assessment reference, questions and summary. The Director routes returned questions into

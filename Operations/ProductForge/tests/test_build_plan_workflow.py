@@ -512,10 +512,20 @@ async def exercise_replacements(e, client, fake_hc_cls, monkeypatch):
         assert "b6 시작: w1" in await advance()
         marker = admission.show("pf.example.b6", root=e.root)["receipt"]["resolution"]["planned"]
         assert marker["paths"] == ["src/1.py"] and "replacement" not in marker
+        pins, require_pin = [], build_plan.require_pin
+        monkeypatch.setattr(build_plan, "require_pin", lambda root, row, *a: (pins.append(set(row)), require_pin(root, row, *a))[1])
         stopped = await collect(6)  # every review fails: three tries, then once more on the remaining gaps
         assert stopped["outcome"] == "return_to_director" and stopped["segments"] == 2
         report = build_plan.stop_report(e.root, "pf.example.b6")
-        assert report["findings"] and [gap["criterion_id"] for gap in report["gaps"]] == ["ac-1-1"]
+        assert pins.count({"project", "pin"}) == 2  # after the lock, and again before the continuation
+        # Of three failed reviews only the newest is handed on, beside the evaluator's own finding.
+        assert [row.get("ac") for row in scenario.compositions[-1].findings] == [None, "AC-1-1"]
+        assert not report["unreadable"] and report["findings"] and [gap["criterion_id"] for gap in report["gaps"]] == ["ac-1-1"]
+        artifact = next((config.work_dir("pf.example.b6", e.root) / "artifacts").glob("*.s2.*review1*.json"))
+        kept = artifact.rename(artifact.with_suffix(".kept"))
+        partial = build_plan.stop_report(e.root, "pf.example.b6")
+        assert partial["unreadable"] and partial["gaps"] == report["gaps"]
+        kept.rename(artifact)
         scenario.case = "single"
         words = "검토 지적을 먼저 반영해 주세요."
         assert "b7 시작: w1" in await advance(words=words)

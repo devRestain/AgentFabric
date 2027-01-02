@@ -344,6 +344,10 @@ class _Run:
             self.segment = index
             self.usage_refs = []
             self.checks = []
+            if index > 1 and "plan_pin" in self.admitted["target"]:
+                # A continuation may start hours later: the approved pin and our own head must still stand.
+                await workflow.execute_activity("work_integration_head", {
+                    "target": self.admitted["target"], "target_base": self.head}, **_OBSERVE_PIN)
             segment = await self.method.instantiate(self)
             graph_id = _id(f"{self.run_id}.s{index}")
             try:
