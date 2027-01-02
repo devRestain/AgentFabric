@@ -569,6 +569,12 @@ def test_directions_with_one_cause_wait_for_the_feature_that_writes_the_rule():
         "same_cause I-7-2, I-9-9: group only directions assigned in this round, not I-9-9",
         "same_cause I-7-2, I-9-9: a direction may be in only one group"]
     assert steps[-1].predecessors == [a]  # no pass of the writer, no run of the others
+    assert {"kind": "spec", "path": opened["I-7-1"]["changes"][0]["path"], "feature": a} in steps[-1].references
+    early = {**record_plan(checked, steps, {}), "same_cause": [{"directions": ["I-7-1", "I-7-2"], "feature": a}]}
+    specs._validate_recorded_plan(early)
+    early["predecessors"] = {**early["predecessors"], b: []}
+    with pytest.raises(ValueError, match="must come first"):
+        specs._validate_recorded_plan(early)
 
     opened["I-7-3"] = {**direction(a, b, n=3), "affected_features": [a, b]}
     opened["I-7-4"] = {**direction(a, b, n=4), "affected_features": [a, b]}
@@ -601,6 +607,8 @@ def test_final_reviews_build_on_each_other_and_keep_one_list_of_notes():
     assert taken["recheck"] == ["spec/기능/1-alpha/1-alpha.md"]  # the direction covers the blocking finding
     undirected = final(5, findings=[low("REQ-10의 빈틈", severity="medium")])
     assert final_baseline([undirected])[1]["recheck"] == ["REQ-10"]
+    elsewhere = final(5, findings=[low("REQ-20의 빈틈", severity="medium")], directions=[direction("alpha")])
+    assert final_baseline([elsewhere])[1]["recheck"] == ["REQ-20", "spec/기능/1-alpha/1-alpha.md"]
     assert final_baseline([final(5, findings=[low("어디인지 모르는 빈틈", severity="medium")])]) == (None, {})
     assert {row["id"]: row["cycle"] for row in final_baseline([first, second])[1]["prior_items"]} == {"page:a": 1, "page:b": 3}
     assert [(row["cycle"], row["text"]) for row in open_notes([second, first, skipped])] == [
@@ -624,6 +632,7 @@ def test_low_notes_open_no_work_but_travel_with_it():
     rework = set_aside_notes({**open_rework_items([], [], ["bravo"], found, opened=opened), "directions": {}})
     assert rework["own_items"] == {} and validate_plan(plan(), rework, ["bravo"]) == []
     # A note that an earlier final review left open joins the work of its feature once.
-    standing = [{**found[1], "cycle": 3}, {**note("bravo", "low"), "text": "남은 메모", "cycle": 3}]
+    standing = [{**found[1], "cycle": 3}, {**note("bravo", "low"), "text": "남은 메모", "cycle": 3},
+                {**note("bravo", "low"), "text": "남은 메모", "requirement": "REQ-9", "cycle": 3}]
     rework = set_aside_notes(open_rework_items([], [], ["bravo"], found, opened=opened), standing)
-    assert [item["text"] for item in rework["own_items"]["bravo"]] == ["bravo low", "남은 메모"]
+    assert [item["text"] for item in rework["own_items"]["bravo"]] == ["bravo low", "남은 메모", "남은 메모"]

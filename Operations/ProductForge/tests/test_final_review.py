@@ -163,6 +163,8 @@ async def test_a_repeat_final_carries_only_judgements_whose_ground_is_unchanged(
     # Whatever the last failure points at is read again; a target that cannot be found means a full read.
     output = await run(4, recheck=[req[3]])
     assert seen["nodes"] == {"REQ-200": "changed", "REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
+    output = await run(7, recheck=["spec/개요.md", "결정/결정-001-맞춘-일.md"])  # an unedited Outline is one more node to read
+    assert seen["nodes"]["개요.md"] == "recheck" and "page:alpha" in output["carried"] and output["base_commit"] == base
     output = await run(5, recheck=["spec/없는-문서.md"])
     assert output["base_commit"] == "" and seen["scope"] == "full" and "carried" not in output
 
@@ -171,6 +173,17 @@ async def test_a_repeat_final_carries_only_judgements_whose_ground_is_unchanged(
     later = commit(checkout, "demo")
     await run(6, later, head)
     assert seen["nodes"] == {"REQ-300": "recheck"} and "page:charlie" in {row["id"] for row in seen["items"]}
+
+
+def test_contract_evidence_stands_only_while_the_staged_text_is_the_same():
+    graph = integrated_review.spec_graph.build({"개요.md": b"# Overview\n"})
+    stands = integrated_review._evidence_stands
+    same = {"contracts/behavior.md", "contracts/policy.md"}
+    assert stands({"evidence": ["contracts/policy.md#기준", "contracts/behavior.md:3"]}, graph, {}, same, {"contracts/behavior.md"})
+    assert not stands({"evidence": ["contracts/policy.md:3"]}, graph, {}, same, {"contracts/behavior.md"})
+    assert not stands({"evidence": ["contracts/edited.md#기준"]}, graph, {}, same)
+    nodes = integrated_review._recheck_nodes
+    assert nodes(graph, graph, ["policy"], {}, {}, {"policy"}) == set() and nodes(graph, graph, ["gone"], {}, {}, {"policy"}) is None
 
 
 def test_final_items_require_current_evidence_and_a_finding_for_each_gap():

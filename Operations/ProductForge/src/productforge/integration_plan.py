@@ -259,8 +259,9 @@ def final_baseline(cycles: Iterable[dict]) -> tuple[dict | None, dict]:
     unmet = {row["id"] for row in final["items"] if row["status"] != "met"}
     directed = {n for row in final["directions"] for n in row["resolves"]}
     for n, finding in enumerate(final["findings"], 1):
-        if finding["severity"] != "low" and finding["requirement"] not in unmet and n not in directed:
-            if not (named := note_nodes(finding)):
+        if finding["severity"] != "low":
+            named = note_nodes(finding)
+            if not (named or n in directed or finding["requirement"] in unmet):
                 return None, {}
             recheck |= named
     return record, {
@@ -575,7 +576,8 @@ def set_aside_notes(rework: ReworkItems, standing: Iterable[dict] = ()) -> Rewor
     """
     own = {fid: list(items) for fid, items in rework["own_items"].items()}
     for note in standing:
-        if (fid := note["feature"]) and note["text"] not in {item["text"] for item in own.get(fid, ())}:
+        if (fid := note["feature"]) and (note["requirement"], note["text"]) not in {
+                (item.get("requirement"), item["text"]) for item in own.get(fid, ())}:
             own.setdefault(fid, []).append({key: value for key, value in note.items() if key != "cycle"})
     rework = {**rework, "own_items": own}
     due = {fid for row in rework["directions"].values() for fid in affected_features(row)}
@@ -759,6 +761,9 @@ def derive_waves(
             if fid != group["feature"] and set(row["directions"]) & set(group["directions"]):
                 writers[fid].add(group["feature"])
                 blocking[fid].add(group["feature"])
+                # The files of the one rule come first, whatever else of that feature still fits.
+                references[fid].update(("spec", change["path"]) for did in group["directions"]
+                                       for change in directions[did]["changes"] if change["feature"] == group["feature"])
 
     def waited_for(fid: str, done: Iterable[str]) -> set[str]:
         seen: set[str] = set()

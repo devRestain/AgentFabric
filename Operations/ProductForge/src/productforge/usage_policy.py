@@ -179,7 +179,8 @@ def forecast(load: Mapping[str, int], usage: Mapping[str, Mapping[str, Mapping[s
         window = usage.get(provider, {}).get("five_hour")
         ceiling = _ANTHROPIC_CEILING if provider == "anthropic" else 100
         room = None if window is None else max(0, ceiling - window["used_percent"])
-        fits = None if room is None else percent <= room
+        # A turn also needs the reading to be below the launch gate.
+        fits = None if room is None else percent <= room and window["used_percent"] < POLICY.max_used_percent[provider]["five_hour"]
         result[provider] = {"needs_percent": percent, "room_percent": room, "fits": fits,
                             "pauses_until": window["resets_at"] if fits is False else None}
     return {**load, "providers": result}

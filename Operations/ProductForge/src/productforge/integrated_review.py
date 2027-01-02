@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import unquote
 
 from operationkit.canonical import canonical
 from productforge import gate, records, spec_admission, schemas, source_pin, spec_graph, spec_graph_inputs, spec_layout, spec_references, specs
@@ -207,13 +208,14 @@ def _selected_requirements_for_scope(
     return selected
 
 
-def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories) -> set[str] | None:
+def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base_stories, stories, contracts=()) -> set[str] | None:
     """Current nodes to read although their text is the same: what the last failure points at and the users of an edited story.
 
-    Return None when something it points at cannot be found, so the whole specification has to be read.
+    `contracts` and `stories` are staged for every packet. Return None when the failure points at something that is not
+    there, so the whole specification has to be read.
     """
     def users(sid: str) -> set[str]:
-        return {id for id, node in head.nodes.items() if re.search(rf"{sid}(?!\d)", node.text)}
+        return {id for id, node in head.nodes.items() if re.search(rf"{sid}(?!\d)", unquote(node.text))}
 
     old, new = records.Records(base_stories).stories, records.Records(stories).stories
     result = {id for sid, story in new.items() if sid in old and old[sid].digest != story.digest for id in users(sid)}
@@ -222,18 +224,23 @@ def _recheck_nodes(base: spec_graph.Graph, head: spec_graph.Graph, recheck, base
                  or head.pointers.get(id, "").partition("/")[0] == target}
         if target.startswith(f"{records.DIRECTORY}/") and (match := re.search(records.STORY_ID, target)):
             found |= users(match[0])
-        if not found and not any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items()):
+        if not (found or target in contracts or target in stories
+                or any(target in (id, node.path, f"spec/{node.path}") for id, node in base.nodes.items())):
             return None
         result |= found
     return result
 
 
-def _evidence_stands(row: dict, head: spec_graph.Graph, changed: Mapping[str, str], same_contracts: bool) -> bool:
-    """Whether every citation of an earlier `met` still names text that nobody has changed since."""
+def _evidence_stands(row: dict, head: spec_graph.Graph, changed: Mapping[str, str], contracts=(), targets=()) -> bool:
+    """Whether every citation of an earlier `met` still names text that nobody has changed since.
+
+    `contracts` are the staged excerpts with the same text as before; of those only `targets` may be cited by line.
+    """
     for cite in row["evidence"]:
-        path = cite.partition("#")[0]
+        path, heading, _ = cite.partition("#")
         ids = {cite} & head.nodes.keys() or {id for id, node in head.nodes.items() if path in (node.path, f"spec/{node.path}")}
-        if ids & changed.keys() or not (ids or path.startswith("contracts/") and same_contracts and "#" in cite):
+        if ids & changed.keys() or not (ids or (path in contracts if heading else
+                                                cite.rpartition(":")[0] in set(contracts) & set(targets))):
             return False
     return True
 
@@ -467,16 +474,18 @@ async def run_integrated_review(
             base_contracts = await asyncio.to_thread(spec_references.pin_contract_references, root, project,
                                                       commit=params.base_contract_commit)
         base = (await asyncio.to_thread(spec_graph_inputs.inputs, old, old_adrs, project, base_contracts, root=root)).build()
-        recheck = await asyncio.to_thread(_recheck_nodes, base, head, params.recheck if final else (), old_adrs, story_files)
+        recheck = await asyncio.to_thread(_recheck_nodes, base, head, params.recheck if final else (), old_adrs, story_files,
+                                          {row["id"] for row in (params.contract_references or {}).get("items", ())})
         if recheck is None:
             base, base_contracts, base_commit, prior_items, recheck = None, None, "", {}, set()
     changed = spec_graph.changed(base, head) if base is not None else dict.fromkeys(head.nodes, "added")
-    previous_contracts = {}
-    if base is not None and base_contracts != params.contract_references:
+    previous_contracts, same_contracts = {}, set()
+    if base is not None and (final or base_contracts != params.contract_references):
         async def excerpts(pin):
             return (await asyncio.to_thread(spec_references._pinned_files, root, pin, project=project)) if pin else {}
 
         before, current = await excerpts(base_contracts), await excerpts(params.contract_references)
+        same_contracts = {f"contracts/{name}" for id, (name, _) in current.items() if before.get(id) == current[id]}
         edited = {id for id in before.keys() | current.keys() if before.get(id) != current.get(id)}
         if edited:
             # Mark 외부-규칙.md and affected X rows when pinned contract excerpts change.
@@ -500,11 +509,14 @@ async def run_integrated_review(
     targets = _page_targets(base, head, changed.keys(), spec) if final else {}
     carried = {}
     if final and base is not None:
+        prefix = sliced["plan"]["source"]["component_root"] + "/" if sliced else None
+        line_cited = {f"contracts/{current[row['id']][0]}" for row in (params.contract_references or {}).get("items", ())
+                      if prefix and row["path"].startswith(prefix)}
         for item in spec_graph.page_items(spec):
             if (id := f"page:{item.key}") in targets:
                 continue
-            if (id in prior_items and spec_layout.OUTLINE_PATH not in changed
-                    and _evidence_stands(prior_items[id], head, changed, base_contracts == params.contract_references)):
+            if (id in prior_items and changed.get(spec_layout.OUTLINE_PATH) in (None, "recheck")
+                    and _evidence_stands(prior_items[id], head, changed, same_contracts, line_cited)):
                 carried[id] = prior_items[id]
             else:  # never judged met, or something that the judgement rests on may have changed
                 targets[id] = ({"id": id, "table": item.table, "name": item.name, "feature": item.feature}, set())

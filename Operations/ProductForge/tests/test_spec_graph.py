@@ -382,3 +382,5 @@ def test_a_link_label_counts_as_an_edit_unless_it_is_the_title():
 
     assert changed(tree("기한", "기한"), tree("기한", "기한을 금지")) == {"REQ-1": "changed"}
     assert "REQ-1" not in changed(tree("기한", "기한"), tree("반납 기한", "반납 기한"))
+    here, moved = (build({f"기능/1-a/REQ-1-{name}.md": "# REQ-1: 가\n\n값\n".encode()}) for name in ("가", "나"))
+    assert changed(here, moved) == {"REQ-1": "changed"}

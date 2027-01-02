@@ -821,6 +821,11 @@ def _validate_recorded_plan(value: object) -> None:
     for name in ("predecessors", "references"):
         _require(_keyed(plan[name], f"{where}.{name}", _FEATURE_ID).keys() == assigned,
                  f"{where}.{name} must contain exactly the assigned features")
+    for group in plan.get("same_cause", ()):
+        for row in plan["assignments"]:
+            _require(row["feature"] == group["feature"] or not set(row["directions"]) & set(group["directions"])
+                     or group["feature"] in plan["predecessors"][row["feature"]],
+                     f"{where}.{row['feature']}: the writer of a same_cause group must come first")
     for pos, fid in enumerate(order):
         earlier = set(order[:pos])
         deps = _strings(plan["predecessors"][fid], f"{where}.predecessors.{fid}", _FEATURE_ID)

@@ -980,6 +980,8 @@ def changed(base: Graph, head: Graph) -> dict[str, str]:
             changes[id] = "deleted"
         elif id not in base.nodes:
             changes[id] = "added"
+        elif base.nodes[id].path != head.nodes[id].path:
+            changes[id] = "changed"
         elif _comparison(base, id, {}) != _comparison(head, id, {}):
             if head.nodes[id].kind == "feature" and _authored(base.nodes[id]) == _authored(head.nodes[id]):
                 continue

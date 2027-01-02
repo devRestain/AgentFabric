@@ -679,7 +679,7 @@ more node for shared repair and room for every mapped feature; exact `scope.veri
    for explicit recheck. Pass uncovered findings from the latest integrated review, including all
    legacy findings for bootstrap. Recheck each and report it again only if it still holds; these
    findings do not get a `previous` status. Low findings never fail a review, invalidate a pass or open work by themselves:
-   a feature that is assigned in the next Cycle receives them, and otherwise they stay listed in the record. A review with
+   a feature that is assigned in the next full Cycle receives them, and otherwise they stay listed in the record. A review with
    nothing but low findings counts as passed. The writer in a full Cycle settles a low item only by correcting wording, a link or a number in
    text it already edits, never with a new rule. The low findings of the final reviews form one list: a later final review that read a node
    named by a note replaces it. The PR body shows the list and BUILD planning receives it. A gap in a flow is reported once for the
