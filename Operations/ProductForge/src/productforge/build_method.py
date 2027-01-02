@@ -63,7 +63,7 @@ def rules_text(spec: dict, definition: dict, *, slice_build: bool = False) -> st
                   f"`{_AGGREGATE}` mechanical check between integrate and your check.\n" if slice_build else "")
     return f"""## Build method v1
 - Use 1–{max_tasks(spec)} implement nodes, each with one independent review node whose `reviews` names that implement node.
-- Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. Rework requires a `failure` edge from that review back to its implement with `max_traversals` from 1 to {_MAX_REWORK}. No other bounded edges.
+- Connect each implement to its own review with `success`. Set `max_attempts: 1` on each review. We add the rework edge from each review back to its implement, for up to {_MAX_REWORK} reworks. Do not draw it.
 - Serialize prerequisites with a `success` edge from a review to a dependent implement. Each implement has at most one prerequisite review. A review with no dependent implements must reach integrate directly via `success`. We insert an all-join before integrate: all parallel branches must converge there and must stay disjoint until then (series-parallel). Integration requires every implementation to have passed review.
 - Use one integrate node, executor `{_integrator(definition)}`, followed by one check node via `success`. Check is mechanical: use `executor_id: null`. Check has no outgoing edges.
 - `start_node_id` names an implement with no forward prerequisites. With multiple independent entries, we add a shared start. The Team cap is {definition['max_parallel_branches']}; a cap of 1 requires a single chain. `{_START}` and `{_JOIN}` are reserved.
@@ -195,6 +195,8 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
     pairs = set()
     for edge in output["edges"]:
         src, dst, condition = (edge[key] for key in ("source", "target", "condition"))
+        if condition == "failure" and src in reviews and nodes[src].get("reviews") == dst:
+            continue  # compile_graph adds this edge itself
         label = f"{src} -> {dst}"
         if (src, dst) in pairs:
             errors.append(f"{label}: duplicate edge")
@@ -204,9 +206,7 @@ def validate_build_graph(output: dict, *, spec: dict, criterion_ids: list[str], 
             errors.append(f"{label}: edge endpoints must name defined nodes")
             continue
         if "max_traversals" in edge:
-            if not (src in reviews and dst in impls and nodes[src].get("reviews") == dst
-                    and condition == "failure" and 1 <= edge["max_traversals"] <= _MAX_REWORK):
-                errors.append(f"{label}: only a review-to-own-implement failure edge may be bounded (1–{_MAX_REWORK})")
+            errors.append(f"{label}: no edge may be bounded")
             continue
         if condition != "success" or not (
             (src in impls and dst in reviews and nodes[dst].get("reviews") == src)
@@ -281,19 +281,21 @@ def compile_graph(output: dict, *, spec: dict, criterion_ids: list[str], work_ru
                 selection_evidence_reference=selection_evidence_reference if selection == "bounded_manager" else None,
             ))
 
-    forward = [edge for edge in output["edges"] if "max_traversals" not in edge]
+    forward = [edge for edge in output["edges"] if edge["condition"] == "success"]
     roots = {nid for nid, node in by_id.items() if node["handler"] == "implement"} - {edge["target"] for edge in forward}
     dependent_reviews = {e["source"] for e in forward if by_id[e["target"]]["handler"] == "implement"}
     start = output["start_node_id"]
     arcs = []
-    for edge in output["edges"]:
+    for edge in forward:
         src, dst = edge["source"], edge["target"]
         if dst == integrator and src in dependent_reviews:
             # Already a prerequisite of the barrier through a dependent implement.
             continue
         if src == integrator and aggregate:
             src = _AGGREGATE
-        arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], edge.get("max_traversals")))
+        arcs.append((src, _JOIN if dst == integrator else dst, edge["condition"], None))
+    # Every implementation gets the same number of reworks; the Manager does not ration them.
+    arcs.extend((node["node_id"], node["reviews"], "failure", _MAX_REWORK) for node in output["nodes"] if node["handler"] == "review")
     nodes.append(records.graph_node(**graph_key, node_id=_JOIN, node_kind="join", join_policy="all"))
     arcs.append((_JOIN, integrator, "success", None))
     if aggregate:
@@ -411,6 +413,9 @@ async def _settled(segment, nid: str, eid: str, result: dict, success: bool) -> 
         state["implementations"][nid] = result
     elif handler == "review":
         iid = state["reviewed"][nid]
+        # The newest review of a task replaces what its earlier ones found.
+        settled = {id(row) for row in state["reviews"].get(iid, {}).get("findings", [])}
+        run.findings = [row for row in run.findings if id(row) not in settled]
         state["reviews"][iid] = result
         if success:
             ids = dict.fromkeys(segment.nodes[iid]["criterion_ids"] + segment.nodes[nid]["criterion_ids"])
@@ -461,6 +466,7 @@ class BuildMethod:
         run.require_profile_budget()
         executor, gate = run.definition["manager_executor_id"], run.usage_gate()
         usage = await run.gate_fixed(executor, gate, all_candidates=True)
+        await run.observe_plan()
         inputs = asdict(ComposeGraphInput(run.params.work_id, run.params.work_spec_revision, run.run_id, run.segment,
                                          usage, run.remaining, run.findings, run.usage_index, run.head))
         eid = effect_id(f"{run.run_id}.s{run.segment}.compose")

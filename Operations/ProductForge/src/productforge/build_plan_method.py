@@ -138,9 +138,8 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
                 if previous is None:
                     admitted = admission.show(prior, root=root)["receipt"]["resolution"]["planned"]
                     prior = admitted.get("replacement", {}).get("prior_plan")
-            stopped = build_plan.collected(root, replacement["prior_work"])
             packet["replacement.json"] = json.dumps(dict(owner_words=replacement["owner_words"], previous=previous,
-                stop_summary=stopped and stopped["summary"]), ensure_ascii=False, indent=1)
+                stop=build_plan.stop_report(root, replacement["prior_work"])), ensure_ascii=False, indent=1)
     else:
         packet = {f"spec/{path}": text.decode() for path, text in files}
         binding = dict(live=[dict(criterion=cid, check=row["live"]) for cid, row in criteria.items() if "live" in row],
@@ -183,7 +182,7 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     if planning:
         inputs.update(result=planning["result"], max_criteria_per_work=build_plan.capacity(root, project, spec, criteria))
         read += ("outline.json is the authorized outline with the current allocation and relevant review notes. "
-                 "If replacement.json is present, use the previous proposal, findings and owner's words to address the stop "
+                 "If replacement.json is present, use the previous proposal, its findings, stop and the owner's words to address the stop "
                  "within the same outline. To inspect real earlier code, "
                  f"you may also read committed files in target.scope_roots with `git --no-replace-objects -C "
                  f"{str(repo)!r} show {commit}:<path>`. Do not inspect other repos, Git refs, State or credentials. ")

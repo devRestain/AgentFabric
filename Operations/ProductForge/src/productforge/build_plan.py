@@ -19,6 +19,8 @@ from productforge import acceptance, admission, config, work_records
 
 CRITERION = {"criterion_id": "build-partition", "description": "All approved criteria are assigned to verifiable, ordered results or explicitly held."}
 POLICY = {"max_segments": 3, "max_repeated_gap_assessments": 3, "max_profile_invocations": 6}
+# A code Work may close its remaining gaps once more on its own integrated head before it stops.
+CODE_POLICY = {"max_segments": 2, "max_repeated_gap_assessments": 2, "max_profile_invocations": 4096}
 EVIDENCE = {"repository": "local automated check", "isolated": "isolated browser/container check",
             "review": "independent judgment", "live": "live environment", "owner": "owner-only confirmation"}
 
@@ -50,6 +52,7 @@ def draft(plan: dict, state: dict) -> dict:
     if row is None:
         return request(plan["goal"], spec, target, ref)
     return dict(target_kind="team", target_name="build", objective=row["goal"], constraints='{"change_level":"new"}',
+                continuation_policy=CODE_POLICY,
                 acceptance_criteria=[{"criterion_id": v["criterion"].lower()} for v in row["verify"]],
                 input_references=[spec, target, ref],
                 **({"after_work_ids": [state["done"][f"r{n}-{k}"] for k in row["after"]]} if row["after"] else {}))
@@ -69,9 +72,8 @@ def _evaluator(root: Path) -> str:
 def capacity(root: Path, project: str, spec: dict, criteria: dict) -> int:
     """How many criteria one planned Work can hold, by Admission's own size check."""
     rows = [{"criterion_id": cid.lower()} for cid in sorted(criteria, key=len, reverse=True)]
-    sample = {key: value for key, value in spec.items() if key != "continuation_policy"}
     return work_records.build_assessment_capacity(work_records.load_core(root), dict(
-        sample, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
+        spec, continuation_policy=CODE_POLICY, work_id=sample_id(project, 1), acceptance_criteria=rows), _evaluator(root))
 
 
 def coverage(ids, criteria) -> list[str]:
@@ -189,6 +191,44 @@ def collected(root: Path, work_id: str) -> dict | None:
         raise ValueError(f"{work_id}: missing retained execution identity")
     work_run.verify_result(result, identity)
     return result
+
+
+def stop_report(root: Path, work_id: str) -> dict:
+    """Why a Work stopped, for the one who plans or composes its replacement: what it left open and what its last failed reviews found.
+
+    It only informs, so a record that cannot be read is named and never blocks an allowed replacement.
+    """
+    from productforge.work_activities import latest_run_row
+
+    report = dict(work=work_id, summary=None, gaps=[], findings=[], unreadable=[])
+    folder = config.work_dir(work_id, root)
+
+    def read(name, load, default):
+        try:
+            return load()
+        except (OSError, ValueError, KeyError, TypeError):
+            report["unreadable"].append(name)
+            return default
+
+    report["summary"] = read("result", lambda: (collected(root, work_id) or {}).get("summary"), None)
+    run = read("run", lambda: latest_run_row(work_id, root, revision=1), None) or {}
+    report["gaps"] = read("gaps", lambda: [
+        gap for path in sorted((folder / "records/RemainingWork").glob("*.json"))
+        if (row := admission._read(path))["assessment_id"] == run.get("latest_assessment_id") for gap in row["gaps"]], [])
+
+    def reviews(graph):
+        path = folder / "artifacts" / f"{core.core_id(graph + '.progress', 'pf-artifact')}.r1.json"
+        rows = admission._read(path)["effects"] if path.is_file() else []
+        return {row["node_id"]: row for row in rows if row.get("handler") == "review"}
+
+    # The newest segment that reviewed anything.
+    graphs = reversed(run.get("graph_run_ids", []))
+    last = next(filter(None, (read(f"reviews of {graph}", lambda: reviews(graph), {}) for graph in graphs)), {})
+    for node, row in last.items():
+        report["findings"] += read(f"review {node}", lambda: admission._read(
+            work_records.artifact_path(work_id, row["result_reference"], root))["findings"]
+            if row["receipt"]["outcome"] == "failed" else [], [])
+    return report
 
 
 def latest(root: Path, project: str) -> str | None:
@@ -423,8 +463,7 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
     if replacement and row is None and stopped["row"] is not None:
         # An owner-approved sync may follow putting the stopped commits aside. Never plan on them.
         abandoned = (stopped["proof"] or {}).get("integration_head")
-        if ((not abandoned and head != stopped["head"]) or (abandoned and abandoned != stopped["head"]
-                and admission._ancestor(Path(target["repo"]), abandoned, head))):
+        if carries(Path(target["repo"]), stopped["head"], abandoned, head) if abandoned else head != stopped["head"]:
             raise ValueError("중단한 구현 Work의 커밋을 따로 보관하고 기록 HEAD로 돌아가 주세요.")
     if canonical(submitted) != canonical(draft(plan, current)):
         raise ValueError("제출한 Work 초안이 발주한 계획에서 다시 만든 초안과 다릅니다.")
@@ -447,6 +486,12 @@ def check_draft(root: Path, project: str, submitted: dict, target: dict, ref: di
         if row is None:
             marker["replacement"]["prior_plan"] = current["attempts"][-1]
     return marker
+
+
+def carries(repo: Path, start: str, abandoned: str, head: str) -> bool:
+    """Whether head holds any commit the stopped Work brought in between start and abandoned, not only its last merge."""
+    made = admission._git_text(repo, "rev-list", f"{start}..{abandoned}").split()
+    return any(admission._ancestor(repo, commit, head) for commit in made)
 
 
 def require_replaceable(root: Path, stopped: dict) -> None:
