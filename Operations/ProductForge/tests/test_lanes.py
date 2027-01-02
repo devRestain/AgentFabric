@@ -276,3 +276,17 @@ def test_requirement_parser_excludes_fenced_example():
     files = [("spec/기능/1-a/REQ-1-real.md", b"~~~md\n# REQ-99: Example\n~~~\n# REQ-1: Real\n"),
              ("spec/기능/1-a/REQ-2-real.md", b"```\n# REQ-98: Example\n```\n# REQ-2: Real too\n")]
     assert lanes._requirements(files) == [{"id": "REQ-1", "title": "Real"}, {"id": "REQ-2", "title": "Real too"}]
+
+
+def test_change_level_reads_the_whole_verify(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from productforge import acceptance
+
+    request = tmp_path / "request.txt"
+    request.write_text("확인 방법을 바꿔 주세요.")
+    text = "---\ntags: [구조/요구사항]\n---\n# REQ-1: 가\n\n- AC-1-1: 나\n  - Verify: 시험으로 본다. 운영 승인 뒤 실제 확인: 실물로 본다.\n"
+    monkeypatch.setattr(acceptance, "load_spec_files", lambda *_: [("REQ-1-가.md", text.encode())])
+    monkeypatch.setattr(lanes.terms, "read", lambda *_: Namespace(text="용어"))
+    state = lanes._validated_state(lanes._cli_state(Namespace(
+        project="demo", spec_sha="a" * 40, specs_root=tmp_path, req=None, ac=[["AC-1-1"]], request_file=request)))
+    assert state["criteria"] == [{"id": "AC-1-1", "text": "나", "verify": "시험으로 본다. 운영 승인 뒤 실제 환경: 실물로 본다."}]

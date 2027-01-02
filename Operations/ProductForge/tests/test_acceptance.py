@@ -108,6 +108,32 @@ def test_verify_forms(verify, command, expected):
     assert criterion["expected"] == expected
 
 
+@pytest.mark.parametrize("verify,test,live,command", [
+    ("**시험 환경:** 가짜로 확인. **운영 승인 뒤 실제 환경:** 실물로 확인.", "**시험 환경:** 가짜로 확인.", "실물로 확인.", None),
+    ("시험 환경 확인: 모의로 본다. 운영 승인 뒤 실제 확인: 저장소로 본다.", "시험 환경 확인: 모의로 본다.", "저장소로 본다.", None),
+    ("모의로 본다. 운영 승인 뒤 실제 운영 환경에서는 저장소로 본다.", "모의로 본다.", "저장소로 본다.", None),
+    ("`$ true` passes. **운영 승인 뒤 실제 환경:** 실물로 확인.", "`$ true` passes.", "실물로 확인.", "true"),
+    ("**운영 승인 뒤 실제 환경:** 실물로만 확인.", "**운영 승인 뒤 실제 환경:** 실물로만 확인.", None, None),
+    ("시험 통과. **운영 승인 뒤 실제 확인**: 실물 확인.", "시험 통과.", "실물 확인.", None),
+    ("시험 통과. **운영 승인 뒤 실제 운영 환경에서는** 실물 확인.", "시험 통과.", "실물 확인.", None),
+    ("**시험 저장소에서 확인한다.** **운영 승인 뒤 실제 환경:** 실물 확인.", "**시험 저장소에서 확인한다.**", "실물 확인.", None),
+    ("출력에서 \\` 문자를 확인한다. 운영 승인 뒤 실제 환경: `status`를 본다.", "출력에서 \\` 문자를 확인한다.", "`status`를 본다.", None),
+    ("`$ true` 운영 승인 뒤 실제 환경: 실물 확인.", "`$ true`", "실물 확인.", "true"),
+    ('`$ true` passes. 안내문: "끝. 운영 승인 뒤 실제 환경: 없음".', '`$ true` passes. 안내문: "끝. 운영 승인 뒤 실제 환경: 없음".', None, "true"),
+    ("모의 CLI(`status`) 운영 승인 뒤 실제 환경: 없음 문구를 본다.", "모의 CLI(`status`) 운영 승인 뒤 실제 환경: 없음 문구를 본다.", None, None),
+    ("시험 통과. **운영 승인 뒤 실제 환경: **", "시험 통과. **운영 승인 뒤 실제 환경: **", None, None),
+    ("시험 통과. 운영 승인 뒤 실제 환경:", "시험 통과. 운영 승인 뒤 실제 환경:", None, None),
+    ("**시험 환경:** **운영 승인 뒤 실제 환경:** 실물 확인.", "**시험 환경:** **운영 승인 뒤 실제 환경:** 실물 확인.", None, None),
+    ("출력에 운영 승인 뒤 실제 환경: 미설정이 보인다.", "출력에 운영 승인 뒤 실제 환경: 미설정이 보인다.", None, None),
+    ("`$ echo '끝. 운영 승인 뒤 실제 환경: 없음'` passes. 운영 승인 뒤 실제 환경: 실물 확인.",
+     "`$ echo '끝. 운영 승인 뒤 실제 환경: 없음'` passes.", "실물 확인.", "echo '끝. 운영 승인 뒤 실제 환경: 없음'"),
+    ("실제 환경과 같은 설정으로 시험한다.", "실제 환경과 같은 설정으로 시험한다.", None, None),
+])
+def test_the_real_part_of_a_verify_is_kept_apart(verify, test, live, command):
+    row = parse_acceptance([("x.md", f"# REQ-1: 가\n- AC-1-1: 나\n  - Verify: {verify}\n".encode())])["AC-1-1"]
+    assert (row["verify"], row.get("live"), row["command"]) == (test, live, command)
+
+
 def test_multiple_files_crlf_and_non_markdown_ignored():
     files = [("기능/1-a/REQ-3-Save.md", SPEC.replace("\n", "\r\n").encode()),
              ("기능/1-a/REQ-4-Other.md", SPEC.replace("REQ-3", "REQ-4").replace("AC-3-", "AC-4-").encode()),
@@ -454,3 +480,14 @@ def test_sections_follow_only_their_own_links_and_reference_labels():
     assert "Code rule." in combined
     assert "Limit rule." in combined
     assert "Escaped rule." not in combined
+
+
+def test_build_prompts_leave_the_real_part_out_only_where_there_is_one(tmp_path):
+    from productforge.acceptance import LIVE_RULE
+    from productforge.build_activities import _requirement_context
+
+    sections = {"REQ-1": "- AC-1-1: 가\n  - Verify: 시험으로 본다. 운영 승인 뒤 실제 확인: 실물로 본다.", "REQ-2": "- AC-2-1: 나\n  - Verify: 본다."}
+    assert LIVE_RULE in _requirement_context(sections, ["REQ-1", "REQ-2"], "a" * 40, tmp_path, "implement", 1)
+    assert LIVE_RULE not in _requirement_context(sections, ["REQ-2"], "a" * 40, tmp_path, "implement", 1)
+    linked = {"1.md": sections["REQ-1"], "index.tsv": "REQ-1\t1.md\n"}
+    assert LIVE_RULE in _requirement_context(sections, ["REQ-2"], "a" * 40, tmp_path, "review", 1, references=linked)

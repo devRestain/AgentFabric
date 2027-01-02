@@ -449,6 +449,8 @@ class _Run:
         status = ("pass" if outcome == "complete" else "needs_spec" if self.questions else
                   "remaining_work" if outcome == "return_to_director" else "fail")
         rows = self.assessment["criterion_outcomes"] if self.assessment else []
+        if live := self.admitted.get("context", {}).get("live_checks"):
+            summary = f"실제 환경 확인 {live}건은 남아 있습니다. {summary}"  # first, because a notice cuts a long summary
         await self.notice("workflow", status=status, summary=summary, commit=self.head[:7],
                           checks_passed=sum(row["exit_code"] == 0 for row in self.checks), checks_total=len(self.checks),
                           ac_met=sum(row["outcome"] == "satisfied" for row in rows),

@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 import re
 from typing import Any
+from weakref import WeakKeyDictionary
 
 
 class GitInputError(ValueError, RuntimeError):
@@ -191,7 +192,25 @@ async def set_aside_task_branch(repo: str | Path, branch: str, worktree: str | P
     return kept
 
 
+_worktree_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[Path, asyncio.Lock]] = WeakKeyDictionary()
+
+
 async def ensure_task_worktree(
+    repo: str | Path,
+    branch: str,
+    worktree: str | Path,
+    base_commit: str,
+) -> dict[str, Any]:
+    """Create or reconcile one task worktree at a time per repository.
+
+    Git reads every linked worktree while it adds one, and fails on a neighbour that is only half written.
+    """
+    locks = _worktree_locks.setdefault(asyncio.get_running_loop(), {})
+    async with locks.setdefault(Path(repo).resolve(), asyncio.Lock()):
+        return await _ensure_task_worktree(repo, branch, worktree, base_commit)
+
+
+async def _ensure_task_worktree(
     repo: str | Path,
     branch: str,
     worktree: str | Path,

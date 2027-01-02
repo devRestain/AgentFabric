@@ -87,7 +87,8 @@ def coverage(ids, criteria) -> list[str]:
 
 def outline_errors(outline: dict, criteria: dict) -> list[str]:
     held = outline["held"]
-    return [f"{row['criterion']}: 보류에는 실제 환경 또는 소유자 확인이 필요합니다."
+    return [f"{row['criterion']}: 시험 환경에서 확인할 부분이 있으므로 결과에 배정해야 합니다. 실제 환경 부분은 코드가 따로 남깁니다."
+            for row in held if criteria.get(row["criterion"], {}).get("live")] + [f"{row['criterion']}: 보류에는 실제 환경 또는 소유자 확인이 필요합니다."
             for row in held if not {"live", "owner"}.intersection(row["kinds"])] + coverage(
         [cid for row in outline["results"] for cid in row["criteria"]] + [row["criterion"] for row in held], criteria)
 
@@ -552,7 +553,7 @@ async def advance(root: Path, project: str, *, gh=None, client=None, binding=Non
             work_records.publish_json(path, canonical(observed))
             current = position(root, digest, plan)
         if current["action"] == "done":
-            return "계획한 결과 PR이 모두 병합되었습니다. 보류 기준은 그대로 남습니다."
+            return "계획한 결과 PR이 모두 병합되었습니다. 보류 기준과 실제 확인은 그대로 남습니다."
         previous = current["attempts"][-1] if current["attempts"] else None
         session, resolved = None, None
         if previous:
@@ -643,6 +644,7 @@ def progress(root: Path, digest: str, plan: dict, *, gh=None) -> dict:
                 works_done=len(state["done"]), works_total=state["works_total"], allocation=state["allocation"],
                 result=state.get("result"), works=state["works"], moves=state["moves"],
                 criteria_met=sorted(state["met"]), criteria_merged=sorted(state["merged_criteria"]), held=plan["held"],
+                live=plan.get("live", []),
                 criteria_total=sum(map(len, state["allocation"])) + len(plan["held"]))
     finished = set(state["met"]) | {key.split("-", 1)[1] for key in state["done"] if key.startswith(f"r{state.get('result')}-")}
     data["notes"] = [note for note in [*plan["notes"], *state.get("criterion_notes", []), *state.get("notes", [])]
@@ -701,12 +703,14 @@ def show(root: Path, project: str, digest: str | None = None, *, gh=None) -> str
         lines.append(f"확정된 구현 Work {data['works_done']}/{data['works_total']} 완료")
     else:
         lines.append("상세 계획과 구현은 아직 시작하지 않았습니다.")
-    held = plan["held"]
+    held, live = plan["held"], data["live"]
     lines.append(f"결과 PR {data['results_merged']}/{data['results_total']} 병합")
-    lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 충족 · {len(data['criteria_merged'])} 병합 · {len(held)} 보류")
-    lines.extend(f"- {row['criterion']}: {row['reason']}" for row in held)
+    lines.append(f"기준 {len(data['criteria_met'])}/{data['criteria_total']} 시험 환경에서 충족 · {len(data['criteria_merged'])} 병합 · "
+                 f"{len(held)} 보류 · {len(live)} 실제 확인 남음")
+    lines.extend(f"- 보류 {row['criterion']}: {row['reason']}" for row in held)
+    lines.extend(f"- 실제 확인 {row['criterion']}: {re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', row['check'])}" for row in live)
     lines.extend(f"열린 검토 메모 — {note_text(note)}" for note in data["notes"])
-    lines.append("배포하거나 실제 운영 환경을 변경하지 않습니다. 보류 기준은 확인하지 않습니다.")
+    lines.append("배포하거나 실제 운영 환경을 변경하지 않습니다. 보류 기준과 실제 확인은 이 BUILD에서 확인하지 않습니다.")
     lines.append(data["reason"])
     if changes := data.get("impact"):
         for key, label in (("changed", "기준 문구·Verify 변경"), ("linked_rules_changed", "연결 규칙 변경"),

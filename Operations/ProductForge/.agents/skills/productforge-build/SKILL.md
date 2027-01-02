@@ -39,7 +39,7 @@ prepared repository's GitHub `origin` is pinned for result PR observation.
 ```
 
 Start and collect the returned outline Work with §§3–4; it produces ordered
-owner deliverables and held criteria, not implementation Works. If planning stops,
+owner deliverables, held criteria and the checks that remain for the real environment, not implementation Works. If planning stops,
 report the unresolved findings in Korean. Show the collected outline to the owner:
 
 ```sh
@@ -206,7 +206,7 @@ tree with the admitted head, and check that no target PR of the slice has merged
 In the PR include
 the body marker in `SPEC.md` §7 for later disposition observation. Do not report activation
 from the integration head or the Specs merge. Cite the approved pin, REQ/ACs and verification in the
-implementation PR. Report the observed link, then follow [SPEC.md §7](../../../SPEC.md#7-targets-and-git)
+implementation PR, and list the real-environment checks (`실제 확인`) of its criteria as still open. Report the observed link, then follow [SPEC.md §7](../../../SPEC.md#7-targets-and-git)
 and the target's Git procedure after the human merge.
 
 For `return_to_director` or `failed`, preserve partial work and report the

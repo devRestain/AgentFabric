@@ -205,7 +205,8 @@ def _cli_state(args: argparse.Namespace, *, with_authority: bool = False) -> dic
         "request": args.request_file.read_text(encoding="utf-8"),
         "terms": terms.read(args.specs_root, args.project, args.spec_sha.lower()).text,
         "requirements": [item for item in requirements if item["id"] in req_ids],
-        "criteria": [{key: item[key] for key in ("id", "text", "verify")}
+        "criteria": [{"id": item["id"], "text": item["text"], "verify": " ".join(
+                         [item["verify"], *(["운영 승인 뒤 실제 환경:", item["live"]] if "live" in item else [])])}
                      for identifier, item in criteria.items() if identifier in ac_ids],
     }
     return (state, authority_layout(files) is not None) if with_authority else state

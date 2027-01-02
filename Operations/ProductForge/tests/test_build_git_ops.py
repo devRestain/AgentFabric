@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -798,3 +799,26 @@ async def test_unmerged_work_of_a_stopped_run_is_kept_aside(tmp_path: Path) -> N
     with pytest.raises(RuntimeError, match="not a clean checkout"):
         await git_ops.set_aside_task_branch(repo, branch, wt, base)
     assert (wt / "draft.txt").read_text() == "unfinished\n"
+
+
+@pytest.mark.asyncio
+async def test_parallel_tasks_add_their_worktrees_one_at_a_time(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    for args in (["init", "-q", str(repo)], ["-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@example.invalid",
+                                             "commit", "-q", "--allow-empty", "-m", "base"]):
+        subprocess.run(["git", *args], check=True)
+    run, active, most = git_ops._run_git, 0, 0
+
+    async def observed(worktree, *args):
+        nonlocal active, most
+        adding = args[:2] == ("worktree", "add")
+        active += adding
+        most = max(most, active)
+        try:
+            return await run(worktree, *args)
+        finally:
+            active -= adding
+
+    monkeypatch.setattr(git_ops, "_run_git", observed)
+    made = await asyncio.gather(*(git_ops.ensure_task_worktree(repo, f"wt/t{n}", tmp_path / f"t{n}", "HEAD") for n in range(4)))
+    assert most == 1 and all(row["created"] for row in made)
