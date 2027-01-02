@@ -18,7 +18,7 @@ from productforge.work_method import DirectorStop, Disposition, Evaluation, Node
 _START = "pf.start"
 _JOIN = "pf.join"
 _AGGREGATE = "pf.slice-check"
-_MAX_REWORK = 2
+_MAX_REWORK = 4
 _INTEGRATE_ROLE = "build_integrate"
 _SELECTABLE = ("implement", "review")
 _VERSION = "1.0.0"

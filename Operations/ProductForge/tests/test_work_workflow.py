@@ -538,7 +538,7 @@ async def test_work_run(case, expected, segments, temporal_env, example, fake_hc
     if case == "review_exhausted":
         assert scenario.calls["merge"] == scenario.calls["check"] == 0
         assert written("RunEvaluation")[0]["not_run_criterion_ids"] == ["ac-1-1"]
-        assert "구간 한도" in outcome["summary"]
+        assert "합친 구현이 없어" in outcome["summary"] and scenario.calls["task1"] == scenario.calls["review1"] == 5
     if case == "profile_budget":
         assert scenario.calls == {"task1": 1} and final["profile_invocations"] == 2
         assert not scenario.evaluations

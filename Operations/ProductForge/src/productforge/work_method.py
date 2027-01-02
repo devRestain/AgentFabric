@@ -60,7 +60,7 @@ class Evaluation:
 @dataclass(frozen=True)
 class Disposition:
     outcome: str  # complete | return_to_director | continue
-    reason: str   # complete | domain_stop | no_policy | repeated_gap | max_segments | remaining_work
+    reason: str   # complete | domain_stop | no_policy | nothing_merged | repeated_gap | max_segments | remaining_work
     summary: str
 
 
