@@ -677,7 +677,7 @@ async def test_build_and_a_reattached_pane_wait_out_the_same_outage(tmp_path, fa
                       role="build_review", command=["fake-provider"], cwd=tmp_path, terms=DEMO_TERMS.digest)
     hc.panes[pane] = {"name": pane, "state": "live", "status": dict(_LOST), "turn": 1, "status_ms": 1}
     monkeypatch.setattr(hc_client, "_activity_attempt", lambda: 2)
-    assert (await _fix(tmp_path, result, hc, "build_review", "build_review", "claude:sonnet-5.6:high"))["verdict"] == "pass"
+    assert (await _fix(tmp_path, result, hc, "build_review", "build_review", "antigravity:helium:high"))["verdict"] == "pass"
     assert not hc.launched and len(pauses) == len(hc.sent) == 1
 
 

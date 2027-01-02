@@ -73,7 +73,7 @@ def test_invalid_teams_are_refused(op, mutate, message):
         registry.load_registry(op_root=op)
 
 
-@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "claude:sonnet-5.6:xhigh"])
+@pytest.mark.parametrize("ref", ["pi:gpt-6.2-sol:high", "antigravity:helium:xhigh"])
 def test_evaluator_cannot_share_an_executor_with_manager_or_any_candidate(op, ref):
     _edit_json(op / "config/role-bindings.json", lambda doc: doc["roles"].update(build_eval=[ref]))
     with pytest.raises(registry.RegistryError, match="evaluator executors must be disjoint"):
@@ -171,21 +171,21 @@ def test_model_guide_exposes_profiles_for_manager_selection(op):
     profiles = {profile.executor: profile for profile in reg.model_guide.executors}
     assert set(profiles) == {e.ref for role in ("build_implement", "build_review")
                              for e in reg.executors.roles[role].executors}
-    assert profiles["claude:sonnet-5.6:xhigh"].good_for == {"review-deep"}
+    assert profiles["antigravity:helium:xhigh"].good_for == {"review-deep"}
     assert reg.model_guide.traits["review-deep"]
 
 
 @pytest.mark.parametrize("replacement,message", [
-    ("", "executor 'claude:sonnet-5.6:high' is not profiled in the guide"),
-    ("claude:opus-5.6:high", "executor 'claude:sonnet-5.6:high' is not profiled in the guide"),
+    ("", "executor 'antigravity:helium:high' is not profiled in the guide"),
+    ("claude:opus-5.6:high", "executor 'antigravity:helium:high' is not profiled in the guide"),
     ("invalid", "invalid executor key"),
 ])
 def test_invalid_model_guides_are_refused(op, replacement, message):
     path = op / "config/model-guide.md"
     text = path.read_text()
-    prefix = "| claude:sonnet-5.6:high |"
+    prefix = "| antigravity:helium:high |"
     row = next(line for line in text.splitlines() if line.startswith(prefix))
-    new_row = row.replace("claude:sonnet-5.6:high", replacement) + "\n" if replacement else ""
+    new_row = row.replace("antigravity:helium:high", replacement) + "\n" if replacement else ""
     path.write_text(text.replace(row + "\n", new_row))
     with pytest.raises(registry.RegistryError, match=message):
         registry.load_registry(op_root=op)
@@ -231,11 +231,11 @@ def test_pins_and_definition_digest_are_exact_and_stable(op):
         "capability_version": "1.2.3",
         "capability_digest": "sha256:" + digest({"prompt_template": cap.prompt_template, "schema": cap.schema}),
     }
-    assert [review_high["executor_id"], review_xhigh["executor_id"]] == ["claude.sonnet-5-6.high", "claude.sonnet-5-6.xhigh"]
-    assert review_high == dict(review_xhigh, executor_id="claude.sonnet-5-6.high")
+    assert [review_high["executor_id"], review_xhigh["executor_id"]] == ["antigravity.helium.high", "antigravity.helium.xhigh"]
+    assert review_high == dict(review_xhigh, executor_id="antigravity.helium.high")
     assert resolved["manager_executor_id"] == "pi.gpt-6-2-sol.high"
-    assert resolved["evaluator_executor_id"] == "claude.opus-5-6.high"
-    assert resolved["executor_refs"][review_xhigh["executor_id"]] == "claude:sonnet-5.6:xhigh"
+    assert resolved["evaluator_executor_id"] == "antigravity.neon.xhigh"
+    assert resolved["executor_refs"][review_xhigh["executor_id"]] == "antigravity:helium:xhigh"
     assert resolved["model_guide_digest"] == "sha256:" + sha256((op / "config/model-guide.md").read_bytes())
     assert resolved["definition_digest"] == "sha256:" + digest({k: v for k, v in resolved.items() if k != "definition_digest"})
     _edit_json(op / "config/registry.json", lambda doc: doc.update(teams={"build": dict(reversed(list(reg.teams["build"].items())))}))

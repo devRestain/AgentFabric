@@ -21,11 +21,10 @@
 
 | executor | good_for | avoid_for | cost | note |
 |---|---|---|---|---|
-| pi:gpt-6.2-sol:high | ordinary-feature, test-heavy, small-edit | - | medium | 보통 구현의 기본 선택. 정확한 코드 수정과 테스트에 강함. BUILD 계획에서 검증에 필요한 코드와 순서를 나누는 데 적합 |
+| pi:gpt-6.2-sol:high | ordinary-feature, test-heavy, small-edit, docs-text | - | medium | 보통 구현의 기본 선택. 정확한 코드 수정과 테스트에 강함. BUILD 계획에서 검증에 필요한 코드와 순서를 나누는 데 적합 |
 | claude:opus-5.6:medium | design-judgment, cross-cutting, ordinary-feature | small-edit, docs-text | high | 넓은 맥락과 설계 판단이 필요한 구현 |
 | pi:gpt-6.2-sol:xhigh | risky-change, cross-cutting, design-judgment | small-edit, docs-text | medium | 틀리면 비싼 변경, 정밀한 추론 |
-| antigravity:helium:high | small-edit, docs-text | ordinary-feature, design-judgment, cross-cutting, risky-change, test-heavy | high | 가벼운 작업에만 씀. 사용량을 명세 쓰기에 남겨 두려고 비용을 높게 적음 |
-| claude:sonnet-5.6:high | review-light | review-deep | high | 작업 검토의 기본 |
-| claude:sonnet-5.6:xhigh | review-deep | review-light | high | 크거나 위험한 diff 검토 |
+| antigravity:helium:high | review-light | review-deep | low | 작업 검토의 기본. 구현한 모델이 자기 코드를 검토하지 않도록 구현에는 쓰지 않음 |
+| antigravity:helium:xhigh | review-deep | review-light | medium | 크거나 위험한 diff 검토 |
 
-BUILD 계획의 독립 검토는 `build_eval` 바인딩을 쓴다. 개요에서는 결과별 기준 배정과 보류 사유를, 상세 계획에서는 현재 코드와 대조해 순서·공급자·필수 경로를 판단해야 한다. 보정 검토에는 이전 차단 지적과 변경분을 구별하는 능력이 중요하다.
+합친 결과의 평가와 BUILD 계획의 독립 검토는 `build_eval` 바인딩(Neon)을 쓴다. 개요에서는 결과별 기준 배정과 보류 사유를, 상세 계획에서는 현재 코드와 대조해 순서·공급자·필수 경로를 판단해야 한다. 보정 검토에는 이전 차단 지적과 변경분을 구별하는 능력이 중요하다.
