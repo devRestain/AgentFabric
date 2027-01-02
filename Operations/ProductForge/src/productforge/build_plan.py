@@ -411,6 +411,33 @@ def position(root: Path, digest: str, plan: dict) -> dict:
     return dict(current, action="done")
 
 
+def later_work(root: Path, project: str, planned: dict) -> str:
+    """What the plan gives to later Works, for those who build and review this one; empty for the last Work."""
+    if "detail" not in planned:
+        return ""
+    digest, outline = load(root, project, planned["digest"])
+    now = position(root, digest, outline)  # verifies the details and applies every accepted move
+    n, works = now["result"], now["works"]
+    here = next((i for i, row in enumerate(works) if f"r{n}-{row['id']}" == planned["id"]), None)
+    if now.get("detail") != planned["detail"] or here is None:
+        raise ValueError("실행 중인 Work가 계획의 현재 위치와 다릅니다.")
+    rows = [dict(work=row["id"], goal=row["goal"], criteria=[v["criterion"] for v in row["verify"]],
+                 needs_from_this_work=[dict(criterion=v["criterion"], observes=v["observes"]) for v in row["verify"]
+                                       if v["provider"].get("work") == works[here]["id"]]) for row in works[here + 1:]]
+    rows += [dict(result=k, title=row["title"], criteria=now["allocation"][k - 1])
+             for k, row in enumerate(outline["results"][n:], n + 1)]
+    if not rows:
+        return ""
+    return f"""
+
+## Owned by later Works
+{json.dumps(rows, ensure_ascii=False, indent=1)}
+This Work proves its own cited criteria and provides what `needs_from_this_work` names. Do not build the rest of these rows, even where
+a shared requirement text describes it: what is missing or coarse there is a `low` finding that names the later row, never a reason to fail.
+An own criterion is never deferred. In what this Work itself does, a wrong acceptance, a blocked or lost valid input, a wrong write,
+a false record or a regression still fails."""
+
+
 def move_notice(root: Path, plan: dict, state: dict) -> Path:
     return plan_path(root, plan["project"], state["detail"], detail=True).with_suffix(".announced.json")
 

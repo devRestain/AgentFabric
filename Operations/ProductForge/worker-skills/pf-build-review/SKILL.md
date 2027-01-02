@@ -13,5 +13,7 @@ description: Inspect exact BUILD task commits and report evidence-backed review 
   replaced local handles, duplicate normative prose, preservation and the exact path envelope.
   Treat the reviewed output as a candidate, not activation. A pure fix must not change the
   active pin. A Manager verdict does not replace the admitted AC/Verify or the aggregate check.
+- `high` and `medium` findings fail the task; `low` ones are notes beside a pass.
+- When the prompt lists what later Works own, do not fail this Work for it. Fail only what this Work itself does wrong.
 - For each finding, record the location, the observed defect, the criterion or
   rule it violates and its severity.

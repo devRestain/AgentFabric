@@ -882,7 +882,8 @@ Admission recreates the draft and checks authorization, verified predecessors an
 under the allocation lock.
 Reject changed drafts and duplicate admissions. Planned Works start only at the exact recorded
 head (again after the branch lock); even clean descendants are refused. Planned file paths bound
-the Manager's implementation graph. An explicit owner replacement may supersede a stopped Work
+the Manager's implementation graph. The Manager, implementers and reviewers of a planned Work see which criteria later Works and results
+own; what is missing there is a low note, never a failed review. An explicit owner replacement may supersede a stopped Work
 only after reconciling terminal status and outstanding effects, with the work branch back at the
 recorded head; it records the words and does not reuse stopped Work commits. Its Manager receives those words with
 the stopped Work's remaining gaps and last failed reviews, and puts them into the goals. The planner of a replanned result receives the same. An unreadable record is named there and does not block the replacement. An unresolved effect
@@ -972,7 +973,7 @@ not an Officer. `productforge-build` supplies the Director procedure.
    compares its full resolved definition with the Admission copy.
 3. **Method `build` v1:** at most 12 scoped implement nodes, each followed by exactly one
    independent review of its exact output. A review node has one graph attempt; rework is only
-   via a failure edge back to its implementation. Code adds that edge to every review, for up to two reworks. Review success
+   via a failure edge back to its implementation. Code adds that edge to every review, for up to four reworks, each on top of the last commit. Review success
    unlocks dependent implementations; overlapping scopes must be ordered. Together implement
    scopes and criteria must cover the segment's admitted work without widening it.
    A read-only review limitation is neither a product defect nor a passing test. A single
@@ -1017,7 +1018,7 @@ not an Officer. `productforge-build` supplies the Director procedure.
    bytes, including escapes; the evaluation artifact retains the complete reason. A failed write
    leaves the last stored assessment pinned for collection. Without a WorkSpec `continuation_policy`, return to the Director
    after the first incomplete segment. With a policy, continuation targets only the gaps with
-   the same Manager (a planned code Work has one such continuation, on its own integrated head, after the approved pin and that head are observed again), within admitted bounds and the ceilings in the [Team registry](config/registry.json).
+   the same Manager (a planned code Work has one such continuation, on its own integrated head, after the approved pin and that head are observed again; a segment that merged nothing stops instead), within admitted bounds and the ceilings in the [Team registry](config/registry.json).
    Reaching a bound, a spec question or an exhausted admitted budget
    returns work to the Director; technical stops can yield `failed`. Return the integration head,
    recorded segment count, assessment reference, questions and summary. The Director routes returned questions into

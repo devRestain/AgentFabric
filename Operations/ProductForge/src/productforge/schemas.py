@@ -689,6 +689,10 @@ def validate_node_result(
         if data.get("needs_spec") and not any(q["blocking"] for q in data.get("questions", [])):
             raise ValueError(f"{node}: needs_spec requires at least one blocking question")
 
+    if schema_name == "build_review" and not data["needs_spec"]:
+        if (data["verdict"] == "fail") != any(row["severity"] != "low" for row in data["findings"]):
+            raise ValueError(f"{node}: fail needs a high or medium finding, and pass allows only low ones")
+
     if schema_name == "worker" and not data.get("needs_spec") and not data.get("commits"):
         raise ValueError(
             f"{node}: worker must list at least one commit SHA when needs_spec is false"

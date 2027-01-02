@@ -512,28 +512,38 @@ async def exercise_replacements(e, client, fake_hc_cls, monkeypatch):
         assert "b6 시작: w1" in await advance()
         marker = admission.show("pf.example.b6", root=e.root)["receipt"]["resolution"]["planned"]
         assert marker["paths"] == ["src/1.py"] and "replacement" not in marker
-        pins, require_pin = [], build_plan.require_pin
-        monkeypatch.setattr(build_plan, "require_pin", lambda root, row, *a: (pins.append(set(row)), require_pin(root, row, *a))[1])
-        stopped = await collect(6)  # every review fails: three tries, then once more on the remaining gaps
-        assert stopped["outcome"] == "return_to_director" and stopped["segments"] == 2
+        stopped = await collect(6)  # every review fails; nothing was merged, so it does not start over by itself
+        assert stopped["outcome"] == "return_to_director" and stopped["segments"] == 1
         report = build_plan.stop_report(e.root, "pf.example.b6")
-        assert pins.count({"project", "pin"}) == 2  # after the lock, and again before the continuation
-        # Of three failed reviews only the newest is handed on, beside the evaluator's own finding.
-        assert [row.get("ac") for row in scenario.compositions[-1].findings] == [None, "AC-1-1"]
         assert not report["unreadable"] and report["findings"] and [gap["criterion_id"] for gap in report["gaps"]] == ["ac-1-1"]
+        for prompts in (build_method.segment_dir("pf.example.b6", 1, 1, e.root) / "compose/prompts",
+                        config.run_dir("pf.example.b6.r1.s1.task1.n1", e.root) / "prompts",
+                        config.run_dir("pf.example.b6.r1.s1.review1.n2", e.root) / "prompts"):
+            prompt = "".join(path.read_text() for path in prompts.glob("*.md"))
+            assert "## Owned by later Works" in prompt and "w2" in prompt and "다음 결과" in prompt
+            assert '"needs_from_this_work": []' in prompt.replace('\\"', '"')
         folder = config.work_dir("pf.example.b6", e.root) / "artifacts"
-        journal = json.loads((folder / "pf.example.b6.r1.s2.progress.r1.json").read_text())
+        journal = json.loads((folder / "pf.example.b6.r1.s1.progress.r1.json").read_text())
         last = [row for row in journal["effects"] if row["handler"] == "review"][-1]
         artifact = work_records.artifact_path("pf.example.b6", last["result_reference"], e.root)
         kept = artifact.rename(artifact.with_suffix(".kept"))
         partial = build_plan.stop_report(e.root, "pf.example.b6")
         assert partial["unreadable"] and partial["gaps"] == report["gaps"]
         kept.rename(artifact)
-        scenario.case = "single"
+        pins, require_pin = [], build_plan.require_pin
+        monkeypatch.setattr(build_plan, "require_pin", lambda root, row, *a: (pins.append(set(row)), require_pin(root, row, *a))[1])
+        scenario.case = "repeat"  # it merges, but the evaluator keeps finding the gap
         words = "검토 지적을 먼저 반영해 주세요."
         assert "b7 시작: w1" in await advance(words=words)
-        assert (await collect(7))["outcome"] == "complete"
+        merged = await collect(7)
+        assert merged["outcome"] == "return_to_director" and merged["segments"] == 2
+        assert pins.count({"project", "pin"}) == 2  # after the lock, and again before the continuation
         prompt = (build_method.segment_dir("pf.example.b7", 1, 1, e.root) / "compose/prompts/build_graph_v1_r1.md").read_text()
         assert words in prompt and json.dumps(report["findings"][0]["text"], ensure_ascii=False) in prompt
+        git(e.checkout, "update-ref", "refs/productforge/stopped/pf.example.b7", "HEAD")
+        git(e.checkout, "reset", "-q", "--keep", base)
+        scenario.case = "single"
+        assert "b8 시작: w1" in await advance(words="합친 뒤 남은 문제를 고쳐 주세요.")
+        assert (await collect(8))["outcome"] == "complete"
         with pytest.raises(ValueError, match="하나도 완료되지 않은"):
             await advance(words="이 결과를 다시 계획해 주세요.", replan=True)

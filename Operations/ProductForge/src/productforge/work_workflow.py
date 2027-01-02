@@ -437,6 +437,9 @@ class _Run:
             disposition = Disposition("complete", "complete", summary)
         elif "continuation_policy" not in self.spec:
             disposition = Disposition("return_to_director", "no_policy", f"추가 실행이 승인되지 않아 디렉터에게 반환합니다. {summary}")
+        elif not self.fixed_method and checkpoint["state"] != "completed" and self.head == segment.base:
+            # Nothing was merged, so a continuation would build the same tasks again from nothing.
+            disposition = Disposition("return_to_director", "nothing_merged", f"합친 구현이 없어 디렉터에게 반환합니다. {summary}")
         elif repeats >= self.max_repeats:
             disposition = Disposition("return_to_director", "repeated_gap", f"같은 미충족 기준이 반복되어 디렉터에게 반환합니다. {summary}")
         elif self.segment == self.max_segments:

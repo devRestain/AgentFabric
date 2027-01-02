@@ -73,7 +73,7 @@ def test_parallel_join_and_review_retry_compile(method, tmp_path):
     assert fork["join"] == "pf.join"
     for n in (1, 2):  # the same reworks for every task, whether or not the Manager drew them
         repair, = [edge for edge in plan["nodes"][f"review{n}"]["edges"] if edge["condition"] == "failure"]
-        assert (repair["target"], repair["max_traversals"]) == (f"task{n}", 2)
+        assert (repair["target"], repair["max_traversals"]) == (f"task{n}", 4)
 
 
 def test_review_has_one_attempt_and_method_explains_all_join(method):
