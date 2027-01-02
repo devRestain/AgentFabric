@@ -39,7 +39,8 @@
       "type": "string",
       "enum": [
         "claude.opus-5-5.high",
-        "claude.opus-5-6.high"
+        "claude.opus-5-6.high",
+        "antigravity.neon.xhigh"
       ]
     },
     "segment_index": {

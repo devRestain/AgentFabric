@@ -125,8 +125,8 @@ async def test_compose_activity_offline(compose_fixture, fake_hc_cls, monkeypatc
 @pytest.mark.asyncio
 async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture, fake_hc_cls, monkeypatch):
     example, params, valid = compose_fixture
-    old_worker = "antigravity:helium:high"
-    old_evaluator = "claude:opus-5.6:high"
+    old_worker = "claude:opus-5.6:medium"
+    old_evaluator = "antigravity:neon:xhigh"
     valid["nodes"][0]["executor_id"] = registry.executor_id(old_worker)
     path = example.op / "config/model-guide.md"
     path.write_text("".join(line for line in path.read_text().splitlines(keepends=True) if old_worker not in line))
@@ -142,7 +142,7 @@ async def test_rebinding_affects_new_admissions_not_old_launches(compose_fixture
     assert newer["definition"]["role_bindings"]["build_eval"] == ["claude:opus-5.6:xhigh"]
 
     loaded = await work_activities.run_load_admission(work_activities.WorkRunInput(WORK_ID, 1), root=example.root)
-    # Helium is for light tasks only, so a blocked task moves to every other candidate first.
+    # The admitted guide ranks the higher-cost Opus worker after the other candidates.
     workers = {row["executor_id"] for row in loaded["definition"]["candidate_executors"] if row["role_id"] == "build_implement"}
     assert [key for key in loaded["reroute_order"] if key in workers][-1] == registry.executor_id(old_worker)
     directory = build_method.segment_dir(WORK_ID, 1, 1, example.root)
