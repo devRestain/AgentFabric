@@ -256,7 +256,7 @@ async def test_first_detail_runs_in_its_own_working_folder(
     ws = nodes.node_workspace(state["workflow_id"], "detail", 1, root=root)
     assert ws.root.parent.name == "workspace"
     assert launches[0]["cwd"] == ws.root and hc.launched[0][1] == ws.root
-    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "claude"
+    assert launches[0]["command"] == list(ex.resolve("spec_draft_full", terms=(await nodes.load_context(state, root=root)).terms).argv) and launches[0]["command"][0] == "agy"
 
     tree = launches[0]["tree"]
     assert f"work/{FREQ}" in tree and f"work/{FDOC}" in tree and "ctx/outline.md" in tree

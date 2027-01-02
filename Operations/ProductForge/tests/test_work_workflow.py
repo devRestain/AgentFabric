@@ -316,12 +316,12 @@ class Scenario:
 def prepare(example, case):
     copy_core(example.root)
     if case == "reroute":
-        # Put medium Neon before Hydrogen: equal model cost but the opposite
-        # of alphabetic order, so the chosen reroute proves guide tie-breaking.
+        # Give Opus the cost of Sol xhigh and put it second: the opposite of
+        # alphabetic order, so the chosen reroute proves guide tie-breaking.
         path = example.op / "config/model-guide.md"
         lines = path.read_text().splitlines(keepends=True)
-        i = next(i for i, row in enumerate(lines) if row.startswith("| antigravity:hydrogen:high |"))
-        lines[i], lines[i + 1] = lines[i + 1], lines[i]
+        i = next(i for i, row in enumerate(lines) if row.startswith("| claude:opus-5.6:medium |"))
+        lines[i], lines[i + 1] = lines[i + 1], lines[i].replace("| high |", "| medium |")
         path.write_text("".join(lines))
     verify = "sleep 30" if case == "verify_timeout" else "test -f src/1.py"
     acceptance = f"- AC-1-1: Keep 한글.\n  - Verify: `$ {verify}` exits zero.\n"

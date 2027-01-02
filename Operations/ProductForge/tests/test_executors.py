@@ -17,13 +17,13 @@ from productforge.config import operation_root
 def test_owner_assignment_is_registered() -> None:
     reg = ex.load_registry()
     expected = {
-        "spec_draft_full": ["claude:opus-5.6:medium"],
+        "spec_draft_full": ["antigravity:helium:high"],
         "spec_feature_fixer": ["pi:gpt-6.2-sol:high"],
         "spec_issue_review": ["claude:sonnet-5.6:high"],
         "spec_macro_review": ["claude:opus-5.6:high"],
         "spec_manager": ["pi:gpt-6.2-sol:high"],
-        "build_implement": ["antigravity:hydrogen:high", "antigravity:neon:medium", "pi:gpt-6.2-sol:high",
-                            "antigravity:neon:xhigh", "pi:gpt-6.2-sol:xhigh"],
+        "build_implement": ["pi:gpt-6.2-sol:high", "claude:opus-5.6:medium", "pi:gpt-6.2-sol:xhigh",
+                            "antigravity:helium:high"],
         "build_manager": ["pi:gpt-6.2-sol:high"],
         "build_integrate": ["pi:gpt-6.2-sol:high"],
         "build_review": ["claude:sonnet-5.6:high", "claude:sonnet-5.6:xhigh"],
@@ -63,8 +63,8 @@ def test_argv_per_harness(tmp_path: Path) -> None:
     review = ex.resolve("build_review", root=tmp_path)
     assert review.argv[-4:] == ("--model", "claude-sonnet-5-6", "--effort", "high")
     assert "--strict-mcp-config" in review.argv and "Bash,Read,Edit,Write,Glob,Grep" in review.argv
-    agy = ex.resolve("build_implement", root=tmp_path)
-    assert agy.argv == ("agy", "--model", "gemini-4-hydrogen-high", "--agent", "pf-build-implement",
+    agy = ex.resolve("build_implement", "antigravity", root=tmp_path)
+    assert agy.argv == ("agy", "--model", "gemini-helium-high", "--agent", "pf-build-implement",
                         "--dangerously-skip-permissions")
     assert ex.resolve("build_implement", "pi", root=tmp_path).executor == "pi:gpt-6.2-sol:high"
     assert ex.resolve("build_implement", executor_ref="pi:gpt-6.2-sol:xhigh", root=tmp_path).argv[-3:] == (
@@ -74,7 +74,7 @@ def test_argv_per_harness(tmp_path: Path) -> None:
     assert claude.argv[claude.argv.index("--append-system-prompt-file") + 1].endswith("briefs/spec_macro_review.md")
     assert claude.argv[-4:] == ("--model", "claude-opus-5-6", "--effort", "high")
     with pytest.raises(KeyError, match="no 'claude' executor"):
-        ex.resolve("build_implement", "claude", root=tmp_path)
+        ex.resolve("build_manager", "claude", root=tmp_path)
     with pytest.raises(RuntimeError, match="uses an API"):
         ex.resolve("system1", root=tmp_path)
     with pytest.raises(KeyError):
@@ -149,7 +149,7 @@ def test_resolve_admitted_checks_role_membership() -> None:
 
 def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
     reg = ex.load_registry()
-    launch = ex.resolve("build_implement", registry=reg, root=tmp_path)
+    launch = ex.resolve("build_implement", "antigravity", registry=reg, root=tmp_path)
     paths = [path for path, _, _ in launch.files]
     assert paths[0] == tmp_path / "Runtimes/productforge/harness/briefs/build_implement.md"
     agent_path, agent_text, _ = launch.files[1]
@@ -191,7 +191,7 @@ def test_harness_files_are_rendered_and_materialized(tmp_path: Path) -> None:
 
 def test_agy_launch_folder_is_trusted_by_exact_path(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    agy = ex.resolve("build_implement", root=tmp_path)
+    agy = ex.resolve("build_implement", "antigravity", root=tmp_path)
     folder = tmp_path / "runs/작업 1"
     folder.mkdir(parents=True)
     settings = tmp_path / ".gemini/antigravity-cli/settings.json"
@@ -297,6 +297,11 @@ def test_cli_bindings_check_and_atomic_multi_role_set(tmp_path, monkeypatch, cap
     op, raw = _copy_registry(tmp_path)
     monkeypatch.setattr(ex, "operation_root", lambda: op)
     path = op / ex.BINDINGS_FILE
+    bindings = json.loads(path.read_text())
+    bindings["roles"]["build_implement"].remove("claude:opus-5.6:medium")  # BUILD stays on an alias that is not removed
+    path.write_text(json.dumps(bindings))
+    guide = op / "config/model-guide.md"
+    guide.write_text("".join(line for line in guide.read_text().splitlines(keepends=True) if "claude:opus-5.6:medium" not in line))
     before = models.load_bindings(path)
     assert ex.main(["bindings", "check"]) == 0
     assert capsys.readouterr().out.strip() == before.digest
@@ -338,8 +343,8 @@ def test_cli_bindings_set_rejects_invalid_policy_without_writing(tmp_path, monke
 def test_cli_check_reports_roles(capsys) -> None:
     code = ex.main(["check"])
     out = capsys.readouterr().out
-    assert "build_implement: antigravity:hydrogen:high, antigravity:neon:medium, pi:gpt-6.2-sol:high" in out
-    assert "spec_draft_full: claude:opus-5.6:medium | use pf-spec-author, pf-spec-graph" in out
+    assert "build_implement: pi:gpt-6.2-sol:high, claude:opus-5.6:medium, pi:gpt-6.2-sol:xhigh, antigravity:helium:high" in out
+    assert "spec_draft_full: antigravity:helium:high | use pf-spec-author, pf-spec-graph" in out
     assert "spec_macro_review: claude:opus-5.6:high | use pf-spec-macro-review, pf-spec-graph" in out
     assert "pf-worker" not in out
     assert "dialogue" not in out
@@ -351,9 +356,9 @@ def test_provider_slots_are_registered() -> None:
     reg = ex.load_registry()
     assert {name: h.max_panes for name, h in reg.harnesses.items()} == {"antigravity": 4, "pi": 8, "claude": 8}
     assert "--no-context-files" in reg.harnesses["pi"].argv
-    assert reg.roles["build_implement"].executors[0].ref == "antigravity:hydrogen:high"
+    assert reg.roles["build_implement"].executors[0].ref == "pi:gpt-6.2-sol:high"
     assert reg.roles["spec_feature_fixer"].use == ("pf-spec-issues", "pf-spec-graph")
-    assert reg.roles["spec_draft_full"].executors[0].ref == "claude:opus-5.6:medium"
+    assert reg.roles["spec_draft_full"].executors[0].ref == "antigravity:helium:high"
 
 
 def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> None:
@@ -365,7 +370,7 @@ def test_every_launch_uses_the_plain_harness_files_and_links(tmp_path: Path) -> 
     pi = ex.resolve("spec_feature_fixer", root=tmp_path)
     assert pi.argv[pi.argv.index("--agent-dir") + 1] == str(tmp_path / "Runtimes/productforge/harness/pi")
     assert pi.links and pi.links[0][1] == Path.home() / ".pi/agent/auth.json"
-    agy = ex.resolve("build_implement", root=tmp_path)
+    agy = ex.resolve("build_implement", "antigravity", root=tmp_path)
     assert {path for path, _, _ in agy.files} == {
         tmp_path / "Runtimes/productforge/harness/briefs/build_implement.md",
         Path.home() / ".gemini/config/agents/pf-build-implement.md",

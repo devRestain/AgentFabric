@@ -18,7 +18,7 @@ WEEKLY_RESET = NOW + timedelta(days=2)
 CLAUDE = "claude:sonnet-5.6:high"
 PI_CLAUDE = "pi:opus-5.6:high"
 CODEX = "pi:gpt-6.2-sol:high"
-ANTIGRAVITY = "antigravity:neon:xhigh"
+ANTIGRAVITY = "antigravity:helium:high"
 TOKEN = "fake-fresh-token-never-printed"
 
 

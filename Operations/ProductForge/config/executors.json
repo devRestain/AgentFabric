@@ -11,6 +11,7 @@
         "--dangerously-skip-permissions"
       ],
       "models": {
+        "helium": "gemini-helium",
         "neon": "gemini-4-neon",
         "hydrogen": "gemini-4-hydrogen"
       },
