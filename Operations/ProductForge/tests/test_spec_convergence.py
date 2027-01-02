@@ -917,3 +917,30 @@ async def test_an_applied_owner_replacement_closes_the_direction_it_names(exampl
     assert all(not data["rework"]["directions"] for data in run.manager_inputs[1:])
     assert review_data(run.review_prompts[3])["owner_can_supersede"] == ["I-1-1"]
     assert review_data(run.review_prompts["final"])["decided"] == {}
+
+
+async def test_same_cause_passes_other_rules_to_assigned_features(example, monkeypatch, fake_hc_cls, temporal_env):
+    run = Run(example, monkeypatch, fake_hc_cls, temporal_env, "same-cause")
+    alpha, bravo, charlie = [
+        f"spec/기능/{i}-{fid}/REQ-{i * 100}-기본-요구.md"
+        for i, fid in enumerate(("alpha", "bravo", "charlie"), 1)
+    ]
+    d1 = {**row(1, "alpha", alpha), "rule": "규칙 1", "check": "확인 1"}
+    d2 = {**row(2, "bravo", bravo), "rule": "규칙 2", "check": "확인 2"}
+    d3 = {**row(3, "charlie", charlie), "rule": "규칙 3", "check": "확인 3"}
+    run.reviews[1] = lambda: review([finding("alpha"), finding("bravo"), finding("charlie")], [d1, d2, d3])
+    run.allocations[2] = lambda _: {
+        **allocation(("alpha", ["I-1-1"]), ("bravo", ["I-1-2"]), ("charlie", ["I-1-3"])),
+        "same_cause": [{"directions": ["I-1-1", "I-1-2"], "feature": "alpha"}],
+    }
+    run.reviews[2] = lambda: review(previous=[judged("I-1-1", "resolved"), judged("I-1-2", "resolved"), judged("I-1-3", "resolved")])
+    result = await run.execute(1)
+    assert result["outcome"] == "complete"
+    tasks = {fid: task for wf, fid, node, task in run.feature_tasks if ".s2." in wf and node == "detail"}
+    assert tasks["alpha"]["same_cause"] == [
+        {"directions": ["I-1-1", "I-1-2"], "feature": "alpha", "other_rules": {"I-1-2": {"rule": "규칙 2", "check": "확인 2"}}}
+    ]
+    assert tasks["bravo"]["same_cause"] == [
+        {"directions": ["I-1-1", "I-1-2"], "feature": "alpha", "other_rules": {"I-1-1": {"rule": "규칙 1", "check": "확인 1"}}}
+    ]
+    assert "same_cause" not in tasks["charlie"]
