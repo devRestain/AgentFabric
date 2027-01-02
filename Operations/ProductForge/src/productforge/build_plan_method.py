@@ -43,10 +43,12 @@ schemas.NODE_SCHEMAS.update({
 })
 _BOUNDARY = (
     "Read the AC and every Verify clause. An AC belongs in the FIRST result where its WHOLE Verify can pass, "
-    "not where its first code appears. Hold the whole AC if even one required clause needs the real private network, "
+    "not where its first code appears. A criterion marked `live` in the inputs has a Verify with two parts. Code already keeps the "
+    "part after `운영 승인 뒤 실제` for a check after rollout: allocate the criterion to the first result where its whole TEST part "
+    "can pass, judge it by that part alone and never list it in held. For any other criterion, hold the whole AC if even one required clause needs the real private network, "
     "real accounts/devices, or the actual owner. A correctly configured local test (including a test remote, "
     "test identities, browser or container) is not a hold if it proves the whole Verify. Do not substitute a mock "
-    "where the spec requires the real environment. Apply these rules to both AC text and Verify. "
+    "where the spec requires the real environment. Apply these rules to both AC text and Verify, except that a `live` criterion never needs its real part here. "
 )
 _DETAIL_RULES = (
     "Trace each Verify to the actual behavior and every file it needs (including fixtures, command entry points, "
@@ -141,7 +143,8 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
                 stop_summary=stopped and stopped["summary"]), ensure_ascii=False, indent=1)
     else:
         packet = {f"spec/{path}": text.decode() for path, text in files}
-        binding = dict(project=project, pin=pin, target=target, github_repo=resolution["github_repo"],
+        binding = dict(live=[dict(criterion=cid, check=row["live"]) for cid, row in criteria.items() if "live" in row],
+                       project=project, pin=pin, target=target, github_repo=resolution["github_repo"],
                        base=commit, plan_work=wid, goal=spec["objective"])
     sections, references = actions._requirement_packet(resolution, criteria.values())
     packet.update({f"requirements/{req}.md": text for req, text in sections.items()})
@@ -173,7 +176,8 @@ async def run_turn(params: dict, *, root: Path | None = None, hc=None) -> dict:
     references_hint = build_activities.stage_references(numbered, directory)
     references_hint += build_activities.stage_references(references, directory / "linked")
     inputs = dict(goal=spec["objective"], target=context, evidence=build_plan.EVIDENCE,
-                  criteria={cid: {"req": row["req"], "command": row["command"]} for cid, row in criteria.items()},
+                  criteria={cid: {"req": row["req"], "command": row["command"], **({"live": True} if "live" in row else {})}
+                            for cid, row in criteria.items()},
                   req_chars={key: len(value) for key, value in sections.items()})
     read = "Read only the staged pinned data. "
     if planning:

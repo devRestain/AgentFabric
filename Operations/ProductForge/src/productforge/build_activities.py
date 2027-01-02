@@ -13,7 +13,7 @@ from operationkit.canonical import canonical
 from temporalio import activity
 
 from productforge import branch_locks, config, spec_layout, specs, work_records
-from productforge.acceptance import authority_layout, load_spec_files, mapped_sections, parse_acceptance
+from productforge.acceptance import LIVE_RULE, authority_layout, live_rule, load_spec_files, mapped_sections, parse_acceptance
 from productforge.evaluation import _run_command, TAIL_CHARACTERS
 from productforge.git_ops import (
     GitInputError, current_branch, diff_between, ensure_task_worktree,
@@ -62,6 +62,7 @@ def _requirement_context(sections: dict[str, str], req_ids: list[str], sha: str,
     else:
         authority = (f"## Normative Requirement Text\nThis text is the normative spec at `Specs@{sha}`. "
                      "Use this supplied text; do not look for other spec copies.\n\n")
+    authority += live_rule([selected, *(references or {}).values()])
     authority += stage_references(references or {}, run_dir)
     if len(selected) > REQUIREMENT_PROMPT_MAX_CHARS:
         path = run_dir / "requirements" / f"{node}_s{segment}.md"
@@ -336,7 +337,7 @@ Integration worktree: `{integration}`. Merging reviewed commit `{exact}` from `{
 Resolve only these files: {json.dumps(files, ensure_ascii=False)}.
 
 ## Pinned acceptance criteria and Verify
-{pinned}
+{LIVE_RULE if any("live" in criteria[cid] for cid in cited) else ""}{pinned}
 
 Preserve the behavior of both sides. Stage explicit paths and finish the existing merge commit.
 Do not push, rebase, launch agents, switch branches, or change any other files.

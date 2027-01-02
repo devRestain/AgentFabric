@@ -18,6 +18,8 @@ verdict about implemented acceptance criteria. Do not run Verify commands during
   evidence needed does not exist. Missing evidence is never `met`.
 - Only a Verify starting with `` `$ command` `` requests execution. Treat unmarked spans as prose.
   Never mark a failed, timed-out or unexecuted command met, even after a manual rerun.
+- A criterion with a `live` field has a second Verify part for the real environment.
+  Judge only `verify`: `met` then says that the test part holds, and the real part stays open.
 - Review the integrated diff as a whole for what task reviews cannot see:
   conflicts between tasks, broken interfaces, duplicated logic, behavior one
   task changed under another. Report these as findings tied to criteria.
